@@ -779,6 +779,56 @@ async fn stored_claude_code_session_lists_its_first_prompt_and_last_reply(
 
 #[rstest]
 #[tokio::test]
+async fn stored_trace_without_an_agent_reply_lists_its_last_model_reply(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+    admin_access: TestResult<contracts::ReadAccessParams>,
+) -> TestResult {
+    let fixture = migrated_database?;
+    let spans = litellm_traces::decode_otlp(
+        include_bytes!("../../traces/tests/fixtures/langchain_simple.json"),
+        Some("application/json"),
+    )?;
+    let trace_id = spans[0].trace_id.clone();
+    let tenant = litellm_traces::Tenant {
+        team_id: "team-a".to_owned(),
+        api_key_hash: "key-a".to_owned(),
+        ..Default::default()
+    };
+    insert_shared_rows(
+        &fixture.database.client,
+        &Connection::writer(&fixture.database.url)?,
+        DATABASE,
+        InsertTable::OtelTraces,
+        span_rows(spans, &tenant),
+    )
+    .await?;
+    let reader = Connection::reader(&fixture.database.url, DATABASE)?;
+    let params = TraceSpansParams {
+        access: admin_access?,
+        trace_id,
+        trace_ref: String::new(),
+    };
+    let rows = fetch::<TraceSpans>(&fixture.database.client, &reader, &params)
+        .await?
+        .into_iter()
+        .map(|row| row.0)
+        .collect::<Vec<_>>();
+    let summary = litellm_traces::resolve_trace(&params.trace_id, "", &rows, &[])
+        .ok_or("missing trace")?
+        .summary;
+    assert!(
+        summary
+            .output_preview
+            .starts_with("An **agent trace** is a recorded timeline of what an AI agent did"),
+        "{}",
+        summary.output_preview
+    );
+    assert_eq!(summary.output_preview.chars().count(), 240);
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test]
 async fn stored_span_events_are_returned_with_the_span_detail(
     #[future(awt)] migrated_database: TestResult<SeededDatabase>,
     admin_access: TestResult<contracts::ReadAccessParams>,

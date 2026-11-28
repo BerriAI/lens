@@ -1255,19 +1255,14 @@ fn a_recorded_reply_wins_over_a_reply_on_the_turn() {
 }
 
 #[rstest]
-#[case::no_agent_telemetry("langchain", "claude_code.assistant_response")]
-#[case::other_record("claude-code", "claude_code.tool_result")]
-fn traces_without_turn_replies_keep_their_input_and_have_no_output(
-    #[case] framework: &str,
-    #[case] name: &str,
-) {
+fn claude_code_turns_without_a_reply_ignore_side_call_text() {
     let rows = [
         TraceSpansRow {
-            framework: framework.into(),
+            framework: "claude-code".into(),
             ..row("root", "", "planner", "agent", "planner")
         },
         TraceSpansRow {
-            name: name.into(),
+            name: "claude_code.tool_result".into(),
             ..reply("child", "root", "not a turn reply", 5)
         },
         side_call("call", "root", "model prompt", 10),
@@ -1275,6 +1270,54 @@ fn traces_without_turn_replies_keep_their_input_and_have_no_output(
     let summary = resolve_trace("trace", "ref", &rows, &[]).unwrap().summary;
     assert_eq!(summary.input_preview, "input of planner");
     assert_eq!(summary.output_preview, "");
+}
+
+fn model_reply(span_id: &str, text: &str, start_ms: i64) -> TraceSpansRow {
+    at(
+        TraceSpansRow {
+            reply_preview: text.into(),
+            ..llm(span_id, "root", "planner", span_id)
+        },
+        start_ms,
+        1,
+    )
+}
+
+#[rstest]
+#[case::latest_call(&[("call-1", "first answer", 10), ("call-2", "final answer", 20)], "final answer")]
+#[case::export_order_is_ignored(&[("call-2", "final answer", 20), ("call-1", "first answer", 10)], "final answer")]
+#[case::last_call_only_requested_a_tool(&[("call-1", "first answer", 10), ("call-2", "", 20)], "first answer")]
+#[case::no_call_replied(&[("call-1", "", 10)], "")]
+fn traces_without_an_agent_reply_show_the_last_model_reply(
+    #[case] calls: &[(&str, &str, i64)],
+    #[case] expected: &str,
+) {
+    let rows: Vec<TraceSpansRow> = std::iter::once(TraceSpansRow {
+        framework: "langchain".into(),
+        ..row("root", "", "planner", "agent", "planner")
+    })
+    .chain(
+        calls
+            .iter()
+            .map(|(span_id, text, start_ms)| model_reply(span_id, text, *start_ms)),
+    )
+    .collect();
+    let summary = resolve_trace("trace", "ref", &rows, &[]).unwrap().summary;
+    assert_eq!(summary.output_preview, expected);
+}
+
+#[rstest]
+fn a_reply_on_the_agent_span_wins_over_a_later_model_reply() {
+    let rows = [
+        TraceSpansRow {
+            framework: "langchain".into(),
+            reply_preview: "agent answer".into(),
+            ..row("root", "", "planner", "agent", "planner")
+        },
+        model_reply("call-1", "model answer", 10),
+    ];
+    let summary = resolve_trace("trace", "ref", &rows, &[]).unwrap().summary;
+    assert_eq!(summary.output_preview, "agent answer");
 }
 
 #[rstest]

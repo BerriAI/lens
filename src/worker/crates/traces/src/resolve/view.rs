@@ -269,6 +269,19 @@ pub fn resolve_trace(
                 })
                 .max_by_key(|(index, row)| (row.start_ns, *index))
         })
+        .or_else(|| {
+            // Claude Code sessions make side calls whose text is not the session's reply.
+            turns
+                .is_empty()
+                .then(|| {
+                    calls
+                        .iter()
+                        .map(|call| (*call, &rows[*call]))
+                        .filter(|(_, row)| !row.reply_preview.is_empty())
+                        .max_by_key(|(index, row)| (row.start_ns, *index))
+                })
+                .flatten()
+        })
         .map(|(_, row)| row.reply_preview.clone())
         .unwrap_or_default();
     let summary = TraceSummary {
