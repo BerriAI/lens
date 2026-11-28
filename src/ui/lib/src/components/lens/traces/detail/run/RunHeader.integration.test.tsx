@@ -28,6 +28,23 @@ it("shows that cache data is unavailable instead of reporting zero hits", () => 
   expect(screen.getByRole("button", { name: "Trace cache: Unavailable" })).toBeVisible();
 });
 
+it.each([
+  { alias: "Work key", label: "Work key" },
+  { alias: "", label: "1234567890ab" },
+])("names the key $label and the user a run was sent by", ({ alias, label }) => {
+  const research = researchTrace as Trace;
+  renderHeader({
+    ...research,
+    summary: {
+      ...research.summary,
+      source: null,
+      owner: { key_alias: alias, api_key_hash: "1234567890abcdef", user_email: "dev@example.com", user_id: "dev-id", team_id: "infra" },
+    },
+  });
+  expect(screen.getByTestId("run-key")).toHaveTextContent(label);
+  expect(screen.getByTestId("run-user")).toHaveTextContent("dev@example.com");
+});
+
 function renderHeader(trace: Trace) {
   return renderWithProviders(
     <Tabs value="steps">

@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect } from "react";
 import { useInView } from "react-intersection-observer";
 
 import { DataTableViewOptions } from "../../../shared/DataTable/DataTableViewOptions";
+import { usePersistedColumnOrder } from "../../../shared/DataTable/usePersistedColumnOrder";
 import { usePersistedColumnSizing } from "../../../shared/DataTable/usePersistedColumnSizing";
 import { usePersistedColumnVisibility } from "../../../shared/DataTable/usePersistedColumnVisibility";
 import { InspectorTable, columnWidth, useInspectorTable } from "../../../shared/InspectorTable";
@@ -329,6 +330,8 @@ function OwnerCell({ owner }: { owner: TraceSummary["owner"] }) {
   );
 }
 
+const DEFAULT_VISIBILITY = { owner: false };
+
 const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
   {
     id: "time",
@@ -436,7 +439,7 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     size: 32,
     enableHiding: false,
     enableResizing: false,
-    header: ({ table }) => <DataTableViewOptions table={table} label="Columns" iconOnly />,
+    header: ({ table }) => <DataTableViewOptions table={table} label="Columns" iconOnly reorderable />,
     cell: () => <ChevronRight className="size-3 text-muted-foreground/60" />,
     meta: { className: "px-0", headerClassName: "px-1", renderSkeleton: () => null },
   },
@@ -526,7 +529,8 @@ export function AgentTracesTable({
   const isEmpty = settled && !hasMore && traces.length === 0;
   const canContinue = settled && hasMore && !isPlaceholder;
   const autoContinue = canContinue && traces.length > 0;
-  const { columnVisibility, onColumnVisibilityChange } = usePersistedColumnVisibility("lens-traces");
+  const { columnVisibility, onColumnVisibilityChange } = usePersistedColumnVisibility("lens-traces", DEFAULT_VISIBILITY);
+  const { columnOrder, onColumnOrderChange } = usePersistedColumnOrder("lens-traces");
   const { columnSizing, onColumnSizingChange } = usePersistedColumnSizing("lens-traces");
   const tableOptions: TableOptions<TraceSummary> = {
     data: traces,
@@ -537,8 +541,9 @@ export function AgentTracesTable({
     getRowId: runKey,
     autoResetAll: false,
     enableColumnResizing: true,
-    state: { columnVisibility, columnSizing },
+    state: { columnVisibility, columnSizing, columnOrder },
     onColumnVisibilityChange,
+    onColumnOrderChange,
     onColumnSizingChange,
     getCoreRowModel: getCoreRowModel(),
   };
