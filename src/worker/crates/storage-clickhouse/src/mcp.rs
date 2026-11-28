@@ -177,7 +177,7 @@ impl McpRepository for Sessions {
              maxOrNullIf(at_ms, outcome = 'success') AS last_success_ms \
              FROM lens_mcp_calls WHERE ({all:UInt8} = 1 OR owner_id = {owner:String}) \
              AND at_ms >= {start:Int64} AND at_ms <= {end:Int64} AND JSONExtractString(data, 'method') = 'tools/call' \
-             GROUP BY connection_id ORDER BY last_used_ms DESC LIMIT 1001 FORMAT JSONEachRow",
+             GROUP BY connection_id ORDER BY connection_id = {connection:String} DESC, last_used_ms DESC LIMIT 1001 FORMAT JSONEachRow",
             &parameters, String::new(),
         ).await.map_err(failure)?;
         #[derive(Deserialize)]
@@ -190,7 +190,7 @@ impl McpRepository for Sessions {
         }
         let groups = decode::<Group>(&body)?;
         let usage_truncated = groups.len() > 1000;
-        let usage = groups
+        let mut usage = groups
             .into_iter()
             .take(1000)
             .map(|group| {
@@ -209,6 +209,7 @@ impl McpRepository for Sessions {
                 })
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
+        usage.sort_by_key(|row| std::cmp::Reverse(row.last_used_ms));
         let body = self.0.command(
             "SELECT data FROM lens_mcp_calls WHERE ({all:UInt8} = 1 OR owner_id = {owner:String}) \
              AND ({connection:String} = '' OR connection_id = {connection:String}) \

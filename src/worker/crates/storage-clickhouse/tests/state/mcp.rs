@@ -89,6 +89,47 @@ async fn usage_aggregates_the_window_and_cursor_pages_do_not_leak_other_owners(
 
 #[rstest]
 #[tokio::test]
+async fn usage_keeps_the_selected_connection_when_more_recent_ones_fill_the_limit(
+    #[future(awt)] database: Database,
+) {
+    let repository = Sessions(database.store.clone());
+    let quiet = McpCall {
+        at_ms: Utc::now().timestamp_millis() - 60000,
+        ..call(0, "quiet")
+    };
+    repository.mcp_record(&quiet).await.unwrap();
+    for index in 0..1001 {
+        repository
+            .mcp_record(&call(0, &format!("busy-{index}")))
+            .await
+            .unwrap();
+    }
+    let unselected = repository.mcp_activity(query(None, None)).await.unwrap();
+    let selected = repository
+        .mcp_activity(ActivityQuery {
+            connection_id: Some("quiet".into()),
+            ..query(None, None)
+        })
+        .await
+        .unwrap();
+    assert!(unselected.usage_truncated);
+    assert!(
+        !unselected
+            .usage
+            .iter()
+            .any(|row| row.connection_id == "quiet")
+    );
+    assert_eq!(selected.usage.len(), 1000);
+    assert_eq!(selected.usage.last().unwrap().connection_id, "quiet");
+    assert!(
+        selected
+            .usage
+            .is_sorted_by_key(|row| std::cmp::Reverse(row.last_used_ms))
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn connections_and_activity_survive_clickhouse_restart(
     #[future(awt)] isolated_database: Database,
 ) {
