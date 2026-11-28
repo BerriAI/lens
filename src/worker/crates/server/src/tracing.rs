@@ -170,8 +170,16 @@ pub fn router<
         .merge(pages(crate::routing::PAGE_PREFIX))
         .public_route("/lens/logs", get(logs::<R, B>))
         .public_route("/lens/logs/{record_id}", get(log::<R, B>))
-        .public_route("/lens/mcp", post(mcp::handle::<R, B>))
-        .public_route("/lens/mcp/{connection_id}", post(mcp::handle_named::<R, B>))
+        .public_route(
+            "/lens/mcp",
+            post(mcp::handle::<R, B>)
+                .layer(DefaultBodyLimit::max(crate::routing::MAX_MCP_REQUEST_BYTES)),
+        )
+        .public_route(
+            "/lens/mcp/{connection_id}",
+            post(mcp::handle_named::<R, B>)
+                .layer(DefaultBodyLimit::max(crate::routing::MAX_MCP_REQUEST_BYTES)),
+        )
         .public_route(
             "/lens/traces/{trace_id}/conversation",
             get(conversation::<R, B>),

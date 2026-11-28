@@ -241,6 +241,55 @@ async fn unauthenticated_queries_enforce_body_limits_before_storage(
 }
 
 #[rstest]
+#[case::legacy_at_limit("/lens/mcp", lens_server::routing::MAX_MCP_REQUEST_BYTES, 401)]
+#[case::legacy_over_limit("/lens/mcp", lens_server::routing::MAX_MCP_REQUEST_BYTES + 1, 413)]
+#[case::named_at_limit(
+    "/lens/mcp/connection",
+    lens_server::routing::MAX_MCP_REQUEST_BYTES,
+    404
+)]
+#[case::named_over_limit(
+    "/lens/mcp/connection",
+    lens_server::routing::MAX_MCP_REQUEST_BYTES + 1,
+    413
+)]
+#[tokio::test]
+async fn unauthenticated_mcp_requests_are_capped_below_the_shared_body_limit(
+    #[case] path: &str,
+    #[case] bytes: usize,
+    #[case] status: u16,
+) {
+    use axum::{body::Body, http::Request};
+    use lens_auth::{Authentication, Settings};
+    use litellm_storage_clickhouse::{Connection, sessions::Sessions, state::ClickHouseState};
+    use tower::ServiceExt;
+
+    let authentication = Arc::new(Authentication {
+        settings: Settings::new(ADMIN, None, "http://localhost").unwrap(),
+        sessions: Sessions(ClickHouseState::new(
+            litellm_http::Client::no_redirect_for_test(),
+            Connection::reader("http://127.0.0.1:9", "unused").unwrap(),
+        )),
+    });
+    let app =
+        lens_server::tracing::router(authentication, Reader::default(), TraceConfig::default());
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let response = app
+        .oneshot(
+            Request::post(path)
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    "{}{request}",
+                    " ".repeat(bytes - request.len())
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), status);
+}
+
+#[rstest]
 #[case::list("/v1/traces", 200, true)]
 #[case::detail("/v1/traces/trace-id", 404, true)]
 #[case::span("/v1/traces/trace-id/spans/span-id", 404, true)]

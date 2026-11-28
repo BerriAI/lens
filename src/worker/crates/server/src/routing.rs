@@ -20,6 +20,7 @@ use crate::{
 pub const PAGE_PREFIX: &str = "/lens";
 pub const ADMIN_PREFIX: &str = "/lens/admin";
 pub const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_MCP_REQUEST_BYTES: usize = 64 * 1024;
 
 pub(crate) trait PublicRoutes<S> {
     fn public_route(self, path: &str, method: MethodRouter<S>) -> Self;
