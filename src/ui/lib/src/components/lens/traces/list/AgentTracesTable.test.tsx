@@ -212,7 +212,9 @@ describe("AgentTracesTable owner cell", () => {
   it.each([
     { alias: "Work key", email: "dev@example.com", keyLabel: "Work key", userLabel: "dev@example.com" },
     { alias: "", email: "", keyLabel: "1234567890ab", userLabel: "dev-id" },
-  ])("shows $keyLabel and $userLabel", ({ alias, email, keyLabel, userLabel }) => {
+  ])("shows $keyLabel and $userLabel once Owner is turned on", async ({ alias, email, keyLabel, userLabel }) => {
+    localStorage.clear();
+    const user = userEvent.setup();
     const run = {
       ...template,
       owner: { key_alias: alias, api_key_hash: "1234567890abcdef", user_email: email, user_id: "dev-id", team_id: "infra" },
@@ -230,7 +232,11 @@ describe("AgentTracesTable owner cell", () => {
         />,
       ),
     );
-    const index = screen.getAllByRole("columnheader").findIndex((cell) => cell.textContent === "Owner");
+    const owner = () => screen.getAllByRole("columnheader").findIndex((cell) => cell.textContent === "Owner");
+    expect(owner()).toBe(-1);
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    await user.click(await screen.findByTestId("view-option-owner"));
+    const index = owner();
     const cell = within(screen.getByTestId("agent-trace-row")).getAllByRole("cell")[index];
     expect(within(cell).getByText(keyLabel)).toBeVisible();
     expect(within(cell).getByText(userLabel)).toBeVisible();
@@ -433,6 +439,26 @@ describe("AgentTracesTable column picker", () => {
     renderRuns();
     expect(headers()).not.toContain("Cost");
     expect(headers()).toHaveLength(before - 1);
+  });
+
+  it("moves a column from the header picker and keeps the order after a remount", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderRuns();
+    const before = headers();
+    const input = before.indexOf("First Input");
+    expect(before[input + 1]).toBe("Last Output");
+
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    await user.click(await screen.findByRole("button", { name: "Move Last Output up" }));
+
+    const moved = before.map((header, index) =>
+      index === input ? "Last Output" : index === input + 1 ? "First Input" : header,
+    );
+    expect(headers()).toEqual(moved);
+
+    unmount();
+    renderRuns();
+    expect(headers()).toEqual(moved);
   });
 
   it("shapes loading skeletons to the columns still visible", async () => {

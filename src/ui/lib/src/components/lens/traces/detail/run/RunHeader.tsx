@@ -29,7 +29,7 @@ import type { TraceHandoff } from "../../api";
 import { runCost } from "../../list/AgentTracesTable";
 import { traceRefOf, traceShareUrl } from "../../routing";
 import { IdChip } from "../../ui/IdChip";
-import { RunSourceLink, RunUser } from "../../ui/RunSource";
+import { RunKey, RunSourceLink, RunUser } from "../../ui/RunSource";
 import { SpanIcon } from "../../ui/SpanIcon";
 import { FrameworkLogo, traceFramework } from "../../ui/TraceFramework";
 import type { SignalFlag, Trace } from "../../types";
@@ -218,6 +218,7 @@ export function RunHeader({
   onSelectSignal,
 }: RunHeaderProps) {
   const { summary } = trace;
+  const ownerUser = summary.owner?.user_email || summary.owner?.user_id;
   return (
     <header className={cn(styles.detailHeader, "flex shrink-0 flex-col gap-2 border-b px-4 pt-3 pb-2.5")}>
       <div className="flex min-w-0 items-center gap-2">
@@ -228,7 +229,12 @@ export function RunHeader({
         )}
         <RunIcon summary={summary} />
         <h1 className="min-w-0 shrink truncate font-mono text-sm font-semibold">{traceDisplayName(summary)}</h1>
-        {summary.source?.user && <RunUser user={summary.source.user} />}
+        {summary.source?.user ? (
+          <RunUser user={summary.source.user} />
+        ) : (
+          ownerUser && <RunUser user={ownerUser} />
+        )}
+        {summary.owner && <RunKey alias={summary.owner.key_alias} hash={summary.owner.api_key_hash} />}
         {summary.source && <RunSourceLink source={summary.source} />}
         <IdChip value={summary.trace_id} label="Copy trace ID" />
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
