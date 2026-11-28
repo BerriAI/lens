@@ -810,6 +810,7 @@ async fn stored_span_events_are_returned_with_the_span_detail(
         api_key_hash: "key-a".to_owned(),
         org_id: String::new(),
         user_id: String::new(),
+        ..Default::default()
     };
     insert_shared_rows(
         &fixture.database.client,
