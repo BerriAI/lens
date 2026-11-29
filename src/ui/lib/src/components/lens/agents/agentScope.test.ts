@@ -42,12 +42,12 @@ describe("resolveAgent", () => {
     expect(resolveAgent("", "researcher", available)).toBe("researcher");
   });
 
-  it("falls back to the most recently active agent when the remembered one is gone", () => {
-    expect(resolveAgent("", "retired", available)).toBe("moyai");
+  it("falls back to all agents when the remembered one is gone", () => {
+    expect(resolveAgent("", "retired", available)).toBe(ALL_AGENTS);
   });
 
-  it("opens the most recently active agent on a first visit", () => {
-    expect(resolveAgent("", "", available)).toBe("moyai");
+  it("opens all agents on a first visit", () => {
+    expect(resolveAgent("", "", available)).toBe(ALL_AGENTS);
   });
 
   it("keeps the all agents choice from a shared link and from this browser's last pick", () => {

@@ -528,7 +528,7 @@ describe("Lens interactive demo", () => {
       expect([...url.entries()]).toEqual([
         ["tab", "traces"],
         ["demo", "true"],
-        ["agent", "support_agent"],
+        ["agent", "*"],
       ]),
     );
     expect(screen.queryByText(/Could not load trace/)).not.toBeInTheDocument();
@@ -969,7 +969,7 @@ it("opens editable demo findings without touching live data", async () => {
   const user = userEvent.setup();
   const finding = createLensDemoData().lenses[0].findings.find((item) => item.kind === "issue")!;
   renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
-    searchParams: "?tab=investigations&demo=true",
+    searchParams: "?tab=investigations&demo=true&agent=support_agent",
   });
   expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Findings settings" })).toBeVisible();
@@ -1016,16 +1016,17 @@ it("keeps trace quick filters in links and clears them when leaving demo data", 
 });
 
 describe("Lens agent selector", () => {
-  it("should keep picker keyboard focus, switch agents from the sidebar, and reopen the pick after a refresh", async () => {
+  it("starts with runs from all agents and restores an explicit sidebar choice after a refresh", async () => {
     const user = userEvent.setup();
     const onUrlUpdate = vi.fn();
     const first = renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
       searchParams: "?demo=true",
       onUrlUpdate,
     });
-    const picker = await screen.findByRole("button", { name: "Agent: support_agent" });
+    const picker = await screen.findByRole("button", { name: "Agent: All agents" });
     const runs = await screen.findByRole("table", { name: "Agent runs" });
     expect(await within(runs).findByText("Where is order #1042?")).toBeVisible();
+    expect(within(runs).getByText("Is the checkout release ready to ship?")).toBeVisible();
     expect(screen.queryByRole("combobox", { name: "Filter traces by agent" })).not.toBeInTheDocument();
 
     await user.click(picker);
