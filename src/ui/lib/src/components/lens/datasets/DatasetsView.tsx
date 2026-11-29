@@ -15,7 +15,7 @@ import { Button } from "../../ui/button";
 import { formatActivityTimestamp } from "../../../utils/activityTimestamp";
 import { FINDING_PANEL_WIDTH_KEY } from "../storage";
 import { StateMessage } from "../../shared/StateMessage";
-import { useDatasetRoute } from "../route";
+import { useDatasetRoute, useLensRoute } from "../route";
 import { LensPageHeader } from "../ui/LensPageHeader";
 import { useDatasets } from "./api";
 import { DatasetDetail } from "./DatasetDetail";
@@ -57,6 +57,7 @@ export function DatasetsView({ readOnly = false }: DatasetsViewProps) {
 
 function DatasetList({ onOpen }: { onOpen: (id: string) => void }) {
   const datasets = useDatasets();
+  const route = useLensRoute();
   if (datasets.isPending)
     return (
       <StateMessage
@@ -88,9 +89,13 @@ function DatasetList({ onOpen }: { onOpen: (id: string) => void }) {
         <StateMessage
           role="status"
           icon={<Database className="size-5" />}
-          title="No datasets yet"
-          description="Open a trace or a finding and choose Add to dataset to save real conversations for an agent."
-        />
+          title="Save your first test case"
+          description="A dataset is a collection of examples you can test your agent against. Open a trace, choose Add to dataset, and give the dataset a name."
+        >
+          <Button size="sm" onClick={() => route.setTab("traces")}>
+            Choose a trace
+          </Button>
+        </StateMessage>
       </div>
     );
   return <DatasetTable datasets={datasets.data} onOpen={onOpen} />;
@@ -98,19 +103,20 @@ function DatasetList({ onOpen }: { onOpen: (id: string) => void }) {
 
 type Cell = CellContext<DatasetSummary, unknown>;
 
-const DATASET_HEIGHT = 36;
+const DATASET_HEIGHT = 44;
 
 function NameCell({ row: { original: dataset } }: Cell) {
   return (
     <span className="flex min-w-0 items-center gap-2.5">
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-muted/30 text-muted-foreground">
-        <Database aria-hidden="true" className="size-3.5" />
-      </span>
+      <Database
+        aria-hidden="true"
+        className="size-4 shrink-0 text-muted-foreground"
+      />
       <span className="flex min-w-0 flex-col">
         <span className="truncate font-medium text-foreground">
           {dataset.name}
         </span>
-        <span className="truncate font-mono text-xs text-muted-foreground md:hidden">
+        <span className="truncate text-xs text-muted-foreground md:hidden">
           {dataset.agent_name || "Any agent"}
         </span>
       </span>
@@ -120,7 +126,7 @@ function NameCell({ row: { original: dataset } }: Cell) {
 
 function AgentCell({ row: { original: dataset } }: Cell) {
   return (
-    <span className="block truncate font-mono text-muted-foreground">
+    <span className="block truncate text-muted-foreground">
       {dataset.agent_name || "Any agent"}
     </span>
   );
@@ -219,7 +225,7 @@ function DatasetTable({
         <InspectorTable.Root table={table}>
           <InspectorTable.Grid
             aria-label="Datasets"
-            className="lens-table text-xs md:min-w-[720px]"
+            className="lens-table text-[13px] md:min-w-[720px]"
           >
             <InspectorTable.Header />
             <InspectorTable.Body<DatasetSummary>
@@ -231,7 +237,7 @@ function DatasetTable({
                   item={row.original}
                   tabIndex={0}
                   aria-label={row.original.name}
-                  className="group h-12 md:h-9"
+                  className="group h-12 md:h-11"
                 />
               )}
             </InspectorTable.Body>

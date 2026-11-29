@@ -12,6 +12,8 @@ import { timeWindow } from "../../shared/timeRange/timeRange";
 import { useRelativeRange } from "../../shared/timeRange/useRelativeRange";
 import { useZoomRouting } from "../../shared/timeRange/routing";
 import type { LensAgents } from "../agents/AgentScoped";
+import { AgentPicker } from "../agents/AgentPicker";
+import { ALL_AGENTS } from "../traces/routing";
 import { useLensApi, useProfilesApi } from "../data/LensServices";
 import { lensQueries } from "../data/queries";
 import { useTracesLive } from "../traces/api";
@@ -27,7 +29,15 @@ import { ProfileMap } from "./ProfileMap";
 import { formatCount, formatUsd, profileColors, selectedProfileId } from "./profilesData";
 import type { ProfilesOverview } from "./schemas";
 
-function ClassificationSetup({ agent, canWrite, onConfigure }: { agent: string; canWrite: boolean; onConfigure: () => void }) {
+function ClassificationSetup({
+  agent,
+  canWrite,
+  onConfigure,
+}: {
+  agent: string;
+  canWrite: boolean;
+  onConfigure: () => void;
+}) {
   const api = useProfilesApi();
   const settings = useQuery({
     queryKey: settingsKey(api.scope, agent),
@@ -35,14 +45,14 @@ function ClassificationSetup({ agent, canWrite, onConfigure }: { agent: string; 
     enabled: canWrite,
   });
   const description = !canWrite
-    ? "Runs are grouped into tasks once a proxy admin sets up a decision model under Task discovery."
+    ? "Ask your Lens administrator to set up task discovery. You can then compare how often your agent handles each task and what it costs."
     : settings.data?.options.classification.length === 0
       ? "Add a decision model to your LiteLLM gateway, then discover categories under Task discovery to start grouping runs."
-      : "Discover categories under Task discovery and start classifying to group these runs by task.";
+      : "Choose models in Task discovery, discover task categories from your traces, then review and activate them. New runs will appear under those categories.";
   return (
     <div role="status" className="lens-panel flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-sm font-medium">Task classification is not configured</p>
+        <p className="text-sm font-medium">Group your agent’s runs by task</p>
         <p className="text-sm text-muted-foreground">{description}</p>
       </div>
       {canWrite && (
@@ -60,9 +70,12 @@ function Totals({ overview, agent, live }: { overview: ProfilesOverview; agent: 
     {
       label: unfiltered_runs === undefined ? "Runs" : "Matching runs",
       value: formatCount(totals.runs),
-      note: unfiltered_runs !== undefined
-        ? `of ${formatCount(unfiltered_runs)}${coverage.truncated ? " listed" : ""} runs`
-        : coverage.truncated ? `at least, first ${formatCount(coverage.runs_listed)} listed` : "each run counted once",
+      note:
+        unfiltered_runs !== undefined
+          ? `of ${formatCount(unfiltered_runs)}${coverage.truncated ? " listed" : ""} runs`
+          : coverage.truncated
+            ? `at least, first ${formatCount(coverage.runs_listed)} listed`
+            : "each run counted once",
     },
     {
       label: `Requests by ${agent}`,
@@ -88,7 +101,9 @@ function Totals({ overview, agent, live }: { overview: ProfilesOverview; agent: 
       </dl>
       <p className="text-xs text-muted-foreground">
         {!live && "Demo data. "}
-        {unfiltered_runs !== undefined && coverage.truncated && `Signal filtering covers the first ${formatCount(unfiltered_runs)} runs. Narrow the time range for complete results. `}
+        {unfiltered_runs !== undefined &&
+          coverage.truncated &&
+          `Signal filtering covers the first ${formatCount(unfiltered_runs)} runs. Narrow the time range for complete results. `}
         {coverage.runs_resolved < coverage.runs_listed &&
           `Request, cost and latency figures cover ${formatCount(coverage.runs_resolved)} of ${formatCount(coverage.runs_listed)} listed runs. Narrow the time range for complete figures. `}
         {totals.other_agent_requests + totals.shared_requests > 0 &&
@@ -124,7 +139,10 @@ export function ProfilesView({
   );
   const window = zoom ?? relativeWindow;
   const showSignalFilter = canViewSignals && live && !!agent;
-  const signalConfig = useQuery({ ...lensQueries.signalConfig(lensApi), enabled: showSignalFilter });
+  const signalConfig = useQuery({
+    ...lensQueries.signalConfig(lensApi),
+    enabled: showSignalFilter,
+  });
   const signals = signalConfig.data?.model ? signalConfig.data.signals : [];
   const signalId = showSignalFilter ? profile.signalId : null;
   const overview = useQuery({
@@ -187,7 +205,9 @@ export function ProfilesView({
                   ? void Promise.all([
                       overview.refetch(),
                       matrix.refetch(),
-                      queryClient.invalidateQueries({ queryKey: ["lens", "profile-detail", api.scope, window, agent] }),
+                      queryClient.invalidateQueries({
+                        queryKey: ["lens", "profile-detail", api.scope, window, agent],
+                      }),
                     ])
                   : setRefreshAt(Date.now())
               }
@@ -197,7 +217,7 @@ export function ProfilesView({
           </>
         }
       />
-      <div className="lens-page-body flex flex-col gap-6">
+      <div className="lens-page-body flex flex-col gap-4">
         {showSignalFilter && (
           <ProfileSignalFilter
             signals={signals}
@@ -210,15 +230,34 @@ export function ProfilesView({
         )}
         {shown && (shown.totals.runs > 0 || signalId) && <Totals overview={shown} agent={agent} live={live} />}
         {((!!agent && overview.isPending) || agents.list.isLoading) && (
-          <LoadingState title="Loading usage profiles…" description="Fetching profiles for the selected agent and time range." />
+          <LoadingState
+            title="Loading usage profiles…"
+            description="Fetching profiles for the selected agent and time range."
+          />
         )}
         {!agent && !agents.list.isLoading && (
           <StateMessage
             role="status"
             icon={<ChartNoAxesColumn className="size-5" />}
-            title="Select an agent to explore its tasks"
-            description="Choose an agent from the navigation to see its task breakdown."
-          />
+            title={
+              agents.list.agents.length
+                ? "Select an agent to explore its tasks"
+                : "Connect an agent to discover its tasks"
+            }
+            description="Profiles group similar runs so you can compare task volume, cost, and speed. Start with an agent that has sent traces, then use Task discovery to create its categories."
+          >
+            {agents.list.agents.length ? (
+              <AgentPicker
+                label="Choose an agent for profiles"
+                allowAll={false}
+                agent={ALL_AGENTS}
+                agents={agents.list.agents}
+                onSelect={(next) => agents.select(next, "profiles")}
+              />
+            ) : (
+              <Button onClick={() => route.setTab("home")}>Connect agent</Button>
+            )}
+          </StateMessage>
         )}
         {overview.error && (
           <StateMessage
@@ -227,18 +266,36 @@ export function ProfilesView({
             icon={<CircleAlert className="size-5" />}
             title="Could not load usage profiles"
             description={overview.error.message}
-          />
+          >
+            <Button size="sm" variant="outline" onClick={() => void overview.refetch()}>
+              Try again
+            </Button>
+          </StateMessage>
         )}
         {shown && shown.totals.runs === 0 && (
           <StateMessage
             role="status"
             icon={<ChartNoAxesColumn className="size-5" />}
-            title={signalId ? (shown.coverage.truncated ? "No matching runs in the listed results" : "No runs match this filter") : "No runs in this time range"}
-            description={signalId ? "Try another signal or clear the filter." : "Choose another agent or a wider time range to see its task breakdown."}
+            title={
+              signalId
+                ? shown.coverage.truncated
+                  ? "No matching runs in the listed results"
+                  : "No runs match this filter"
+                : "No runs in this time range"
+            }
+            description={
+              signalId
+                ? "Try another signal or clear the filter."
+                : "Choose another agent or a wider time range to see its task breakdown."
+            }
           />
         )}
         {shown && profiles.some((summary) => summary.source === "unconfigured") && (
-          <ClassificationSetup agent={agent} canWrite={taxonomy.data?.can_write ?? false} onConfigure={() => setConfiguring(true)} />
+          <ClassificationSetup
+            agent={agent}
+            canWrite={taxonomy.data?.can_write ?? false}
+            onConfigure={() => setConfiguring(true)}
+          />
         )}
         {shown && shown.totals.runs > 0 && (
           <>
@@ -266,22 +323,41 @@ export function ProfilesView({
                 />
               </TabsContent>
               <TabsContent value="similarity">
-                <ProfileMap overview={shown} colors={colors} selected={selected} onOpenDetails={profile.selectProfile} />
+                <ProfileMap
+                  overview={shown}
+                  colors={colors}
+                  selected={selected}
+                  onOpenDetails={profile.selectProfile}
+                />
               </TabsContent>
             </Tabs>
             <section aria-label="Profiles by model deployment" className="lens-panel flex flex-col gap-3 p-4">
               <h3 className="lens-section-label">Profiles by model deployment</h3>
-              {matrix.error && <p role="alert" className="text-xs text-destructive">{matrix.error.message}</p>}
+              {matrix.error && (
+                <p role="alert" className="text-xs text-destructive">
+                  {matrix.error.message}
+                </p>
+              )}
               {matrix.isPending && <p className="text-xs text-muted-foreground">Loading model figures…</p>}
-              {heatmap && <ProfileHeatmap matrix={heatmap} colors={colors} selected={selected} onSelect={profile.selectProfile} />}
+              {heatmap && (
+                <ProfileHeatmap matrix={heatmap} colors={colors} selected={selected} onSelect={profile.selectProfile} />
+              )}
             </section>
             {signalId && canInvestigate && (
               <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                 <p className="text-xs text-muted-foreground">
-                  {zoom ? "Choose a relative time range to investigate these runs." : "Counts, shares and spend reflect matching runs"}
+                  {zoom
+                    ? "Choose a relative time range to investigate these runs."
+                    : "Counts, shares and spend reflect matching runs"}
                 </p>
-                <Button size="sm" disabled={!!zoom} onClick={() => profile.investigate(null, agent, time.range.hours, signalId)}>
-                  {shown.coverage.truncated ? "Investigate matching runs" : `Investigate ${formatCount(shown.totals.runs)} runs`}
+                <Button
+                  size="sm"
+                  disabled={!!zoom}
+                  onClick={() => profile.investigate(null, agent, time.range.hours, signalId)}
+                >
+                  {shown.coverage.truncated
+                    ? "Investigate matching runs"
+                    : `Investigate ${formatCount(shown.totals.runs)} runs`}
                 </Button>
               </div>
             )}

@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Tabs } from "@base-ui/react/tabs";
-import { ChevronRight, Github, Loader2 } from "lucide-react";
+import { ArrowLeft, Github, Loader2, X } from "lucide-react";
 import { useLensHost } from "../../host/LensHost";
 import AgentTracesPage from "./traces/list/AgentTracesPage";
 import { Button } from "../ui/button";
@@ -26,29 +26,22 @@ import { FindingsView } from "./investigations/FindingsView";
 import { InvestigationsView } from "./investigations/InvestigationsView";
 import { investigationActivity, listPollInterval } from "./model/status";
 import { cn } from "../../lib/cva.config";
-import {
-  LENS_TABS,
-  useAlertsRoute,
-  useDialogRoute,
-  useGitHubRoute,
-  useIssueRoute,
-  useLensRoute,
-  type LensDialog,
-  type LensTab,
-} from "./route";
+import { LENS_TABS, useAlertsRoute, useDialogRoute, useGitHubRoute, useLensRoute, type LensTab } from "./route";
 import { LensGettingStarted } from "./onboarding/LensGettingStarted";
-import { useLensReadiness, type LensReadiness } from "./hooks/useLensReadiness";
+import { useLensReadiness } from "./hooks/useLensReadiness";
 import { OnboardingProvider, type Onboarding } from "./onboarding/OnboardingContext";
-import { traceRefOf, useOpenTraceRouting, type TraceRef } from "./traces/routing";
-import { ALL_AGENTS_LABEL } from "./agents/AgentPicker";
+import { ALL_AGENTS, traceRefOf, useOpenTraceRouting } from "./traces/routing";
 import { useLensAgents } from "./agents/AgentScoped";
+import { AgentPicker } from "./agents/AgentPicker";
 import { AgentsView } from "./agents/AgentsView";
 import { ProfilesView } from "./profiles/ProfilesView";
 import { LensHome } from "./onboarding/LensHome";
 import { AgentGitHubDialog } from "./agents/AgentGitHubDialog";
-import { LensPageActionsContext } from "./ui/LensPageHeader";
+import { LensPageActionsContext, LensPageHelp } from "./ui/LensPageHeader";
 import { ConnectorsView } from "./connectors/ConnectorsView";
 import { AlertsView } from "./alerts/AlertsView";
+import { inboxRows } from "./model/inbox";
+import { isFindingUnread, useFindingReadState } from "./model/readFindings";
 
 type WorkspaceProps = {
   accessToken: string;
@@ -105,20 +98,18 @@ function useLensOverview(enabled: boolean, settingsOpen: boolean) {
   return { activity: investigationActivity(data?.lenses ?? []), list: data };
 }
 
-const PANEL =
-  "flex min-h-0 flex-1 flex-col overflow-y-auto animate-in fade-in-0 duration-300 motion-reduce:animate-none";
+const PANEL = "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto";
 
 function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">) {
   const host = useLensHost();
   const embedded = host.surface === "embedded";
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null);
   const accessToken = useLensAccessToken();
-  const { tab, defaultTab: entryTab, lensId, demo, settingUp, setTab, setDemo, setSetup } = useLensRoute();
+  const { tab, defaultTab: entryTab, lensId, setLensId, demo, settingUp, setTab, setDemo, setSetup } = useLensRoute();
   const github = useGitHubRoute();
   const alerts = useAlertsRoute();
   const { dialog } = useDialogRoute();
-  const { issueKey } = useIssueRoute();
-  const { trace, openTrace, openSignal } = useOpenTraceRouting();
+  const { openTrace, openSignal } = useOpenTraceRouting();
   const agents = useLensAgents(accessToken);
   const canViewInvestigations = isProxyAdminTierRole(userRole);
   const canViewAlerts = canViewInvestigations;
@@ -134,19 +125,11 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
   const defaultTab = embedded && allowedEntry === "home" ? "traces" : allowedEntry;
   const requestedTab =
     (tab === "settings" && !canConfigure) || (tab === "alerts" && !canViewAlerts) ? defaultTab : (tab ?? defaultTab);
-  const activeTab = requestedTab === "investigations" && !canViewInvestigations ? "findings" : requestedTab;
+  const activeTab = requestedTab === "investigations" ? "findings" : requestedTab;
+  const agentScoped =
+    ["traces", "profiles", "findings"].includes(activeTab) && !lensId && tab !== "investigations" && !settingUp;
   const setupState = useLensReadiness(canViewInvestigations);
-  const setupLocation = {
-    tab: activeTab,
-    requested: settingUp,
-    canViewInvestigations,
-    trace,
-    lensId,
-    dialog,
-    issueKey,
-  };
-  const showSetup = !demo && (settingUp || (embedded && needsSetup(setupState, setupLocation)));
-  const traceWorkspace = activeTab === "traces" && !showSetup;
+  const showSetup = !demo && settingUp;
   const connectProject = !demo
     ? () => {
         setSetup(false);
@@ -157,6 +140,12 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
     canViewInvestigations,
     (canConfigure && activeTab === "settings") || settingUp,
   );
+  const [readFindings] = useFindingReadState();
+  const counts = {
+    findings: inboxRows(list?.lenses ?? []).filter(
+      (row) => (!agents.agent || row.agents.includes(agents.agent)) && isFindingUnread(row, readFindings),
+    ).length,
+  };
   const workers = canConfigure && list ? list.workers : null;
   const leaveSetup = () => {
     setSetup(false);
@@ -197,6 +186,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
   };
   const navigate = (tab: LensTab) => {
     leaveSetup();
+    if (tab === "findings") setLensId(null);
     setTab(tab);
     host.navigation?.onNavigate();
   };
@@ -208,7 +198,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
           embedded && "lens-embedded",
         )}
       >
-        <LensPageActionsContext.Provider value={{ target: pageActions, tab: activeTab }}>
+        <LensPageActionsContext.Provider value={{ actionsTarget: pageActions, tab: activeTab }}>
           <Tabs.Root
             value={activeTab}
             orientation="vertical"
@@ -217,6 +207,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
           >
             {host.gatewayFrameNavigation ? (
               <GatewayFrameNavigation
+                counts={counts}
                 activeTab={activeTab}
                 agents={agents}
                 activity={activity}
@@ -227,6 +218,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
               />
             ) : (
               <LensSidebar
+                counts={counts}
                 agents={agents}
                 activity={activity}
                 workers={workers}
@@ -235,84 +227,65 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                 onNavigate={navigate}
               />
             )}
-            <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !embedded && "lens-workspace-paper")}>
-              {embedded ? (
-                <header
-                  aria-label="Lens actions"
-                  className={cn("lens-embedded-toolbar", !host.navigation && "lens-mobile-navigation")}
-                >
-                  <h1 className={activeTab === "alerts" ? "text-sm font-medium" : "sr-only"}>
-                    {activeTab === "alerts" ? "Alerts" : "Lens"}
-                  </h1>
-                  <div className={cn("ml-auto flex max-w-full flex-wrap items-center gap-2", activeTab === "alerts" && "max-md:contents")}>
-                    <div ref={setPageActions} role="group" aria-label="Page actions" className={cn("contents", activeTab === "alerts" && "max-md:order-3 max-md:flex max-md:w-full max-md:flex-wrap max-md:gap-2")} />
-                    {connectGitHub && agents.agent && activeTab !== "agents" && activeTab !== "home" && (
-                      <Button
-                        variant="outline"
-                        size="icon-sm"
-                        aria-label="Connect GitHub"
-                        title="Connect GitHub"
-                        onClick={() => connectGitHub(agents.agent!)}
-                      >
-                        <Github aria-hidden="true" className="size-4" />
-                      </Button>
-                    )}
-                    <DemoToggle demo={demo} onChange={toggleDemo} />
-                  </div>
-                </header>
-              ) : (
-                <header className="lens-workspace-header flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card py-2 pr-4 pl-14 md:px-6">
-                  <div className="flex min-w-0 items-center gap-2 text-sm">
-                    <span aria-hidden="true" className="lens-breadcrumb-dot mr-1 size-1.5 shrink-0 rounded-full" />
-                    {activeTab === "traces" && (agents.agent || agents.all) && (
-                      <>
-                        <Button
-                          variant="link"
-                          size="sm"
-                          className="h-auto p-0 text-muted-foreground"
-                          onClick={() => navigate("agents")}
-                        >
-                          Agents
-                        </Button>
-                        <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60" />
-                        <span className="hidden max-w-64 truncate text-muted-foreground sm:inline">
-                          {agents.agent ?? ALL_AGENTS_LABEL}
-                        </span>
-                        <ChevronRight
-                          aria-hidden="true"
-                          className="hidden size-3.5 shrink-0 text-muted-foreground/60 sm:block"
-                        />
-                      </>
-                    )}
-                    <h1 className="truncate font-medium">{LENS_TABS[activeTab]}</h1>
-                  </div>
-                  <div className={cn("ml-auto flex max-w-full flex-wrap items-center gap-2", activeTab === "alerts" && "max-md:contents")}>
-                    <div ref={setPageActions} role="group" aria-label="Page actions" className={cn("contents", activeTab === "alerts" && "max-md:order-3 max-md:flex max-md:w-full max-md:flex-wrap max-md:gap-2")} />
-                    {connectGitHub && agents.agent && activeTab !== "agents" && activeTab !== "home" && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label="Connect GitHub"
-                        title="Connect GitHub"
-                        onClick={() => connectGitHub(agents.agent!)}
-                      >
-                        <Github aria-hidden="true" className="size-4" />{" "}
-                        <span className="hidden sm:inline">Connect GitHub</span>
-                      </Button>
-                    )}
-                    <DemoToggle demo={demo} onChange={toggleDemo} />
-                  </div>
-                </header>
-              )}
-              <div
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <header
+                aria-label="Lens actions"
                 className={cn(
-                  "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card",
-                  !embedded && !traceWorkspace && "m-2 rounded-xl border md:m-4",
+                  "lens-workspace-header",
+                  !host.navigation && !host.gatewayFrameNavigation && "lens-mobile-navigation",
                 )}
               >
-                {!demo && isAdmin && !readOnly && (
-                  <GatewayConnection key={accessToken} automatic />
-                )}
+                <div className="flex min-w-0 items-center gap-2">
+                  <h1 className="truncate text-base font-semibold">{LENS_TABS[activeTab]}</h1>
+                  <LensPageHelp page={activeTab} />
+                </div>
+                <div className="lens-workspace-actions">
+                  <DemoToggle demo={demo} onChange={toggleDemo} />
+                </div>
+              </header>
+              <div className="lens-page-toolbar" data-scoped={agentScoped || undefined}>
+                {agentScoped ? (
+                  <div
+                    role="group"
+                    aria-label="Page agent filter"
+                    className="flex min-w-0 flex-wrap items-center gap-2"
+                  >
+                    <span className="text-xs text-muted-foreground">Showing</span>
+                    <AgentPicker
+                      label="Filter page by agent"
+                      agent={agents.agent ?? ALL_AGENTS}
+                      agents={agents.list.agents}
+                      onSelect={(next) => agents.select(next, activeTab)}
+                    />
+                    {agents.agent && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Show all agents"
+                        title="Show all agents"
+                        onClick={() => agents.select(ALL_AGENTS, activeTab)}
+                      >
+                        <X aria-hidden className="size-4" />
+                      </Button>
+                    )}
+                    {connectGitHub && agents.agent && (
+                      <Button variant="outline" size="sm" onClick={() => connectGitHub(agents.agent!)}>
+                        <Github aria-hidden className="size-4" />
+                        Connect GitHub
+                      </Button>
+                    )}
+                  </div>
+                ) : null}
+                <div
+                  ref={setPageActions}
+                  data-lens-page-actions
+                  role="group"
+                  aria-label="Page actions"
+                  className="ml-auto flex max-w-full flex-wrap items-center gap-2"
+                />
+              </div>
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
+                {!demo && isAdmin && !readOnly && <GatewayConnection key={accessToken} automatic />}
                 {showSetup ? (
                   <TabsContent value={activeTab} keepMounted className={cn(PANEL, "lens-page-body")}>
                     {setupState.loading ? (
@@ -350,10 +323,14 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                         readOnly={readOnly}
                         canMintTracingKey={isAdmin}
                         canViewFindings={canViewInvestigations}
-                        onSetUpSignals={canConfigure && isAdmin && canViewAlerts ? () => {
-                          navigate("alerts");
-                          alerts.setSettings("signals");
-                        } : undefined}
+                        onSetUpSignals={
+                          canConfigure && isAdmin && canViewAlerts
+                            ? () => {
+                                navigate("alerts");
+                                alerts.setSettings("signals");
+                              }
+                            : undefined
+                        }
                         onConnectAgent={connectProject}
                       />
                     </TabsContent>
@@ -374,14 +351,32 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                       </TabsContent>
                     )}
                     <TabsContent value="profiles" className={PANEL}>
-                      <ProfilesView agents={agents} canInvestigate={canConfigure && isAdmin} canViewSignals={canViewAlerts} />
+                      <ProfilesView
+                        agents={agents}
+                        canInvestigate={canConfigure && isAdmin}
+                        canViewSignals={canViewAlerts}
+                      />
                     </TabsContent>
                     <TabsContent value="findings" className={PANEL}>
                       {canViewInvestigations ? (
-                        dialog === "new" && canConfigure && isAdmin ? (
-                          <InvestigationsView readOnly={false} />
+                        lensId || tab === "investigations" || (dialog === "new" && canConfigure && isAdmin) ? (
+                          <>
+                            <div className="shrink-0 border-b px-3 py-1.5">
+                              <Button variant="ghost" size="sm" onClick={() => navigate("findings")}>
+                                <ArrowLeft aria-hidden="true" /> Findings
+                              </Button>
+                            </div>
+                            <InvestigationsView
+                              readOnly={readOnly || !isAdmin}
+                              detailOnly={!!lensId && tab !== "investigations"}
+                            />
+                          </>
                         ) : (
-                          <FindingsView agent={agents.agent ?? undefined} readOnly={readOnly || !isAdmin} />
+                          <FindingsView
+                            pageAgentFilter
+                            agent={agents.agent ?? undefined}
+                            readOnly={readOnly || !isAdmin}
+                          />
                         )
                       ) : (
                         <p className="py-6 text-sm text-muted-foreground">
@@ -389,11 +384,6 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                         </p>
                       )}
                     </TabsContent>
-                    {canViewInvestigations && activeTab === "investigations" && (
-                      <TabsContent value="investigations" className={PANEL}>
-                        <InvestigationsView readOnly={readOnly || !isAdmin || demo} />
-                      </TabsContent>
-                    )}
                     <TabsContent value="datasets" className={PANEL}>
                       <DatasetsPanel canView={canViewInvestigations} isAdmin={isAdmin} readOnly={readOnly} />
                     </TabsContent>
@@ -424,7 +414,14 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                         ) : undefined
                       }
                       onConnectProject={connectProject}
-                      onOpenAlerts={canViewAlerts ? () => navigate("alerts") : undefined}
+                      onOpenAlerts={
+                        canViewAlerts
+                          ? () => {
+                              navigate("alerts");
+                              alerts.setSettings("slack");
+                            }
+                          : undefined
+                      }
                       onSetup={canConfigure ? startSetup : undefined}
                     />
                   </TabsContent>
@@ -457,32 +454,4 @@ function DatasetsPanel({ canView, isAdmin, readOnly }: { canView: boolean; isAdm
   if (!canView)
     return <p className="py-6 text-sm text-muted-foreground">Datasets require proxy administrator access.</p>;
   return <DatasetsView readOnly={readOnly || !isAdmin} />;
-}
-
-function needsSetup(
-  state: LensReadiness,
-  location: {
-    tab: LensTab;
-    requested: boolean;
-    canViewInvestigations: boolean;
-    trace: TraceRef | null;
-    lensId: string | null;
-    dialog: LensDialog | null;
-    issueKey: string | null;
-  },
-) {
-  if (
-    location.tab === "connectors" ||
-    location.tab === "settings" ||
-    location.tab === "home" ||
-    location.tab === "datasets" ||
-    location.tab === "evals" ||
-    location.tab === "agents"
-  )
-    return false;
-  if (location.requested) return true;
-  const selected = location.tab === "traces" ? location.trace : location.lensId || location.dialog || location.issueKey;
-  if (!state.missingTraces || selected) return false;
-  if (location.tab === "traces") return true;
-  return false;
 }

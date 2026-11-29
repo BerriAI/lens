@@ -38,15 +38,12 @@ export function AlertsView({
     refetchInterval: 30_000,
   });
   return (
-    <Sheet
-      open={canConfigure && route.settings !== null}
-      onOpenChange={(open) => !open && route.setSettings(null)}
-    >
+    <Sheet open={canConfigure && route.settings !== null} onOpenChange={(open) => !open && route.setSettings(null)}>
       <div aria-label="Alerts" role="region" className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-card">
         <LensPageHeader
           page="alerts"
-          placement="workspace"
           title="Alerts"
+          description="Alerts flag new traces that match your rules or model checks. Start with a rule such as a run taking too long, or choose a model signal to check the content of a response. Slack delivery is optional."
           actions={
             canConfigure && (
               <>
@@ -93,6 +90,7 @@ export function AlertsView({
               void overview.refetch();
               void rules.refetch();
             }}
+            onConfigure={canConfigure ? () => route.setSettings("rules") : undefined}
           />
         ) : (
           <div className="lens-page-body">
@@ -135,10 +133,7 @@ export function AlertsView({
             </Tabs>
           ) : route.settings ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-              <SignalSettings
-                section={route.settings}
-                onConfigureSignals={() => route.setSettings("signals")}
-              />
+              <SignalSettings section={route.settings} onConfigureSignals={() => route.setSettings("signals")} />
             </div>
           ) : null}
         </SheetContent>

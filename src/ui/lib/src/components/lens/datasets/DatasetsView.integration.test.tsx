@@ -94,7 +94,9 @@ const serveDatasets = (path: string, request: GatewayRequest) => {
 
 const savedBodies = () =>
   proxy.post.mock.calls
-    .filter(([path]) => path === `/lens/admin/datasets/${revisionTwo.id}/revisions`)
+    .filter(
+      ([path]) => path === `/lens/admin/datasets/${revisionTwo.id}/revisions`,
+    )
     .map(([, request]) => request.body);
 
 beforeEach(() => {
@@ -156,7 +158,9 @@ describe("DatasetsView", () => {
     proxy.get.mockResolvedValue([]);
     renderWithLens(<DatasetsView />, { searchParams: "?tab=datasets" });
 
-    expect(await screen.findByText("No datasets yet")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Save your first test case"),
+    ).toBeInTheDocument();
   });
 
   it("saves an edited expected answer and an unticked case as the next revision", async () => {

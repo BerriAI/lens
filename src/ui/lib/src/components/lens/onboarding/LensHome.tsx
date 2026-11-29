@@ -292,7 +292,7 @@ export function LensHome({
     <section aria-label="Connect an agent" className="w-full">
       <LensPageHeader
         page="home"
-        title="Connect a new agent"
+        title="Connect agent"
         description="Send a trace from your project and see what your agent is doing."
         actions={
           agents.list.agents.length > 0 && (
@@ -305,7 +305,8 @@ export function LensHome({
       <div className="lens-page-body max-w-3xl space-y-6">
         {!enabled ? (
           <p className="text-sm text-muted-foreground">
-            Turn off demo data to connect your project.
+            Turn off Demo data above to connect your own agent. The sample
+            traces will remain available when you turn it back on.
           </p>
         ) : (
           <>
@@ -392,10 +393,14 @@ export function LensHome({
                     aria-expanded={manual}
                     disabled={preparing}
                     onClick={() =>
-                      setSetupMode(manual || ownAgent ? "coding-agent" : "manual")
+                      setSetupMode(
+                        manual || ownAgent ? "coding-agent" : "manual",
+                      )
                     }
                   >
-                    {manual || ownAgent ? "Use a coding agent" : "Set up manually"}
+                    {manual || ownAgent
+                      ? "Use a coding agent"
+                      : "Set up manually"}
                   </Button>
                   <Button
                     variant={ownAgent ? "default" : "outline"}
@@ -529,10 +534,10 @@ export function LensHome({
                     )}
                     {!ownAgent && (
                       <p className="text-xs leading-5 text-muted-foreground">
-                        For Moyai, use <code>LITELLM_TRACE_ENDPOINT</code> with an
-                        HTTPS URL ending in <code>/v1/traces</code> and save the
-                        key as <code>LITELLM_TRACE_API_KEY</code>. Its tracing is
-                        built in.
+                        For Moyai, use <code>LITELLM_TRACE_ENDPOINT</code> with
+                        an HTTPS URL ending in <code>/v1/traces</code> and save
+                        the key as <code>LITELLM_TRACE_API_KEY</code>. Its
+                        tracing is built in.
                       </p>
                     )}
                   </div>

@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Activity, LoaderCircle, Play, Settings2 } from "lucide-react";
+import { Activity, ChevronRight, LoaderCircle, Play, Settings2 } from "lucide-react";
 import { useNow } from "../../../hooks/useNow";
 import { SearchSelect } from "../../shared/SearchSelect";
 import { Button } from "../../ui/button";
@@ -10,15 +10,17 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "../../ui/input";
 import { Switch } from "../../ui/switch";
 import { Textarea } from "../../ui/textarea";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../../ui/sheet";
 import { useLensApi } from "../data/LensServices";
 import { useLensUpdate, useSaveLens } from "../data/mutations";
 import { useAnalysisModels } from "../setup/fields/useAnalysisModels";
 import { analysisModelOptions, modelGate } from "../setup/fields/analysisModels";
-import { useLensRoute } from "../route";
+import { useInvestigationHistoryRoute, useLensRoute } from "../route";
 import { failedTaskSummary, isPartial } from "../model/status";
 import type { InvestigatorStatus, Lens, Settings } from "../model/types";
 
-import { InvestigatorAnalysis } from "./InvestigatorAnalysis";
+import { InvestigatorAnalysis, investigatorSummary } from "./InvestigatorAnalysis";
+import { RunHistory } from "./detail/HistoryTab";
 
 function AnalysisSettings({ lens, onClose }: { lens: Lens; onClose: () => void }) {
   const models = useAnalysisModels();
@@ -179,16 +181,20 @@ function AgentAnalysis({
   readOnly,
   ready,
   availableModels,
+  investigator,
 }: {
   lens: Lens;
   readOnly: boolean;
   ready: boolean;
   availableModels: readonly string[] | null;
+  investigator?: InvestigatorStatus | null;
 }) {
   const api = useLensApi();
   const run = useLensUpdate();
   const now = useNow(30_000);
   const [editing, setEditing] = useState(false);
+  const history = useInvestigationHistoryRoute();
+  const external = investigator ? investigatorSummary(investigator, now) : null;
   const job = lens.jobs?.[0];
   const active = lens.jobs?.find((item) => item.status === "running" || item.status === "queued");
   const modelUnavailable =
@@ -198,7 +204,7 @@ function AgentAnalysis({
   const sample = useQuery({
     queryKey: ["lens", "automatic-sample", api.scope, lens.id, lens.revision],
     queryFn: () => api.sample(lens.settings, 0, new Date().toISOString()),
-    enabled: first && lens.settings.enabled && ready && !modelUnavailable,
+    enabled: !investigator && first && lens.settings.enabled && ready && !modelUnavailable,
     refetchInterval: 30_000,
   });
   const waiting = Math.max(0, 10 - (sample.data?.eligible ?? 0));
@@ -246,21 +252,51 @@ function AgentAnalysis({
   return (
     <section
       aria-label="Findings settings"
-      className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-background px-4 py-3"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-background px-3 py-1.5"
     >
       <div className="min-w-0 flex-1 space-y-1 text-xs">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <p role="status" className="flex items-center gap-2 text-foreground">
+        <button
+          type="button"
+          aria-label={`Investigation history for ${lens.settings.agent_name}`}
+          onClick={() => history.open(lens.id)}
+          className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-sm py-1 text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span role="status" className="flex items-center gap-2 text-foreground">
             {active && (running || !modelUnavailable) ? (
               <LoaderCircle aria-hidden className="size-3.5 text-muted-foreground motion-safe:animate-spin" />
             ) : (
               <Activity aria-hidden className="size-3.5 text-muted-foreground" />
             )}
-            {status}
+            {external?.label ?? status}
+          </span>
+          <span className="text-muted-foreground">
+            {investigator
+              ? investigator.next_run_at
+                ? `Next run: ${new Date(investigator.next_run_at).toLocaleString()}`
+                : investigator.detail
+              : active && (running || !modelUnavailable)
+                ? active.stage
+                : next}
+          </span>
+          {!investigator && lens.settings.enabled && (
+            <span className="text-muted-foreground">
+              Every{" "}
+              {lens.settings.interval_minutes % 60 === 0
+                ? `${lens.settings.interval_minutes / 60} hours`
+                : `${lens.settings.interval_minutes} minutes`}
+            </span>
+          )}
+          <span className="ml-auto inline-flex items-center gap-1 text-muted-foreground">
+            History <ChevronRight aria-hidden className="size-3.5" />
+          </span>
+        </button>
+        {external?.problem && (
+          <p role="alert" className="text-destructive">
+            {external.detail}
           </p>
-          <p className="text-muted-foreground">{active && (running || !modelUnavailable) ? active.stage : next}</p>
-        </div>
-        {job?.error &&
+        )}
+        {!investigator &&
+          job?.error &&
           (isPartial(job) ? (
             <p role="status" className="max-w-2xl break-words text-amber-700 dark:text-amber-300">
               {failedTaskSummary(job)}. {job.error}
@@ -281,7 +317,7 @@ function AgentAnalysis({
           </p>
         )}
       </div>
-      {!readOnly && (
+      {!investigator && !readOnly && (
         <div className="flex items-center gap-2">
           <Button
             variant="outline"
@@ -303,6 +339,31 @@ function AgentAnalysis({
         </div>
       )}
       {editing && <AnalysisSettings lens={lens} onClose={() => setEditing(false)} />}
+      <Sheet open={history.lensId === lens.id} onOpenChange={(open) => !open && history.open(null)}>
+        <SheetContent className="w-full! gap-0 sm:max-w-xl!">
+          <SheetHeader>
+            <SheetTitle>Investigation history</SheetTitle>
+            <SheetDescription>
+              {lens.settings.agent_name}. Open a run to see what Lens checked and what it found.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+            {investigator ? (
+              <InvestigatorAnalysis investigator={investigator} />
+            ) : (
+              <div className="space-y-1 text-sm">
+                <p>{next}</p>
+                <p className="text-muted-foreground">
+                  {lens.last_scan_at
+                    ? `Last run: ${new Date(lens.last_scan_at).toLocaleString()}`
+                    : "No completed investigation yet"}
+                </p>
+              </div>
+            )}
+            <RunHistory lens={lens} onOpen={(id) => history.openRun(lens.id, id)} />
+          </div>
+        </SheetContent>
+      </Sheet>
     </section>
   );
 }
@@ -325,11 +386,29 @@ export function AutomaticAnalysis({
   const availableModels = !demo && !models.modelsLoading && !models.modelsError ? models.models : null;
   const matching = agent ? lenses.filter((lens) => lens.settings.agent_name === agent) : [];
   const lens = matching.find((item) => item.id.startsWith("auto-agent-")) ?? matching[0];
-  if (investigator && investigator.agent_name === agent && matching.some((item) => item.id === investigator.lens_id))
-    return <InvestigatorAnalysis investigator={investigator} />;
+  if (!agent)
+    return (
+      <section
+        aria-label="Findings settings"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+      >
+        <p className="text-muted-foreground">Investigations review your agents’ traces for problems</p>
+        <Button variant="ghost" size="sm" onClick={() => setTab("investigations")}>
+          View all investigations
+          <ChevronRight aria-hidden className="size-3.5" />
+        </Button>
+      </section>
+    );
   if (lens)
     return (
-      <AgentAnalysis key={lens.id} lens={lens} readOnly={readOnly} ready={ready} availableModels={availableModels} />
+      <AgentAnalysis
+        key={lens.id}
+        lens={lens}
+        readOnly={readOnly}
+        ready={ready}
+        availableModels={availableModels}
+        investigator={investigator?.lens_id === lens.id ? investigator : null}
+      />
     );
   return (
     <section

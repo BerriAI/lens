@@ -3,7 +3,7 @@
 import { parseAsString, useQueryStates } from "nuqs";
 import { useCallback, useEffect } from "react";
 import { useLocalStorage } from "usehooks-ts";
-import { useLensRoute } from "../route";
+import { useLensRoute, type LensTab } from "../route";
 import { useLensHost } from "../../../host/LensHost";
 import { ALL_AGENTS } from "../traces/routing";
 
@@ -21,12 +21,14 @@ export function resolveAgent(fromUrl: string, remembered: string, available: rea
 export interface AgentSelection {
   readonly agent: string | null;
   readonly all: boolean;
-  select(agent: string): void;
+  select(agent: string, page?: LensTab): void;
 }
 
 /** In the URL for sharing, and remembered per browser (separately for the sample session) across refresh and login. */
 export function useAgentSelection(demo: boolean, available: readonly string[]): AgentSelection {
-  const [{ agent: fromUrl }, setParams] = useQueryStates(AGENT_PARSERS, { history: "push" });
+  const [{ agent: fromUrl }, setParams] = useQueryStates(AGENT_PARSERS, {
+    history: "push",
+  });
   const { tab, defaultTab, openAgent } = useLensRoute();
   const embedded = useLensHost().surface === "embedded";
   const [remembered, setRemembered] = useLocalStorage(selectedAgentKey(demo), "", {
@@ -42,9 +44,9 @@ export function useAgentSelection(demo: boolean, available: readonly string[]): 
     if (implied) void setParams({ agent: implied }, { history: "replace" });
   }, [implied, setParams]);
   const select = useCallback(
-    (next: string) => {
+    (next: string, page?: LensTab) => {
       setRemembered(next);
-      openAgent(next);
+      openAgent(next, page);
     },
     [openAgent, setRemembered],
   );

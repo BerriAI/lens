@@ -24,7 +24,12 @@ const modeDescriptions = {
 
 export function ModelOptimizations({ canView = true, readOnly = false }: { canView?: boolean; readOnly?: boolean }) {
   const store = useOptimizationStore();
-  if (!canView) return <p className="lens-page-body text-sm text-muted-foreground">Model optimizations require proxy administrator access.</p>;
+  if (!canView)
+    return (
+      <p className="lens-page-body text-sm text-muted-foreground">
+        Model optimizations require proxy administrator access.
+      </p>
+    );
   return store ? (
     <OptimizationWorkspace store={store} readOnly={readOnly} />
   ) : (
@@ -55,8 +60,19 @@ function OptimizationWorkspace({ store, readOnly }: { store: OptimizationStore; 
   );
   return (
     <>
-      {state.error && <p role="alert" className="lens-page-body text-sm text-destructive">{state.error} <Button size="xs" variant="outline" onClick={store.advance}>Retry</Button></p>}
-      {state.loading && <p role="status" className="lens-page-body text-sm text-muted-foreground">Loading optimizations…</p>}
+      {state.error && (
+        <p role="alert" className="lens-page-body text-sm text-destructive">
+          {state.error}{" "}
+          <Button size="xs" variant="outline" onClick={store.advance}>
+            Retry
+          </Button>
+        </p>
+      )}
+      {state.loading && (
+        <p role="status" className="lens-page-body text-sm text-muted-foreground">
+          Loading optimizations…
+        </p>
+      )}
       {run ? (
         <OptimizationDetail
           key={run.id}
@@ -71,39 +87,49 @@ function OptimizationWorkspace({ store, readOnly }: { store: OptimizationStore; 
           <LensPageHeader
             page="optimizations"
             title="Model optimizations"
+            description="Compare model quality, cost and speed on the same tasks. Start with saved examples, replay recorded traces, or compare models on new traffic."
             actions={
               <>
-                {!store.live && <Button size="sm" variant="ghost" onClick={() => setResetting(true)}>
-                  <RotateCcw />
-                  Reset demo
-                </Button>}
-                {!readOnly && <DropdownMenu>
-                  <DropdownMenuTrigger render={<Button size="sm" />}>
-                    <Plus />
-                    New optimization
-                    <ChevronDown />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-80 p-1">
-                    {modes.map((mode) => (
-                      <DropdownMenuItem
-                        key={mode}
-                        className="flex flex-col items-start gap-1 px-3 py-3"
-                        onClick={() => openNew(mode)}
-                      >
-                        <span className="font-medium">{modeLabels[mode]}</span>
-                        <span className="text-xs text-muted-foreground">{modeDescriptions[mode]}</span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>}
+                {!store.live && (
+                  <Button size="sm" variant="ghost" onClick={() => setResetting(true)}>
+                    <RotateCcw />
+                    Reset demo
+                  </Button>
+                )}
+                {!readOnly && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={<Button size="sm" />}>
+                      <Plus />
+                      New optimization
+                      <ChevronDown />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-80 p-1">
+                      {modes.map((mode) => (
+                        <DropdownMenuItem
+                          key={mode}
+                          className="flex flex-col items-start gap-1 px-3 py-3"
+                          onClick={() => openNew(mode)}
+                        >
+                          <span className="font-medium">{modeLabels[mode]}</span>
+                          <span className="text-xs text-muted-foreground">{modeDescriptions[mode]}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
               </>
             }
           />
           <div className="lens-page-body min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto grid max-w-[1200px] gap-5">
+            <div className="grid gap-4">
               <p className="text-sm text-muted-foreground">
                 Compare models for your agent using quality scores, cost, and latency.{" "}
-                <a href={optimizationGuideUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-4 hover:underline">
+                <a
+                  href={optimizationGuideUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-primary underline-offset-4 hover:underline"
+                >
                   How it works
                 </a>
               </p>
@@ -145,14 +171,14 @@ function OptimizationWorkspace({ store, readOnly }: { store: OptimizationStore; 
                       const best = recommendedModel(item);
                       return (
                         <tr key={item.id} className="border-b last:border-0 hover:bg-muted/30">
-                          <td className="px-4 py-5">
+                          <td className="px-4 py-3">
                             <button
                               onClick={() => route.open(item.id)}
-                              className="text-left font-mono text-xs font-medium hover:underline"
+                              className="text-left text-sm font-medium hover:underline"
                             >
                               {item.config.agent}
                             </button>
-                            <p className="mt-1.5 text-xs text-muted-foreground">
+                            <p className="mt-1 text-xs text-muted-foreground">
                               {item.config.mode === "offline"
                                 ? item.config.datasetName
                                 : `${item.config.traffic}% of traffic`}
@@ -169,9 +195,14 @@ function OptimizationWorkspace({ store, readOnly }: { store: OptimizationStore; 
                           <td className="px-4 text-xs capitalize">{item.status}</td>
                           <td className="px-4">
                             <span className="font-mono text-xs">
-                              {best?.id ?? (item.status === "completed" ? (store.live ? "Insufficient evidence" : "Keep current model") : "Collecting results")}
+                              {best?.id ??
+                                (item.status === "completed"
+                                  ? store.live
+                                    ? "Insufficient evidence"
+                                    : "Keep current model"
+                                  : "Collecting results")}
                             </span>
-                            <p className="mt-1.5 text-xs text-muted-foreground">
+                            <p className="mt-1 text-xs text-muted-foreground">
                               {item.completed.toLocaleString()}{" "}
                               {store.live ? "model runs" : item.config.mode === "offline" ? "cases" : "sampled runs"}
                             </p>
@@ -196,7 +227,11 @@ function OptimizationWorkspace({ store, readOnly }: { store: OptimizationStore; 
                   <div className="grid gap-3 p-8 text-center">
                     <p className="text-sm text-muted-foreground">No optimizations match this view.</p>
                     <div>
-                      <Button disabled={readOnly} size="sm" onClick={() => openNew(route.mode === "all" ? "live" : route.mode)}>
+                      <Button
+                        disabled={readOnly}
+                        size="sm"
+                        onClick={() => openNew(route.mode === "all" ? "live" : route.mode)}
+                      >
                         New optimization
                       </Button>
                     </div>
@@ -204,7 +239,8 @@ function OptimizationWorkspace({ store, readOnly }: { store: OptimizationStore; 
                 )}
               </div>
               <p className="text-xs text-muted-foreground">
-                {state.runs.length} optimizations{!store.live && " · Simulated traffic and results"}
+                {state.runs.length} optimizations
+                {!store.live && " · Simulated traffic and results"}
               </p>
             </div>
           </div>

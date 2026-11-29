@@ -16,8 +16,14 @@ import { AlertEvidence } from "./AlertEvidence";
 import styles from "./Alerts.module.css";
 
 const PAGE_SIZE = 20;
-const score = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
-const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const score = new Intl.NumberFormat(undefined, {
+  style: "percent",
+  maximumFractionDigits: 1,
+});
+const time = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+});
 const period = (bucket: AlertActivity["buckets"][number]) =>
   `${time.format(bucket.start)} to ${time.format(bucket.end)}`;
 
@@ -56,11 +62,7 @@ function ActivityChart({
                 opacity: selected !== null && selected !== bucket.index ? 0.3 : 1,
               }}
             >
-              <span
-                aria-hidden="true"
-                className={styles.stack}
-                style={{ height: `${(bucket.count / peak) * 100}%` }}
-              >
+              <span aria-hidden="true" className={styles.stack} style={{ height: `${(bucket.count / peak) * 100}%` }}>
                 {bucket.signals
                   .filter((signal) => signal.count > 0)
                   .map((signal) => (
@@ -103,6 +105,7 @@ export function AlertDashboard({
   onOpenSignal,
   refreshing,
   onRefresh,
+  onConfigure,
 }: {
   accessToken: string;
   data: SignalOverview;
@@ -111,6 +114,7 @@ export function AlertDashboard({
   onOpenSignal: OpenTraceRouting["openSignal"];
   refreshing: boolean;
   onRefresh: () => void;
+  onConfigure?: () => void;
 }) {
   const route = useAlertsRoute();
   const [selected, setSelected] = useState<AlertActivity["hits"][number] | null>(null);
@@ -119,7 +123,10 @@ export function AlertDashboard({
   const { hits, signals } = activity;
   const hour = activity.buckets.find((bucket) => bucket.index === route.hour);
   const filterKey = JSON.stringify([route.signal, route.search, route.hour]);
-  const [pagination, setPagination] = useState({ filter: filterKey, shown: PAGE_SIZE });
+  const [pagination, setPagination] = useState({
+    filter: filterKey,
+    shown: PAGE_SIZE,
+  });
   const shown = pagination.filter === filterKey ? pagination.shown : PAGE_SIZE;
   const mostCommon = signals[0];
   const tied = signals.filter((signal) => signal.count === mostCommon?.count).length - 1;
@@ -136,8 +143,7 @@ export function AlertDashboard({
       (!route.signal || flag.signal_id === route.signal) &&
       (!search || `${flag.name} ${trace.trace_id}`.toLocaleLowerCase().includes(search)) &&
       (!hour ||
-        (Date.parse(trace.classified_at ?? "") >= hour.start &&
-          Date.parse(trace.classified_at ?? "") < hour.end)),
+        (Date.parse(trace.classified_at ?? "") >= hour.start && Date.parse(trace.classified_at ?? "") < hour.end)),
   );
   const filtered = Boolean(route.signal || route.search || hour);
   return (
@@ -191,9 +197,7 @@ export function AlertDashboard({
           {(data.truncated || rules?.truncated || data.failed > 0 || data.partial > 0) && (
             <div className="mt-3 space-y-1 text-xs text-muted-foreground">
               {data.truncated && (
-                <p role="status">
-                  Model signal counts cover only the latest {data.limit} results in this window.
-                </p>
+                <p role="status">Model signal counts cover only the latest {data.limit} results in this window.</p>
               )}
               {rules?.truncated && (
                 <p role="status">Rule counts cover only the latest {rules.limit} alerts in this window.</p>
@@ -295,7 +299,11 @@ export function AlertDashboard({
                   className={styles.alert}
                   onClick={() => setSelected({ trace, flag, rule })}
                 >
-                  <i style={{ background: signals.find((signal) => signal.id === flag.signal_id)?.color }} />
+                  <i
+                    style={{
+                      background: signals.find((signal) => signal.id === flag.signal_id)?.color,
+                    }}
+                  />
                   <span className={styles.alertText}>
                     <strong>{flag.name}</strong>
                     <span>
@@ -304,10 +312,7 @@ export function AlertDashboard({
                   </span>
                   <span className={styles.alertMeta}>
                     {trace.classified_at && (
-                      <time
-                        dateTime={trace.classified_at}
-                        title={new Date(trace.classified_at).toLocaleString()}
-                      >
+                      <time dateTime={trace.classified_at} title={new Date(trace.classified_at).toLocaleString()}>
                         {agoLabel(Date.parse(trace.classified_at), now)}
                       </time>
                     )}
@@ -325,14 +330,23 @@ export function AlertDashboard({
               <p className="mt-2 text-sm text-muted-foreground">
                 {filtered
                   ? "Try another alert or trace ID."
-                  : "Alerts appear here when a run matches an enabled rule or model signal."}
+                  : "Alerts appear when a new run matches an enabled rule or model signal. To start, choose a condition such as a run taking too long, then run your agent."}
               </p>
+              {!filtered && onConfigure && (
+                <Button size="sm" variant="outline" className="mt-3" onClick={onConfigure}>
+                  Set up an alert rule
+                </Button>
+              )}
+              {!filtered && !onConfigure && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Ask your Lens administrator to check the alert configuration if you expect matches here.
+                </p>
+              )}
             </div>
           )}
           <footer className={styles.footer}>
             <span>
-              {Math.min(shown, visible.length)} of {visible.length}{" "}
-              {visible.length === 1 ? "alert" : "alerts"}
+              {Math.min(shown, visible.length)} of {visible.length} {visible.length === 1 ? "alert" : "alerts"}
             </span>
             {shown < visible.length && (
               <Button

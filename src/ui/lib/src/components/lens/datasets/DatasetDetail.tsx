@@ -1,10 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, Download, Loader2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Download, Loader2, TriangleAlert } from "lucide-react";
 import { Button } from "../../ui/button";
 import { StateMessage } from "../../shared/StateMessage";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { useDatasetRoute, useOptimizationRoute } from "../route";
 import { useOptimizationStore } from "../data/LensServices";
 import { IdChip } from "../traces/ui/IdChip";
@@ -133,27 +132,21 @@ function DatasetRevision(props: DatasetRevisionProps) {
     <div className="flex min-h-0 flex-1 flex-col">
       <LensPageHeader
         navigation={
-          <nav
-            aria-label="Breadcrumb"
-            className="flex items-center gap-1 text-xs text-muted-foreground"
-          >
-            <button
-              type="button"
-              onClick={onBack}
-              className="rounded hover:text-foreground hover:underline"
-            >
-              Datasets
-            </button>
-            <ChevronRight aria-hidden="true" className="size-3" />
-            <span className="truncate">{dataset.name}</span>
-          </nav>
+          <Button size="xs" variant="ghost" onClick={onBack}>
+            <ArrowLeft aria-hidden="true" /> Datasets
+          </Button>
         }
         title={dataset.name}
         description={dataset.agent_name || "Any agent"}
         actions={
           <>
             {optimizationStore && (
-              <Button size="sm" onClick={() => optimize.create("offline", dataset.id, dataset.revision)}>
+              <Button
+                size="sm"
+                onClick={() =>
+                  optimize.create("offline", dataset.id, dataset.revision)
+                }
+              >
                 Optimize models
               </Button>
             )}
@@ -193,57 +186,44 @@ function DatasetRevision(props: DatasetRevisionProps) {
           </>
         }
       />
-      <Tabs value="cases" className="min-h-0 flex-1 gap-0">
-        <div className="shrink-0 border-b px-3 sm:px-4">
-          <TabsList
-            variant="line"
-            aria-label="Dataset sections"
-            className="h-9 gap-4 px-0"
+      <section aria-label="Cases" className="flex min-h-0 flex-1 flex-col">
+        <SaveProblem
+          error={save.error ?? exportDataset.error}
+          onReload={reload}
+        />
+        {!isLatest && (
+          <p
+            role="status"
+            className="border-b px-4 py-2 text-xs text-muted-foreground"
           >
-            <TabsTrigger value="cases" className="flex-none px-0 text-sm">
-              Cases
-            </TabsTrigger>
-          </TabsList>
-        </div>
-        <TabsContent value="cases" className="flex min-h-0 flex-col">
-          <SaveProblem
-            error={save.error ?? exportDataset.error}
-            onReload={reload}
-          />
-          {!isLatest && (
-            <p
-              role="status"
-              className="border-b px-4 py-2 text-xs text-muted-foreground"
-            >
-              Revision {dataset.revision} is read-only. Switch to the latest
-              revision to make changes.
-            </p>
-          )}
-          {cases.length === 0 ? (
-            <p className="lens-empty-state m-4 rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
-              This revision has no cases. Add some from a trace or a finding.
-            </p>
-          ) : (
-            <CaseTable
-              cases={cases}
-              editable={editable}
-              selectedId={caseId}
-              onSelect={setCaseId}
-              onToggle={(id, included) => edit(id, { included })}
-            >
-              {(item) => (
-                <CasePanel
-                  key={item.id}
-                  item={item}
-                  datasetName={dataset.name}
-                  editable={editable}
-                  onEdit={(next) => edit(item.id, next)}
-                />
-              )}
-            </CaseTable>
-          )}
-        </TabsContent>
-      </Tabs>
+            Revision {dataset.revision} is read-only. Switch to the latest
+            revision to make changes.
+          </p>
+        )}
+        {cases.length === 0 ? (
+          <p className="lens-empty-state m-4 rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
+            This revision has no cases. Add some from a trace or a finding.
+          </p>
+        ) : (
+          <CaseTable
+            cases={cases}
+            editable={editable}
+            selectedId={caseId}
+            onSelect={setCaseId}
+            onToggle={(id, included) => edit(id, { included })}
+          >
+            {(item) => (
+              <CasePanel
+                key={item.id}
+                item={item}
+                datasetName={dataset.name}
+                editable={editable}
+                onEdit={(next) => edit(item.id, next)}
+              />
+            )}
+          </CaseTable>
+        )}
+      </section>
     </div>
   );
 }

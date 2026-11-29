@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { TIME_RANGE_PARSERS } from "../../shared/timeRange/routing";
 import type { SignalFlag, TraceSort, TraceSummary } from "./types";
 
-export const TRACE_VIEWS = ["steps", "thread"] as const;
+export const TRACE_VIEWS = ["thread", "steps"] as const;
 export type TraceView = (typeof TRACE_VIEWS)[number];
 
 export const SPAN_TABS = ["content", "request", "attributes"] as const;
@@ -15,7 +15,10 @@ export interface TraceRef {
   traceRef?: string;
 }
 
-export const traceRefOf = (run: TraceSummary): TraceRef => ({ traceId: run.trace_id, traceRef: run.trace_ref });
+export const traceRefOf = (run: TraceSummary): TraceRef => ({
+  traceId: run.trace_id,
+  traceRef: run.trace_ref,
+});
 export const traceKey = (ref: TraceRef): string => ref.traceRef || ref.traceId;
 
 /** A shareable link that opens just this run on the current page, dropping list filters and step selection. */
@@ -51,7 +54,7 @@ export const OPEN_TRACE_PARSERS = {
   trace_ref: parseAsString,
   span: parseAsString,
   signal: parseAsString,
-  view: parseAsStringLiteral(TRACE_VIEWS).withDefault("steps"),
+  view: parseAsStringLiteral(TRACE_VIEWS),
   span_tab: parseAsStringLiteral(SPAN_TABS).withDefault("content"),
   steps_q: parseAsString.withDefault(""),
   errors: parseAsBoolean.withDefault(false),
@@ -78,26 +81,43 @@ export interface OpenTraceRouting {
   setFullScreen: (fullScreen: boolean) => void;
 }
 
-const FRESH_STEPS = { span: null, signal: null, span_tab: null, steps_q: null, errors: null };
+const FRESH_STEPS = {
+  span: null,
+  signal: null,
+  span_tab: null,
+  steps_q: null,
+  errors: null,
+};
 const FRESH_RUN = { ...FRESH_STEPS, view: null };
 
 const signalSelection = (signal: SignalFlag | null) => ({
   ...FRESH_RUN,
+  view: "steps" as const,
   signal: signal?.signal_id ?? null,
   span: signal?.evidence?.span_id ?? null,
 });
 
 /** The open run is a history entry; moving within it (step, view, section) replaces the current one. */
 export function useOpenTraceRouting(): OpenTraceRouting {
-  const [params, setParams] = useQueryStates(OPEN_TRACE_PARSERS, { history: "push" });
+  const [params, setParams] = useQueryStates(OPEN_TRACE_PARSERS, {
+    history: "push",
+  });
   const [signalFocus, setSignalFocus] = useState(0);
   const openTrace = useCallback(
     (ref: TraceRef | null, spanId?: string) => {
-      const run = { trace: ref?.traceId ?? null, trace_ref: ref?.traceRef || null };
+      const run = {
+        trace: ref?.traceId ?? null,
+        trace_ref: ref?.traceRef || null,
+      };
       void setParams(
         ref === null
           ? { ...FRESH_RUN, ...run, fullscreen: null }
-          : { ...(spanId ? FRESH_RUN : FRESH_STEPS), ...run, span: spanId ?? null },
+          : {
+              ...FRESH_STEPS,
+              ...run,
+              ...(spanId ? { view: "steps" as const } : {}),
+              span: spanId ?? null,
+            },
       );
     },
     [setParams],
@@ -130,11 +150,11 @@ export function useOpenTraceRouting(): OpenTraceRouting {
     [setParams],
   );
   const setStepQuery = useCallback(
-    (steps_q: string) => void setParams({ steps_q }, { history: "replace" }),
+    (steps_q: string) => void setParams({ steps_q, view: "steps" }, { history: "replace" }),
     [setParams],
   );
   const setErrorsOnly = useCallback(
-    (errors: boolean) => void setParams({ errors }, { history: "replace" }),
+    (errors: boolean) => void setParams({ errors, view: "steps" }, { history: "replace" }),
     [setParams],
   );
   const setFullScreen = useCallback(
@@ -147,7 +167,7 @@ export function useOpenTraceRouting(): OpenTraceRouting {
     openSignal,
     selection: {
       spanId: params.span,
-      view: params.view,
+      view: params.view ?? (params.span || params.signal || params.steps_q || params.errors ? "steps" : "thread"),
       spanTab: params.span_tab,
       stepQuery: params.steps_q,
       errorsOnly: params.errors,
@@ -168,7 +188,7 @@ export function useOpenTraceRouting(): OpenTraceRouting {
 /** Same shape as the routed selection, for run views opened inside another surface (a finding's evidence sheet). */
 export function useLocalRunSelection(initialSpanId: string | null): RunSelection {
   const [spanId, setSpanId] = useState(initialSpanId);
-  const [view, setView] = useState<TraceView>("steps");
+  const [view, setView] = useState<TraceView>(initialSpanId ? "steps" : "thread");
   const [spanTab, setSpanTab] = useState<SpanTab>("content");
   const [stepQuery, setStepQuery] = useState("");
   const [errorsOnly, setErrorsOnly] = useState(false);

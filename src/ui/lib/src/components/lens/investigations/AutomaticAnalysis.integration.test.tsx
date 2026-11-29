@@ -27,6 +27,7 @@ beforeEach(() => {
   testQueryClient.clear();
   proxy = stubGateway();
   proxy.get.mockImplementation(async (path) => {
+    if (path.endsWith("/runs")) return [];
     if (path === "/lens/admin/models")
       return {
         data: [{ id: "chat-alias" }, { id: "other-chat" }, { id: "evaluation-only" }],
@@ -137,7 +138,9 @@ it("should preserve paused settings while saving a model, prompt, frequency, and
   await user.type(within(dialog).getByLabelText("Prompt"), "Find repeated tool errors");
   await user.clear(within(dialog).getByLabelText("Frequency (minutes)"));
   await user.type(within(dialog).getByLabelText("Frequency (minutes)"), "30");
-  const budget = within(dialog).getByRole("spinbutton", { name: "Monthly findings budget (USD)" });
+  const budget = within(dialog).getByRole("spinbutton", {
+    name: "Monthly findings budget (USD)",
+  });
   expect(budget).toBeVisible();
   await user.clear(budget);
   await user.type(budget, "0");
@@ -262,7 +265,12 @@ it("should report a completed job that kept an error as partial instead of faile
       {
         ...fixture.jobs[0],
         status: "completed",
-        coverage: { ...fixture.jobs[0].coverage, screened: 10, investigated: 8, failed_tasks: 1 },
+        coverage: {
+          ...fixture.jobs[0].coverage,
+          screened: 10,
+          investigated: 8,
+          failed_tasks: 1,
+        },
         error: "The investigation repeated the same tool request without making progress",
         finished_at: new Date().toISOString(),
       },
@@ -483,6 +491,12 @@ it("uses the actual shared investigator status instead of the overdue legacy wor
     />,
   );
   expect(await screen.findByText("Automatic findings active")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Run now" })).not.toBeInTheDocument();
+  await userEvent.setup().click(
+    screen.getByRole("button", {
+      name: `Investigation history for ${initial.settings.agent_name}`,
+    }),
+  );
   expect(screen.getByText("Analysis completed. No new finding met the evidence threshold.")).toBeVisible();
   expect(screen.getByText(/3 Slack send attempts today/)).toBeVisible();
   expect(screen.queryByText("Next run: waiting for worker")).not.toBeInTheDocument();

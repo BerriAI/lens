@@ -15,6 +15,7 @@ import {
 } from "../../ui/select";
 import { Textarea } from "../../ui/textarea";
 import { useDatasets } from "../datasets/api";
+import { useLensRoute } from "../route";
 import { LensPageHeader } from "../ui/LensPageHeader";
 import { buildEvalSpec, EMPTY_DRAFT, type NewEvalDraft } from "./newEvalSpec";
 import { useSaveEval } from "./runs/api";
@@ -29,6 +30,7 @@ export function NewEval({
   initialAgent?: string;
 }) {
   const datasets = useDatasets();
+  const route = useLensRoute();
   const save = useSaveEval();
   const [draft, setDraft] = useState<NewEvalDraft>({
     ...EMPTY_DRAFT,
@@ -80,6 +82,35 @@ export function NewEval({
             to your Python test or GitHub workflow to run its cases and see pass
             or fail results
           </p>
+          {datasets.isError && (
+            <div role="alert" className="lens-panel space-y-2 p-4">
+              <p>Could not load your datasets. Your form is still here.</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void datasets.refetch()}
+              >
+                Retry datasets
+              </Button>
+            </div>
+          )}
+          {datasets.isSuccess && datasets.data.length === 0 && (
+            <div role="status" className="lens-panel space-y-2 p-4">
+              <p>
+                You need a test case first. Open a trace and choose Add to
+                dataset, then return here to set up the eval.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => route.setTab("traces")}
+              >
+                Choose a trace
+              </Button>
+            </div>
+          )}
           <Section title="Eval">
             <Field label="Name">
               <Input

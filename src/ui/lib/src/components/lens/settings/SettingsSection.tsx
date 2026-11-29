@@ -23,8 +23,8 @@ export function SettingsSection({
       aria-label={heading}
       {...props}
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)] gap-4 py-6 first:pt-0 last:pb-0",
-        layout === "columns" && "md:grid-cols-[200px_minmax(0,1fr)] md:gap-8",
+        "grid grid-cols-[minmax(0,1fr)] gap-3 py-5 first:pt-0 last:pb-0",
+        layout === "columns" && "md:grid-cols-[200px_minmax(0,1fr)] md:gap-6",
         className,
       )}
     >
@@ -48,7 +48,7 @@ export function SettingsCard({ className, ...props }: SettingsCardProps) {
       data-slot="settings-card"
       {...props}
       className={cn(
-        "lens-panel rounded-xl border border-border p-4",
+        "lens-panel p-4",
         "[&_input:not([data-slot=input-group-control])]:bg-background [&_textarea]:bg-background [&_[data-slot=input-group]]:bg-background",
         className,
       )}

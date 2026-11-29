@@ -32,18 +32,26 @@ interface AgentPickerProps {
   agent: string;
   agents: readonly AgentSummary[];
   onSelect: (agent: string) => void;
+  label?: string;
+  allowAll?: boolean;
 }
 
 const ITEM = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted";
 
 /** The agent every Lens view is scoped to, like the project switcher in Braintrust. */
-export function AgentPicker({ agent, agents, onSelect }: AgentPickerProps) {
+export function AgentPicker({
+  agent,
+  agents,
+  onSelect,
+  label: pickerLabel = "Agent",
+  allowAll = true,
+}: AgentPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const shown = agents.filter((item) => matchesAgent(item, query));
   const all = agent === ALL_AGENTS;
-  const label = all ? ALL_AGENTS_LABEL : agent;
-  const offerAll = matchesAllAgents(query);
+  const label = all ? (allowAll ? ALL_AGENTS_LABEL : "Select an agent") : agent;
+  const offerAll = allowAll && matchesAllAgents(query);
   const choose = (next: string) => {
     setOpen(false);
     setQuery("");
@@ -52,7 +60,7 @@ export function AgentPicker({ agent, agents, onSelect }: AgentPickerProps) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        aria-label={`Agent: ${label}`}
+        aria-label={`${pickerLabel}: ${label}`}
         className="inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md border px-2 text-sm font-medium hover:bg-muted"
       >
         {all ? (
@@ -97,7 +105,9 @@ export function AgentPicker({ agent, agents, onSelect }: AgentPickerProps) {
               </button>
             </li>
           ))}
-          {shown.length === 0 && !offerAll && <li className="px-2 py-1.5 text-sm text-muted-foreground">No agents match</li>}
+          {shown.length === 0 && !offerAll && (
+            <li className="px-2 py-1.5 text-sm text-muted-foreground">No agents match</li>
+          )}
         </ul>
       </PopoverContent>
     </Popover>

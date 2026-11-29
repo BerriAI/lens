@@ -118,7 +118,11 @@ async fn run() -> Result<(), litellm_lens::Error> {
         evals,
     )
     .await?
-    .with_signal_alerts(&config.query_secret, config.signal_alerts_ui_url)?
+    .with_signal_alerts(
+        &config.query_secret,
+        config.signal_alerts_ui_url,
+        config.slack.is_some(),
+    )?
     .with_github(
         config.github,
         config.public_url.clone(),
@@ -155,11 +159,6 @@ async fn run() -> Result<(), litellm_lens::Error> {
         .local_worker
         .clone()
         .ok_or(litellm_lens::Error::Unavailable)?;
-    if let Some(slack) = config.slack {
-        let notifications =
-            litellm_lens::slack::Notifications::new(slack, worker.repository.clone())?;
-        tasks.spawn(notifications.serve());
-    }
     let (stop_analysis, analysis_stopping) = tokio::sync::watch::channel(false);
     let mut analysis = tokio::spawn(worker.serve_until(analysis_stopping));
     let signals = application
@@ -171,6 +170,7 @@ async fn run() -> Result<(), litellm_lens::Error> {
         tasks.spawn(rules.serve());
     }
     if let Some(alerts) = application.signal_alerts.clone() {
+        tasks.spawn(alerts.clone().serve_findings(config.slack));
         tasks.spawn(alerts.serve());
     }
     if let Some(profiles) = application.profiles_worker.clone() {

@@ -22,21 +22,18 @@ export interface HistoryTabProps {
 }
 
 export function HistoryTab({ lens }: HistoryTabProps) {
-  const [offset, setOffset] = useState(0);
   return (
     <TabsContent value="activity" className="pt-4 space-y-4">
-      <HistoryContent lens={lens} offset={offset} setOffset={setOffset} />
+      <RunHistory lens={lens} />
     </TabsContent>
   );
 }
 
-function HistoryContent({
-  lens,
-  offset,
-  setOffset,
-}: HistoryTabProps & { offset: number; setOffset: (offset: number) => void }) {
+export function RunHistory({ lens, onOpen }: HistoryTabProps & { onOpen?: (id: string) => void }) {
+  const [offset, setOffset] = useState(0);
   const history = useRunHistory(lens, offset, offset > 0);
   const { openRun } = useRunRoute();
+  const selectRun = onOpen ?? openRun;
   const rows = history.data ?? lens.jobs;
   return (
     <>
@@ -48,13 +45,20 @@ function HistoryContent({
           </Button>
         </p>
       )}
-      {rows.length > 0 && <HistoryTimeline jobs={rows} slots={PAGE} onOpen={openRun} />}
+      {rows.length > 0 && <HistoryTimeline jobs={rows} slots={PAGE} onOpen={selectRun} />}
+      {!rows.length && !history.error && (
+        <p role="status" className="py-6 text-sm text-muted-foreground">
+          {history.isPending
+            ? "Loading investigation history…"
+            : "No investigations have run yet. Results will appear here after the first run."}
+        </p>
+      )}
       <div className="divide-y border-y">
         {rows.map((j) => (
           <ListRow
             key={j.id}
-            onClick={() => openRun(j.id)}
-            className="flex w-full items-center gap-4 py-4 text-left hover:bg-muted/30 focus-visible:outline-2 focus-visible:outline-ring"
+            onClick={() => selectRun(j.id)}
+            className="flex w-full items-center gap-4 py-3 text-left hover:bg-muted/30 focus-visible:outline-2 focus-visible:outline-ring"
           >
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">{when(j.created_at)}</p>

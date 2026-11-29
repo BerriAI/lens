@@ -66,7 +66,7 @@ export function demoEvalsApi(datasets: DatasetsApi, storage?: DemoStorage): Eval
     if (!value) throw new Error("Eval not found in this demo.");
     return value;
   };
-  const execute = async (name: string) => {
+  const execute = async (name: string, id = `demo-eval-${crypto.randomUUID()}`) => {
     const current = definition(name);
     const dataset = await datasets.get(current.spec.dataset_id, current.spec.revision ?? undefined);
     const cases: RunCase[] = dataset.cases
@@ -95,7 +95,6 @@ export function demoEvalsApi(datasets: DatasetsApi, storage?: DemoStorage): Eval
           steps: [],
         })),
       }));
-    const id = `demo-eval-${crypto.randomUUID()}`;
     const run: EvalRun = {
       id,
       eval: name,
@@ -125,7 +124,9 @@ export function demoEvalsApi(datasets: DatasetsApi, storage?: DemoStorage): Eval
     results.set(id, cases);
     runs = [run, ...runs];
   };
-  const ready = Promise.all(definitions.map((item) => execute(item.name)));
+  const ready = Promise.all(
+    definitions.map((item) => execute(item.name, `demo-eval-${encodeURIComponent(item.name)}`)),
+  );
   return {
     evals: async () => definitions,
     evalDefinition: async (name) => definition(name),

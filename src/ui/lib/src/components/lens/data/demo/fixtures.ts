@@ -6,14 +6,14 @@ import { baselineFor } from "../../optimizations/model";
 
 const executionId = (traceId: string) => btoa(JSON.stringify(["traces", "", traceId]));
 const iso = (time: number) => new Date(time).toISOString();
-const DEMO_ASKERS = ["maya@acme.dev", "jordan@acme.dev", "priya@acme.dev"];
+const DEMO_ASKERS = ["maya@example.com", "jordan@example.com", "priya@example.com"];
 
 /** Demo runs start from a Slack thread so the run header shows who asked and where. */
 const demoSource = (scene: Scenario, index: number): NonNullable<Trace["summary"]["source"]> => {
   const root = scene.session ? scenarios.findLastIndex((candidate) => candidate.session === scene.session) : index;
   return {
     type: "slack",
-    url: `https://acme.slack.com/archives/C0DEMO/p${1_700_000_000_000 + root}`,
+    url: `https://slack.example.com/archives/C0DEMO/p${1_700_000_000_000 + root}`,
     title: scenarios[root].question,
     user: DEMO_ASKERS[root % DEMO_ASKERS.length],
   };
@@ -287,8 +287,8 @@ export function createLensDemoData(now = Date.now()) {
       sample_percent: 100,
       concurrency: 8,
       monthly_budget: 100,
-      interval_minutes: 30,
-      enabled: false,
+      interval_minutes: 1440,
+      enabled: true,
       model: "demo-analysis-model",
     };
     const executions = runs
@@ -404,7 +404,8 @@ export function createLensDemoData(now = Date.now()) {
       scope: { all_teams: true, api_key_hash: "", team_id: "" },
       settings,
       created_at: iso(now - 2 * 86_400_000),
-      next_run_at: iso(now),
+      next_run_at: iso(now + 86_400_000 - 300_000),
+      last_scan_at: iso(now - 300_000),
       budget_month: iso(now).slice(0, 7),
       findings: relevant,
       jobs,

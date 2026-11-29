@@ -8,15 +8,12 @@ import {
   ChartNoAxesColumn,
   Database,
   FlaskConical,
-  House,
   Plug,
-  ScanSearch,
   Settings,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../../lib/cva.config";
-import { Separator } from "../ui/separator";
 import { TabsList, TabsTrigger } from "../ui/tabs";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
 import type { InvestigationActivity } from "./model/status";
@@ -24,6 +21,7 @@ import type { LensList } from "./model/types";
 import type { LensTab } from "./route";
 
 interface LensTabsProps {
+  readonly counts?: Partial<Record<LensTab, number>>;
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
   readonly onNavigate: (tab: LensTab) => void;
@@ -34,39 +32,59 @@ interface LensTabsProps {
 }
 
 export const NAVIGATION_ITEMS = [
-  { value: "home", label: "Home", icon: House },
-  { value: "agents", label: "Agents", icon: Bot },
-  { value: "traces", label: "Traces", icon: Activity },
-  { value: "alerts", label: "Alerts", icon: Bell },
-  { value: "profiles", label: "Profiles", icon: ChartNoAxesColumn },
-  { value: "findings", label: "Findings", icon: Sparkles },
-  { value: "investigations", label: "Investigations", icon: ScanSearch },
-  { value: "datasets", label: "Datasets", icon: Database },
-  { value: "evals", label: "Evals", icon: FlaskConical },
+  { value: "traces", label: "Traces", icon: Activity, group: "" },
+  { value: "agents", label: "Agents", icon: Bot, group: "" },
+  { value: "findings", label: "Findings", icon: Sparkles, group: "Monitor" },
+  { value: "alerts", label: "Alerts", icon: Bell, group: "Monitor" },
+  {
+    value: "profiles",
+    label: "Profiles",
+    icon: ChartNoAxesColumn,
+    group: "Monitor",
+  },
+  { value: "datasets", label: "Datasets", icon: Database, group: "Improve" },
+  { value: "evals", label: "Evals", icon: FlaskConical, group: "Improve" },
   {
     value: "optimizations",
     label: "Model optimizations",
     icon: ChartNoAxesColumn,
+    group: "Improve",
   },
-  { value: "connectors", label: "Connectors", icon: Plug },
+  { value: "connectors", label: "Connectors", icon: Plug, group: "Workspace" },
 ] as const;
 
-export function visibleNavigationItems(canViewAlerts: boolean, canViewInvestigations: boolean) {
-  return NAVIGATION_ITEMS.filter(({ value }) =>
-    (value !== "alerts" || canViewAlerts) && (value !== "investigations" || canViewInvestigations),
-  );
+export function visibleNavigationItems(canViewAlerts: boolean) {
+  return NAVIGATION_ITEMS.filter(({ value }) => value !== "alerts" || canViewAlerts);
 }
 
-export function LensTabs({ activity, workers, onNavigate, orientation, canViewAlerts, canViewInvestigations, collapsed = false }: LensTabsProps) {
+export function LensTabs({
+  activity,
+  workers,
+  onNavigate,
+  orientation,
+  canViewAlerts,
+  counts = {},
+  collapsed = false,
+}: LensTabsProps) {
   const connected = useWorkerConnected(workers);
   const vertical = orientation === "vertical";
+  const items = visibleNavigationItems(canViewAlerts);
   const item = (value: LensTab, label: string, Icon: LucideIcon, status?: string) => (
     <TabsTrigger
       key={value}
       value={value}
       title={status ?? (collapsed ? label : undefined)}
       onClick={() => onNavigate(value)}
-      aria-description={value === "findings" && activity !== "idle" ? `Analysis is ${activity}` : undefined}
+      aria-description={
+        value === "findings"
+          ? [
+              counts.findings ? `${counts.findings} unread findings` : null,
+              activity !== "idle" ? `Analysis is ${activity}` : null,
+            ]
+              .filter(Boolean)
+              .join(". ") || undefined
+          : undefined
+      }
       className={cn(
         "flex-none gap-2.5 text-[13px] font-medium text-muted-foreground data-active:text-foreground data-active:shadow-none",
         vertical
@@ -77,7 +95,18 @@ export function LensTabs({ activity, workers, onNavigate, orientation, canViewAl
     >
       {vertical && <Icon aria-hidden="true" className="size-4" />}
       <span className={cn(collapsed && "sr-only")}>{label}</span>
-      {value === "findings" && activity !== "idle" && (
+      {!!counts[value] && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "inline-flex min-w-5 items-center justify-center rounded-full bg-primary/15 px-1 text-[11px] font-semibold tabular-nums text-primary",
+            collapsed ? "absolute -right-1 -top-1 h-4" : "ml-auto h-5",
+          )}
+        >
+          {counts[value]! > 9 ? "9+" : counts[value]}
+        </span>
+      )}
+      {value === "findings" && !counts[value] && activity !== "idle" && (
         <span
           aria-hidden="true"
           className={cn(
@@ -109,9 +138,18 @@ export function LensTabs({ activity, workers, onNavigate, orientation, canViewAl
           : "h-9 w-max justify-start gap-1",
       )}
     >
-      {visibleNavigationItems(canViewAlerts, canViewInvestigations).map(({ value, label, icon }) => (
+      {items.map(({ value, label, icon, group }, index) => (
         <Fragment key={value}>
-          {vertical && value === "connectors" && <Separator className="my-2" />}
+          {vertical && group && group !== items[index - 1]?.group && (
+            <span
+              className={cn(
+                "px-2.5 pb-1 pt-3 text-xs font-medium text-muted-foreground first:pt-0",
+                collapsed && "mx-2 my-2 border-t border-sidebar-border p-0",
+              )}
+            >
+              <span className={cn(collapsed && "sr-only")}>{group}</span>
+            </span>
+          )}
           {item(value, label, icon)}
         </Fragment>
       ))}

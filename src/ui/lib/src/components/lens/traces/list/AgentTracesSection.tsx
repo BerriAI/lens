@@ -173,7 +173,8 @@ export function AgentTracesSection({
     fullScreen,
     setFullScreen,
   } = useOpenTraceRouting();
-  const { query, setQuery, agent, status, includeInternal, sort, setSort } = useRunFilterRouting();
+  const { query, setQuery, agent, status, includeInternal, sort, setSort } =
+    useRunFilterRouting();
   const [showSetup, setShowSetup] = useState(false);
   const [showActivity, setShowActivity] = useState(true);
   const logRouting = useLogTimelineRouting();
@@ -181,7 +182,14 @@ export function AgentTracesSection({
   const logsId = useId();
   const [zoom, setZoom] = useZoomRouting();
   const [rangeChanged, setRangeChanged] = useState(false);
-  const traceQuery = { accessToken, range, enabled: isActive, agent, includeInternal, sort };
+  const traceQuery = {
+    accessToken,
+    range,
+    enabled: isActive,
+    agent,
+    includeInternal,
+    sort,
+  };
   const traces = useAgentTraces(traceQuery);
   const setup = useTracingSetup(traces, isActive, rangeChanged);
   const checkHistory = setup.isEmpty && !rangeChanged;
@@ -514,7 +522,7 @@ function TracingSetupAction({
       disabled={!live}
       onClick={onSetup}
     >
-      Connect project
+      Connect agent
     </Button>
   );
 }

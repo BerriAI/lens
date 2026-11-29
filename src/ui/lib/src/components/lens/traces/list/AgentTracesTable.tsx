@@ -60,7 +60,10 @@ export const formatCost = (cost: number): string => {
   return `$${cost.toFixed(2)}`;
 };
 
-type RunCost = { label: string; partial: { short: string; long: string } | null };
+type RunCost = {
+  label: string;
+  partial: { short: string; long: string } | null;
+};
 
 export const runCost = ({
   spend,
@@ -71,7 +74,10 @@ export const runCost = ({
   if (priced_calls >= llm_calls) return { label: formatCost(spend), partial: null };
   return {
     label: `≥ ${formatCost(spend)}`,
-    partial: { short: `${priced_calls}/${llm_calls} priced`, long: `${priced_calls} of ${llm_calls} calls priced` },
+    partial: {
+      short: `${priced_calls}/${llm_calls} priced`,
+      long: `${priced_calls} of ${llm_calls} calls priced`,
+    },
   };
 };
 
@@ -105,7 +111,10 @@ const SignalSetupContext = createContext<{
   onOpen?: (run: TraceSummary, flag: SignalFlag) => void;
 }>({ configured: false });
 const FLAGGED_ROW = "bg-destructive/[0.04] shadow-[inset_2px_0_0_var(--color-destructive)] hover:bg-destructive/[0.07]";
-const SortContext = createContext<{ sort: TraceSort; onChange?: (sort: TraceSort) => void }>({ sort: "start" });
+const SortContext = createContext<{
+  sort: TraceSort;
+  onChange?: (sort: TraceSort) => void;
+}>({ sort: "start" });
 const FeedbackContext = createContext<ReadonlyMap<string, TraceFeedbackState>>(new Map());
 const NO_FEEDBACK: ReadonlyMap<string, TraceFeedbackState> = new Map();
 const feedbackOrEmpty = (feedback?: ReadonlyMap<string, TraceFeedbackState>) => feedback ?? NO_FEEDBACK;
@@ -226,17 +235,14 @@ function SignalsCell({ run }: { run: TraceSummary }) {
   const state = useContext(SignalsContext).get(runKey(run));
   const muted = mutedCell;
   if (!configured) return muted("-", "Signals are not set up");
-  if (!state || state.status === "pending")
-    return <Skeleton aria-label="Loading signals" className="h-3 w-16" />;
-  if (state.status === "error")
-    return muted("Unavailable", "Could not load signals");
+  if (!state || state.status === "pending") return <Skeleton aria-label="Loading signals" className="h-3 w-16" />;
+  if (state.status === "error") return muted("Unavailable", "Could not load signals");
   const { status } = state.signals;
   if (status === "unclassified" && run.agent_names?.includes(LENS_AGENT))
     return <span title="Lens does not check its own model calls" />;
   if (status === "unclassified" || status === "pending")
     return muted("Checking", "The System 1 model is checking this run");
-  if (status === "failed")
-    return muted("Not checked", "The System 1 model could not check this run");
+  if (status === "failed") return muted("Not checked", "The System 1 model could not check this run");
   const flags = flaggedSignals(state.signals);
   if (!flags.length)
     return state.signals.partial ? (
@@ -245,19 +251,13 @@ function SignalsCell({ run }: { run: TraceSummary }) {
       <span title="No signals detected" />
     );
   return (
-    <div
-      title={
-        state.signals.partial ? "Signals based on a partial trace" : undefined
-      }
-    >
+    <div title={state.signals.partial ? "Signals based on a partial trace" : undefined}>
       <SignalPills
         flags={flags}
         className="overflow-hidden"
         onSelect={onOpen ? (flag) => onOpen(run, flag) : undefined}
       />
-      {state.signals.partial && (
-        <span className="text-xs text-muted-foreground">Partial check</span>
-      )}
+      {state.signals.partial && <span className="text-xs text-muted-foreground">Partial check</span>}
     </div>
   );
 }
@@ -315,7 +315,9 @@ function SortHeader({ sort, label }: { sort: TraceSort; label: string }) {
 
 function LastActivityCell({ run }: { run: TraceSummary }) {
   if (!run.last_activity_time) return null;
-  return <span title={formatActivityTimestamp(run.last_activity_time)}>{formatRunTimestamp(run.last_activity_time)}</span>;
+  return (
+    <span title={formatActivityTimestamp(run.last_activity_time)}>{formatRunTimestamp(run.last_activity_time)}</span>
+  );
 }
 
 function OwnerCell({ owner }: { owner: TraceSummary["owner"] }) {
@@ -324,8 +326,16 @@ function OwnerCell({ owner }: { owner: TraceSummary["owner"] }) {
   const user = owner.user_email || owner.user_id;
   return (
     <div className="min-w-0">
-      {key && <div className="truncate" title={owner.key_alias || owner.api_key_hash}>{key}</div>}
-      {user && <div className="truncate text-muted-foreground" title={user}>{user}</div>}
+      {key && (
+        <div className="truncate" title={owner.key_alias || owner.api_key_hash}>
+          {key}
+        </div>
+      )}
+      {user && (
+        <div className="truncate text-muted-foreground" title={user}>
+          {user}
+        </div>
+      )}
     </div>
   );
 }
@@ -375,9 +385,22 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
       ),
     },
   },
-  { id: "owner", size: 180, header: "Owner", cell: ({ row }) => <OwnerCell owner={row.original.owner} /> },
-  { id: "input", header: "First Input", cell: ({ row }) => <InputCell run={row.original} /> },
-  { id: "output", header: "Last Output", cell: ({ row }) => <OutputCell run={row.original} /> },
+  {
+    id: "owner",
+    size: 180,
+    header: "Owner",
+    cell: ({ row }) => <OwnerCell owner={row.original.owner} />,
+  },
+  {
+    id: "input",
+    header: "First Input",
+    cell: ({ row }) => <InputCell run={row.original} />,
+  },
+  {
+    id: "output",
+    header: "Last Output",
+    cell: ({ row }) => <OutputCell run={row.original} />,
+  },
   {
     id: "traceId",
     size: 140,
@@ -404,7 +427,10 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     size: 300,
     header: () => <SignalsHeader />,
     cell: ({ row }) => <SignalsCell run={row.original} />,
-    meta: { title: "Signals", renderSkeleton: () => <Skeleton className="h-3 w-16" /> },
+    meta: {
+      title: "Signals",
+      renderSkeleton: () => <Skeleton className="h-3 w-16" />,
+    },
   },
   {
     id: "agents",
@@ -441,7 +467,11 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     enableResizing: false,
     header: ({ table }) => <DataTableViewOptions table={table} label="Columns" iconOnly reorderable />,
     cell: () => <ChevronRight className="size-3 text-muted-foreground/60" />,
-    meta: { className: "px-0", headerClassName: "px-1", renderSkeleton: () => null },
+    meta: {
+      className: "px-0",
+      headerClassName: "px-1",
+      renderSkeleton: () => null,
+    },
   },
 ];
 
@@ -451,7 +481,10 @@ function PlaceholderRow({ index, rowRef }: { index: number; rowRef?: (node: Elem
 
 function LoadMoreRows({ isFetching, onLoadMore }: { isFetching: boolean; onLoadMore: () => void }) {
   const { scroller } = useInspectorTable();
-  const { ref: tailRef, inView: nearTail } = useInView({ root: scroller, rootMargin: PREFETCH_MARGIN });
+  const { ref: tailRef, inView: nearTail } = useInView({
+    root: scroller,
+    rootMargin: PREFETCH_MARGIN,
+  });
   useEffect(() => {
     if (nearTail && !isFetching) onLoadMore();
   }, [nearTail, isFetching, onLoadMore]);
@@ -463,19 +496,19 @@ function LoadMoreRows({ isFetching, onLoadMore }: { isFetching: boolean; onLoadM
 function EmptyRuns({ rangeEmpty, onSetUpTracing }: { rangeEmpty: boolean; onSetUpTracing: () => void }) {
   if (!rangeEmpty)
     return (
-      <div className="lens-empty-state flex items-center justify-center gap-3 py-16 text-xs text-muted-foreground">
-        <span>No runs match these filters.</span>
-        <Button size="xs" variant="outline" onClick={onSetUpTracing}>
-          Connect project
-        </Button>
+      <div className="lens-empty-state flex flex-col items-center justify-center gap-2 px-4 py-12 text-sm text-muted-foreground">
+        <p className="font-medium text-foreground">No runs match these filters</p>
+        <p>Clear the search or change the status filter to see more runs</p>
       </div>
     );
   return (
     <div className="lens-empty-state flex flex-col items-center gap-1 py-16 text-center">
       <p className="text-sm font-medium">No runs in this time range</p>
-      <p className="text-xs text-muted-foreground">Connect an agent to start sending traces.</p>
-      <Button size="sm" className="mt-3" onClick={onSetUpTracing}>
-        Connect project
+      <p className="max-w-sm px-4 text-sm text-muted-foreground">
+        Choose a wider time range or run another task with your agent. If you have not connected it yet, start below.
+      </p>
+      <Button size="sm" variant="outline" className="mt-3" onClick={onSetUpTracing}>
+        Connect agent
       </Button>
     </div>
   );
@@ -495,7 +528,10 @@ function rowFlags(
 const FLUID_COLUMN_MIN_WIDTH = 240;
 
 /** With a fluid column the grid fills the pane; once every column has a width the grid is exactly their sum. */
-export function gridWidth(widths: readonly (number | undefined)[]): { minWidth: number; width?: number } {
+export function gridWidth(widths: readonly (number | undefined)[]): {
+  minWidth: number;
+  width?: number;
+} {
   const minWidth = widths.reduce<number>((total, width) => total + (width ?? FLUID_COLUMN_MIN_WIDTH), 0);
   return widths.includes(undefined) ? { minWidth } : { minWidth, width: minWidth };
 }
@@ -529,7 +565,10 @@ export function AgentTracesTable({
   const isEmpty = settled && !hasMore && traces.length === 0;
   const canContinue = settled && hasMore && !isPlaceholder;
   const autoContinue = canContinue && traces.length > 0;
-  const { columnVisibility, onColumnVisibilityChange } = usePersistedColumnVisibility("lens-traces", DEFAULT_VISIBILITY);
+  const { columnVisibility, onColumnVisibilityChange } = usePersistedColumnVisibility(
+    "lens-traces",
+    DEFAULT_VISIBILITY,
+  );
   const { columnOrder, onColumnOrderChange } = usePersistedColumnOrder("lens-traces");
   const { columnSizing, onColumnSizingChange } = usePersistedColumnSizing("lens-traces");
   const tableOptions: TableOptions<TraceSummary> = {
@@ -599,7 +638,10 @@ export function AgentTracesTable({
                   </p>
                 )}
                 {error && (
-                  <div role="alert" className="flex items-center justify-center gap-3 py-6 text-xs text-muted-foreground">
+                  <div
+                    role="alert"
+                    className="flex items-center justify-center gap-3 py-6 text-xs text-muted-foreground"
+                  >
                     <span>
                       {traces.length ? "Could not load more runs" : "Could not load runs"}: {error.message}
                     </span>
