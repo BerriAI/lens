@@ -17,7 +17,7 @@ use lens_contract::{
 use lens_signals::SignalRepository;
 use litellm_storage_clickhouse::{
     sessions::Sessions,
-    signal_alerts::{self as storage, DeliveryStatus, Event, SETTINGS, Settings},
+    signal_alerts::{self as storage, DeliveryStatus, Event, FindingsSettings, SETTINGS, Settings},
     signals::Signals,
     state::{Change, ClickHouseState},
 };
@@ -36,6 +36,7 @@ pub struct SignalAlerts {
     secret: secret::Secret,
     client: reqwest::Client,
     ui_url: Url,
+    legacy_findings: bool,
 }
 
 impl SignalAlerts {
@@ -43,12 +44,14 @@ impl SignalAlerts {
         authentication: Arc<Authentication<Sessions>>,
         seed: &str,
         ui_url: Url,
+        legacy_findings: bool,
     ) -> Result<Arc<Self>, crate::Error> {
         Ok(Arc::new(Self {
             store: authentication.sessions.0.clone(),
             authentication,
             secret: secret::Secret::new(seed)?,
             ui_url,
+            legacy_findings,
             client: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(10))
@@ -85,6 +88,11 @@ impl SignalAlerts {
             enabled: settings.enabled,
             signal_ids: settings.signal_ids,
             connected: !settings.webhook.is_null(),
+            findings_enabled: settings
+                .findings
+                .as_ref()
+                .map_or(self.legacy_findings, |value| value.enabled),
+            findings_managed_by_environment: settings.findings.is_none() && self.legacy_findings,
             last_delivery: if delivery.is_null() {
                 None
             } else {
@@ -202,7 +210,7 @@ async fn save(
         .webhook_url
         .as_deref()
         .is_some_and(|url| !url.trim().is_empty());
-    let encrypted = if replace || request.enabled {
+    let encrypted = if replace || request.enabled || request.findings_enabled == Some(true) {
         let url = app.webhook(request.webhook_url.as_deref(), &before)?;
         if replace {
             app.secret.encrypt(url.as_str())?
@@ -227,6 +235,12 @@ async fn save(
         } else {
             before.activated_at
         },
+        findings: findings_settings(
+            before.findings,
+            request.findings_enabled,
+            replace,
+            Utc::now(),
+        ),
     };
     app.store
         .commit(vec![Change {
@@ -257,10 +271,107 @@ async fn test(
 
 use delivery::{Outcome, send};
 
+fn findings_settings(
+    before: Option<FindingsSettings>,
+    enabled: Option<bool>,
+    replace_webhook: bool,
+    now: chrono::DateTime<Utc>,
+) -> Option<FindingsSettings> {
+    match (before, enabled) {
+        (None, None) => None,
+        (before, enabled) => {
+            let enabled =
+                enabled.unwrap_or_else(|| before.as_ref().is_some_and(|value| value.enabled));
+            let activated_at = before
+                .filter(|value| value.enabled && !replace_webhook)
+                .map_or(now, |value| value.activated_at);
+            Some(FindingsSettings {
+                enabled,
+                activated_at,
+            })
+        }
+    }
+}
+
+impl SignalAlerts {
+    pub async fn serve_findings(self: Arc<Self>, fallback: Option<crate::slack::SlackConfig>) {
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            if self.deliver_findings(fallback.as_ref()).await.is_err() {
+                tracing::warn!("Slack findings delivery unavailable; analysis continues");
+            }
+        }
+    }
+
+    async fn deliver_findings(
+        &self,
+        fallback: Option<&crate::slack::SlackConfig>,
+    ) -> Result<(), crate::Error> {
+        let settings = storage::settings(&self.store).await?;
+        let config = match settings.findings.as_ref() {
+            Some(findings) if findings.enabled => Some(crate::slack::SlackConfig::workspace(
+                self.webhook(None, &settings)
+                    .map_err(|_| crate::Error::Configuration("Slack connection unavailable"))?,
+                self.ui_url.clone(),
+                findings.activated_at,
+            )),
+            Some(_) => None,
+            None => fallback.cloned(),
+        };
+        if let Some(config) = config {
+            crate::slack::Notifications::new(
+                config,
+                litellm_storage_clickhouse::investigations::Investigations(self.store.clone()),
+            )?
+            .tick(Utc::now())
+            .await?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::first_enable(None, Some(true), false, true)]
+    #[case::resume(Some(false), Some(true), false, true)]
+    #[case::unchanged(Some(true), None, false, false)]
+    #[case::save_enabled(Some(true), Some(true), false, false)]
+    #[case::replace_connection(Some(true), None, true, true)]
+    fn findings_skip_history_only_when_delivery_starts_or_the_channel_changes(
+        #[case] previous_enabled: Option<bool>,
+        #[case] enabled: Option<bool>,
+        #[case] replace: bool,
+        #[case] restart: bool,
+    ) {
+        let now = Utc::now();
+        let previous_time = now - TimeDelta::days(1);
+        let before = previous_enabled.map(|enabled| FindingsSettings {
+            enabled,
+            activated_at: previous_time,
+        });
+        let saved = findings_settings(before, enabled, replace, now).unwrap();
+        assert!(saved.enabled);
+        assert_eq!(
+            saved.activated_at,
+            if restart { now } else { previous_time }
+        );
+    }
+
+    #[rstest]
+    fn alert_only_changes_preserve_deployment_findings_and_explicit_pause_overrides_them() {
+        assert!(findings_settings(None, None, true, Utc::now()).is_none());
+        assert!(
+            !findings_settings(None, Some(false), false, Utc::now())
+                .unwrap()
+                .enabled
+        );
+    }
 
     #[rstest]
     #[case::slack("https://hooks.slack.com/services/EXAMPLE/EXAMPLE/FAKE", true)]

@@ -3790,6 +3790,16 @@
         "enabled": {
           "type": "boolean"
         },
+        "findings_enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "revision": {
           "minimum": 0,
           "type": "integer"
@@ -3842,6 +3852,12 @@
         "enabled": {
           "type": "boolean"
         },
+        "findings_enabled": {
+          "type": "boolean"
+        },
+        "findings_managed_by_environment": {
+          "type": "boolean"
+        },
         "last_delivery": {
           "anyOf": [
             {
@@ -3867,7 +3883,9 @@
         "revision",
         "enabled",
         "signal_ids",
-        "connected"
+        "connected",
+        "findings_enabled",
+        "findings_managed_by_environment"
       ],
       "type": "object"
     },

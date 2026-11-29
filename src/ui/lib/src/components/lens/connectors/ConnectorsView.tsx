@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowUpRight, Plug } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Plug } from "lucide-react";
 import { useLensHost } from "../../../host/LensHost";
 import { getRequestBaseUrl } from "../../../lib/http/runtime";
 import type { McpCreateRequest, McpOverview } from "../../../lib/http/worker";
@@ -38,16 +38,66 @@ export function ConnectorsView({
 }) {
   const accessToken = useLensAccessToken();
   return demo ? (
-    <div className="lens-page-body space-y-4">
-      <h2 className="text-lg font-semibold">Connectors</h2>
-      <p className="text-sm text-muted-foreground">
-        Connectors use your deployment’s credentials and activity. Leave demo
-        data to set up Lens MCP
-      </p>
-      <Button onClick={onExitDemo}>Use my deployment</Button>
-    </div>
+    <section className="flex min-w-0 flex-1 flex-col">
+      <LensPageHeader
+        page="connectors"
+        title="Connectors"
+        description="Give your coding agent read-only access to Lens so it can help you investigate a problem."
+      />
+      <div className="lens-page-body">
+        <ConnectorIntro demo onConnect={onExitDemo} />
+      </div>
+    </section>
   ) : (
     <LiveConnectors key={accessToken} />
+  );
+}
+
+function ConnectorIntro({
+  demo = false,
+  onConnect,
+}: {
+  demo?: boolean;
+  onConnect: () => void;
+}) {
+  return (
+    <section aria-label="Lens MCP" className="lens-panel max-w-3xl">
+      <div className="space-y-4 p-4 sm:p-5">
+        <div className="flex items-center gap-2">
+          <Plug aria-hidden="true" className="size-4 text-muted-foreground" />
+          <h2 className="text-base font-semibold">Lens MCP</h2>
+        </div>
+        <p className="max-w-xl text-sm leading-6 text-muted-foreground">
+          Let your coding agent inspect traces, find errors, and compare costs
+          in Lens. MCP is the connection that gives it these read-only tools.
+        </p>
+        <ol className="list-inside list-decimal space-y-2 text-sm">
+          <li>Create a connection for your coding agent</li>
+          <li>Copy the setup instructions into its MCP configuration</li>
+          <li>Ask it to inspect a trace, then check its activity here</li>
+        </ol>
+        {demo && (
+          <p className="text-xs text-muted-foreground">
+            You’re viewing sample data. Use your deployment to connect a real
+            coding agent.
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3 sm:px-5">
+        <Button size="sm" onClick={onConnect}>
+          {demo ? "Use my deployment" : "Set up Lens MCP"}
+          <ArrowRight aria-hidden="true" className="size-3.5" />
+        </Button>
+        <a
+          href={MCP_DOCS_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sm text-muted-foreground underline underline-offset-4"
+        >
+          Setup guide
+        </a>
+      </div>
+    </section>
   );
 }
 
@@ -181,30 +231,52 @@ function LiveConnectors() {
           </Button>
         }
       />
-      <div className="lens-page-body mx-auto w-full max-w-7xl">
-        {!route.detail ? (
-          <button
-            type="button"
-            onClick={route.open}
-            className="flex w-full max-w-3xl items-center gap-4 rounded-lg border p-5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-ring"
+      <div className="lens-page-body w-full">
+        {!route.detail && overview.isError && (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center gap-3 text-sm"
           >
-            <Plug
-              aria-hidden="true"
-              className="size-5 shrink-0 text-muted-foreground"
-            />
-            <span className="flex-1">
-              <span className="block font-semibold">Lens MCP</span>
-              <span className="mt-1 block text-sm text-muted-foreground">
-                Let your agent inspect traces, failures, and cost
+            <p>
+              Could not load your connections. Try again to check what is
+              already configured.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void overview.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+        {!route.detail ? (
+          data && data.connections.length === 0 ? (
+            <ConnectorIntro onConnect={route.open} />
+          ) : (
+            <button
+              type="button"
+              onClick={route.open}
+              className="flex w-full max-w-3xl items-center gap-4 rounded-lg border p-5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-ring"
+            >
+              <Plug
+                aria-hidden="true"
+                className="size-5 shrink-0 text-muted-foreground"
+              />
+              <span className="flex-1">
+                <span className="block font-semibold">Lens MCP</span>
+                <span className="mt-1 block text-sm text-muted-foreground">
+                  Let your agent inspect traces, failures, and cost
+                </span>
+                <span className="mt-3 block text-xs text-muted-foreground">
+                  {data
+                    ? `${data.connections.length} named connections · 5 read-only tools`
+                    : "Setup, usage, access, and agent instructions"}
+                </span>
               </span>
-              <span className="mt-3 block text-xs text-muted-foreground">
-                {data
-                  ? `${data.connections.length} named connections · 5 read-only tools`
-                  : "Setup, usage, access, and agent instructions"}
-              </span>
-            </span>
-            <ArrowUpRight aria-hidden="true" className="size-4" />
-          </button>
+              <ArrowUpRight aria-hidden="true" className="size-4" />
+            </button>
+          )
         ) : (
           <>
             <Button

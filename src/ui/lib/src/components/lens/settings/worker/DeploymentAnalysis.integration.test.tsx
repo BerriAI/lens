@@ -35,7 +35,13 @@ describe("Deployment analysis setup", () => {
         if (path === "/lens/admin/model_group/info") return { data: [model] };
         if (path === "/lens/admin/signals") return { model: "", threshold: 0.5, signals: [] };
         if (path === "/lens/admin/signals/alerts")
-          return { revision: 0, enabled: false, connected: false, signal_ids: [], last_delivery: null };
+          return {
+            revision: 0,
+            enabled: false,
+            connected: false,
+            signal_ids: [],
+            last_delivery: null,
+          };
         if (path === "/lens/admin/gateway")
           return {
             configured: false,
@@ -69,7 +75,8 @@ describe("Deployment analysis setup", () => {
         "/lens/admin/model_group/info",
       ]);
       expect(gateway.post).not.toHaveBeenCalled();
-      await user.click(screen.getByRole("button", { name: "Connect project" }));
+      await user.click(screen.getByRole("tab", { name: "Tracing" }));
+      await user.click(screen.getByRole("button", { name: "Connect agent" }));
       expect(onConnectProject).toHaveBeenCalledOnce();
     },
   );
@@ -135,13 +142,33 @@ describe("Deployment analysis setup", () => {
         ? { workers }
         : {
             data: [
-              { model_group: "Zulu-chat", providers: ["gateway"], mode: "chat" },
+              {
+                model_group: "Zulu-chat",
+                providers: ["gateway"],
+                mode: "chat",
+              },
               { model_group: "compatible-chat", providers: ["gateway"] },
-              { model_group: "Beta-chat", providers: ["gateway"], mode: "chat" },
+              {
+                model_group: "Beta-chat",
+                providers: ["gateway"],
+                mode: "chat",
+              },
               model,
-              { model_group: "embedding-model", providers: ["gateway"], mode: "embedding" },
-              { model_group: "signal-model", providers: ["gateway"], mode: "evaluation" },
-              { model_group: "image-model", providers: ["gateway"], mode: "image_generation" },
+              {
+                model_group: "embedding-model",
+                providers: ["gateway"],
+                mode: "embedding",
+              },
+              {
+                model_group: "signal-model",
+                providers: ["gateway"],
+                mode: "evaluation",
+              },
+              {
+                model_group: "image-model",
+                providers: ["gateway"],
+                mode: "image_generation",
+              },
             ],
           },
     );
@@ -149,12 +176,11 @@ describe("Deployment analysis setup", () => {
     expect(await screen.findByText("4 analysis models available")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Browse models" }));
     const models = await screen.findByRole("list", { name: "Analysis models" });
-    expect(within(models).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "analysis",
-      "Beta-chat",
-      "compatible-chat",
-      "Zulu-chat",
-    ]);
+    expect(
+      within(models)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["analysis", "Beta-chat", "compatible-chat", "Zulu-chat"]);
   });
 
   it("browses and searches a large catalog in a dismissible dialog without changing configuration", async () => {
@@ -172,8 +198,12 @@ describe("Deployment analysis setup", () => {
 
     const browse = screen.getByRole("button", { name: "Browse models" });
     await user.click(browse);
-    const dialog = await screen.findByRole("dialog", { name: "Analysis models" });
-    const search = within(dialog).getByRole("searchbox", { name: "Search models" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Analysis models",
+    });
+    const search = within(dialog).getByRole("searchbox", {
+      name: "Search models",
+    });
     expect(within(dialog).getAllByRole("listitem")).toHaveLength(200);
     expect(within(dialog).getByText("analysis-199")).toBeInTheDocument();
     expect(within(dialog).queryByText("openai_compatible")).not.toBeInTheDocument();
@@ -198,7 +228,9 @@ describe("Deployment analysis setup", () => {
     expect(browse).toHaveFocus();
 
     await user.click(browse);
-    const reopened = await screen.findByRole("dialog", { name: "Analysis models" });
+    const reopened = await screen.findByRole("dialog", {
+      name: "Analysis models",
+    });
     expect(within(reopened).getByRole("searchbox", { name: "Search models" })).toHaveValue("");
     expect(within(reopened).getAllByRole("listitem")).toHaveLength(200);
     await user.click(within(reopened).getByRole("button", { name: "Close", exact: true }));

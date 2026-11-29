@@ -69,7 +69,7 @@ Once an analysis model is connected, Lens creates an automatic analysis configur
 
 Open **Findings** to see received trace counts, waiting or running status, the last result, and the next scheduled time. Select **Settings** beside an agent to choose its model, edit what to look for, change its frequency or monthly budget, or pause analysis. Select **Run now** beside Settings to start an analysis immediately with the saved settings, including when automatic analysis is paused. The button is unavailable while a run is queued or running, or when its analysis connection or saved model is unavailable
 
-Defaults are one analysis every 60 minutes, up to 10 traces per run, and a $10 monthly budget per agent. After the first run, the existing scheduler reviews new activity in the saved lookback window. The interval begins after a run finishes. Existing agent configurations, including paused configurations, are preserved; a configuration covering all agents also prevents automatic duplicates
+Defaults are one analysis every 24 hours, up to 10 traces per run, and a $10 monthly budget per agent. After the first run, the existing scheduler reviews new activity in the saved lookback window. The interval begins after a run finishes. Existing agent configurations, including paused configurations, are preserved; a configuration covering all agents also prevents automatic duplicates
 
 New automatic analyses use the first explicit `LENS_ANALYSIS_MODELS` deployment when configured, otherwise the first available discovered analysis model. Gateway discovery does not replace an agent's saved model selection
 

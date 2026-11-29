@@ -76,17 +76,15 @@ function Totals({ summary }: { summary: Summary }) {
   return <span className="font-mono text-[11px] text-foreground tabular-nums">{parts.join(" · ")}</span>;
 }
 
-function CacheStat({
-  label,
-  usage,
-}: {
-  label: string;
-  usage?: PromptCache["trace"];
-}) {
+function CacheStat({ label, usage }: { label: string; usage?: PromptCache["trace"] }) {
   const rate = usage ? usage.read_tokens / usage.input_tokens : 0;
-  const percentage = rate > 0 && rate < 0.001
-    ? `<${(0.001).toLocaleString(undefined, { style: "percent", maximumFractionDigits: 1 })}`
-    : rate.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 1 });
+  const percentage =
+    rate > 0 && rate < 0.001
+      ? `<${(0.001).toLocaleString(undefined, { style: "percent", maximumFractionDigits: 1 })}`
+      : rate.toLocaleString(undefined, {
+          style: "percent",
+          maximumFractionDigits: 1,
+        });
   return (
     <Tooltip>
       <TooltipTrigger className="cursor-help rounded-sm font-mono text-[11px] tabular-nums text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
@@ -180,7 +178,14 @@ function RunActions({ summary, handoff }: { summary: Summary; handoff: TraceHand
       </ButtonGroup>
       {addingToDataset && (
         <AddToDatasetDialog
-          sources={[{ kind: "trace", trace_id: summary.trace_id, trace_ref: summary.trace_ref ?? "", span_id: "" }]}
+          sources={[
+            {
+              kind: "trace",
+              trace_id: summary.trace_id,
+              trace_ref: summary.trace_ref ?? "",
+              span_id: "",
+            },
+          ]}
           agentName={traceAgentNames(summary)[0]}
           onClose={() => setAddingToDataset(false)}
         />
@@ -229,11 +234,7 @@ export function RunHeader({
         )}
         <RunIcon summary={summary} />
         <h1 className="min-w-0 shrink truncate font-mono text-sm font-semibold">{traceDisplayName(summary)}</h1>
-        {summary.source?.user ? (
-          <RunUser user={summary.source.user} />
-        ) : (
-          ownerUser && <RunUser user={ownerUser} />
-        )}
+        {summary.source?.user ? <RunUser user={summary.source.user} /> : ownerUser && <RunUser user={ownerUser} />}
         {summary.owner && <RunKey alias={summary.owner.key_alias} hash={summary.owner.api_key_hash} />}
         {summary.source && <RunSourceLink source={summary.source} />}
         <IdChip value={summary.trace_id} label="Copy trace ID" />
@@ -277,17 +278,14 @@ export function RunHeader({
         )}
         <Totals summary={summary} />
         <CacheTotals cache={trace.prompt_cache} />
-        <TabsList
-          aria-label="Trace view"
-          className={cn(styles.viewTabs, "ml-auto rounded-md border bg-background/70 group-data-horizontal/tabs:h-7")}
-        >
-          <TabsTrigger value="steps" className="gap-1.5 rounded-sm px-2.5 font-mono text-[11px]">
-            <ListTree className="size-3.5" />
-            Steps
-          </TabsTrigger>
-          <TabsTrigger value="thread" className="gap-1.5 rounded-sm px-2.5 font-mono text-[11px]">
-            <MessagesSquare className="size-3.5" />
+        <TabsList aria-label="Trace view" className={cn(styles.viewTabs, "ml-auto")}>
+          <TabsTrigger value="thread">
+            <MessagesSquare aria-hidden className="size-3.5" />
             Thread
+          </TabsTrigger>
+          <TabsTrigger value="steps">
+            <ListTree aria-hidden className="size-3.5" />
+            Steps
           </TabsTrigger>
         </TabsList>
       </div>

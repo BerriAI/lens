@@ -35,11 +35,7 @@ vi.mock("../detail/run/RunView", () => ({
   ),
 }));
 
-import {
-  agentTraceListCall,
-  apiClient,
-  logListCall,
-} from "../../../../lib/http/requests";
+import { agentTraceListCall, apiClient, logListCall } from "../../../../lib/http/requests";
 
 const readyService = {
   configured: true,
@@ -145,7 +141,9 @@ describe("AgentTracesSection", () => {
     expect(rows[0]).toHaveTextContent(agent);
     expect(screen.queryByText(/No loaded runs/i)).not.toBeInTheDocument();
     expect(agentTraceListCall).toHaveBeenCalledOnce();
-    expect(vi.mocked(agentTraceListCall).mock.calls[0][0]).toMatchObject({ agent });
+    expect(vi.mocked(agentTraceListCall).mock.calls[0][0]).toMatchObject({
+      agent,
+    });
   });
 
   it("loads log events only when their timeline is opened", async () => {
@@ -180,9 +178,7 @@ describe("AgentTracesSection", () => {
 
     await user.click(screen.getByRole("button", { name: "Show log events" }));
     expect(await screen.findByText("codex.conversation_starts")).toBeVisible();
-    expect(logListCall).toHaveBeenCalledWith(
-      expect.objectContaining({ accessToken: "sk-test" }),
-    );
+    expect(logListCall).toHaveBeenCalledWith(expect.objectContaining({ accessToken: "sk-test" }));
   });
 
   it("loads the next page only once the list scrolls near its end, then stops at the last page", async () => {
@@ -196,7 +192,9 @@ describe("AgentTracesSection", () => {
     expect(agentTraceListCall).toHaveBeenCalledOnce();
     act(() => mockAllIsIntersecting(true));
     await waitFor(() => expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(2));
-    expect(vi.mocked(agentTraceListCall).mock.calls[1][0]).toMatchObject({ cursor: "next" });
+    expect(vi.mocked(agentTraceListCall).mock.calls[1][0]).toMatchObject({
+      cursor: "next",
+    });
     expect(screen.queryByTestId("runs-placeholder")).not.toBeInTheDocument();
     expect(agentTraceListCall).toHaveBeenCalledTimes(2);
   });
@@ -222,7 +220,10 @@ describe("AgentTracesSection", () => {
   it("keeps the original time window and loaded rows when another page fails", async () => {
     const user = userEvent.setup();
     const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-01T00:00Z"));
-    vi.mocked(agentTraceListCall).mockResolvedValueOnce({ data: runs.slice(0, 1), next_cursor: "next" });
+    vi.mocked(agentTraceListCall).mockResolvedValueOnce({
+      data: runs.slice(0, 1),
+      next_cursor: "next",
+    });
     renderSection();
     expect(await screen.findByTestId("agent-trace-row")).toBeVisible();
     const first = vi.mocked(agentTraceListCall).mock.calls[0][0];
@@ -233,8 +234,15 @@ describe("AgentTracesSection", () => {
     expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(1);
     expect(screen.queryByTestId("runs-placeholder")).not.toBeInTheDocument();
     expect(agentTraceListCall).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(agentTraceListCall).mock.calls[1][0]).toEqual({ ...first, cursor: "next", signal: expect.any(AbortSignal) });
-    vi.mocked(agentTraceListCall).mockResolvedValueOnce({ data: runs.slice(1, 2), next_cursor: null });
+    expect(vi.mocked(agentTraceListCall).mock.calls[1][0]).toEqual({
+      ...first,
+      cursor: "next",
+      signal: expect.any(AbortSignal),
+    });
+    vi.mocked(agentTraceListCall).mockResolvedValueOnce({
+      data: runs.slice(1, 2),
+      next_cursor: null,
+    });
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(2));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -258,13 +266,15 @@ describe("AgentTracesSection", () => {
   it("should keep deployment setup out of the trace view when storage is not configured", async () => {
     serveService(false);
     vi.mocked(agentTraceListCall).mockRejectedValue(
-      new ApiError("Agent tracing is not enabled", 501, { detail: "Agent tracing is not enabled" }),
+      new ApiError("Agent tracing is not enabled", 501, {
+        detail: "Agent tracing is not enabled",
+      }),
     );
     renderSection();
 
     const waiting = within(await screen.findByRole("region", { name: "Waiting for traces" }));
-    expect(waiting.getByRole("status")).toHaveTextContent("Waiting for traces");
-    expect(waiting.getByRole("alert")).toHaveTextContent("Trace storage is not configured yet");
+    expect(waiting.getByRole("heading", { name: "See what your agent does" })).toBeVisible();
+    expect(waiting.getByRole("alert")).toHaveTextContent("Lens cannot receive traces yet");
     expect(waiting.getByRole("button", { name: "Check for traces" })).toBeEnabled();
     expect(screen.queryByRole("link", { name: "Helm setup" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Docker setup" })).not.toBeInTheDocument();
@@ -272,12 +282,15 @@ describe("AgentTracesSection", () => {
   });
 
   it("should keep the empty trace view focused on connection status", async () => {
-    vi.mocked(agentTraceListCall).mockResolvedValue({ ...(traceList as TracePage), data: [] });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      ...(traceList as TracePage),
+      data: [],
+    });
     renderSection();
 
     const waiting = within(await screen.findByRole("region", { name: "Waiting for traces" }));
-    expect(waiting.getByRole("status")).toHaveTextContent("Waiting for traces");
-    expect(waiting.getByRole("heading", { name: "Connect your project to see its traces" })).toBeVisible();
+    expect(waiting.getByRole("heading", { name: "See what your agent does" })).toBeVisible();
+    expect(waiting.getByRole("heading", { name: "See what your agent does" })).toBeVisible();
     expect(waiting.getByRole("button", { name: "Check for traces" })).toBeEnabled();
     expect(waiting.queryByRole("button", { name: "Copy setup instructions" })).not.toBeInTheDocument();
     expect(waiting.queryByRole("button", { name: "Generate tracing key" })).not.toBeInTheDocument();
@@ -290,24 +303,33 @@ describe("AgentTracesSection", () => {
   it("should open project connection from the waiting state", async () => {
     const user = userEvent.setup();
     const onConnectAgent = vi.fn();
-    vi.mocked(agentTraceListCall).mockResolvedValue({ ...(traceList as TracePage), data: [] });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      ...(traceList as TracePage),
+      data: [],
+    });
     renderWithProviders(<AgentTracesPage accessToken="sk-test" isActive onConnectAgent={onConnectAgent} />);
 
     const waiting = within(await screen.findByRole("region", { name: "Waiting for traces" }));
-    await user.click(waiting.getByRole("button", { name: "Connect project" }));
+    await user.click(waiting.getByRole("button", { name: "Connect agent" }));
     expect(onConnectAgent).toHaveBeenCalledOnce();
     expect(screen.queryByTestId("tracing-setup-card")).not.toBeInTheDocument();
   });
 
   it("keeps the trace list available when traces exist outside the current time window", async () => {
-    vi.mocked(agentTraceListCall).mockResolvedValue({ ...(traceList as TracePage), data: [] });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      ...(traceList as TracePage),
+      data: [],
+    });
     vi.mocked(apiClient.get).mockImplementation(async (path) => (path === "/lens/service" ? readyService : traceList));
     renderSection();
     expect(await screen.findByText("No runs in this time range")).toBeVisible();
     expect(screen.queryByTestId("tracing-setup-card")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Preview sample" })).not.toBeInTheDocument();
-    expect(apiClient.get).toHaveBeenCalledWith("/v1/traces", { accessToken: "sk-test", query: { start_ms: 0, include_internal: true } });
-    fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
+    expect(apiClient.get).toHaveBeenCalledWith("/v1/traces", {
+      accessToken: "sk-test",
+      query: { start_ms: 0, include_internal: true },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
     expect(await screen.findByRole("heading", { name: "Connect another agent" })).toBeVisible();
   });
 
@@ -316,12 +338,17 @@ describe("AgentTracesSection", () => {
     serveService(false);
     vi.mocked(agentTraceListCall).mockRejectedValue(new ApiError("Tracing is not enabled", 501, {}));
     renderSection();
-    const checkTraces = await screen.findByRole("button", { name: "Check for traces" });
-    vi.mocked(agentTraceListCall).mockResolvedValue({ ...(traceList as TracePage), data: [] });
+    const checkTraces = await screen.findByRole("button", {
+      name: "Check for traces",
+    });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      ...(traceList as TracePage),
+      data: [],
+    });
     serveService(true);
     await user.click(checkTraces);
     const waiting = within(await screen.findByRole("region", { name: "Waiting for traces" }));
-    expect(waiting.getByRole("status")).toHaveTextContent("Waiting for traces");
+    expect(waiting.getByRole("heading", { name: "See what your agent does" })).toBeVisible();
     await waitFor(() => expect(waiting.queryByRole("alert")).not.toBeInTheDocument());
     vi.mocked(agentTraceListCall).mockResolvedValue(traceList as TracePage);
     await user.click(screen.getByRole("button", { name: "Check for traces" }));
@@ -337,7 +364,9 @@ describe("AgentTracesSection", () => {
     const failure = new ApiError("Tracing is not enabled", 501, {});
     vi.mocked(agentTraceListCall).mockRejectedValue(failure);
     renderSection();
-    const checkTraces = await screen.findByRole("button", { name: "Check for traces" });
+    const checkTraces = await screen.findByRole("button", {
+      name: "Check for traces",
+    });
     let rejectCheck: (error: Error) => void = () => {};
     vi.mocked(agentTraceListCall).mockImplementationOnce(
       () =>
@@ -349,7 +378,7 @@ describe("AgentTracesSection", () => {
     expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
     expect(screen.getByRole("region", { name: "Waiting for traces" })).toBeVisible();
     await act(async () => rejectCheck(failure));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Trace storage is not configured yet");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Lens cannot receive traces yet");
     expect(screen.getByRole("button", { name: "Check for traces" })).toBeEnabled();
   });
 
@@ -358,7 +387,9 @@ describe("AgentTracesSection", () => {
     serveService(false);
     vi.mocked(agentTraceListCall).mockRejectedValue(new ApiError("Tracing is not enabled", 501, {}));
     renderSection();
-    const checkTraces = await screen.findByRole("button", { name: "Check for traces" });
+    const checkTraces = await screen.findByRole("button", {
+      name: "Check for traces",
+    });
     vi.mocked(agentTraceListCall).mockResolvedValue(traceList as TracePage);
     serveService(true);
     await user.click(checkTraces);
@@ -388,9 +419,7 @@ describe("AgentTracesSection", () => {
     vi.mocked(agentTraceListCall)
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValueOnce({ data: runs.slice(0, 1), next_cursor: null });
-    const view = renderWithProviders(
-      <AgentTracesSection accessToken="sk-test" isActive range={PINNED_DAY} />,
-    );
+    const view = renderWithProviders(<AgentTracesSection accessToken="sk-test" isActive range={PINNED_DAY} />);
     await waitFor(() => expect(agentTraceListCall).toHaveBeenCalledOnce());
     const signal = vi.mocked(agentTraceListCall).mock.calls[0][0].signal;
     expect(signal?.aborted).toBe(false);
@@ -403,7 +432,10 @@ describe("AgentTracesSection", () => {
   });
 
   it("separates a failed history check from the empty list and retries that check", async () => {
-    vi.mocked(agentTraceListCall).mockResolvedValue({ ...(traceList as TracePage), data: [] });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      ...(traceList as TracePage),
+      data: [],
+    });
     vi.mocked(apiClient.get).mockRejectedValue(new ApiError("History unavailable", 503, {}));
     renderSection();
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not check earlier traces. History unavailable");
@@ -423,7 +455,7 @@ describe("AgentTracesSection", () => {
     renderSection();
 
     const waiting = within(await screen.findByRole("region", { name: "Waiting for traces" }));
-    expect(waiting.getByRole("alert")).toHaveTextContent("Trace storage is not configured yet");
+    expect(waiting.getByRole("alert")).toHaveTextContent("Lens cannot receive traces yet");
     expect(waiting.getByRole("button", { name: "Check for traces" })).toBeEnabled();
   });
 
@@ -449,10 +481,34 @@ describe("AgentTracesSection", () => {
     const user = userEvent.setup();
     vi.mocked(agentTraceListCall).mockResolvedValue({
       data: [
-        { ...runs[0], trace_id: "recovered", status: "ok", error_count: 1, input_preview: "Recovered request" },
-        { ...runs[1], trace_id: "unset", status: "unset", error_count: 2, input_preview: "Unset request" },
-        { ...runs[2], trace_id: "clean", status: "ok", error_count: 0, input_preview: "Clean request" },
-        { ...runs[2], trace_id: "failed", status: "error", error_count: 0, input_preview: "Failed request" },
+        {
+          ...runs[0],
+          trace_id: "recovered",
+          status: "ok",
+          error_count: 1,
+          input_preview: "Recovered request",
+        },
+        {
+          ...runs[1],
+          trace_id: "unset",
+          status: "unset",
+          error_count: 2,
+          input_preview: "Unset request",
+        },
+        {
+          ...runs[2],
+          trace_id: "clean",
+          status: "ok",
+          error_count: 0,
+          input_preview: "Clean request",
+        },
+        {
+          ...runs[2],
+          trace_id: "failed",
+          status: "error",
+          error_count: 0,
+          input_preview: "Failed request",
+        },
       ],
       next_cursor: null,
     });
@@ -470,7 +526,10 @@ describe("AgentTracesSection", () => {
   });
 
   it("distinguishes uninvestigated traces, completed clean investigations, and findings", async () => {
-    vi.mocked(agentTraceListCall).mockResolvedValue({ data: runs, next_cursor: null });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      data: runs,
+      next_cursor: null,
+    });
     stubPost(async () =>
       runs.map((run, index) => ({
         trace_id: run.trace_id,
@@ -496,7 +555,10 @@ describe("AgentTracesSection", () => {
   });
 
   it("does not present a failed findings lookup as an uninvestigated or clean trace", async () => {
-    vi.mocked(agentTraceListCall).mockResolvedValue({ data: runs.slice(0, 1), next_cursor: null });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      data: runs.slice(0, 1),
+      next_cursor: null,
+    });
     stubPost(() => Promise.reject(new ApiError("Unavailable", 503, {})));
     renderSection();
     expect(await screen.findByTitle("Could not load findings")).toHaveTextContent("Unavailable");
@@ -506,21 +568,33 @@ describe("AgentTracesSection", () => {
   it("keeps the column picker open when findings finish loading", async () => {
     const user = userEvent.setup();
     const pending = Promise.withResolvers<TraceFindingCount[]>();
-    vi.mocked(agentTraceListCall).mockResolvedValue({ data: runs.slice(0, 1), next_cursor: null });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      data: runs.slice(0, 1),
+      next_cursor: null,
+    });
     stubPost(() => pending.promise);
     renderSection();
     expect(await screen.findByTestId("agent-trace-row")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Columns" }));
     expect(await screen.findByTestId("view-option-cost")).toBeVisible();
     await act(async () => {
-      pending.resolve([{ trace_id: runs[0].trace_id, trace_ref: runs[0].trace_ref ?? "", finding_count: 1 }]);
+      pending.resolve([
+        {
+          trace_id: runs[0].trace_id,
+          trace_ref: runs[0].trace_ref ?? "",
+          finding_count: 1,
+        },
+      ]);
     });
     expect(await screen.findByTitle("1 findings from completed analysis")).toBeVisible();
     expect(screen.getByTestId("view-option-cost")).toBeVisible();
   });
 
   it("keeps traces available without requesting investigation data for users without access", async () => {
-    vi.mocked(agentTraceListCall).mockResolvedValue({ data: runs, next_cursor: null });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      data: runs,
+      next_cursor: null,
+    });
     vi.mocked(apiClient.post).mockClear();
     renderSection(false);
     expect(await screen.findAllByTestId("agent-trace-row")).toHaveLength(runs.length);
@@ -561,8 +635,16 @@ describe("AgentTracesSection", () => {
     vi.mocked(agentTraceListCall).mockResolvedValue({
       ...(traceList as TracePage),
       data: [
-        ...runs.slice(1).map((run) => ({ ...run, service: "shared-app", agent_names: ["research-agent"] })),
-        { ...runs[0], service: "shared-app", agent_names: ["billing-agent", "review-agent"] },
+        ...runs.slice(1).map((run) => ({
+          ...run,
+          service: "shared-app",
+          agent_names: ["research-agent"],
+        })),
+        {
+          ...runs[0],
+          service: "shared-app",
+          agent_names: ["billing-agent", "review-agent"],
+        },
       ],
     });
     const user = userEvent.setup();
@@ -571,7 +653,9 @@ describe("AgentTracesSection", () => {
 
     expect(screen.getByRole("columnheader", { name: "Agent" })).toBeInTheDocument();
     await user.type(screen.getByRole("combobox", { name: "Search runs" }), "agent:");
-    const suggestions = screen.getByRole("listbox", { name: "Search suggestions" });
+    const suggestions = screen.getByRole("listbox", {
+      name: "Search suggestions",
+    });
     expect(
       within(suggestions)
         .getAllByRole("option")
@@ -589,7 +673,11 @@ describe("AgentTracesSection", () => {
     vi.mocked(agentTraceListCall).mockResolvedValue({
       ...(traceList as TracePage),
       data: [
-        { ...runs[0], agent_names: ["research-bot"], frameworks: ["claude-agent-sdk", "claude-code"] },
+        {
+          ...runs[0],
+          agent_names: ["research-bot"],
+          frameworks: ["claude-agent-sdk", "claude-code"],
+        },
         { ...runs[1], agent_names: [], frameworks: ["claude-code"] },
         { ...runs[2], frameworks: [] },
       ],
@@ -601,10 +689,12 @@ describe("AgentTracesSection", () => {
 
     expect(agentCell(sdkRun)).toHaveTextContent(/^research-bot$/);
     expect(within(agentCell(sdkRun)).getByTitle("research-bot · Claude Agent SDK")).toBeInTheDocument();
-    expect(within(sdkRun).getByRole("img", { name: "Claude Agent SDK logo", hidden: true })).toHaveAttribute(
-      "src",
-      expect.stringContaining("anthropic.svg"),
-    );
+    expect(
+      within(sdkRun).getByRole("img", {
+        name: "Claude Agent SDK logo",
+        hidden: true,
+      }),
+    ).toHaveAttribute("src", expect.stringContaining("anthropic.svg"));
     expect(agentCell(cliRun)).toHaveTextContent(/^Claude Code$/);
     expect(within(plainRun).queryByRole("img", { hidden: true })).not.toBeInTheDocument();
     expect(within(plainRun).getByTestId("span-icon")).toBeInTheDocument();
@@ -685,7 +775,9 @@ describe("AgentTracesSection", () => {
       searchParams: `?trace=${runs[0].trace_id}&fullscreen=true`,
       onUrlUpdate,
     });
-    const drawer = await screen.findByRole("complementary", { name: "Trace details" });
+    const drawer = await screen.findByRole("complementary", {
+      name: "Trace details",
+    });
     expect(drawer).toHaveStyle({ width: "100%" });
     fireEvent.click(screen.getByRole("button", { name: "Close trace (Esc)" }));
     await waitFor(() => expect(lastUrl(onUrlUpdate).has("trace")).toBe(false));
@@ -693,7 +785,10 @@ describe("AgentTracesSection", () => {
   });
 
   it("shows each run's end-user score and flags the whole row when a user scored it low", async () => {
-    vi.mocked(agentTraceListCall).mockResolvedValue({ data: runs, next_cursor: null });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      data: runs,
+      next_cursor: null,
+    });
     const [low, good] = runs;
     const score = (trace: TraceKey, average: number, lowest: number) => ({
       trace_id: trace.trace_id,
@@ -783,7 +878,9 @@ describe("AgentTracesSection", () => {
       searchParams: "?trace=older-than-the-list&trace_ref=ref-9",
       onUrlUpdate,
     });
-    const drawer = await screen.findByRole("complementary", { name: "Trace details" });
+    const drawer = await screen.findByRole("complementary", {
+      name: "Trace details",
+    });
     expect(within(drawer).getByTestId("run-view")).toHaveTextContent("run older-than-the-list");
     expect(screen.getByRole("button", { name: "Next trace (J)" })).toBeDisabled();
     const rows = await screen.findAllByTestId("agent-trace-row");
@@ -804,7 +901,10 @@ describe("AgentTracesSection", () => {
     vi.mocked(agentTraceListCall).mockResolvedValue(traceList as TracePage);
     const onUrlUpdate = vi.fn();
     const mixed = runs.map((run, index) => (index === 1 ? { ...run, status: "error" as const } : run));
-    vi.mocked(agentTraceListCall).mockResolvedValue({ data: mixed, next_cursor: null });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      data: mixed,
+      next_cursor: null,
+    });
     const failed = filterRuns(mixed, "status:error");
     renderWithProviders(<AgentTracesSection accessToken="sk-test" isActive range={ROLLING_DAY} />, {
       searchParams: "?q=status:error",
@@ -894,7 +994,7 @@ describe("AgentTracesPage", () => {
     expect(screen.queryByRole("combobox", { name: "Filter traces by agent" })).not.toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Filter traces by status" })).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "Refresh traces" })).toBeEnabled());
-    expect(screen.getByRole("button", { name: "Connect project" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Connect agent" })).toBeEnabled();
 
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Last 7 days" }));
@@ -910,13 +1010,13 @@ describe("AgentTracesPage", () => {
     expect(trigger).not.toHaveTextContent("Last 7 days");
 
     await waitFor(() => expect(vi.mocked(agentTraceListCall).mock.calls.at(-1)?.[0].endMs).toBe(pausedAt));
-    expect(screen.getByRole("button", { name: "Connect project" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Connect agent" })).toBeEnabled();
     await waitFor(() => expect(screen.getByRole("button", { name: "Refresh traces" })).toBeEnabled());
 
     fireEvent.click(live);
     await waitFor(() => expect(live).toHaveAttribute("aria-pressed", "true"));
     expect(trigger).toHaveTextContent("Last 7 days");
-    expect(screen.getByRole("button", { name: "Connect project" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Connect agent" })).toBeEnabled();
   });
 
   it("keeps the time controls on an empty range the user picked, instead of showing onboarding", async () => {
@@ -924,7 +1024,10 @@ describe("AgentTracesPage", () => {
     renderWithProviders(<AgentTracesPage accessToken="sk-test" />);
     await screen.findByTestId("runs-table");
 
-    vi.mocked(agentTraceListCall).mockResolvedValue({ ...(traceList as TracePage), data: [] });
+    vi.mocked(agentTraceListCall).mockResolvedValue({
+      ...(traceList as TracePage),
+      data: [],
+    });
     fireEvent.click(screen.getByRole("button", { name: "Time range" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Last hour" }));
 
@@ -936,7 +1039,10 @@ describe("AgentTracesPage", () => {
   it("opens on the range named by ?hours= and writes a new preset back", async () => {
     vi.mocked(agentTraceListCall).mockResolvedValue(traceList as TracePage);
     const onUrlUpdate = vi.fn();
-    renderWithProviders(<AgentTracesPage accessToken="sk-test" />, { searchParams: "?hours=168", onUrlUpdate });
+    renderWithProviders(<AgentTracesPage accessToken="sk-test" />, {
+      searchParams: "?hours=168",
+      onUrlUpdate,
+    });
     await screen.findByTestId("runs-table");
     const { startMs, endMs } = vi.mocked(agentTraceListCall).mock.calls[0][0];
     expect(endMs - startMs).toBeGreaterThanOrEqual(7 * 24 * 3600 * 1000 - 60_000);
@@ -976,9 +1082,14 @@ describe("AgentTracesPage", () => {
   });
 
   it("keeps the timeline on the shown runs' window while a narrower range loads", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-09-30T12:00Z") });
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: Date.parse("2026-09-30T12:00Z"),
+    });
     vi.mocked(agentTraceListCall).mockResolvedValue(traceList as TracePage);
-    renderWithProviders(<AgentTracesPage accessToken="sk-test" />, { searchParams: "?hours=24" });
+    renderWithProviders(<AgentTracesPage accessToken="sk-test" />, {
+      searchParams: "?hours=24",
+    });
     expect(await screen.findAllByTestId("agent-trace-row")).toHaveLength(runs.length);
     const sum = () => bucketRunCounts().reduce((a, b) => a + b, 0);
     expect(sum()).toBe(runs.length);

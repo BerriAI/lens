@@ -1,8 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Plus, ScanLine } from "lucide-react";
-import { Button } from "../../ui/button";
+import { ScanLine } from "lucide-react";
 import { Inspector, useInspector } from "../../shared/Inspector";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { useNow } from "../../../hooks/useNow";
@@ -25,7 +24,7 @@ import {
   type Priority,
 } from "../model/inbox";
 import type { Finding } from "../model/types";
-import { useDialogRoute, useEvidenceRoute, useInboxFilters, useIssueRoute } from "../route";
+import { useEvidenceRoute, useInboxFilters, useIssueRoute } from "../route";
 import { FINDING_PANEL_WIDTH_KEY } from "../storage";
 import { LensPageHeader } from "../ui/LensPageHeader";
 import { useWorkerConnected } from "../hooks/useWorkerConnected";
@@ -35,6 +34,7 @@ import { FindingDetails } from "./FindingDetails";
 import { LoadingState } from "../../shared/LoadingState";
 import { InvestigationError } from "./InvestigationStates";
 import { PRIORITY_LABEL, PRIORITY_ORDER, PriorityDot } from "./PriorityMark";
+import { isFindingUnread, useFindingReadState, useMarkFindingsRead } from "../model/readFindings";
 
 const PRIORITIES: { value: Priority | "all"; label: string }[] = [
   { value: "all", label: "All priorities" },
@@ -74,7 +74,7 @@ function FilterSelect<T extends string>({
   );
 }
 
-function FindingRow({ row, now }: { row: InboxRow; now: number }) {
+function FindingRow({ row, now, unread }: { row: InboxRow; now: number; unread: boolean }) {
   const frequency = findingTraceFrequency(inboxFinding(row), inboxSampledRuns(row), inboxHasImportedEvidence(row));
   const percent = percentLabel(frequency.affected, frequency.total);
   return (
@@ -85,11 +85,12 @@ function FindingRow({ row, now }: { row: InboxRow; now: number }) {
           role="row"
           tabIndex={0}
           aria-label={row.title}
-          className="mx-2 block cursor-pointer space-y-2 rounded-md border border-transparent px-3 py-3 transition-colors duration-150 outline-none hover:border-border hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=selected]:border-border data-[state=selected]:bg-trace-row-selected"
+          className="mx-2 block cursor-pointer space-y-1.5 rounded-md border border-transparent px-3 py-3 transition-colors duration-150 outline-none hover:border-border hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=selected]:border-border data-[state=selected]:bg-trace-row-selected"
         />
       }
     >
       <div role="gridcell" className="line-clamp-2 text-[13px] leading-5 font-medium text-pretty text-foreground">
+        {unread && <span className="mr-1.5 inline-block size-1.5 rounded-full bg-primary" aria-label="Unread" />}
         {row.title}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -107,7 +108,15 @@ function FindingRow({ row, now }: { row: InboxRow; now: number }) {
   );
 }
 
-function FindingList({ rows, now }: { rows: readonly InboxRow[]; now: number }) {
+function FindingList({
+  rows,
+  now,
+  read,
+}: {
+  rows: readonly InboxRow[];
+  now: number;
+  read: Readonly<Record<string, string>>;
+}) {
   const groups = PRIORITY_ORDER.map((priority) => ({
     priority,
     rows: rows.filter((row) => row.priority === priority),
@@ -118,7 +127,7 @@ function FindingList({ rows, now }: { rows: readonly InboxRow[]; now: number }) 
         <div role="rowgroup" key={group.priority} aria-label={`${PRIORITY_LABEL[group.priority]} priority findings`}>
           <div
             role="row"
-            className="sticky top-0 z-raised flex items-center gap-2 border-b bg-background px-4 py-3 text-xs font-medium text-muted-foreground"
+            className="sticky top-0 z-raised flex items-center gap-2 border-b bg-background px-4 py-2 text-xs font-medium text-muted-foreground"
           >
             <PriorityDot priority={group.priority} />
             <span role="columnheader">{PRIORITY_LABEL[group.priority]} priority</span>
@@ -126,7 +135,7 @@ function FindingList({ rows, now }: { rows: readonly InboxRow[]; now: number }) 
           </div>
           <div className="space-y-1 py-2">
             {group.rows.map((row) => (
-              <FindingRow key={row.key} row={row} now={now} />
+              <FindingRow key={row.key} row={row} now={now} unread={isFindingUnread(row, read)} />
             ))}
           </div>
         </div>
@@ -147,6 +156,7 @@ function InboxDetail({
   onReview: (row: InboxRow, status: Finding["status"], reason: string) => void;
 }) {
   const { close } = useInspector<InboxRow>();
+  useMarkFindingsRead(row.sources);
   const { evidence, setEvidence } = useEvidenceRoute();
   const owner = row.sources.find(
     ({ finding }) =>
@@ -182,19 +192,28 @@ function InboxDetail({
   );
 }
 
-export function FindingsView({ agent = "", readOnly = false }: { agent?: string; readOnly?: boolean }) {
+export function FindingsView({
+  agent = "",
+  readOnly = false,
+  pageAgentFilter = false,
+}: {
+  agent?: string;
+  readOnly?: boolean;
+  pageAgentFilter?: boolean;
+}) {
   const api = useLensApi();
   const list = useQuery({ ...lensQueries.list(api), refetchInterval: 15_000 });
   const update = useLensUpdate();
   const { issueKey, setIssueKey } = useIssueRoute();
-  const { openDialog } = useDialogRoute();
   const filters = useInboxFilters();
   const now = useNow(30000);
+  const [read] = useFindingReadState();
   const all = filterInbox(inboxRows(list.data?.lenses ?? []), {
     agent: agent || ALL_AGENTS,
     priority: "all",
   });
-  const rows = filterInbox(all, { ...filters, agent: agent || filters.agent });
+  const scopedAgent = agent || (pageAgentFilter ? ALL_AGENTS : filters.agent);
+  const rows = filterInbox(all, { ...filters, agent: scopedAgent });
   const selected =
     all.find((row) => row.sources.some(({ lens, finding }) => findingKey(lens, finding) === issueKey)) ?? null;
   const agents = [
@@ -229,17 +248,14 @@ export function FindingsView({ agent = "", readOnly = false }: { agent?: string;
         <LensPageHeader
           page="findings"
           title="Findings"
-          actions={!readOnly && (
-            <Button size="sm" onClick={() => openDialog("new")}>
-              <Plus aria-hidden="true" className="size-4" />New investigation
-            </Button>
-          )}
           description={
-            agent ? "Issues and improvements from this agent’s traces." : "Issues and improvements across your agents."
+            agent
+              ? "Issues and improvements from this agent’s traces. Open a finding to mark it read. New evidence makes it unread again. Read state is saved in this browser."
+              : "Issues and improvements across your agents. Open a finding to mark it read. New evidence makes it unread again. Read state is saved in this browser."
           }
         />
         <AutomaticAnalysis
-          agent={agent || (filters.agent === ALL_AGENTS ? "" : filters.agent)}
+          agent={scopedAgent === ALL_AGENTS ? "" : scopedAgent}
           lenses={list.data?.lenses ?? []}
           investigator={list.data?.investigator}
           readOnly={readOnly}
@@ -254,14 +270,14 @@ export function FindingsView({ agent = "", readOnly = false }: { agent?: string;
             }}
           />
         )}
-        <div className="lens-page-body flex min-h-0 flex-1">
-          <div className="lens-panel flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <section
               aria-label="Findings list"
               className={`flex min-h-0 w-full flex-col border-r @3xl/findings:w-72 @3xl/findings:shrink-0 @5xl/findings:w-80 ${selected ? "hidden @3xl/findings:flex" : "flex"}`}
             >
-              <div className="lens-toolbar flex shrink-0 items-center gap-2 border-b px-3 py-3">
-                {!agent && (
+              <div className="lens-toolbar flex shrink-0 items-center gap-2 border-b px-3 py-2">
+                {!agent && !pageAgentFilter && (
                   <FilterSelect
                     label="Filter by agent"
                     value={filters.agent}
@@ -276,12 +292,12 @@ export function FindingsView({ agent = "", readOnly = false }: { agent?: string;
                   onChange={filters.setPriority}
                 />
               </div>
-              <FindingList rows={rows} now={now} />
+              <FindingList rows={rows} now={now} read={read} />
               {!rows.length && !list.error && (
                 <p className="lens-empty-state px-4 py-16 text-center text-xs leading-6 text-muted-foreground">
                   {all.length
                     ? "No findings match these filters."
-                    : "No findings yet. Automatic analysis checks your traces and reports problems here."}
+                    : "No open findings. Lens reports problems here when an investigation finds supporting trace evidence."}
                 </p>
               )}
               <footer className="flex h-9 shrink-0 items-center border-t px-3 text-xs text-muted-foreground">
@@ -306,7 +322,19 @@ export function FindingsView({ agent = "", readOnly = false }: { agent?: string;
                   <p className="max-w-64 text-center text-xs leading-6">
                     Select a finding to see how often it happens and where.
                   </p>
-                ) : null}
+                ) : (
+                  <div className="max-w-sm space-y-2 text-center">
+                    <p className="font-medium text-foreground">Find problems in your agent’s runs</p>
+                    <p className="text-sm leading-6">
+                      Lens creates an investigation for each new agent and runs it every 24 hours by default. Select an
+                      agent to see its schedule and past runs in the bar above.
+                    </p>
+                    <p className="text-xs leading-5">
+                      The first automatic investigation needs 10 traces and an analysis model. Each finding links to the
+                      traces behind it.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>

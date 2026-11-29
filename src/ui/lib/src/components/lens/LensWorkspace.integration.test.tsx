@@ -20,15 +20,20 @@ const expectUrl = (onUrlUpdate: ReturnType<typeof vi.fn>, check: (params: URLSea
 const defaultResponse = (path: string, connected: boolean) =>
   Response.json(
     path === "/lens/admin/alerts/rules/overview"
-      ? { since: new Date().toISOString(), limit: 500, truncated: false, matches: [] }
-      : path === "/lens/service"
       ? {
-          configured: connected,
-          connected,
-          url: "https://lens.test",
-          status: { storage_ready: connected, credentials_ready: true },
+          since: new Date().toISOString(),
+          limit: 500,
+          truncated: false,
+          matches: [],
         }
-      : { data: [], traces: connected, requests: false },
+      : path === "/lens/service"
+        ? {
+            configured: connected,
+            connected,
+            url: "https://lens.test",
+            status: { storage_ready: connected, credentials_ready: true },
+          }
+        : { data: [], traces: connected, requests: false },
   );
 
 const network = vi.fn<typeof fetch>();
@@ -44,7 +49,12 @@ beforeEach(() => {
     if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: false });
     if (path === "/v1/traces/agents") return Response.json({ agents: [] });
     if (path === "/lens/service")
-      return Response.json({ configured: false, connected: false, url: "", status: { storage_ready: false } });
+      return Response.json({
+        configured: false,
+        connected: false,
+        url: "",
+        status: { storage_ready: false },
+      });
     return defaultResponse(path, false);
   });
 });
@@ -52,14 +62,19 @@ beforeEach(() => {
 it("opens Investigations from embedded navigation and deletes only after confirmation", async () => {
   const user = userEvent.setup();
   const [first, second] = createLensDemoData().lenses;
-  const kept = { ...second, id: "auto-agent-kept", settings: { ...second.settings, name: "Automatic analysis" } };
+  const kept = {
+    ...second,
+    id: "auto-agent-kept",
+    settings: { ...second.settings, name: "Automatic analysis" },
+  };
   let lenses = [first, kept];
   const remove = vi.fn();
   network.mockImplementation(async (input, init) => {
     const { method, path } = await readRequest(input, init);
     if (method === "DELETE") {
       remove(path);
-      if (path !== `/lens/admin/${first.id}`) return Response.json({ detail: "Unknown investigation" }, { status: 404 });
+      if (path !== `/lens/admin/${first.id}`)
+        return Response.json({ detail: "Unknown investigation" }, { status: 404 });
       lenses = [kept];
       return new Response(null, { status: 204 });
     }
@@ -73,11 +88,15 @@ it("opens Investigations from embedded navigation and deletes only after confirm
     </LensHostProvider>,
     { searchParams: "?tab=findings" },
   );
-  await user.click(await screen.findByRole("tab", { name: "Investigations" }));
+  await user.click(await screen.findByRole("button", { name: "View all investigations" }));
   const row = await screen.findByRole("row", { name: first.settings.name });
-  const deleteButton = within(row).getByRole("button", { name: `Delete ${first.settings.name}` });
+  const deleteButton = within(row).getByRole("button", {
+    name: `Delete ${first.settings.name}`,
+  });
   await user.click(deleteButton);
-  const confirmation = screen.getByRole("dialog", { name: "Delete investigation?" });
+  const confirmation = screen.getByRole("dialog", {
+    name: "Delete investigation?",
+  });
   expect(confirmation).toHaveTextContent(first.settings.name);
   expect(confirmation).toHaveTextContent("Past spend records will be kept");
   expect(confirmation).not.toHaveTextContent("Lens won’t recreate it");
@@ -87,13 +106,19 @@ it("opens Investigations from embedded navigation and deletes only after confirm
   expect(remove).not.toHaveBeenCalled();
 
   await user.click(deleteButton);
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete investigation" }));
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Delete investigation",
+    }),
+  );
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(remove).toHaveBeenCalledExactlyOnceWith(`/lens/admin/${first.id}`);
   expect(screen.queryByRole("row", { name: first.settings.name })).not.toBeInTheDocument();
   expect(screen.getByRole("row", { name: kept.settings.name })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Delete Automatic analysis" }));
-  const automaticConfirmation = screen.getByRole("dialog", { name: "Delete investigation?" });
+  const automaticConfirmation = screen.getByRole("dialog", {
+    name: "Delete investigation?",
+  });
   expect(automaticConfirmation).toHaveTextContent("Lens won’t recreate it");
   expect(automaticConfirmation).toHaveTextContent("Pause automatic analysis instead if you might want to resume it");
   await user.click(within(automaticConfirmation).getByRole("button", { name: "Cancel" }));
@@ -101,7 +126,7 @@ it("opens Investigations from embedded navigation and deletes only after confirm
   expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
 });
 
-it("keeps the Investigations list open after closing an investigation from a bare lens link", async () => {
+it("returns to Findings from an investigation opened by a bare lens link", async () => {
   const user = userEvent.setup();
   const saved = createLensDemoData().lenses[0];
   renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
@@ -109,9 +134,9 @@ it("keeps the Investigations list open after closing an investigation from a bar
   });
 
   expect(await screen.findByRole("heading", { name: saved.settings.name })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Close investigation (Esc)" }));
-  expect(screen.getByRole("tab", { name: "Investigations", selected: true })).toBeVisible();
-  expect(screen.getByRole("row", { name: saved.settings.name, selected: false })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Findings", exact: true }));
+  expect(screen.getByRole("tab", { name: "Findings", selected: true })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "View all investigations" })).toBeVisible();
 });
 
 it("connects gateway models on the first embedded visit before opening Settings", async () => {
@@ -123,15 +148,16 @@ it("connects gateway models on the first embedded visit before opening Settings"
       connect(request.body);
       connected = true;
     }
-    if (request.path.startsWith("/lens/admin/gateway")) return Response.json({
-      configured: connected,
-      connected,
-      supports_gateway_connect: true,
-      api_base: connected ? "https://gateway.test/v1" : null,
-      analysis_models: connected ? 1 : 0,
-      evaluation_models: 0,
-      error: null,
-    });
+    if (request.path.startsWith("/lens/admin/gateway"))
+      return Response.json({
+        configured: connected,
+        connected,
+        supports_gateway_connect: true,
+        api_base: connected ? "https://gateway.test/v1" : null,
+        analysis_models: connected ? 1 : 0,
+        evaluation_models: 0,
+        error: null,
+      });
     if (request.path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
     if (request.path === "/v1/traces/agents") return Response.json({ agents: [] });
     return defaultResponse(request.path, true);
@@ -162,13 +188,14 @@ it("keeps a failed automatic connection in Settings and shares its retry state",
         return Response.json({ detail: "The gateway could not create the Lens key" }, { status: 503 });
       configured = true;
     }
-    if (request.path.startsWith("/lens/admin/gateway")) return Response.json({
-      configured,
-      connected: configured,
-      supports_gateway_connect: true,
-      analysis_models: configured ? 1 : 0,
-      evaluation_models: 0,
-    });
+    if (request.path.startsWith("/lens/admin/gateway"))
+      return Response.json({
+        configured,
+        connected: configured,
+        supports_gateway_connect: true,
+        analysis_models: configured ? 1 : 0,
+        evaluation_models: 0,
+      });
     if (request.path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
     if (request.path === "/v1/traces/agents") return Response.json({ agents: [] });
     return defaultResponse(request.path, true);
@@ -210,25 +237,59 @@ it("opens the evidence step from an Alerts match without an overview excerpt", a
   network.mockImplementation(async (input) => {
     const path = requestPath(input);
     if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
-    if (path === "/v1/traces") return Response.json({ data: [{ ...trace.summary, trace_ref }], next_cursor: null });
+    if (path === "/v1/traces")
+      return Response.json({
+        data: [{ ...trace.summary, trace_ref }],
+        next_cursor: null,
+      });
     if (path === "/v1/traces/agents") return Response.json({ agents: [] });
-    if (path === "/lens/admin/signals/overview") return Response.json({
-      since: match.classified_at, limit: 500, truncated: false, evaluated: 1, failed: 0, partial: 0,
-      matches: [{ ...match, flags: [flag] }],
-    });
-    if (path === "/lens/admin/signals") return Response.json({
-      model: match.model, threshold: 0.8,
-      signals: [other, flag].map(({ signal_id, name }) => ({ id: signal_id, name, question: `Did this run show ${name}?` })),
-    });
-    if (path === "/lens/admin/traces/signals") return Response.json([
-      { ...match, flags: [
-        { ...other, evidence: { span_id: trace.spans[0].span_id, quote: "I cannot help with that." } },
-        { ...flag, evidence: { span_id: step.span_id, quote } },
-      ] },
-    ]);
-    if (path === tracePath) return Response.json({ ...trace, summary: { ...trace.summary, trace_ref } });
+    if (path === "/lens/admin/signals/overview")
+      return Response.json({
+        since: match.classified_at,
+        limit: 500,
+        truncated: false,
+        evaluated: 1,
+        failed: 0,
+        partial: 0,
+        matches: [{ ...match, flags: [flag] }],
+      });
+    if (path === "/lens/admin/signals")
+      return Response.json({
+        model: match.model,
+        threshold: 0.8,
+        signals: [other, flag].map(({ signal_id, name }) => ({
+          id: signal_id,
+          name,
+          question: `Did this run show ${name}?`,
+        })),
+      });
+    if (path === "/lens/admin/traces/signals")
+      return Response.json([
+        {
+          ...match,
+          flags: [
+            {
+              ...other,
+              evidence: {
+                span_id: trace.spans[0].span_id,
+                quote: "I cannot help with that.",
+              },
+            },
+            { ...flag, evidence: { span_id: step.span_id, quote } },
+          ],
+        },
+      ]);
+    if (path === tracePath)
+      return Response.json({
+        ...trace,
+        summary: { ...trace.summary, trace_ref },
+      });
     if (path === `${tracePath}/spans/${step.span_id}`)
-      return Response.json({ span_id: step.span_id, output: quote, attributes: {} });
+      return Response.json({
+        span_id: step.span_id,
+        output: quote,
+        attributes: {},
+      });
     if (path === `/lens/traces/${trace_id}/conversation`) return Response.json({ turns: [], next_cursor: null });
     if (path === "/lens/admin/traces/findings" || path === "/lens/admin/feedback/summary") return Response.json([]);
     if (path === "/lens/feedback") return Response.json({ trace_id, trace_ref, feedback: [] });
@@ -237,7 +298,11 @@ it("opens the evidence step from an Alerts match without an overview excerpt", a
   renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
     searchParams: "?tab=alerts",
   });
-  await user.click(await screen.findByRole("button", { name: `Open ${flag.name} in trace ${trace_id}` }));
+  await user.click(
+    await screen.findByRole("button", {
+      name: `Open ${flag.name} in trace ${trace_id}`,
+    }),
+  );
   const evidence = within(await screen.findByRole("dialog", { name: "Alert evidence" }));
   expect(await evidence.findByText(quote)).toBeVisible();
   await user.click(evidence.getByRole("button", { name: "Open trace", exact: true }));
@@ -253,11 +318,11 @@ it.each(["home", "agents", "traces"])("offers setup instructions immediately fro
     onUrlUpdate,
   });
   if (tab !== "home") {
-    await user.click(await screen.findByRole("button", { name: "Connect project" }));
+    await user.click(await screen.findByRole("button", { name: "Connect agent" }));
     await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("home"));
   }
-  expect(await screen.findByRole("heading", { name: "Connect a new agent" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Home", selected: true })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Connect agent", level: 1 })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Connect an agent" })).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "Agent name" })).not.toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: "Your project" })).not.toBeInTheDocument();
   expect(screen.queryByRole("navigation", { name: "Setup progress" })).not.toBeInTheDocument();
@@ -268,12 +333,16 @@ it.each(["home", "agents", "traces"])("offers setup instructions immediately fro
   expect(instructions).not.toContain("Lens tracing key:");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Get Lens running" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "The gateway that helps your agents improve" })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", {
+      name: "The gateway that helps your agents improve",
+    }),
+  ).not.toBeInTheDocument();
   const requests = await Promise.all(network.mock.calls.map(([input, init]) => readRequest(input, init)));
   expect(requests.filter(({ method }) => method !== "GET")).toEqual([]);
 });
 
-it("should keep Home selected when connected agents load and offer their directory", async () => {
+it("keeps the connection flow open while agents load and offers their directory", async () => {
   const user = userEvent.setup();
   const onUrlUpdate = vi.fn();
   window.localStorage.setItem("litellm.lens.agent", "moyai");
@@ -281,14 +350,25 @@ it("should keep Home selected when connected agents load and offer their directo
     const path = requestPath(input);
     if (path === "/v1/traces/agents")
       return Response.json({
-        agents: [{ name: "moyai", runs: 1, failed_runs: 0, frameworks: [], last_seen: new Date().toISOString() }],
+        agents: [
+          {
+            name: "moyai",
+            runs: 1,
+            failed_runs: 0,
+            frameworks: [],
+            last_seen: new Date().toISOString(),
+          },
+        ],
       });
     if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
     return defaultResponse(path, true);
   });
-  renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, { onUrlUpdate });
-  expect(await screen.findByRole("heading", { name: "Connect a new agent" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Home", selected: true })).toBeVisible();
+  renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
+    onUrlUpdate,
+    searchParams: "?tab=home",
+  });
+  expect(await screen.findByRole("heading", { name: "Connect agent", level: 1 })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Connect an agent" })).toBeVisible();
   expect(onUrlUpdate).not.toHaveBeenCalled();
   await user.click(await screen.findByRole("button", { name: "View agents" }));
   expect(await screen.findByRole("button", { name: "Open moyai" })).toBeVisible();
@@ -314,12 +394,23 @@ it("returns from GitHub to the callback agent’s repository picker and clears t
     const request = await readRequest(input, init);
     if (request.path === "/lens/github/status") {
       statusAgent(request.query.get("agent"));
-      return Response.json({ configured: true, app_slug: "lens-qa", connection: connected ? connection : null });
+      return Response.json({
+        configured: true,
+        app_slug: "lens-qa",
+        connection: connected ? connection : null,
+      });
     }
     if (request.path === "/lens/github/authorizations/qa-callback")
       return Response.json({
         status: "ready",
-        repositories: [{ id: 101, full_name: "lens-test/agent", installation_id: 17, default_branch: "main" }],
+        repositories: [
+          {
+            id: 101,
+            full_name: "lens-test/agent",
+            installation_id: 17,
+            default_branch: "main",
+          },
+        ],
       });
     if (request.path === "/lens/github/connections/qa-agent" && request.method === "PUT") {
       connect(request.body);
@@ -351,7 +442,10 @@ it("returns from GitHub to the callback agent’s repository picker and clears t
   );
   await user.click(within(dialog).getByRole("button", { name: "Connect repository" }));
   expect(await within(dialog).findByRole("heading", { name: "GitHub connected" })).toBeVisible();
-  expect(connect).toHaveBeenCalledExactlyOnceWith({ authorization_id: "qa-callback", repository_id: 101 });
+  expect(connect).toHaveBeenCalledExactlyOnceWith({
+    authorization_id: "qa-callback",
+    repository_id: 101,
+  });
   expect(statusAgent).toHaveBeenCalledWith("qa-agent");
   expect(statusAgent).not.toHaveBeenCalledWith("other-agent");
   await expectUrl(onUrlUpdate, (url) => expect(url.has("github_authorization")).toBe(false));
@@ -364,14 +458,31 @@ it("returns from GitHub to the callback agent’s repository picker and clears t
 it("keeps background agent traffic out of the Home connection result", async () => {
   network.mockImplementation(async (input) => {
     const path = requestPath(input);
-    if (path === "/v1/traces/agents") return Response.json({ agents: [{ name: "background-agent", runs: 3, failed_runs: 0, frameworks: [], last_seen: new Date().toISOString() }] });
+    if (path === "/v1/traces/agents")
+      return Response.json({
+        agents: [
+          {
+            name: "background-agent",
+            runs: 3,
+            failed_runs: 0,
+            frameworks: [],
+            last_seen: new Date().toISOString(),
+          },
+        ],
+      });
     if (path === "/lens/admin/tracing/keys") return Response.json([]);
     if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
     return defaultResponse(path, true);
   });
-  renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, { searchParams: "?tab=home&agent=previous-agent" });
+  renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
+    searchParams: "?tab=home&agent=previous-agent",
+  });
   await userEvent.setup().click(await screen.findByRole("radio", { name: /Standalone Lens/ }));
-  expect(await screen.findByRole("button", { name: "Copy instructions with new key" })).toBeVisible();
+  expect(
+    await screen.findByRole("button", {
+      name: "Copy instructions with new key",
+    }),
+  ).toBeVisible();
   const connection = within(screen.getByRole("region", { name: "Trace delivery" }));
   expect(connection.getByText("Run one task")).toBeVisible();
   expect(connection.queryByRole("button", { name: "Open trace" })).not.toBeInTheDocument();
@@ -399,13 +510,17 @@ it("opens instructions from a legacy setup link in Traces without creating anoth
   await user.click(await screen.findByRole("radio", { name: /Standalone Lens/ }));
   await user.click(await screen.findByRole("button", { name: "Use an existing key" }));
   expect(await screen.findByRole("button", { name: "Copy setup instructions" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Home", selected: true })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Connect an agent" })).toBeVisible();
   expect(screen.queryByRole("navigation", { name: "Setup progress" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Copy setup instructions" }));
   expect(await navigator.clipboard.readText()).toContain("LITELLM_TRACING_KEY");
   await user.click(screen.getByRole("tab", { name: "Traces" }));
-  expect(await screen.findByRole("heading", { name: "Your first trace will appear here" })).toBeVisible();
-  await user.click(screen.getByRole("tab", { name: "Home" }));
+  expect(
+    await screen.findByRole("heading", {
+      name: "Your first trace will appear here",
+    }),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Continue setup" }));
   expect(await screen.findByRole("button", { name: "Copy setup instructions" })).toBeVisible();
   await expectUrl(onUrlUpdate, (url) => expect(url.get("connect_step")).toBe("verify"));
   const requests = await Promise.all(network.mock.calls.map(([input, init]) => readRequest(input, init)));
@@ -418,7 +533,12 @@ it("keeps installation controls mounted while readiness retries and continues af
   const listResponse = vi.fn<() => Promise<Response>>(async () => unavailable());
   const traceResponse = vi.fn(() => Response.json({ detail: "Tracing is not enabled" }, { status: 501 }));
   const serviceResponse = vi.fn(() =>
-    Response.json({ configured: false, connected: false, url: "", status: { storage_ready: false } }),
+    Response.json({
+      configured: false,
+      connected: false,
+      url: "",
+      status: { storage_ready: false },
+    }),
   );
   network.mockImplementation(async (input) => {
     const path = requestPath(input);
@@ -432,6 +552,7 @@ it("keeps installation controls mounted while readiness retries and continues af
     <LensHostProvider host={{ surface: "embedded", analysis: "deployment" }}>
       <LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />
     </LensHostProvider>,
+    { searchParams: "?setup=lens" },
   );
   const setup = within(await screen.findByRole("region", { name: "Get Lens running" }));
   expect(await setup.findByRole("link", { name: "Helm setup" })).toBeVisible();
@@ -452,7 +573,12 @@ it("keeps installation controls mounted while readiness retries and continues af
   listResponse.mockImplementation(async () => Response.json({ lenses: [], workers: [], tracing_enabled: true }));
   traceResponse.mockImplementation(() => Response.json({ data: [], next_cursor: null }));
   serviceResponse.mockImplementation(() =>
-    Response.json({ configured: true, connected: true, url: "https://lens.test", status: { storage_ready: true } }),
+    Response.json({
+      configured: true,
+      connected: true,
+      url: "https://lens.test",
+      status: { storage_ready: true },
+    }),
   );
   await user.click(await setup.findByRole("button", { name: "Check setup" }));
   await user.click(await setup.findByRole("button", { name: "Continue to your agent" }));
@@ -468,13 +594,13 @@ describe("Lens interactive demo", () => {
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Internal User" readOnly={false} />, {
       onUrlUpdate,
     });
-    expect(await screen.findByRole("heading", { name: "Connect a new agent" })).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Waiting for traces" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Preview sample" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("switch", { name: "Demo data" }));
     expect(await screen.findByText("Where is order #1042?")).toBeVisible();
     expect(screen.getByRole("switch", { name: "Demo data" })).toBeChecked();
     await expectUrl(onUrlUpdate, (url) => expect(url.get("demo")).toBe("true"));
-    expect(screen.getByRole("button", { name: "Connect project" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Connect agent" })).toBeDisabled();
     network.mockClear();
     expect(screen.getByText("Where is order #1042?")).toBeVisible();
     const search = screen.getByRole("combobox", { name: "Search runs" });
@@ -488,7 +614,7 @@ describe("Lens interactive demo", () => {
     await expectUrl(onUrlUpdate, (url) => expect(url.get("q")).toBe("agent:support_agent status:error"));
     await user.click(screen.getByRole("tab", { name: "Findings" }));
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "New investigation" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "View all investigations" })).toBeVisible();
     expect(network).not.toHaveBeenCalled();
     await user.click(screen.getByRole("switch", { name: "Demo data" }));
     expect(await screen.findByText(/Findings require proxy administrator access/)).toBeVisible();
@@ -506,11 +632,15 @@ describe("Lens interactive demo", () => {
     });
     expect(await screen.findByRole("switch", { name: "Demo data" })).toBeChecked();
     await user.click(await screen.findByText("Where is order #1042?"));
-    const drawer = await screen.findByRole("complementary", { name: "Trace details" });
+    const drawer = await screen.findByRole("complementary", {
+      name: "Trace details",
+    });
     await expectUrl(onUrlUpdate, (url) => expect(url.get("trace")).toBeTruthy());
     const openRun = lastUrl(onUrlUpdate);
     expect(openRun.get("demo")).toBe("true");
     const run = createLensDemoData().runs.find(({ trace }) => trace.summary.trace_id === openRun.get("trace"));
+    expect(within(drawer).getByRole("tab", { name: "Thread", selected: true })).toBeVisible();
+    await user.click(within(drawer).getByRole("tab", { name: "Steps" }));
     const steps = await within(drawer).findAllByRole("treeitem");
     const step = steps.find((row) => run?.trace.spans.some((span) => span.span_id === row.getAttribute("data-row-id")));
     await user.click(step!);
@@ -522,7 +652,7 @@ describe("Lens interactive demo", () => {
     await expectUrl(onUrlUpdate, (url) => expect(url.get("view")).toBe("thread"));
     expect(network).not.toHaveBeenCalled();
     await user.click(screen.getByRole("switch", { name: "Demo data" }));
-    expect(await screen.findByRole("region", { name: "Connect an agent" })).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Waiting for traces" })).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await expectUrl(onUrlUpdate, (url) => expect([...url.keys()]).toEqual([]));
   });
@@ -554,7 +684,9 @@ describe("Lens interactive demo", () => {
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Internal User" readOnly={false} />, {
       searchParams: `?demo=true&trace=${run.summary.trace_id}&span=${step.span_id}&span_tab=request`,
     });
-    const drawer = await screen.findByRole("complementary", { name: "Trace details" });
+    const drawer = await screen.findByRole("complementary", {
+      name: "Trace details",
+    });
     expect(await within(drawer).findByRole("treeitem", { selected: true })).toHaveAttribute(
       "data-row-id",
       step.span_id,
@@ -572,8 +704,14 @@ describe("Lens interactive demo", () => {
     });
     await user.click(await screen.findByRole("switch", { name: "Demo data" }));
     network.mockClear();
-    await user.click(await screen.findByRole("row", { name: /Repeated lookups leave customers without an answer/ }));
-    const finding = screen.getByRole("complementary", { name: "Finding details" });
+    await user.click(
+      await screen.findByRole("row", {
+        name: /Repeated lookups leave customers without an answer/,
+      }),
+    );
+    const finding = screen.getByRole("complementary", {
+      name: "Finding details",
+    });
     expect(within(finding).getByText(/The support agent retries/)).toBeVisible();
     await user.click(within(finding).getAllByRole("button", { name: "View span" })[0]);
     expect(await screen.findByRole("complementary", { name: "Span details" })).toHaveTextContent(
@@ -615,7 +753,10 @@ describe("Lens interactive demo", () => {
         });
       if (path.endsWith("/reviews")) return Response.json({ reviews: [], reviewed: saved.jobs[0].reviewed });
       if (path.endsWith("/runs")) return Response.json(saved.jobs);
-      if (path === "/v1/traces") return Response.json({ data: data.runs.map((run) => run.trace.summary) });
+      if (path === "/v1/traces")
+        return Response.json({
+          data: data.runs.map((run) => run.trace.summary),
+        });
       if (path === "/lens/admin/traces/findings") return Response.json([]);
       if (path === "/lens/admin/feedback/summary") return Response.json([]);
       return defaultResponse(path, true);
@@ -626,10 +767,14 @@ describe("Lens interactive demo", () => {
     expect(await screen.findByRole("table", { name: "Investigations" })).toBeVisible();
     expect(await screen.findByRole("heading", { name: saved.settings.name })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Preview sample" })).not.toBeInTheDocument();
-    await user.click(within(screen.getByRole("tablist", { name: "Lens" })).getByRole("tab", { name: "Traces" }));
+    await user.click(
+      within(screen.getByRole("tablist", { name: "Lens" })).getByRole("tab", {
+        name: "Traces",
+      }),
+    );
     expect(await screen.findByText("Where is order #1042?")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Preview sample" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Connect project" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Connect agent" })).toBeEnabled();
   });
 
   it("uses one demo switch across setup, existing investigations, and demo traces", async () => {
@@ -650,9 +795,13 @@ describe("Lens interactive demo", () => {
       return defaultResponse(path, false);
     });
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />);
-    expect(await screen.findByRole("region", { name: "Connect an agent" })).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Waiting for traces" })).toBeVisible();
     expect(screen.getAllByRole("switch", { name: "Demo data" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /Preview sample|Explore with sample data/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: /Preview sample|Explore with sample data/,
+      }),
+    ).not.toBeInTheDocument();
     const tabs = within(screen.getByRole("tablist", { name: "Lens" }));
     await user.click(tabs.getByRole("tab", { name: "Findings" }));
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
@@ -684,10 +833,10 @@ describe("Lens interactive demo", () => {
     });
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />);
     const tab = within(screen.getByRole("tablist", { name: "Lens" })).getByRole("tab", { name: "Findings" });
-    await waitFor(() => expect(tab).toHaveAccessibleDescription("Analysis is running"));
+    await waitFor(() => expect(tab).toHaveAccessibleDescription(/Analysis is running/));
     lenses.mockReturnValue([withJob("completed")]);
     await testQueryClient.refetchQueries({ queryKey: lensKeys.lists() });
-    await waitFor(() => expect(tab).toHaveAccessibleDescription(""));
+    await waitFor(() => expect(tab).not.toHaveAccessibleDescription(/Analysis is running/));
   });
 
   it("opens investigation setup in Findings and returns to analysis settings when cancelled", async () => {
@@ -749,7 +898,11 @@ describe("Lens interactive demo", () => {
           workers: workers(),
           tracing_enabled: true,
         });
-      if (path.endsWith("/reviews")) return Response.json({ reviews: [], reviewed: saved.jobs[0].reviewed });
+      if (path.endsWith("/reviews"))
+        return Response.json({
+          reviews: [],
+          reviewed: saved.jobs[0].reviewed,
+        });
       if (path.endsWith("/runs")) return Response.json(saved.jobs);
       if (path === "/v1/traces") return Response.json({ detail: "Tracing is not enabled" }, { status: 501 });
       return defaultResponse(path, true);
@@ -767,7 +920,7 @@ describe("Lens interactive demo", () => {
     await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("settings"));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const panel = within(screen.getByRole("region", { name: "Settings" }));
-    expect(panel.getByText("Tracing enabled", { exact: true })).toBeVisible();
+    expect(panel.getByText("Tracing enabled", { exact: true })).not.toBeVisible();
     expect(panel.getByRole("heading", { name: "Analysis", exact: true })).toBeVisible();
     expect(await panel.findByText("Analysis is configured")).toBeVisible();
     expect(panel.getByText("1 analysis model available")).toBeVisible();
@@ -777,9 +930,11 @@ describe("Lens interactive demo", () => {
     await testQueryClient.refetchQueries({ queryKey: lensKeys.lists() });
     await waitFor(() => expect(settings).toHaveAttribute("title", "Configure analysis"));
     expect(await panel.findByText("Models are configured; waiting for the analysis worker")).toBeVisible();
-    await user.click(panel.getByRole("button", { name: "Connect project" }));
+    await user.click(panel.getByRole("tab", { name: "Tracing", exact: true }));
+    expect(panel.getByText("Tracing enabled", { exact: true })).toBeVisible();
+    await user.click(panel.getByRole("button", { name: "Connect agent" }));
     await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("home"));
-    expect(tabs.getByRole("tab", { name: "Home" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { name: "Connect agent", level: 1 })).toBeVisible();
     expect(
       await screen.findByRole("button", {
         name: surface === "standalone" ? "Copy instructions with new key" : "Copy setup instructions",
@@ -803,7 +958,7 @@ describe("Lens interactive demo", () => {
       return defaultResponse(path, true);
     });
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
-      searchParams: "?tab=findings",
+      searchParams: "?tab=findings&agent=support_agent",
       onUrlUpdate,
     });
     const guide = within(await screen.findByRole("region", { name: "Findings settings" }));
@@ -847,7 +1002,10 @@ describe("Lens interactive demo", () => {
       if (path === "/lens/admin/signals") return Response.json({ model: "", threshold: 0.5, signals: [] });
       if (path === "/lens/admin/agents") return Response.json([]);
       if (path.startsWith("/lens/admin/preview")) return Response.json({ eligible: 0, selected: 0, executions: [] });
-      if (path === "/v1/traces") return Response.json({ data: [createLensDemoData().runs[0].trace.summary] });
+      if (path === "/v1/traces")
+        return Response.json({
+          data: [createLensDemoData().runs[0].trace.summary],
+        });
       if (path === "/lens/admin/traces/findings") return Response.json([]);
       if (path === "/lens/admin/feedback/summary") return Response.json([]);
       return defaultResponse(path, true);
@@ -895,7 +1053,7 @@ describe("Lens interactive demo", () => {
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly />, {
       searchParams: "?tab=settings",
     });
-    expect(await screen.findByRole("tab", { name: "Home", selected: true })).toBeVisible();
+    expect(await screen.findByRole("tab", { name: "Traces", selected: true })).toBeVisible();
   });
 
   it("turns the worker health dot off once heartbeats expire even when polling returns unchanged data", async () => {
@@ -1005,7 +1163,9 @@ it("should show only the selected agent's findings and open their report", async
   expect(screen.queryByRole("combobox", { name: "Filter by agent" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Findings settings" })).toBeVisible();
   await user.click(screen.getByRole("row", { name: research.title }));
-  const report = await screen.findByRole("complementary", { name: "Finding details" });
+  const report = await screen.findByRole("complementary", {
+    name: "Finding details",
+  });
   expect(within(report).getByRole("heading", { name: research.title })).toBeVisible();
   expect(within(report).getByText(research.description)).toBeVisible();
   expect(network).not.toHaveBeenCalled();
@@ -1037,7 +1197,9 @@ describe("Lens agent selector", () => {
       searchParams: "?demo=true",
       onUrlUpdate,
     });
-    const picker = await screen.findByRole("button", { name: "Agent: All agents" });
+    const picker = await screen.findByRole("button", {
+      name: "Agent: All agents",
+    });
     const runs = await screen.findByRole("table", { name: "Agent runs" });
     expect(await within(runs).findByText("Where is order #1042?")).toBeVisible();
     expect(within(runs).getByText("Is the checkout release ready to ship?")).toBeVisible();
@@ -1087,8 +1249,14 @@ describe("Lens agent selector", () => {
     });
     const sidebar = within(screen.getByRole("complementary", { name: "Lens navigation" }));
     expect(sidebar.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
-    const directory = await screen.findByRole("region", { name: "Agents directory" });
-    await user.click(await within(directory).findByRole("button", { name: "Open research_agent" }));
+    const directory = await screen.findByRole("region", {
+      name: "Agents directory",
+    });
+    await user.click(
+      await within(directory).findByRole("button", {
+        name: "Open research_agent",
+      }),
+    );
 
     expect(sidebar.getByRole("tab", { name: "Traces" })).toHaveAttribute("aria-selected", "true");
     expect(sidebar.getByRole("button", { name: "Agent: research_agent" })).toBeVisible();
@@ -1098,7 +1266,7 @@ describe("Lens agent selector", () => {
     expect(lastUrl(onUrlUpdate).get("tab")).toBe("traces");
     expect(lastUrl(onUrlUpdate).get("demo")).toBe("true");
 
-    await user.click(screen.getByRole("button", { name: "Agents", exact: true }));
+    await user.click(screen.getByRole("tab", { name: "Agents", exact: true }));
     expect(await screen.findByRole("region", { name: "Agents directory" })).toBeVisible();
     expect(sidebar.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
     expect(network).not.toHaveBeenCalled();
@@ -1136,17 +1304,13 @@ describe("Lens agent selector", () => {
     const tabs = screen.getByRole("tablist", { name: "Lens" });
     expect(tabs).toHaveAttribute("aria-orientation", "vertical");
     const traces = within(tabs).getByRole("tab", { name: "Traces" });
-    const alerts = within(tabs).getByRole("tab", { name: "Alerts" });
-    const profiles = within(tabs).getByRole("tab", { name: "Profiles" });
+    const agents = within(tabs).getByRole("tab", { name: "Agents" });
     const findings = within(tabs).getByRole("tab", { name: "Findings" });
     await user.click(traces);
     await user.keyboard("{ArrowDown}");
 
-    expect(alerts).toHaveFocus();
-    expect(alerts).toHaveAttribute("aria-selected", "false");
-    await user.keyboard("{ArrowDown}");
-    expect(profiles).toHaveFocus();
-    expect(profiles).toHaveAttribute("aria-selected", "false");
+    expect(agents).toHaveFocus();
+    expect(agents).toHaveAttribute("aria-selected", "false");
     await user.keyboard("{ArrowDown}");
     expect(findings).toHaveFocus();
     expect(traces).toHaveAttribute("aria-selected", "true");
@@ -1166,7 +1330,9 @@ describe("Lens agent selector", () => {
       { searchParams: "?demo=true&agent=support_agent", onUrlUpdate },
     );
     await user.click(await screen.findByText("Where is order #1042?"));
-    const drawer = await screen.findByRole("complementary", { name: "Trace details" });
+    const drawer = await screen.findByRole("complementary", {
+      name: "Trace details",
+    });
     expect(drawer).toBeVisible();
     await expectUrl(onUrlUpdate, (url) => expect(url.get("trace")).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "Agent: support_agent" }));
@@ -1195,8 +1361,8 @@ it("discovers profiles from Traces and keeps the selected agent and time range i
   });
   await user.click(await screen.findByRole("button", { name: "Task profiles" }));
   const ranked = within(await screen.findByRole("list", { name: "Profiles ranked by runs" }));
-  expect(ranked.getByRole("button", { name: /Workflows/ })).toHaveTextContent("96.3%");
-  expect(ranked.getByRole("button", { name: /Workflows/ })).toHaveTextContent("52 runs");
+  expect(ranked.getByRole("button", { name: /Workflows/ })).toHaveTextContent("7.4%");
+  expect(ranked.getByRole("button", { name: /Workflows/ })).toHaveTextContent("4 runs");
   expect(ranked.getByRole("button", { name: /Unclassified/ })).toHaveTextContent("3.7%");
   expect(screen.queryByRole("combobox", { name: "Profile agent" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Agent: support_agent" })).toBeVisible();
@@ -1230,22 +1396,53 @@ it("carries a selected profile id into the real investigation setup and matching
       return Response.json({
         window,
         coverage,
-        totals: { runs: 10, requests: 10, matched_requests: 10, cost_observations: 10, spend_usd: 1, other_agent_requests: 0, shared_requests: 0 },
+        totals: {
+          runs: 10,
+          requests: 10,
+          matched_requests: 10,
+          cost_observations: 10,
+          spend_usd: 1,
+          other_agent_requests: 0,
+          shared_requests: 0,
+        },
         profiles: [coding],
         points: [],
       });
     if (request.path === "/lens/profiles/matrix")
-      return Response.json({ window, coverage, profiles: [], models: [], cells: [], compatibility: [], other_agent_requests: 0 });
+      return Response.json({
+        window,
+        coverage,
+        profiles: [],
+        models: [],
+        cells: [],
+        compatibility: [],
+        other_agent_requests: 0,
+      });
     if (request.path === "/lens/profiles/detail")
-      return Response.json({ window, coverage, profile: coding, definition: null, runs: [], models: [] });
-    if (request.path === "/lens/profiles/taxonomy") return Response.json({ taxonomy: null, discovery_available: false, can_write: false });
-    if (request.path === "/lens/admin/preview/sample") return Response.json({ eligible: 10, selected: 10, executions: [] });
+      return Response.json({
+        window,
+        coverage,
+        profile: coding,
+        definition: null,
+        runs: [],
+        models: [],
+      });
+    if (request.path === "/lens/profiles/taxonomy")
+      return Response.json({
+        taxonomy: null,
+        discovery_available: false,
+        can_write: false,
+      });
+    if (request.path === "/lens/admin/preview/sample")
+      return Response.json({ eligible: 10, selected: 10, executions: [] });
     if (request.path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
     if (request.path === "/lens/admin/agents") return Response.json(["assistant"]);
     if (request.path === "/v1/traces/agents") return Response.json({ agents: [] });
     return defaultResponse(request.path, true);
   });
-  renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, { searchParams: "?tab=profiles&agent=assistant&hours=168" });
+  renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
+    searchParams: "?tab=profiles&agent=assistant&hours=168",
+  });
   await user.click(await screen.findByRole("button", { name: /^Coding/ }));
   await user.click(await screen.findByRole("button", { name: "Investigate these runs" }));
   expect(await screen.findByRole("region", { name: "New investigation" })).toBeVisible();
@@ -1254,10 +1451,18 @@ it("carries a selected profile id into the real investigation setup and matching
   expect(screen.getByRole("spinbutton", { name: "Review the last" })).toHaveValue(7);
   expect(await screen.findByText("10 matching runs")).toBeVisible();
   const requests = await Promise.all(network.mock.calls.map(([input, init]) => readRequest(input, init)));
-  expect(requests).toContainEqual(expect.objectContaining({
-    path: "/lens/admin/preview/sample",
-    body: expect.objectContaining({ lookback_hours: 168, selection: expect.objectContaining({ profile: "recorded:Coding", agent_name: "assistant" }) }),
-  }));
+  expect(requests).toContainEqual(
+    expect.objectContaining({
+      path: "/lens/admin/preview/sample",
+      body: expect.objectContaining({
+        lookback_hours: 168,
+        selection: expect.objectContaining({
+          profile: "recorded:Coding",
+          agent_name: "assistant",
+        }),
+      }),
+    }),
+  );
 });
 
 it("should show the signed in user in the sidebar and log out from its menu", async () => {
@@ -1265,13 +1470,18 @@ it("should show the signed in user in the sidebar and log out from its menu", as
   const signOut = vi.fn();
   const view = renderWithProviders(
     <LensHostProvider
-      host={{ surface: "standalone", user: { name: "kerry@berri.ai", role: "proxy_admin_viewer", signOut } }}
+      host={{
+        surface: "standalone",
+        user: { name: "kerry@berri.ai", role: "proxy_admin_viewer", signOut },
+      }}
     >
       <LensWorkspace accessToken="" userRole="proxy_admin_viewer" readOnly />
     </LensHostProvider>,
   );
   const sidebar = within(await screen.findByRole("complementary", { name: "Lens navigation" }));
-  const account = sidebar.getByRole("button", { name: "Account: kerry@berri.ai, Admin Viewer" });
+  const account = sidebar.getByRole("button", {
+    name: "Account: kerry@berri.ai, Admin Viewer",
+  });
   expect(account).toHaveTextContent("KE");
   expect(within(account).getByText("kerry@berri.ai")).toBeVisible();
   expect(within(account).getByText("Admin Viewer")).toBeVisible();
@@ -1281,7 +1491,9 @@ it("should show the signed in user in the sidebar and log out from its menu", as
   expect(signOut).toHaveBeenCalledOnce();
 
   await user.click(sidebar.getByRole("button", { name: "Collapse navigation" }));
-  const collapsed = sidebar.getByRole("button", { name: "Account: kerry@berri.ai, Admin Viewer" });
+  const collapsed = sidebar.getByRole("button", {
+    name: "Account: kerry@berri.ai, Admin Viewer",
+  });
   expect(within(collapsed).queryByText("kerry@berri.ai")).not.toBeInTheDocument();
   await user.click(collapsed);
   await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
@@ -1308,7 +1520,7 @@ it("uses the vertical sidebar when embedded and restores the selected view from 
     searchParams: "?demo=true&agent=support_agent&tab=traces",
     onUrlUpdate,
   });
-  expect(screen.getByRole("heading", { name: "Lens", level: 1 })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Traces", level: 1 })).toBeVisible();
   const sidebar = within(screen.getByRole("complementary", { name: "Lens navigation" }));
   expect(await sidebar.findByRole("button", { name: "Agent: support_agent" })).toBeVisible();
   expect(sidebar.getByRole("link", { name: "Documentation" })).toHaveAttribute(
@@ -1318,15 +1530,11 @@ it("uses the vertical sidebar when embedded and restores the selected view from 
   const tabs = sidebar.getByRole("tablist", { name: "Lens" });
   expect(tabs).toHaveAttribute("aria-orientation", "vertical");
   const traces = within(tabs).getByRole("tab", { name: "Traces" });
-  const alerts = within(tabs).getByRole("tab", { name: "Alerts" });
-  const profiles = within(tabs).getByRole("tab", { name: "Profiles" });
+  const agents = within(tabs).getByRole("tab", { name: "Agents" });
   const findings = within(tabs).getByRole("tab", { name: "Findings" });
   await user.click(traces);
   await user.keyboard("{ArrowDown}");
-  expect(alerts).toHaveFocus();
-  await user.keyboard("{ArrowDown}");
-  expect(profiles).toHaveFocus();
-  expect(profiles).toHaveAttribute("aria-selected", "false");
+  expect(agents).toHaveFocus();
   await user.keyboard("{ArrowDown}");
   expect(findings).toHaveFocus();
   expect(traces).toHaveAttribute("aria-selected", "true");
@@ -1357,9 +1565,10 @@ it("renders navigation in the gateway sidebar and follows its collapsed state", 
     const [target, setTarget] = useState<HTMLElement | null>(null);
     const [collapsed, setCollapsed] = useState(false);
     const Container = useMemo(
-      () => function NavigationContainer({ children }: { readonly children: ReactNode }) {
-        return target ? createPortal(children, target) : null;
-      },
+      () =>
+        function NavigationContainer({ children }: { readonly children: ReactNode }) {
+          return target ? createPortal(children, target) : null;
+        },
       [target],
     );
     return (
@@ -1368,7 +1577,12 @@ it("renders navigation in the gateway sidebar and follows its collapsed state", 
         <button onClick={() => setCollapsed(!collapsed)}>
           {collapsed ? "Expand gateway navigation" : "Collapse gateway navigation"}
         </button>
-        <LensHostProvider host={{ surface: "embedded", navigation: { Container, collapsed, onNavigate } }}>
+        <LensHostProvider
+          host={{
+            surface: "embedded",
+            navigation: { Container, collapsed, onNavigate },
+          }}
+        >
           <LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />
         </LensHostProvider>
       </>
@@ -1391,16 +1605,20 @@ it("renders navigation in the gateway sidebar and follows its collapsed state", 
   expect(onNavigate).toHaveBeenCalled();
   onNavigate.mockClear();
   await user.keyboard("{ArrowDown}");
-  expect(within(tabs).getByRole("tab", { name: "Alerts" })).toHaveFocus();
+  expect(within(tabs).getByRole("tab", { name: "Agents" })).toHaveFocus();
   await user.keyboard("{ArrowDown}");
-  expect(within(tabs).getByRole("tab", { name: "Profiles" })).toHaveFocus();
+  expect(within(tabs).getByRole("tab", { name: "Findings" })).toHaveFocus();
   await user.keyboard("{Enter}");
-  expect(within(tabs).getByRole("tab", { name: "Profiles", selected: true })).toBeVisible();
+  expect(within(tabs).getByRole("tab", { name: "Findings", selected: true })).toBeVisible();
   expect(onNavigate).toHaveBeenCalled();
-  await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("profiles"));
+  await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("findings"));
   onNavigate.mockClear();
   await user.click(sidebar.getByRole("button", { name: "Agent: support_agent" }));
-  await user.click(within(screen.getByRole("list", { name: "Agents" })).getByRole("button", { name: /release_agent/ }));
+  await user.click(
+    within(screen.getByRole("list", { name: "Agents" })).getByRole("button", {
+      name: /release_agent/,
+    }),
+  );
   expect(onNavigate).toHaveBeenCalled();
   await expectUrl(onUrlUpdate, (url) => expect(url.get("agent")).toBe("release_agent"));
   await user.click(screen.getByRole("button", { name: "Collapse gateway navigation" }));
@@ -1431,7 +1649,12 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
   function Surface() {
     const { forcedTheme } = useTheme();
     return (
-      <LensHostProvider host={{ surface: "standalone", gatewayFrameNavigation: Boolean(forcedTheme) }}>
+      <LensHostProvider
+        host={{
+          surface: "standalone",
+          gatewayFrameNavigation: Boolean(forcedTheme),
+        }}
+      >
         <LensWorkspace accessToken="" userRole="Admin" readOnly={false} />
       </LensHostProvider>
     );
@@ -1448,11 +1671,20 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
 
   const send = (command: object, source: Window = parent, origin = window.location.origin) => {
     act(() => {
-      window.dispatchEvent(new MessageEvent("message", { source, origin, data: { channel: "litellm-lens:v1", command } }));
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source,
+          origin,
+          data: { channel: "litellm-lens:v1", command },
+        }),
+      );
     });
   };
   try {
-    renderWithProviders(<HostedWorkspace />, { searchParams: "?demo=true&agent=support_agent&tab=traces", onUrlUpdate });
+    renderWithProviders(<HostedWorkspace />, {
+      searchParams: "?demo=true&agent=support_agent&tab=traces",
+      onUrlUpdate,
+    });
     expect(postMessage).toHaveBeenCalledWith({ channel: "litellm-lens:v1", type: "ready" }, window.location.origin);
     send({ type: "theme", theme: "dark" }, parent, "https://other.example");
     expect(screen.getByRole("group", { name: "Color theme" })).toBeVisible();
@@ -1461,14 +1693,17 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
     expect(document.documentElement).toHaveClass("dark");
     expect(screen.queryByRole("complementary", { name: "Lens navigation" })).not.toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Color theme" })).not.toBeInTheDocument();
-    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
-      type: "navigation",
-      navigation: expect.objectContaining({
-        activeTab: "traces",
-        currentAgent: "support_agent",
-        tabs: expect.arrayContaining([expect.objectContaining({ value: "findings" })]),
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "navigation",
+        navigation: expect.objectContaining({
+          activeTab: "traces",
+          currentAgent: "support_agent",
+          tabs: expect.arrayContaining([expect.objectContaining({ value: "findings" })]),
+        }),
       }),
-    }), window.location.origin);
+      window.location.origin,
+    );
 
     send({ type: "tab", value: "findings" }, window);
     expect(onUrlUpdate).not.toHaveBeenCalled();
@@ -1539,34 +1774,138 @@ it("should switch color themes from the sidebar and restore the saved preference
   }
 });
 
-it("keeps embedded page actions usable as forms open and the selected tab changes", async () => {
+it.each(["standalone", "embedded"] as const)(
+  "keeps %s page actions usable as forms open and the selected tab changes",
+  async (surface) => {
+    const user = userEvent.setup();
+    network.mockImplementation(async (input) => {
+      const path = requestPath(input);
+      if (path === "/lens")
+        return Response.json({
+          lenses: [],
+          workers: [],
+          tracing_enabled: true,
+        });
+      if (path === "/lens/evals" || path === "/lens/admin/datasets") return Response.json([]);
+      if (path === "/v1/traces/agents") return Response.json({ agents: [] });
+      return defaultResponse(path, true);
+    });
+    renderWithProviders(
+      <LensHostProvider host={{ surface, analysis: "deployment" }}>
+        <LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />
+      </LensHostProvider>,
+      { searchParams: "?tab=evals" },
+    );
+    const actions = within(screen.getByRole("group", { name: "Page actions" }));
+    await user.click(await actions.findByRole("button", { name: "New eval" }));
+    const form = await screen.findByRole("form", { name: "New eval" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Name", exact: true }), {
+      target: { value: "regressions" },
+    });
+    expect(actions.queryByRole("button", { name: "New eval" })).not.toBeInTheDocument();
+    await user.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(await actions.findByRole("button", { name: "New eval" })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Agents" }));
+    expect(actions.queryByRole("button", { name: "New eval" })).not.toBeInTheDocument();
+    await user.click(await actions.findByRole("button", { name: "Connect agent" }));
+    expect(
+      await screen.findByRole("button", {
+        name: surface === "standalone" ? "Copy instructions with new key" : "Copy setup instructions",
+      }),
+    ).toBeVisible();
+    expect(screen.getByRole("region", { name: "Connect an agent" })).toBeVisible();
+    expect(actions.queryByRole("button", { name: "Connect agent" })).not.toBeInTheDocument();
+  },
+);
+
+it("lets an unselected Profiles page choose an agent from its empty state", async () => {
   const user = userEvent.setup();
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?demo=true&tab=profiles&agent=*",
+  });
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Choose an agent for profiles: Select an agent",
+    }),
+  );
+  await user.click(
+    within(screen.getByRole("list", { name: "Agents" })).getByRole("button", {
+      name: /support_agent/,
+    }),
+  );
+  expect(screen.getByRole("tab", { name: "Profiles", selected: true })).toBeVisible();
+  expect(await screen.findByRole("list", { name: "Profiles ranked by runs" })).toBeVisible();
+  expect(screen.queryByText("Select an agent to explore its tasks")).not.toBeInTheDocument();
+});
+
+it("keeps page filtering visible and changes agent without leaving Findings", async () => {
+  const user = userEvent.setup();
+  const onUrlUpdate = vi.fn();
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?demo=true&tab=findings&agent=support_agent",
+    onUrlUpdate,
+  });
+  const scope = within(screen.getByRole("group", { name: "Page agent filter" }));
+  expect(scope.getByRole("button", { name: "Filter page by agent: support_agent" })).toBeVisible();
+  await user.click(scope.getByRole("button", { name: "Show all agents" }));
+  await expectUrl(onUrlUpdate, (url) => expect(url.get("agent")).toBe("*"));
+  expect(screen.getByRole("tab", { name: "Findings", selected: true })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "View all investigations" })).toBeVisible();
+  expect(screen.queryByText(/Next run:/)).not.toBeInTheDocument();
+  await user.click(scope.getByRole("button", { name: "Filter page by agent: All agents" }));
+  await user.click(
+    within(screen.getByRole("list", { name: "Agents" })).getByRole("button", {
+      name: /research_agent/,
+    }),
+  );
+  expect(
+    await scope.findByRole("button", {
+      name: "Filter page by agent: research_agent",
+    }),
+  ).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Findings", selected: true })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Datasets" }));
+  expect(screen.queryByRole("group", { name: "Page agent filter" })).not.toBeInTheDocument();
+});
+
+it("caps only unread Findings at 9+ and remembers opening one across a reload", async () => {
+  const user = userEvent.setup();
+  const lens = createLensDemoData().lenses[0];
+  const original = lens.findings.find((finding) => finding.kind === "issue")!;
+  const findings = Array.from({ length: 10 }, (_, index) => ({
+    ...original,
+    id: `finding-${index}`,
+    title: `Failure ${index}`,
+  }));
   network.mockImplementation(async (input) => {
     const path = requestPath(input);
-    if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
-    if (path === "/lens/evals" || path === "/lens/admin/datasets") return Response.json([]);
+    if (path === "/lens")
+      return Response.json({
+        lenses: [{ ...lens, findings }],
+        workers: [],
+        tracing_enabled: true,
+      });
     if (path === "/v1/traces/agents") return Response.json({ agents: [] });
     return defaultResponse(path, true);
   });
-  renderWithProviders(
-    <LensHostProvider host={{ surface: "embedded", analysis: "deployment" }}>
-      <LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />
-    </LensHostProvider>,
-    { searchParams: "?tab=evals" },
-  );
-  const actions = within(screen.getByRole("group", { name: "Page actions" }));
-  await user.click(await actions.findByRole("button", { name: "New eval" }));
-  const form = await screen.findByRole("form", { name: "New eval" });
-  fireEvent.change(within(form).getByRole("textbox", { name: "Name", exact: true }), {
-    target: { value: "regressions" },
+  const props = { accessToken: "test", userRole: "Admin", readOnly: false };
+  const first = renderWithProviders(<LensWorkspace {...props} />, {
+    searchParams: "?tab=findings",
   });
-  expect(actions.queryByRole("button", { name: "New eval" })).not.toBeInTheDocument();
-  await user.click(within(form).getByRole("button", { name: "Cancel" }));
-  expect(await actions.findByRole("button", { name: "New eval" })).toBeVisible();
-  await user.click(screen.getByRole("tab", { name: "Agents" }));
-  expect(actions.queryByRole("button", { name: "New eval" })).not.toBeInTheDocument();
-  await user.click(await actions.findByRole("button", { name: "Connect project" }));
-  expect(await screen.findByRole("button", { name: "Copy setup instructions" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Home", selected: true })).toBeVisible();
-  expect(actions.queryByRole("button", { name: "Connect project" })).not.toBeInTheDocument();
+  const tab = screen.getByRole("tab", { name: "Findings" });
+  await waitFor(() => expect(tab).toHaveAccessibleDescription("10 unread findings"));
+  expect(within(tab).getByText("9+")).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Alerts" })).not.toHaveAccessibleDescription();
+  await user.click(screen.getByRole("row", { name: "Failure 0", exact: true }));
+  await waitFor(() => expect(tab).toHaveAccessibleDescription("9 unread findings"));
+  first.unmount();
+  renderWithProviders(<LensWorkspace {...props} />, {
+    searchParams: "?tab=findings",
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("tab", { name: "Findings" })).toHaveAccessibleDescription("9 unread findings"),
+  );
+  expect(
+    within(screen.getByRole("row", { name: "Failure 0", exact: true })).queryByLabelText("Unread"),
+  ).not.toBeInTheDocument();
 });

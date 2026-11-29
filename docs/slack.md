@@ -4,6 +4,16 @@ Lens can post new improvement candidates to one Slack channel. Each message cont
 
 Create a Slack app named Lens, set its icon using the repository's Lens artwork, and enable Incoming Webhooks. Install a webhook into the intended channel following [Slack's incoming webhook guide](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/). The webhook inherits the app name, icon, and channel. This integration does not request access to Slack conversations
 
+## Connect through Settings
+
+Open **Settings > Integrations > Connect Slack** and save the incoming webhook. Then choose **Configure findings** or **Configure alerts**. The connection alone does not enable delivery. Each notification type keeps its own enabled state, and changing one preserves the other
+
+Findings configured in the UI cover all agents and teams. The switch explains that scope before saving. Only newly discovered open issues are eligible after activation; resuming delivery or replacing the webhook starts a new activation time. The public UI address configured for Lens is used in links, including an embedded dashboard path
+
+## Configure findings in the deployment
+
+Use deployment settings when findings must target one agent or team. They remain active until an administrator explicitly saves findings settings in the UI. UI settings then take precedence, including an explicit off state
+
 Set these environment variables on the Lens service and restart it:
 
 ```dotenv

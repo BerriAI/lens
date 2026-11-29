@@ -13,7 +13,15 @@ const agents: LensAgents = {
   agent: "assistant",
   select: vi.fn(),
   list: {
-    agents: [{ name: "assistant", runs: 20, failed_runs: 0, last_seen: new Date().toISOString(), frameworks: [] }],
+    agents: [
+      {
+        name: "assistant",
+        runs: 20,
+        failed_runs: 0,
+        last_seen: new Date().toISOString(),
+        frameworks: [],
+      },
+    ],
     isLoading: false,
     error: null,
   },
@@ -45,7 +53,11 @@ const overview = (overrides: Partial<ProfilesOverview> = {}): ProfilesOverview =
   },
   profiles: [
     summary("recorded:Coding", "Coding"),
-    summary("unclassified", "Unclassified", { spend_usd: null, cost_observations: 0, request_count: 6 }),
+    summary("unclassified", "Unclassified", {
+      spend_usd: null,
+      cost_observations: 0,
+      request_count: 6,
+    }),
   ],
   points: [],
   ...overrides,
@@ -54,7 +66,14 @@ const overview = (overrides: Partial<ProfilesOverview> = {}): ProfilesOverview =
 const matrix: ProfilesMatrix = {
   window: { agent: "assistant", start_ms: 0, end_ms: 1 },
   coverage: { runs_listed: 20, runs_resolved: 20, truncated: false },
-  profiles: [{ profile_id: "recorded:Coding", name: "Coding", source: "recorded", required_capabilities: null }],
+  profiles: [
+    {
+      profile_id: "recorded:Coding",
+      name: "Coding",
+      source: "recorded",
+      required_capabilities: null,
+    },
+  ],
   models: [
     {
       column_key: "id:dep-sonnet",
@@ -63,7 +82,12 @@ const matrix: ProfilesMatrix = {
       model_group: "claude-sonnet",
       provider: "anthropic",
       configured: true,
-      capabilities: { function_calling: true, vision: null, reasoning: null, structured_output: null },
+      capabilities: {
+        function_calling: true,
+        vision: null,
+        reasoning: null,
+        structured_output: null,
+      },
     },
   ],
   cells: [
@@ -88,35 +112,97 @@ const detail = (profileId: string): ProfileDetail => ({
   coverage: { runs_listed: 20, runs_resolved: 20, truncated: false },
   profile: summary(profileId, "Coding"),
   definition: null,
-  runs: [{ trace_id: "trace-1", trace_ref: "REF1", start_ms: 0, input_preview: "Fix the login test", request_count: 2, spend_usd: 0.4, resolved: true }],
+  runs: [
+    {
+      trace_id: "trace-1",
+      trace_ref: "REF1",
+      start_ms: 0,
+      input_preview: "Fix the login test",
+      request_count: 2,
+      spend_usd: 0.4,
+      resolved: true,
+    },
+  ],
   models: [],
 });
 
 function routes(
   proxy: ReturnType<typeof stubGateway>,
-  data: { overview?: ProfilesOverview; admin?: boolean; decisionModels?: string[] } = {},
+  data: {
+    overview?: ProfilesOverview;
+    admin?: boolean;
+    decisionModels?: string[];
+  } = {},
 ) {
   proxy.get.mockImplementation(async (path, request) => {
     if (path === "/lens/admin/signals") {
-      return { model: "judge", threshold: 0.8, signals: [{ id: "repeat", name: "Repeated request", question: "Was it repeated?" }] };
+      return {
+        model: "judge",
+        threshold: 0.8,
+        signals: [
+          {
+            id: "repeat",
+            name: "Repeated request",
+            question: "Was it repeated?",
+          },
+        ],
+      };
     }
-    if (path === "/lens/profiles/overview") return data.overview ?? (request.query.signal_id ? overview({
-      unfiltered_runs: 20,
-      coverage: { runs_listed: 3, runs_resolved: 3, truncated: false },
-      totals: { runs: 3, requests: 4, matched_requests: 4, cost_observations: 4, spend_usd: 0.4, other_agent_requests: 0, shared_requests: 0 },
-      profiles: [summary("recorded:Coding", "Coding", { run_count: 3, share: 1, request_count: 4, cost_observations: 4, spend_usd: 0.4 })],
-    }) : overview());
+    if (path === "/lens/profiles/overview")
+      return (
+        data.overview ??
+        (request.query.signal_id
+          ? overview({
+              unfiltered_runs: 20,
+              coverage: { runs_listed: 3, runs_resolved: 3, truncated: false },
+              totals: {
+                runs: 3,
+                requests: 4,
+                matched_requests: 4,
+                cost_observations: 4,
+                spend_usd: 0.4,
+                other_agent_requests: 0,
+                shared_requests: 0,
+              },
+              profiles: [
+                summary("recorded:Coding", "Coding", {
+                  run_count: 3,
+                  share: 1,
+                  request_count: 4,
+                  cost_observations: 4,
+                  spend_usd: 0.4,
+                }),
+              ],
+            })
+          : overview())
+      );
     if (path === "/lens/profiles/matrix") return matrix;
     if (path === "/lens/profiles/detail") {
       const result = detail(String(request.query.profile_id));
       return request.query.signal_id ? { ...result, profile: { ...result.profile, run_count: 3 } } : result;
     }
-    if (path === "/lens/profiles/taxonomy") return { taxonomy: null, active: null, discovery_available: false, can_write: data.admin ?? false };
+    if (path === "/lens/profiles/taxonomy")
+      return {
+        taxonomy: null,
+        active: null,
+        discovery_available: false,
+        can_write: data.admin ?? false,
+      };
     if (path === "/lens/profiles/settings")
       return {
-        settings: { agent: "assistant", enabled: false, models: { discovery: "", embedding: "", classification: "" }, revision: 0, updated_at: null },
+        settings: {
+          agent: "assistant",
+          enabled: false,
+          models: { discovery: "", embedding: "", classification: "" },
+          revision: 0,
+          updated_at: null,
+        },
         defaults: { discovery: "", embedding: "", classification: "" },
-        options: { discovery: [], embedding: [], classification: data.decisionModels ?? [] },
+        options: {
+          discovery: [],
+          embedding: [],
+          classification: data.decisionModels ?? [],
+        },
         can_write: true,
       };
     throw new Error(`unexpected ${path}`);
@@ -148,14 +234,28 @@ it("filters the page through a removable chip and restores all profiles on clear
   expect((await ranked()).getByRole("button", { name: /Unclassified/ })).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "Find a signal" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Filter", exact: true }));
-  await user.click(await screen.findByRole("button", { name: "Repeated request", exact: true }));
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Repeated request",
+      exact: true,
+    }),
+  );
 
-  expect(await screen.findByRole("button", { name: "Edit signal filter: Repeated request" })).toBeVisible();
+  expect(
+    await screen.findByRole("button", {
+      name: "Edit signal filter: Repeated request",
+    }),
+  ).toBeVisible();
   expect(await screen.findByText("of 20 runs")).toBeVisible();
   const list = await ranked();
   expect(list.getByRole("button", { name: /Coding/ })).toHaveTextContent("3 runs");
   expect(list.queryByRole("button", { name: /Unclassified/ })).not.toBeInTheDocument();
-  expect(proxy.get).toHaveBeenCalledWith("/lens/profiles/matrix", expect.objectContaining({ query: expect.objectContaining({ signal_id: "repeat" }) }));
+  expect(proxy.get).toHaveBeenCalledWith(
+    "/lens/profiles/matrix",
+    expect.objectContaining({
+      query: expect.objectContaining({ signal_id: "repeat" }),
+    }),
+  );
   await user.click(screen.getByRole("button", { name: "Remove signal filter" }));
 
   expect((await ranked()).getByRole("button", { name: /Unclassified/ })).toBeVisible();
@@ -173,8 +273,20 @@ it("keeps a shared signal filter in task details and investigation scope", async
   });
   await user.click((await ranked()).getByRole("button", { name: /Coding/ }));
   expect(await screen.findByText("Fix the login test")).toBeVisible();
-  expect(proxy.get).toHaveBeenCalledWith("/lens/profiles/detail", expect.objectContaining({ query: expect.objectContaining({ signal_id: "repeat", profile_id: "recorded:Coding" }) }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Investigate 3 runs" }));
+  expect(proxy.get).toHaveBeenCalledWith(
+    "/lens/profiles/detail",
+    expect.objectContaining({
+      query: expect.objectContaining({
+        signal_id: "repeat",
+        profile_id: "recorded:Coding",
+      }),
+    }),
+  );
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Investigate 3 runs",
+    }),
+  );
   await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].queryString).toContain("dialog=new"));
   const url = new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString);
   expect(url.get("profile_signal")).toBe("repeat");
@@ -185,8 +297,16 @@ it("keeps a shared signal filter in task details and investigation scope", async
 
 it("retains the filter controls when no runs match", async () => {
   const proxy = stubGateway();
-  routes(proxy, { overview: overview({ unfiltered_runs: 20, profiles: [], totals: { ...overview().totals, runs: 0 } }) });
-  renderWithLens(<ProfilesView agents={agents} canViewSignals />, { searchParams: "?profile_signal=repeat" });
+  routes(proxy, {
+    overview: overview({
+      unfiltered_runs: 20,
+      profiles: [],
+      totals: { ...overview().totals, runs: 0 },
+    }),
+  });
+  renderWithLens(<ProfilesView agents={agents} canViewSignals />, {
+    searchParams: "?profile_signal=repeat",
+  });
   expect(await screen.findByText("No runs match this filter")).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove signal filter" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: /Investigate/ })).not.toBeInTheDocument();
@@ -195,12 +315,19 @@ it("retains the filter controls when no runs match", async () => {
 it("does not query Signals from a shared link for viewers without Signals access", async () => {
   const proxy = stubGateway();
   routes(proxy);
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?profile_signal=repeat" });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?profile_signal=repeat",
+  });
 
   expect((await ranked()).getByRole("button", { name: /Coding/ })).toHaveTextContent("10 runs");
   expect(screen.queryByRole("combobox", { name: "Signal" })).not.toBeInTheDocument();
   expect(proxy.get).not.toHaveBeenCalledWith("/lens/admin/signals", expect.anything());
-  expect(proxy.get).not.toHaveBeenCalledWith("/lens/profiles/overview", expect.objectContaining({ query: expect.objectContaining({ signal_id: "repeat" }) }));
+  expect(proxy.get).not.toHaveBeenCalledWith(
+    "/lens/profiles/overview",
+    expect.objectContaining({
+      query: expect.objectContaining({ signal_id: "repeat" }),
+    }),
+  );
 });
 
 it("waits for the navigation agent instead of querying all agents", async () => {
@@ -215,28 +342,42 @@ it("shows run and spend figures, never a missing cost as zero, and selects a pro
   const proxy = stubGateway();
   routes(proxy);
   const onUrlUpdate = vi.fn();
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant", onUrlUpdate });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+    onUrlUpdate,
+  });
 
   const list = await ranked();
   const unclassified = list.getByRole("button", { name: /Unclassified/ });
   expect(unclassified).toHaveTextContent("no cost data");
   expect(unclassified).not.toHaveTextContent("$0");
   expect(screen.getByText("cost known for 12 of 18 requests")).toBeVisible();
-  expect(proxy.get).toHaveBeenCalledWith("/lens/profiles/overview", expect.objectContaining({ query: expect.objectContaining({ agent: "assistant" }) }));
+  expect(proxy.get).toHaveBeenCalledWith(
+    "/lens/profiles/overview",
+    expect.objectContaining({
+      query: expect.objectContaining({ agent: "assistant" }),
+    }),
+  );
 
   await user.click(list.getByRole("button", { name: /Coding/ }));
 
-  await waitFor(() => expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).get("profile")).toBe("recorded:Coding"));
+  await waitFor(() =>
+    expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).get("profile")).toBe("recorded:Coding"),
+  );
 });
 
 it("shows heatmap cells without cost evidence as no data and without compatibility notes", async () => {
   const proxy = stubGateway();
   routes(proxy);
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
   await userEvent.setup().click(await screen.findByRole("radio", { name: "Avg cost" }));
 
-  const cell = screen.getByRole("button", { name: "Coding on claude-sonnet: No data" });
+  const cell = screen.getByRole("button", {
+    name: "Coding on claude-sonnet: No data",
+  });
   expect(cell).toHaveTextContent("No data");
   expect(cell).not.toHaveTextContent(/requirement|metadata/i);
 });
@@ -254,7 +395,9 @@ it("translates an older label link to the profile id and investigates it", async
   expect(await screen.findByText("Fix the login test")).toBeVisible();
   expect(proxy.get).toHaveBeenCalledWith(
     "/lens/profiles/detail",
-    expect.objectContaining({ query: expect.objectContaining({ profile_id: "recorded:Coding" }) }),
+    expect.objectContaining({
+      query: expect.objectContaining({ profile_id: "recorded:Coding" }),
+    }),
   );
   await user.click(screen.getByRole("button", { name: "Investigate these runs" }));
 
@@ -275,7 +418,10 @@ it("shows a reopened profile's new detail after refreshing a zoomed range", asyn
   proxy.get.mockImplementation(async (path, request) => {
     if (path !== "/lens/profiles/detail") return serve?.(path, request);
     const current = detail(String(request.query.profile_id));
-    return { ...current, runs: current.runs.map((run) => ({ ...run, input_preview: preview })) };
+    return {
+      ...current,
+      runs: current.runs.map((run) => ({ ...run, input_preview: preview })),
+    };
   });
   renderWithLens(<ProfilesView agents={agents} />, {
     searchParams: "?tab=profiles&agent=assistant&from=1000&to=2000&profile=recorded:Coding",
@@ -294,8 +440,14 @@ it("shows a reopened profile's new detail after refreshing a zoomed range", asyn
 
 it("says when request figures cover only part of the listed runs", async () => {
   const proxy = stubGateway();
-  routes(proxy, { overview: overview({ coverage: { runs_listed: 5000, runs_resolved: 1200, truncated: true } }) });
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  routes(proxy, {
+    overview: overview({
+      coverage: { runs_listed: 5000, runs_resolved: 1200, truncated: true },
+    }),
+  });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
   expect(await screen.findByText(/cover 1,200 of 5,000 listed runs/)).toBeVisible();
   expect(screen.getByText("at least, first 5,000 listed")).toBeVisible();
@@ -303,8 +455,14 @@ it("says when request figures cover only part of the listed runs", async () => {
 
 it("keeps an exact run count when only request figures stop early", async () => {
   const proxy = stubGateway();
-  routes(proxy, { overview: overview({ coverage: { runs_listed: 20, runs_resolved: 12, truncated: false } }) });
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  routes(proxy, {
+    overview: overview({
+      coverage: { runs_listed: 20, runs_resolved: 12, truncated: false },
+    }),
+  });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
   expect(await screen.findByText(/cover 12 of 20 listed runs/)).toBeVisible();
   expect(screen.getByText("each run counted once")).toBeVisible();
@@ -324,7 +482,9 @@ it("lets a failed overview be retried without showing stale figures", async () =
     }
     return serve?.(path, request);
   });
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load usage profiles");
   expect(screen.queryByRole("list", { name: "Profiles ranked by runs" })).not.toBeInTheDocument();
@@ -337,7 +497,9 @@ it("hides earlier figures when a later refetch of the same range fails", async (
   const user = userEvent.setup();
   const proxy = stubGateway();
   routes(proxy);
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
   expect((await ranked()).getByRole("button", { name: /Coding/ })).toBeVisible();
   expect(await screen.findByRole("button", { name: "Coding on claude-sonnet: 12" })).toBeVisible();
   const serve = proxy.get.getMockImplementation();
@@ -363,13 +525,23 @@ it("ranks by spend with unknown cost last instead of as zero", async () => {
   routes(proxy, {
     overview: overview({
       profiles: [
-        summary("unclassified", "Unclassified", { spend_usd: null, cost_observations: 0, request_count: 6 }),
+        summary("unclassified", "Unclassified", {
+          spend_usd: null,
+          cost_observations: 0,
+          request_count: 6,
+        }),
         summary("recorded:Free", "Free tier", { spend_usd: 0 }),
-        summary("recorded:Coding", "Coding", { spend_usd: 1.5, cost_observations: 4, request_count: 12 }),
+        summary("recorded:Coding", "Coding", {
+          spend_usd: 1.5,
+          cost_observations: 4,
+          request_count: 12,
+        }),
       ],
     }),
   });
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
   await user.click(await screen.findByRole("radio", { name: "Spend" }));
 
@@ -389,17 +561,24 @@ it("switches between the breakdown and the similarity map through the URL", asyn
   const proxy = stubGateway();
   routes(proxy);
   const onUrlUpdate = vi.fn();
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant", onUrlUpdate });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+    onUrlUpdate,
+  });
 
   await user.click(await screen.findByRole("tab", { name: "Similarity map" }));
 
-  await waitFor(() => expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).get("profile_view")).toBe("similarity"));
+  await waitFor(() =>
+    expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).get("profile_view")).toBe("similarity"),
+  );
   expect(await screen.findByText("No similarity positions in this range")).toBeVisible();
   expect(screen.queryByRole("list", { name: "Profiles ranked by runs" })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("tab", { name: "Breakdown" }));
 
-  await waitFor(() => expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).has("profile_view")).toBe(false));
+  await waitFor(() =>
+    expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).has("profile_view")).toBe(false),
+  );
   expect(await ranked()).toBeTruthy();
 });
 
@@ -413,13 +592,15 @@ it("opens the similarity map from a shared link", async () => {
       ],
     }),
   });
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant&profile_view=similarity" });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant&profile_view=similarity",
+  });
 
   expect(await screen.findByText(/1 of 20 runs on the map/)).toBeVisible();
   expect(screen.getByRole("tab", { name: "Similarity map" })).toHaveAttribute("aria-selected", "true");
-  expect(within(screen.getByRole("region", { name: "Categories" })).getByRole("button", { name: /^Unclassified/ })).toHaveAccessibleName(
-    "Unclassified, 10 runs, Not grouped yet, not mapped",
-  );
+  expect(
+    within(screen.getByRole("region", { name: "Categories" })).getByRole("button", { name: /^Unclassified/ }),
+  ).toHaveAccessibleName("Unclassified, 10 runs, Not grouped yet, not mapped");
 });
 
 it("lets the map focus and zoom a group without a modal in the way, and opens details on request", async () => {
@@ -430,7 +611,15 @@ it("lets the map focus and zoom a group without a modal in the way, and opens de
       observe(target: Element) {
         const size = [{ inlineSize: 600, blockSize: 360 }];
         this.callback(
-          [{ target, contentRect: new DOMRect(0, 0, 600, 360), borderBoxSize: size, contentBoxSize: size, devicePixelContentBoxSize: size }],
+          [
+            {
+              target,
+              contentRect: new DOMRect(0, 0, 600, 360),
+              borderBoxSize: size,
+              contentBoxSize: size,
+              devicePixelContentBoxSize: size,
+            },
+          ],
           this,
         );
       }
@@ -443,8 +632,12 @@ it("lets the map focus and zoom a group without a modal in the way, and opens de
   routes(proxy, {
     overview: overview({
       profiles: [
-        summary("task:billing", "Answer billing questions", { source: "enhanced" }),
-        summary("task:password", "Reset a forgotten password", { source: "enhanced" }),
+        summary("task:billing", "Answer billing questions", {
+          source: "enhanced",
+        }),
+        summary("task:password", "Reset a forgotten password", {
+          source: "enhanced",
+        }),
       ],
       points: [
         { trace_id: "b1", profile_id: "task:billing", x: 0, y: 0 },
@@ -459,21 +652,33 @@ it("lets the map focus and zoom a group without a modal in the way, and opens de
     onUrlUpdate,
   });
 
-  await user.click(await screen.findByRole("button", { name: "Answer billing questions, 2 runs on the map" }));
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Answer billing questions, 2 runs on the map",
+    }),
+  );
   await user.click(screen.getByRole("button", { name: "Zoom to selection" }));
 
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Show all groups" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.queryByRole("button", { name: /Reset a forgotten password, 1 run on the map/ })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", {
+      name: /Reset a forgotten password, 1 run on the map/,
+    }),
+  ).not.toBeInTheDocument();
   expect(onUrlUpdate.mock.calls.some(([update]) => new URLSearchParams(update.queryString).has("profile"))).toBe(false);
 
   await user.click(screen.getByRole("button", { name: "View details" }));
 
   expect(await screen.findByRole("dialog")).toBeVisible();
-  await waitFor(() => expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).get("profile")).toBe("task:billing"));
+  await waitFor(() =>
+    expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).get("profile")).toBe("task:billing"),
+  );
   expect(proxy.get).toHaveBeenCalledWith(
     "/lens/profiles/detail",
-    expect.objectContaining({ query: expect.objectContaining({ profile_id: "task:billing" }) }),
+    expect.objectContaining({
+      query: expect.objectContaining({ profile_id: "task:billing" }),
+    }),
   );
 });
 
@@ -481,8 +686,14 @@ it("opens task discovery settings from the header for admins without calling a m
   const user = userEvent.setup();
   const proxy = stubGateway();
   routes(proxy, { admin: true });
-  proxy.post.mockResolvedValue({ eligible_runs: 0, sample_runs: 0, previews: [] });
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  proxy.post.mockResolvedValue({
+    eligible_runs: 0,
+    sample_runs: 0,
+    previews: [],
+  });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
   expect(await ranked()).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Reviewed tasks" })).not.toBeInTheDocument();
@@ -491,14 +702,18 @@ it("opens task discovery settings from the header for admins without calling a m
   expect(await screen.findByRole("dialog", { name: "Task discovery" })).toBeVisible();
   expect(await screen.findByRole("button", { name: "Save models" })).toBeVisible();
   expect(screen.queryByRole("switch")).not.toBeInTheDocument();
-  expect(proxy.post.mock.calls.map(([path]) => path).filter((path) => path !== "/lens/profiles/discovery/preview")).toEqual([]);
+  expect(
+    proxy.post.mock.calls.map(([path]) => path).filter((path) => path !== "/lens/profiles/discovery/preview"),
+  ).toEqual([]);
   expect(proxy.put).not.toHaveBeenCalled();
 });
 
 it("hides task discovery from readers when there is nothing discovered to show", async () => {
   const proxy = stubGateway();
   routes(proxy);
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
   expect(await ranked()).toBeTruthy();
   await waitFor(() =>
@@ -508,18 +723,43 @@ it("hides task discovery from readers when there is nothing discovered to show",
 });
 
 const unconfigured = () =>
-  overview({ profiles: [summary("unconfigured", "Not configured", { source: "unconfigured", run_count: 20, share: 1 })] });
+  overview({
+    profiles: [
+      summary("unconfigured", "Not configured", {
+        source: "unconfigured",
+        run_count: 20,
+        share: 1,
+      }),
+    ],
+  });
 
 it.each([
-  { who: "an admin without decision models", admin: true, decisionModels: [], text: "Add a decision model to your LiteLLM gateway" },
-  { who: "an admin with a decision model", admin: true, decisionModels: ["typesafe"], text: "Discover categories under Task discovery" },
-  { who: "a reader", admin: false, decisionModels: [], text: "once a proxy admin sets up a decision model" },
+  {
+    who: "an admin without decision models",
+    admin: true,
+    decisionModels: [],
+    text: "Add a decision model to your LiteLLM gateway",
+  },
+  {
+    who: "an admin with a decision model",
+    admin: true,
+    decisionModels: ["typesafe"],
+    text: "Choose models in Task discovery",
+  },
+  {
+    who: "a reader",
+    admin: false,
+    decisionModels: [],
+    text: "Ask your Lens administrator",
+  },
 ])("tells $who that task classification is not configured", async ({ admin, decisionModels, text }) => {
   const proxy = stubGateway();
   routes(proxy, { overview: unconfigured(), admin, decisionModels });
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
-  expect(await screen.findByText("Task classification is not configured")).toBeVisible();
+  expect(await screen.findByText("Group your agent’s runs by task")).toBeVisible();
   expect(await screen.findByText(new RegExp(text))).toBeVisible();
   if (admin) expect(screen.getByRole("button", { name: "Set up task discovery" })).toBeVisible();
   else expect(screen.queryByRole("button", { name: "Set up task discovery" })).not.toBeInTheDocument();
@@ -529,8 +769,14 @@ it("opens task discovery from the not configured notice", async () => {
   const user = userEvent.setup();
   const proxy = stubGateway();
   routes(proxy, { overview: unconfigured(), admin: true });
-  proxy.post.mockResolvedValue({ eligible_runs: 0, sample_runs: 0, previews: [] });
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  proxy.post.mockResolvedValue({
+    eligible_runs: 0,
+    sample_runs: 0,
+    previews: [],
+  });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
   await user.click(await screen.findByRole("button", { name: "Set up task discovery" }));
 
@@ -540,8 +786,10 @@ it("opens task discovery from the not configured notice", async () => {
 it("shows no setup notice once runs carry a category", async () => {
   const proxy = stubGateway();
   routes(proxy, { admin: true });
-  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant",
+  });
 
   expect(await ranked()).toBeTruthy();
-  expect(screen.queryByText("Task classification is not configured")).not.toBeInTheDocument();
+  expect(screen.queryByText("Group your agent’s runs by task")).not.toBeInTheDocument();
 });

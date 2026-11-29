@@ -1,10 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { STANDALONE_DOCS_URL, useLensHost, type LensHost } from "../../host/LensHost";
+import { useLensHost, type LensHost } from "../../host/LensHost";
 import { useTheme } from "next-themes";
 import { useIsClient, useMediaQuery } from "usehooks-ts";
-import { ArrowUpRight, BookOpen, CalendarDays, ChevronsUpDown, LogOut, Moon, PanelLeftClose, PanelLeftOpen, Sun } from "lucide-react";
+import {
+  ArrowUpRight,
+  BookOpen,
+  CalendarDays,
+  ChevronsUpDown,
+  LogOut,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sun,
+} from "lucide-react";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "../ui/sheet";
@@ -20,6 +30,7 @@ import type { LensList } from "./model/types";
 import type { LensTab } from "./route";
 
 interface LensSidebarProps {
+  readonly counts?: Partial<Record<LensTab, number>>;
   readonly agents: LensAgents;
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
@@ -84,7 +95,7 @@ export function LensSidebar(props: LensSidebarProps) {
             variant="ghost"
             className="mb-5 h-12 w-fit px-2 hover:bg-transparent dark:hover:bg-transparent"
             aria-label="Lens home"
-            onClick={() => navigate("home")}
+            onClick={() => navigate("traces")}
           >
             <LensBrand />
           </Button>
@@ -97,7 +108,7 @@ export function LensSidebar(props: LensSidebarProps) {
       aria-label="Lens navigation"
       className={cn(
         "lens-sidebar flex shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-4 text-sidebar-foreground transition-[width] duration-200 motion-reduce:transition-none",
-        collapsed ? "w-16 px-2" : "w-60",
+        collapsed ? "w-16 px-2" : "w-56",
       )}
     >
       <div className={cn("mb-6 flex h-9 items-center gap-1", collapsed ? "justify-center" : "justify-between px-1")}>
@@ -106,7 +117,7 @@ export function LensSidebar(props: LensSidebarProps) {
             variant="ghost"
             className="h-auto min-w-0 p-0 hover:bg-transparent dark:hover:bg-transparent"
             aria-label="Lens home"
-            onClick={() => navigate("home")}
+            onClick={() => navigate("traces")}
           >
             <LensBrand />
           </Button>
@@ -129,6 +140,7 @@ export function LensSidebar(props: LensSidebarProps) {
 
 function SidebarNavigation({
   agents,
+  counts,
   activity,
   workers,
   canViewAlerts,
@@ -141,7 +153,6 @@ function SidebarNavigation({
   readonly onSelectAgent: (agent: string) => void;
 }) {
   const host = useLensHost();
-  const standalone = host.surface === "standalone";
   return (
     <>
       {!collapsed && (agents.agent || agents.all) && (
@@ -150,6 +161,7 @@ function SidebarNavigation({
         </div>
       )}
       <LensTabs
+        counts={counts}
         orientation="vertical"
         activity={activity}
         workers={workers}
@@ -164,7 +176,7 @@ function SidebarNavigation({
         </div>
       )}
       <a
-        href={standalone ? STANDALONE_DOCS_URL : "https://docs.litellm.ai/docs/proxy/lens"}
+        href="https://docs.litellm.ai/docs/proxy/lens"
         onClick={host.navigation?.onNavigate}
         target="_blank"
         rel="noopener noreferrer"
@@ -196,13 +208,9 @@ function SidebarNavigation({
           >
             <CalendarDays aria-hidden="true" className="size-4" />
             <span className={cn(collapsed && "sr-only")}>Book a call</span>
-            {!collapsed && (
-              <ArrowUpRight aria-hidden="true" className="ml-auto size-3.5" />
-            )}
+            {!collapsed && <ArrowUpRight aria-hidden="true" className="ml-auto size-3.5" />}
           </TooltipTrigger>
-          <TooltipContent side="right">
-            Book a call with LiteLLM founders
-          </TooltipContent>
+          <TooltipContent side="right">Book a call with LiteLLM founders</TooltipContent>
         </Tooltip>
       </TooltipProvider>
       {!host.navigation && host.user && <UserMenu user={host.user} collapsed={collapsed} />}
@@ -217,13 +225,7 @@ const roleLabel = (role: string) =>
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
 
-function UserMenu({
-  user,
-  collapsed,
-}: {
-  readonly user: NonNullable<LensHost["user"]>;
-  readonly collapsed: boolean;
-}) {
+function UserMenu({ user, collapsed }: { readonly user: NonNullable<LensHost["user"]>; readonly collapsed: boolean }) {
   const role = roleLabel(user.role);
   return (
     <div className="mt-3 border-t border-sidebar-border pt-3">

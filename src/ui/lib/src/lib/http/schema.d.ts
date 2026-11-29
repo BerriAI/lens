@@ -4,6 +4,21 @@
  */
 
 export interface paths {
+    "/lens/admin/signals/alerts": {
+        get: {
+            responses: { 200: { content: { "application/json": import("./worker").SignalAlertView } } };
+        };
+        put: {
+            requestBody: { content: { "application/json": import("./worker").SignalAlertRequest } };
+            responses: { 200: { content: { "application/json": import("./worker").SignalAlertView } } };
+        };
+    };
+    "/lens/admin/signals/alerts/test": {
+        post: {
+            requestBody: { content: { "application/json": import("./worker").SignalAlertTest } };
+            responses: { 200: { content: { "application/json": { delivered: boolean } } } };
+        };
+    };
     "/lens/admin/gateway/connect": {
         post: {
             requestBody: {

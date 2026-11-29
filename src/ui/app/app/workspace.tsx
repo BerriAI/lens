@@ -223,7 +223,10 @@ function HostedUnavailable({
       </header>
       <div className="lens-page-body flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">{detail}</p>
-        <button className="rounded-md border px-3 py-2 text-sm" onClick={onRetry}>
+        <button
+          className="rounded-md border px-3 py-2 text-sm"
+          onClick={onRetry}
+        >
           Retry
         </button>
       </div>
@@ -248,7 +251,10 @@ function Surface({
       <LensHostProvider
         host={{
           analysis: "deployment",
-          surface: "standalone",
+          surface:
+            Boolean(accessToken) || Boolean(forcedTheme)
+              ? "embedded"
+              : "standalone",
           gatewayFrameNavigation: Boolean(accessToken) || Boolean(forcedTheme),
           user,
         }}

@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsTrigger } from "../../../ui/tabs";
 import { RunsTab } from "./RunsTab";
 import { LiveRunLoader } from "../live/LiveRunLoader";
 import type { QueueContext } from "../useQueueReason";
+import { activeJob } from "../../model/status";
 import { liveJob } from "../../model/live";
 import { InvestigationSummary } from "./InvestigationSummary";
 import { RunReport, type RunActionHandlers } from "./RunReport";
@@ -70,7 +71,7 @@ export function InvestigationDetail({
   };
   return (
     <div>
-      <section className="min-w-0 space-y-5">
+      <section className="min-w-0 space-y-4">
         <div className="flex flex-wrap justify-between gap-3 border-b pb-4">
           <div className="min-w-0">
             <h2 className="lens-page-title">{lens.settings.name}</h2>
@@ -101,18 +102,30 @@ export function InvestigationDetail({
           actions={readOnly ? undefined : runActions}
           queue={queue}
         />
-        {live && (
-          <LiveRunLoader
-            key={`${live.id}:${live.attempts}`}
-            lensId={lens.id}
-            job={live}
-            name={lens.settings.name}
-            queue={queue}
-          />
-        )}
+        {live &&
+          (activeJob([live]) ? (
+            <LiveRunLoader
+              key={`${live.id}:${live.attempts}`}
+              lensId={lens.id}
+              job={live}
+              name={lens.settings.name}
+              queue={queue}
+            />
+          ) : (
+            <details>
+              <summary className="cursor-pointer text-xs text-muted-foreground">Trace review results</summary>
+              <LiveRunLoader
+                key={`${live.id}:${live.attempts}`}
+                lensId={lens.id}
+                job={live}
+                name={lens.settings.name}
+                queue={queue}
+              />
+            </details>
+          ))}
         <Tabs value={section} onValueChange={setSection} key={lens.id}>
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b">
-            <TabsList variant="line">
+            <TabsList variant="line" aria-label="Investigation sections">
               <TabsTrigger value="findings">Findings</TabsTrigger>
               <TabsTrigger value="checks">Criteria</TabsTrigger>
               <TabsTrigger value="runs">{sourceLabels[batchSettings?.source ?? "traces"]}</TabsTrigger>

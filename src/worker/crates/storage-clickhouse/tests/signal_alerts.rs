@@ -42,6 +42,7 @@ async fn classification_commits_only_eligible_selected_alerts(
                 webhook: json!({"ciphertext":"fake"}),
                 generation: "test".into(),
                 activated_at: Some(now),
+                findings: None,
             })
             .unwrap(),
         )

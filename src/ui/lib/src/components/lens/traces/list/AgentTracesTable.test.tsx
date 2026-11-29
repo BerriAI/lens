@@ -45,12 +45,17 @@ const renderEmpty = (rangeEmpty: boolean) => {
 describe("AgentTracesTable empty state", () => {
   it.each([
     { rangeEmpty: true, message: "No runs in this time range" },
-    { rangeEmpty: false, message: "No runs match these filters." },
-  ])("offers tracing setup when rangeEmpty is $rangeEmpty", ({ rangeEmpty, message }) => {
+    { rangeEmpty: false, message: "No runs match these filters" },
+  ])("offers setup only for an empty range ($rangeEmpty)", ({ rangeEmpty, message }) => {
     const onSetUpTracing = renderEmpty(rangeEmpty);
     expect(screen.getByText(message)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
-    expect(onSetUpTracing).toHaveBeenCalledOnce();
+    if (rangeEmpty) {
+      fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
+      expect(onSetUpTracing).toHaveBeenCalledOnce();
+    } else {
+      expect(screen.queryByRole("button", { name: "Connect agent" })).not.toBeInTheDocument();
+      expect(onSetUpTracing).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -116,12 +121,20 @@ describe("AgentTracesTable virtualization", () => {
 
 describe("runCost", () => {
   it.each([
-    { spend: 0.42, priced_calls: 20, llm_calls: 20, expected: { label: "$0.42", partial: null } },
+    {
+      spend: 0.42,
+      priced_calls: 20,
+      llm_calls: 20,
+      expected: { label: "$0.42", partial: null },
+    },
     {
       spend: 0.38,
       priced_calls: 18,
       llm_calls: 20,
-      expected: { label: "≥ $0.38", partial: { short: "18/20 priced", long: "18 of 20 calls priced" } },
+      expected: {
+        label: "≥ $0.38",
+        partial: { short: "18/20 priced", long: "18 of 20 calls priced" },
+      },
     },
     { spend: null, priced_calls: 0, llm_calls: 20, expected: null },
     { spend: 0, priced_calls: 0, llm_calls: 0, expected: null },
@@ -172,7 +185,12 @@ describe("AgentTracesTable input cell", () => {
     renderWithProviders(
       inList(
         <AgentTracesTable
-          traces={[{ ...template, input_preview: "CURRENT USER REQUEST:\n\n- add feedback to Lens" }]}
+          traces={[
+            {
+              ...template,
+              input_preview: "CURRENT USER REQUEST:\n\n- add feedback to Lens",
+            },
+          ]}
           findings={new Map()}
           isLoading={false}
           error={null}
@@ -187,7 +205,11 @@ describe("AgentTracesTable input cell", () => {
 
   it("says no input was recorded instead of passing the run's model name off as its input", () => {
     const template = (traceList as TracePage).data[0] as TraceSummary;
-    const run = { ...template, name: "chat openai/gpt-6-astra", input_preview: "" };
+    const run = {
+      ...template,
+      name: "chat openai/gpt-6-astra",
+      input_preview: "",
+    };
     renderWithProviders(
       inList(
         <AgentTracesTable
@@ -210,14 +232,25 @@ describe("AgentTracesTable owner cell", () => {
   const template = (traceList as TracePage).data[0] as TraceSummary;
 
   it.each([
-    { alias: "Work key", email: "dev@example.com", keyLabel: "Work key", userLabel: "dev@example.com" },
+    {
+      alias: "Work key",
+      email: "dev@example.com",
+      keyLabel: "Work key",
+      userLabel: "dev@example.com",
+    },
     { alias: "", email: "", keyLabel: "1234567890ab", userLabel: "dev-id" },
   ])("shows $keyLabel and $userLabel once Owner is turned on", async ({ alias, email, keyLabel, userLabel }) => {
     localStorage.clear();
     const user = userEvent.setup();
     const run = {
       ...template,
-      owner: { key_alias: alias, api_key_hash: "1234567890abcdef", user_email: email, user_id: "dev-id", team_id: "infra" },
+      owner: {
+        key_alias: alias,
+        api_key_hash: "1234567890abcdef",
+        user_email: email,
+        user_id: "dev-id",
+        team_id: "infra",
+      },
     };
     renderWithProviders(
       inList(
@@ -265,13 +298,21 @@ describe("AgentTracesTable output cell", () => {
   };
 
   it("shows the last reply on one line next to the first input", () => {
-    const cell = renderRun({ ...template, input_preview: "Rename the helper", output_preview: "Done.\n\nRenamed it" });
+    const cell = renderRun({
+      ...template,
+      input_preview: "Rename the helper",
+      output_preview: "Done.\n\nRenamed it",
+    });
     expect(cell).toHaveTextContent("Done. Renamed it");
     expect(cell).not.toHaveTextContent("Rename the helper");
   });
 
   it("leaves the cell blank for a run without a recorded reply", () => {
-    const { output_preview: _, ...run } = { ...template, input_preview: "Rename the helper", output_preview: "" };
+    const { output_preview: _, ...run } = {
+      ...template,
+      input_preview: "Rename the helper",
+      output_preview: "",
+    };
     expect(renderRun(run)).toHaveTextContent(/^—$/);
   });
 });
@@ -297,15 +338,17 @@ describe("AgentTracesTable last activity column", () => {
     return onSortChange;
   };
   const cellUnder = (header: string) => {
-    const index = screen
-      .getAllByRole("columnheader")
-      .findIndex((cell) => cell.textContent?.startsWith(header));
+    const index = screen.getAllByRole("columnheader").findIndex((cell) => cell.textContent?.startsWith(header));
     return within(screen.getByTestId("agent-trace-row")).getAllByRole("cell")[index];
   };
 
   it("shows when the latest record ended, apart from the start time", () => {
     renderRun(
-      { ...template, start_time: "2026-10-03T10:00:00+00:00", last_activity_time: "2026-10-03T11:42:07+00:00" },
+      {
+        ...template,
+        start_time: "2026-10-03T10:00:00+00:00",
+        last_activity_time: "2026-10-03T11:42:07+00:00",
+      },
       "start",
     );
     expect(cellUnder("Last Activity")).toHaveTextContent(":42:07");
@@ -320,27 +363,49 @@ describe("AgentTracesTable last activity column", () => {
   });
 
   it("leaves the cell blank for a summary without the field", () => {
-    const { last_activity_time: _, ...run } = { ...template, last_activity_time: "" };
+    const { last_activity_time: _, ...run } = {
+      ...template,
+      last_activity_time: "",
+    };
     renderRun(run, "start");
     expect(cellUnder("Last Activity")).toBeEmptyDOMElement();
   });
 
   it.each([
-    { sort: "start", pressed: "Time", other: "Last Activity", requested: "last_activity" },
-    { sort: "last_activity", pressed: "Last Activity", other: "Time", requested: "start" },
-  ] as const)("marks $pressed as the sort and asks for the other on click", async ({ sort, pressed, other, requested }) => {
-    const onSortChange = renderRun(template, sort);
-    expect(screen.getByRole("button", { name: new RegExp(`^${pressed}`) })).toHaveAttribute("aria-pressed", "true");
-    const otherButton = screen.getByRole("button", { name: new RegExp(`^${other}`) });
-    expect(otherButton).toHaveAttribute("aria-pressed", "false");
-    await userEvent.click(otherButton);
-    expect(onSortChange).toHaveBeenCalledExactlyOnceWith(requested);
-  });
+    {
+      sort: "start",
+      pressed: "Time",
+      other: "Last Activity",
+      requested: "last_activity",
+    },
+    {
+      sort: "last_activity",
+      pressed: "Last Activity",
+      other: "Time",
+      requested: "start",
+    },
+  ] as const)(
+    "marks $pressed as the sort and asks for the other on click",
+    async ({ sort, pressed, other, requested }) => {
+      const onSortChange = renderRun(template, sort);
+      expect(screen.getByRole("button", { name: new RegExp(`^${pressed}`) })).toHaveAttribute("aria-pressed", "true");
+      const otherButton = screen.getByRole("button", {
+        name: new RegExp(`^${other}`),
+      });
+      expect(otherButton).toHaveAttribute("aria-pressed", "false");
+      await userEvent.click(otherButton);
+      expect(onSortChange).toHaveBeenCalledExactlyOnceWith(requested);
+    },
+  );
 });
 
 describe("AgentTracesTable trace ID column", () => {
   const template = (traceList as TracePage).data[0] as TraceSummary;
-  const run = { ...template, trace_id: "0b8359ab2c99662c0f1e2d3c4b5a6978", input_preview: "How do I configure caching?" };
+  const run = {
+    ...template,
+    trace_id: "0b8359ab2c99662c0f1e2d3c4b5a6978",
+    input_preview: "How do I configure caching?",
+  };
   const renderRun = () => {
     const onSelectedChange = vi.fn();
     renderWithProviders(
@@ -524,8 +589,14 @@ describe("AgentTracesTable column resizing", () => {
   };
   const drag = (column: string, renderedWidth: number, by: number) => {
     const header = handle(column).closest("th") as HTMLElement;
-    vi.spyOn(header, "getBoundingClientRect").mockReturnValue({ width: renderedWidth } as DOMRect);
-    fireEvent.pointerDown(handle(column), { button: 0, pointerId: 1, clientX: 500 });
+    vi.spyOn(header, "getBoundingClientRect").mockReturnValue({
+      width: renderedWidth,
+    } as DOMRect);
+    fireEvent.pointerDown(handle(column), {
+      button: 0,
+      pointerId: 1,
+      clientX: 500,
+    });
     fireEvent.pointerMove(handle(column), { pointerId: 1, clientX: 500 + by });
     fireEvent.pointerUp(handle(column), { pointerId: 1 });
   };
@@ -629,8 +700,16 @@ describe("AgentTracesTable signals", () => {
               [
                 key(flaggedRun),
                 result(flaggedRun, "classified", [
-                  { signal_id: "user_frustration", name: "User frustration", score: 0.92 },
-                  { signal_id: "repeated_request", name: "Repeated request", score: 0.71 },
+                  {
+                    signal_id: "user_frustration",
+                    name: "User frustration",
+                    score: 0.92,
+                  },
+                  {
+                    signal_id: "repeated_request",
+                    name: "Repeated request",
+                    score: 0.71,
+                  },
                 ]),
               ],
               [key(cleanRun), result(cleanRun, "classified")],
@@ -689,38 +768,31 @@ describe("AgentTracesTable signals", () => {
     expect(within(row).getByTitle("Lens does not check its own model calls")).toBeInTheDocument();
   });
 
-  it.each([
-    [],
-    [{ signal_id: "user_frustration", name: "Frustration", score: 0.9 }],
-  ])("labels partial checks even when no signals are flagged", (flags) => {
-    const partial = result(flaggedRun, "classified", flags);
-    renderWithProviders(
-      inList(
-        <AgentTracesTable
-          traces={[flaggedRun]}
-          findings={new Map()}
-          signals={
-            new Map([
-              [
-                key(flaggedRun),
-                { ...partial, signals: { ...partial.signals, partial: true } },
-              ],
-            ])
-          }
-          showSignals
-          signalsColumn
-          isLoading={false}
-          error={null}
-          hasMore={false}
-          onLoadMore={vi.fn()}
-          rangeEmpty={false}
-          onSetUpTracing={vi.fn()}
-        />,
-      ),
-    );
-    expect(screen.getByText("Partial check")).toBeInTheDocument();
-    expect(screen.queryByTitle("No signals detected")).not.toBeInTheDocument();
-  });
+  it.each([[], [{ signal_id: "user_frustration", name: "Frustration", score: 0.9 }]])(
+    "labels partial checks even when no signals are flagged",
+    (flags) => {
+      const partial = result(flaggedRun, "classified", flags);
+      renderWithProviders(
+        inList(
+          <AgentTracesTable
+            traces={[flaggedRun]}
+            findings={new Map()}
+            signals={new Map([[key(flaggedRun), { ...partial, signals: { ...partial.signals, partial: true } }]])}
+            showSignals
+            signalsColumn
+            isLoading={false}
+            error={null}
+            hasMore={false}
+            onLoadMore={vi.fn()}
+            rangeEmpty={false}
+            onSetUpTracing={vi.fn()}
+          />,
+        ),
+      );
+      expect(screen.getByText("Partial check")).toBeInTheDocument();
+      expect(screen.queryByTitle("No signals detected")).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps the signals column with a setup link until signals are configured", async () => {
     const onSetUpSignals = vi.fn();
@@ -752,7 +824,10 @@ describe("AgentTracesTable feedback column", () => {
     );
 
   it("shows the score and flags both the score and the row when a user scored the run low", () => {
-    renderFeedback({ status: "ready", summary: { count: 2, average: 5.5, lowest: LOW_SCORE } });
+    renderFeedback({
+      status: "ready",
+      summary: { count: 2, average: 5.5, lowest: LOW_SCORE },
+    });
     const score = screen.getByTestId("feedback-score");
     expect(score).toHaveTextContent(/^5\.5\/10$/);
     expect(score).toHaveAttribute("data-low", "true");
@@ -763,14 +838,20 @@ describe("AgentTracesTable feedback column", () => {
   });
 
   it("shows a single user's whole-number score plainly and leaves a well scored row unflagged", () => {
-    renderFeedback({ status: "ready", summary: { count: 1, average: 9, lowest: LOW_SCORE + 1 } });
+    renderFeedback({
+      status: "ready",
+      summary: { count: 1, average: 9, lowest: LOW_SCORE + 1 },
+    });
     expect(screen.getByTestId("feedback-score")).toHaveTextContent(/^9\/10$/);
     expect(screen.getByTestId("feedback-score")).not.toHaveAttribute("data-low");
     expect(screen.getByTestId("agent-trace-row")).not.toHaveAttribute("data-flagged");
   });
 
   it("shows a dash for a run nobody has rated", () => {
-    renderFeedback({ status: "ready", summary: { count: 0, average: null, lowest: null } });
+    renderFeedback({
+      status: "ready",
+      summary: { count: 0, average: null, lowest: null },
+    });
     expect(screen.queryByTestId("feedback-score")).not.toBeInTheDocument();
     expect(screen.getByTitle("No feedback yet")).toHaveTextContent("—");
   });

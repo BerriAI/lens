@@ -35,9 +35,12 @@ export function SignalSettings({
   const config = useQuery(lensQueries.signalConfig(api));
   if (config.error)
     return (
-      <p role="alert" className="text-sm text-destructive">
-        Could not load signals: {config.error.message}
-      </p>
+      <div role="alert" className="space-y-3 text-sm">
+        <p>Could not load signals: {config.error.message}</p>
+        <Button size="sm" variant="outline" onClick={() => void config.refetch()}>
+          Try again
+        </Button>
+      </div>
     );
   if (!config.data) return <Skeleton aria-label="Loading signals" className="h-40 w-full" />;
   return section === "signals" ? (

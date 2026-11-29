@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-table";
 import {
   ChevronLeft,
+  ChevronRight,
   Code2,
   FlaskConical,
   Loader2,
@@ -22,7 +23,7 @@ import { StateMessage } from "../../shared/StateMessage";
 import { Button } from "../../ui/button";
 import { useDatasets } from "../datasets/api";
 import type { DatasetSummary } from "../datasets/types";
-import { useEvalRunRoute } from "../route";
+import { useEvalRunRoute, useLensRoute } from "../route";
 import { FINDING_PANEL_WIDTH_KEY } from "../storage";
 import { NewEval } from "./NewEval";
 import { LensPageHeader } from "../ui/LensPageHeader";
@@ -80,7 +81,7 @@ export function EvalsView() {
         }
       />
       <div className="lens-page-body flex min-h-0 flex-1 flex-col">
-        <EvalList onOpen={openEval} />
+        <EvalList onOpen={openEval} onCreate={() => setCreating(true)} />
       </div>
     </>
   );
@@ -97,14 +98,20 @@ const loading = (title: string) => (
   />
 );
 
-const failed = (title: string, error: Error) => (
+const failed = (title: string, error: Error, retry?: () => void) => (
   <StateMessage
     role="alert"
     tone="destructive"
     icon={<TriangleAlert className="size-5" />}
     title={title}
     description={error.message}
-  />
+  >
+    {retry && (
+      <Button size="sm" variant="outline" onClick={retry}>
+        Try again
+      </Button>
+    )}
+  </StateMessage>
 );
 
 const datasetLabel = (
@@ -118,20 +125,42 @@ const datasetLabel = (
   return `${name}@${definition.spec.revision ?? dataset?.revision ?? "latest"}`;
 };
 
-function EvalList({ onOpen }: { onOpen: (name: string) => void }) {
+function EvalList({
+  onOpen,
+  onCreate,
+}: {
+  onOpen: (name: string) => void;
+  onCreate: () => void;
+}) {
   const evals = useEvals();
   const datasets = useDatasets();
+  const route = useLensRoute();
   if (evals.isPending) return loading("Loading evals…");
-  if (evals.error) return failed("Couldn't load evals", evals.error);
+  if (evals.error)
+    return failed(
+      "Couldn't load evals",
+      evals.error,
+      () => void evals.refetch(),
+    );
   if (evals.data.length === 0)
     return (
       <div className="lens-empty-state flex min-h-0 flex-1 flex-col items-center justify-center gap-3">
         <StateMessage
           role="status"
           icon={<FlaskConical className="size-5" />}
-          title="No evals yet"
-          description="Create an eval to choose test cases and scoring rules, then connect your agent code to run it."
-        />
+          title="Test a change before you ship it"
+          description="An eval runs your agent on saved examples and checks the results. Choose a dataset, set what counts as a pass, then run the test in your project. You can inspect each result here."
+        >
+          {datasets.isSuccess && datasets.data.length === 0 ? (
+            <Button size="sm" onClick={() => route.setTab("datasets")}>
+              Create a dataset first
+            </Button>
+          ) : (
+            <Button size="sm" onClick={onCreate}>
+              Create your first eval
+            </Button>
+          )}
+        </StateMessage>
       </div>
     );
   return (
@@ -155,10 +184,9 @@ function EvalTable({
   const columns: ColumnDef<EvalDefinition>[] = [
     {
       id: "name",
-      size: 280,
       header: "Eval",
       cell: ({ row }) => (
-        <span className="flex min-w-0 items-center gap-2.5 font-mono">
+        <span className="flex min-w-0 items-center gap-2.5">
           <FlaskConical
             aria-hidden="true"
             className="size-4 shrink-0 text-muted-foreground"
@@ -192,7 +220,7 @@ function EvalTable({
     },
     {
       id: "dataset",
-      size: 280,
+      size: 240,
       header: "Dataset",
       cell: ({ row }) => (
         <span
@@ -202,6 +230,18 @@ function EvalTable({
           {datasetLabel(row.original, datasets)}
         </span>
       ),
+    },
+    {
+      id: "open",
+      size: 40,
+      header: "Open",
+      cell: () => (
+        <ChevronRight
+          aria-hidden="true"
+          className="mr-2 ml-auto size-3.5 text-muted-foreground/60"
+        />
+      ),
+      meta: { headerClassName: "sr-only", className: "pl-0" },
     },
   ];
   const tableOptions: TableOptions<EvalDefinition> = {
@@ -223,31 +263,29 @@ function EvalTable({
       storageKey={FINDING_PANEL_WIDTH_KEY}
     >
       <div className="lens-panel flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="lens-toolbar flex h-9 shrink-0 items-center gap-2 border-b px-3">
-          <span className="text-xs text-muted-foreground">
-            {evals.length} {evals.length === 1 ? "eval" : "evals"}
-          </span>
-        </div>
         <InspectorTable.Root table={table}>
           <InspectorTable.Grid
             aria-label="Evals"
-            className="table-fixed text-sm"
+            className="lens-table text-[13px]"
             style={{ minWidth: 720 }}
           >
             <InspectorTable.Header />
-            <InspectorTable.Body<EvalDefinition> rowHeight={() => 52}>
+            <InspectorTable.Body<EvalDefinition> rowHeight={() => 44}>
               {(row) => (
                 <InspectorTable.Row
                   row={row}
                   item={row.original}
                   tabIndex={0}
                   aria-label={row.original.name}
-                  className="h-[52px]"
+                  className="h-11"
                 />
               )}
             </InspectorTable.Body>
           </InspectorTable.Grid>
         </InspectorTable.Root>
+        <footer className="lens-toolbar flex h-8 shrink-0 items-center border-t px-3 text-xs text-muted-foreground">
+          {evals.length} {evals.length === 1 ? "eval" : "evals"}
+        </footer>
       </div>
     </Inspector.Root>
   );

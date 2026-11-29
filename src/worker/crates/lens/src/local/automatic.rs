@@ -37,7 +37,7 @@ fn new_analysis(
         enabled: true,
         execution_ids: vec![],
         filters: vec![],
-        interval_minutes: NonZeroU64::new(60).unwrap(),
+        interval_minutes: NonZeroU64::new(24 * 60).unwrap(),
         lookback_hours: NonZeroU64::new(24).unwrap(),
         monthly_budget: 10.0,
         sample_percent: 100.0,
@@ -143,6 +143,8 @@ mod tests {
         assert!(lens.settings.enabled);
         assert_eq!(lens.settings.model.as_str(), "gateway-alias");
         assert_eq!(lens.settings.sample_size.unwrap().get(), 10);
+        assert_eq!(lens.settings.interval_minutes.get(), 24 * 60);
+        assert_eq!(lens.settings.lookback_hours.get(), 24);
         assert_eq!(
             lens.id,
             new_analysis("agent", "another-alias", Scope::default(), now)

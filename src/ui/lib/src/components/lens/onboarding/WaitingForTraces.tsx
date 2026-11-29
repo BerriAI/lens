@@ -19,38 +19,32 @@ export function WaitingForTraces({
   return (
     <section
       aria-label="Waiting for traces"
-      className="my-5 flex flex-col items-center rounded-xl border bg-muted/20 px-5 py-12 sm:py-16"
+      className="lens-page-body flex flex-1 flex-col items-center justify-center"
     >
-      <div className="w-full max-w-xl">
-        <span
-          role="status"
-          className="inline-flex items-center gap-2 rounded-full bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white dark:bg-indigo-500"
-        >
-          <Activity aria-hidden className="size-3.5" />
-          Waiting for traces
-        </span>
-        <h2 className="lens-page-title mt-5">
-          {project ? "Your first trace will appear here" : "Connect your project to see its traces"}
+      <div className="w-full max-w-md py-8">
+        <Activity aria-hidden className="mb-4 size-6 text-muted-foreground" />
+        <h2 className="text-lg font-semibold">
+          {project ? "Your first trace will appear here" : "See what your agent does"}
         </h2>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
           {project ? (
             <>
-              Continue setup for <span className="break-all font-medium text-foreground">{project.name}</span> on Home.
-              Lens checks the connection there automatically.
+              Continue connecting <span className="break-all font-medium text-foreground">{project.name}</span>, then
+              run a task with it. You can open the trace here when it arrives.
             </>
           ) : (
-            "Home walks you through setup and checks the connection live. Your agent appears here automatically when its traces arrive."
+            "A trace shows one run of your agent: its prompts, replies, tool calls, cost, and errors. Connect an agent, run a task, then open its trace here."
           )}
         </p>
         {onConnect && (
-          <Button className="mt-6" onClick={onConnect}>
-            {project ? "Continue setup" : "Connect project"}
+          <Button className="mt-4" onClick={onConnect}>
+            {project ? "Continue setup" : "Connect agent"}
             <ArrowRight aria-hidden className="size-4" />
           </Button>
         )}
         {detail && (
           <p role="alert" className="mt-4 text-sm text-muted-foreground">
-            Trace storage is not configured yet. Check the live connection panel on Home.
+            Lens cannot receive traces yet. Open Connect agent to check the connection and finish setup.
           </p>
         )}
         <div className="mt-4">

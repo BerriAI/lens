@@ -22,6 +22,14 @@ pub struct Settings {
     pub webhook: Value,
     pub generation: String,
     pub activated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub findings: Option<FindingsSettings>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct FindingsSettings {
+    pub enabled: bool,
+    pub activated_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

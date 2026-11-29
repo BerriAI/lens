@@ -1297,6 +1297,7 @@ export interface SignalAlertDelivery {
  */
 export interface SignalAlertRequest {
   enabled: boolean;
+  findings_enabled?: boolean | null;
   revision: number;
   signal_ids: string[];
   webhook_url?: string | null;
@@ -1315,6 +1316,8 @@ export interface SignalAlertTest {
 export interface SignalAlertView {
   connected: boolean;
   enabled: boolean;
+  findings_enabled: boolean;
+  findings_managed_by_environment: boolean;
   last_delivery?: SignalAlertDelivery | null;
   revision: number;
   signal_ids: string[];

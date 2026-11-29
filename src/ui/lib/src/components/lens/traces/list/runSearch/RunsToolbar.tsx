@@ -36,11 +36,7 @@ export function RunsToolbar({ query, onQueryChange, runs, range, busy, children 
           value={status}
           onValueChange={(value: "all" | "ok" | "error" | null) => value !== null && setStatus(value)}
         >
-          <SelectTrigger
-            size="sm"
-            className="h-7 min-w-28 bg-background font-mono text-[11px]"
-            aria-label="Filter traces by status"
-          >
+          <SelectTrigger size="sm" className="h-7 min-w-28 bg-background text-xs" aria-label="Filter traces by status">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -53,7 +49,7 @@ export function RunsToolbar({ query, onQueryChange, runs, range, busy, children 
         </Select>
       </div>
       <label
-        className="flex h-10 shrink-0 cursor-pointer items-center gap-2 border-l border-border px-3 font-mono text-[11px] text-muted-foreground"
+        className="flex h-10 shrink-0 cursor-pointer items-center gap-2 border-l border-border px-3 text-xs text-muted-foreground"
         title="Traces with no model call and no tool call, such as an agent's own startup or database spans"
       >
         <Switch size="sm" checked={includeInternal} onCheckedChange={setIncludeInternal} />
