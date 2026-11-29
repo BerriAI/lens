@@ -66,7 +66,7 @@ describe("agent navigation", () => {
   });
 
   it.each([
-    ["", "home"],
+    ["", "traces"],
     ["?trace=existing-trace", "traces"],
     ["?agent=moyai", "traces"],
     ["?lens=investigation", "investigations"],

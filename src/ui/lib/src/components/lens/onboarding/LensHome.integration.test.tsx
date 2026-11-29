@@ -91,7 +91,7 @@ describe("Lens Home connection", () => {
     const gateway = serve();
     await standaloneHome();
     expect(
-      screen.getByRole("heading", { name: "Connect a new agent" }),
+      screen.getByRole("heading", { name: "Connect agent" }),
     ).toBeVisible();
     expect(
       await screen.findByRole("button", {
@@ -489,7 +489,7 @@ describe("Lens Home connection", () => {
       <LensHome agents={agents} enabled={false} onOpenAgents={vi.fn()} />,
     );
     expect(
-      screen.getByText("Turn off demo data to connect your project."),
+      screen.getByText(/Turn off Demo data above to connect your own agent/),
     ).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Copy setup instructions" }),

@@ -99,18 +99,16 @@ async function configureAnalysisFromSettings(user: ReturnType<typeof userEvent.s
 }
 
 describe("Lens introduction", () => {
-  it("should open Home on a first visit and leave deployment setup separate from empty traces", async () => {
+  it("opens Traces on a first visit and connects an agent through the empty state", async () => {
     window.localStorage.setItem("lens.intro.dismissed", "true");
     window.sessionStorage.setItem("lens.intro.seen", "true");
     const user = userEvent.setup();
     const first = renderWorkspace();
+    const waiting = await screen.findByRole("region", { name: "Waiting for traces" });
+    expect(screen.getByRole("tab", { name: "Traces", selected: true })).toBeVisible();
+    await user.click(within(waiting).getByRole("button", { name: "Connect agent" }));
     const intro = await screen.findByRole("region", { name: "Connect an agent" });
-    expect(
-      within(screen.getByRole("tabpanel", { name: "Home" })).getByRole("region", {
-        name: "Connect an agent",
-      }),
-    ).toBe(intro);
-    expect(within(intro).getByRole("heading", { name: "Connect a new agent" })).toBeVisible();
+    expect(within(intro).getByRole("heading", { name: "Connect agent" })).toBeVisible();
     expect(within(intro).getByRole("button", { name: "Copy setup instructions" })).toBeEnabled();
     expect(within(intro).queryByRole("textbox", { name: "Agent name" })).not.toBeInTheDocument();
     expect((await within(intro).findAllByRole("button", { name: "Deployment setup" }))[0]).toBeVisible();
@@ -121,8 +119,8 @@ describe("Lens introduction", () => {
     expect(screen.queryByRole("region", { name: "Connect an agent" })).not.toBeInTheDocument();
     first.unmount();
     renderWorkspace();
-    expect(await screen.findByRole("region", { name: "Connect an agent" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Home" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("region", { name: "Waiting for traces" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Traces", selected: true })).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -207,16 +205,18 @@ describe("Lens setup journey", () => {
         requestPath(input) === pendingPath ? new Promise<Response>(() => {}) : normal(input, init),
       );
       renderWorkspace({ searchParams: `?lens=${data.lenses[0].id}` });
-      expect(await screen.findByRole("table", { name: "Investigations" })).toBeVisible();
-      expect(screen.getByRole("tab", { name: "Investigations", selected: true })).toBeVisible();
+      expect(await screen.findByRole("region", { name: "Investigations" })).toBeVisible();
+      expect(screen.getByRole("tab", { name: "Findings", selected: true })).toBeVisible();
       expect(await screen.findByRole("heading", { name: data.lenses[0].settings.name })).toBeVisible();
     },
   );
 
-  it("should open deployment setup from Home and continue through tracing into Findings", async () => {
+  it("opens deployment setup from Connect agent and continues through tracing into Findings", async () => {
     const user = userEvent.setup();
     const onUrlUpdate = vi.fn();
     renderWorkspace({ onUrlUpdate });
+    const waiting = await screen.findByRole("region", { name: "Waiting for traces" });
+    await user.click(within(waiting).getByRole("button", { name: "Connect agent" }));
     const home = within(await screen.findByRole("region", { name: "Connect an agent" }));
     await user.click((await home.findAllByRole("button", { name: "Deployment setup" }))[0]);
     await waitFor(() => expect(setupParam(onUrlUpdate)).toBe("lens"));
