@@ -32953,7 +32953,7 @@ export interface components {
             }[];
             /** Affected */
             affected: {
-                finding_id: string;
+                finding_ids: string[];
                 day: string;
                 traces: number;
             }[];

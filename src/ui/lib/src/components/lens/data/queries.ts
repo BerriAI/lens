@@ -1,6 +1,6 @@
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { hasActiveJob } from "../model/status";
-import type { Sample, Settings, ActivitySelection, Job } from "../model/types";
+import type { Sample, Settings, ActivitySelection, Job, Lens } from "../model/types";
 import type { LensApi } from "./service";
 
 type Activity = Awaited<ReturnType<LensApi["activity"]>>;
@@ -13,7 +13,8 @@ export const lensKeys = {
   histories: () => [...lensKeys.all, "history"] as const,
   history: (scope: string, lensId: string | undefined, offset: number) =>
     [...lensKeys.histories(), { scope, lensId, offset }] as const,
-  findingHistory: (scope: string, lensId: string) => [...lensKeys.all, "finding-history", { scope, lensId }] as const,
+  findingHistory: (scope: string, lensId: string, asOf: string) =>
+    [...lensKeys.histories(), "findings", { scope, lensId, asOf }] as const,
   runs: () => [...lensKeys.all, "run"] as const,
   run: (scope: string, lensId: string | undefined, batchId: string) =>
     [...lensKeys.runs(), { scope, lensId, batchId }] as const,
@@ -82,11 +83,13 @@ export const lensQueries = {
     };
     return queryOptions(options);
   },
-  findingHistory(api: LensApi, lensId: string) {
+  findingHistory(api: LensApi, lens: Pick<Lens, "id" | "jobs">) {
+    const [latest] = lens.jobs;
     return queryOptions({
-      queryKey: lensKeys.findingHistory(api.scope, lensId),
-      queryFn: () => api.findingHistory(lensId),
+      queryKey: lensKeys.findingHistory(api.scope, lens.id, `${latest?.id}:${latest?.status}`),
+      queryFn: () => api.findingHistory(lens.id),
       staleTime: 15_000,
+      placeholderData: keepPreviousData,
     });
   },
   run(api: LensApi, lensId: string | undefined, batchId: string) {

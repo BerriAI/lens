@@ -10,7 +10,7 @@ import { useLensApi } from "../data/LensServices";
 import { useLensUpdate } from "../data/mutations";
 import { lensQueries } from "../data/queries";
 import { agoLabel } from "../model/format";
-import { percentLabel, type FindingSource } from "../model/frequency";
+import { percentLabel } from "../model/frequency";
 import {
   ALL_AGENTS,
   filterInbox,
@@ -74,11 +74,8 @@ function FilterSelect<T extends string>({
   );
 }
 
-const frequencySources = (row: InboxRow): FindingSource[] =>
-  row.sources.map(({ lens, finding }) => ({ lensId: lens.id, finding }));
-
 function FindingRow({ row, now, unread }: { row: InboxRow; now: number; unread: boolean }) {
-  const frequency = useFindingFrequency(frequencySources(row));
+  const frequency = useFindingFrequency(row.sources);
   const percent = percentLabel(frequency.affected, frequency.total);
   return (
     <Inspector.Row
@@ -159,7 +156,7 @@ function InboxDetail({
   onReview: (row: InboxRow, status: Finding["status"], reason: string) => void;
 }) {
   const { close } = useInspector<InboxRow>();
-  const frequency = useFindingFrequency(frequencySources(row));
+  const frequency = useFindingFrequency(row.sources);
   useMarkFindingsRead(row.sources);
   const { evidence, setEvidence } = useEvidenceRoute();
   const owner = row.sources.find(

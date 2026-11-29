@@ -93,9 +93,10 @@ export function findingHistoryFrequency(
   if (known.length < lensIds.length || sources.some(({ finding }) => hasImportedEvidence(finding))) return unscoped;
   const investigated = tally(known.flatMap((history) => history.investigated));
   const affected = tally(
-    sources.flatMap(({ lensId, finding }) =>
-      (histories.get(lensId)?.affected ?? []).filter((row) => row.finding_id === finding.id),
-    ),
+    lensIds.flatMap((lensId) => {
+      const ids = new Set(sources.filter((source) => source.lensId === lensId).map(({ finding }) => finding.id));
+      return (histories.get(lensId)?.affected ?? []).filter((row) => row.finding_ids.some((id) => ids.has(id)));
+    }),
   );
   const total = sum(investigated.values());
   if (!total || (cited > 0 && !affected.size)) return unscoped;
@@ -119,16 +120,21 @@ export function recordedHistory(lens: Pick<Lens, "jobs" | "findings">): FindingH
       .flatMap((job) => job.sample?.executions ?? [])
       .map((run) => [run.id, day(run.start_time)] as const),
   );
-  const rows = (counts: Map<string, number>) =>
-    [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([day, traces]) => ({ day, traces }));
+  const rows = (days: readonly string[]) =>
+    [...tally(days.map((day) => ({ day, traces: 1 })))]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([day, traces]) => ({ day, traces }));
+  const citing = [...sampled].flatMap(([id, day]) => {
+    const ids = lens.findings.filter((finding) => finding.occurrences.includes(id)).map((finding) => finding.id);
+    return ids.length ? [{ ids: ids.sort(), day }] : [];
+  });
   return {
-    investigated: rows(tally([...sampled.values()].map((day) => ({ day, traces: 1 })))),
-    affected: lens.findings.flatMap((finding) =>
-      rows(
-        tally(
-          [...new Set(finding.occurrences)].flatMap((id) => sampled.get(id) ?? []).map((day) => ({ day, traces: 1 })),
-        ),
-      ).map((row) => ({ finding_id: finding.id, ...row })),
+    investigated: rows([...sampled.values()]),
+    affected: [...new Set(citing.map(({ ids }) => ids.join("\0")))].sort().flatMap((key) =>
+      rows(citing.filter(({ ids }) => ids.join("\0") === key).map(({ day }) => day)).map((row) => ({
+        finding_ids: key.split("\0"),
+        ...row,
+      })),
     ),
   };
 }

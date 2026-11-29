@@ -126,14 +126,14 @@ describe("findingHistoryFrequency", () => {
       { day: "2026-10-03", traces: 5 },
     ],
     affected: [
-      { finding_id: "early", day: "2026-10-01", traces: 2 },
-      { finding_id: "late", day: "", traces: 1 },
-      { finding_id: "late", day: "2026-10-03", traces: 3 },
+      { finding_ids: ["early"], day: "2026-10-01", traces: 2 },
+      { finding_ids: ["late"], day: "", traces: 1 },
+      { finding_ids: ["late"], day: "2026-10-03", traces: 3 },
     ],
   };
   const billing: FindingHistory = {
     investigated: [{ day: "2026-10-03", traces: 10 }],
-    affected: [{ finding_id: "early", day: "2026-10-03", traces: 1 }],
+    affected: [{ finding_ids: ["early"], day: "2026-10-03", traces: 1 }],
   };
   const histories = new Map([
     ["support", support],
@@ -166,6 +166,21 @@ describe("findingHistoryFrequency", () => {
   it("counts an investigation once when several of its findings are grouped", () => {
     const sources = [source("support", "early", ["a", "b"]), source("support", "late", ["c", "d", "e", "f"])];
     expect(findingHistoryFrequency(sources, histories)).toMatchObject({ affected: 6, total: 10 });
+  });
+
+  it("counts a trace once when several grouped findings of an investigation cite it", () => {
+    const shared: FindingHistory = {
+      investigated: [{ day: "2026-10-01", traces: 4 }],
+      affected: [
+        { finding_ids: ["early"], day: "2026-10-01", traces: 1 },
+        { finding_ids: ["early", "late"], day: "2026-10-01", traces: 2 },
+        { finding_ids: ["late", "other"], day: "2026-10-01", traces: 1 },
+      ],
+    };
+    const sources = [source("support", "early", ["a", "b", "c"]), source("support", "late", ["b", "c", "d"])];
+    const frequency = findingHistoryFrequency(sources, new Map([["support", shared]]));
+    expect(frequency).toMatchObject({ affected: 4, total: 4 });
+    expect(day(frequency, "2026-10-01")).toEqual({ day: "2026-10-01", affected: 4, unaffected: 0 });
   });
 
   it("reports no rate until every investigation's history is known", () => {
@@ -201,6 +216,7 @@ describe("recordedHistory", () => {
     ];
     const findings = [
       { id: "early", occurrences: ["a", "a", "c", "e", "outside"] },
+      { id: "late", occurrences: ["a", "d"] },
       { id: "unseen", occurrences: ["outside"] },
     ] as Finding[];
     expect(recordedHistory({ jobs, findings })).toEqual({
@@ -210,8 +226,9 @@ describe("recordedHistory", () => {
         { day: "2026-10-02", traces: 1 },
       ],
       affected: [
-        { finding_id: "early", day: "", traces: 1 },
-        { finding_id: "early", day: "2026-10-01", traces: 1 },
+        { finding_ids: ["early"], day: "", traces: 1 },
+        { finding_ids: ["early", "late"], day: "2026-10-01", traces: 1 },
+        { finding_ids: ["late"], day: "2026-10-02", traces: 1 },
       ],
     });
   });

@@ -27,7 +27,7 @@ pub struct DayTraces {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FindingDayTraces {
-    pub finding_id: String,
+    pub finding_ids: Vec<String>,
     pub day: String,
     pub traces: u64,
 }

@@ -406,7 +406,7 @@ export function FindingPanelBody({
 }: FindingPanelProps & { readonly owned: OwnedFinding }) {
   useMarkFindingsRead([owned]);
   const { evidence, setEvidence } = useEvidenceRoute();
-  const history = useFindingFrequency([{ lensId: owned.lens.id, finding: owned.finding }]);
+  const history = useFindingFrequency([owned]);
   return (
     <>
       <div hidden={evidence !== null} className={evidence ? undefined : "flex min-h-0 flex-1 flex-col"}>

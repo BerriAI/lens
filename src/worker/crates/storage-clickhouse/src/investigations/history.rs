@@ -49,23 +49,25 @@ const FREQUENCY: &str = "WITH jobs AS (
     FROM jobs ARRAY JOIN JSONExtractArrayRaw(job, 'sample', 'executions') AS execution
     GROUP BY execution_id
 ), cited AS (
-    SELECT DISTINCT JSONExtractString(finding, 'id') AS finding_id,
-        arrayJoin(JSONExtract(finding, 'occurrences', 'Array(String)')) AS execution_id
-    FROM (SELECT arrayJoin(JSONExtractArrayRaw(data, 'lens', 'findings')) AS finding
-        FROM lens_state_blobs
-        WHERE key={key:String} AND revision={revision:UInt64} AND digest={digest:String} LIMIT 1 BY finding)
+    SELECT execution_id, arraySort(groupUniqArray(finding_id)) AS finding_ids
+    FROM (SELECT JSONExtractString(finding, 'id') AS finding_id,
+            arrayJoin(JSONExtract(finding, 'occurrences', 'Array(String)')) AS execution_id
+        FROM (SELECT arrayJoin(JSONExtractArrayRaw(data, 'lens', 'findings')) AS finding
+            FROM lens_state_blobs
+            WHERE key={key:String} AND revision={revision:UInt64} AND digest={digest:String} LIMIT 1 BY finding))
+    GROUP BY execution_id
 )
-SELECT finding_id, day, traces FROM (
-    SELECT '' AS finding_id, day, count() AS traces FROM investigated GROUP BY day
+SELECT finding_ids, day, traces FROM (
+    SELECT emptyArrayString() AS finding_ids, day, count() AS traces FROM investigated GROUP BY day
     UNION ALL
-    SELECT cited.finding_id AS finding_id, investigated.day AS day, count() AS traces
+    SELECT cited.finding_ids AS finding_ids, investigated.day AS day, count() AS traces
     FROM cited INNER JOIN investigated ON cited.execution_id=investigated.execution_id
-    GROUP BY finding_id, day
-) ORDER BY finding_id, day FORMAT JSONEachRow";
+    GROUP BY finding_ids, day
+) ORDER BY finding_ids, day FORMAT JSONEachRow";
 
 #[derive(Deserialize)]
 struct FrequencyRow {
-    finding_id: String,
+    finding_ids: Vec<String>,
     day: String,
     #[serde(deserialize_with = "count")]
     traces: u64,
@@ -161,7 +163,7 @@ impl Investigations {
             })
             .collect::<Result<_, _>>()?;
         let (investigated, affected): (Vec<_>, Vec<_>) =
-            rows.into_iter().partition(|row| row.finding_id.is_empty());
+            rows.into_iter().partition(|row| row.finding_ids.is_empty());
         Ok(FindingFrequency {
             investigated: investigated
                 .into_iter()
@@ -173,7 +175,7 @@ impl Investigations {
             affected: affected
                 .into_iter()
                 .map(|row| FindingDayTraces {
-                    finding_id: row.finding_id,
+                    finding_ids: row.finding_ids,
                     day: row.day,
                     traces: row.traces,
                 })

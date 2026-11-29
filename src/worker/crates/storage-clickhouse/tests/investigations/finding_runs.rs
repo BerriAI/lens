@@ -353,7 +353,7 @@ async fn frequency_counts_each_investigated_trace_once_across_current_and_archiv
         },
         Finding {
             id: "late".into(),
-            occurrences: vec!["run-4".into(), "run-5".into(), "run-6".into()],
+            occurrences: vec!["run-1".into(), "run-4".into(), "run-5".into(), "run-6".into()],
             ..finding.clone()
         },
         Finding {
@@ -406,9 +406,9 @@ async fn frequency_counts_each_investigated_trace_once_across_current_and_archiv
                 {"day": "2026-01-16", "traces": 2}
             ],
             "affected": [
-                {"finding_id": "early", "day": "", "traces": 1},
-                {"finding_id": "early", "day": "2026-01-15", "traces": 1},
-                {"finding_id": "late", "day": "2026-01-16", "traces": 2}
+                {"finding_ids": ["early"], "day": "", "traces": 1},
+                {"finding_ids": ["early", "late"], "day": "2026-01-15", "traces": 1},
+                {"finding_ids": ["late"], "day": "2026-01-16", "traces": 2}
             ]
         })
     );
