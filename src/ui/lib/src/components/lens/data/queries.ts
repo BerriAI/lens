@@ -1,6 +1,10 @@
-import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  keepPreviousData,
+  queryOptions,
+} from "@tanstack/react-query";
 import { hasActiveJob } from "../model/status";
-import type { Sample, Settings, ActivitySelection, Job, Lens } from "../model/types";
+import type { Sample, Settings, ActivitySelection, Job } from "../model/types";
 import type { LensApi } from "./service";
 
 type Activity = Awaited<ReturnType<LensApi["activity"]>>;
@@ -13,24 +17,42 @@ export const lensKeys = {
   histories: () => [...lensKeys.all, "history"] as const,
   history: (scope: string, lensId: string | undefined, offset: number) =>
     [...lensKeys.histories(), { scope, lensId, offset }] as const,
-  findingHistory: (scope: string, lensId: string, asOf: string) =>
-    [...lensKeys.histories(), "findings", { scope, lensId, asOf }] as const,
+  findingHistory: (scope: string, lensId: string) =>
+    [...lensKeys.histories(), "findings", { scope, lensId }] as const,
   runs: () => [...lensKeys.all, "run"] as const,
   run: (scope: string, lensId: string | undefined, batchId: string) =>
     [...lensKeys.runs(), { scope, lensId, batchId }] as const,
-  reviews: (scope: string, page: { lensId: string; jobId: string; attempt: number; after: number }) =>
-    [...lensKeys.all, "reviews", { scope, ...page }] as const,
-  evidence: (scope: string, lensId: string | undefined, evidenceId: string | undefined, offset: number) =>
-    [...lensKeys.all, "evidence", { scope, lensId, evidenceId, offset }] as const,
+  reviews: (
+    scope: string,
+    page: { lensId: string; jobId: string; attempt: number; after: number },
+  ) => [...lensKeys.all, "reviews", { scope, ...page }] as const,
+  evidence: (
+    scope: string,
+    lensId: string | undefined,
+    evidenceId: string | undefined,
+    offset: number,
+  ) =>
+    [
+      ...lensKeys.all,
+      "evidence",
+      { scope, lensId, evidenceId, offset },
+    ] as const,
   models: (scope: string) => [...lensKeys.all, "models", { scope }] as const,
-  modelDetails: (scope: string) => [...lensKeys.all, "model-details", { scope }] as const,
+  modelDetails: (scope: string) =>
+    [...lensKeys.all, "model-details", { scope }] as const,
   gateway: (scope: string) => [...lensKeys.all, "gateway", { scope }] as const,
-  activity: (scope: string) => [...lensKeys.all, "activity-available", { scope }] as const,
-  signalConfig: (scope: string) => [...lensKeys.all, "signal-config", { scope }] as const,
-  signalOverview: (scope: string) => [...lensKeys.all, "signal-overview", { scope }] as const,
+  activity: (scope: string) =>
+    [...lensKeys.all, "activity-available", { scope }] as const,
+  signalConfig: (scope: string) =>
+    [...lensKeys.all, "signal-config", { scope }] as const,
+  signalOverview: (scope: string) =>
+    [...lensKeys.all, "signal-overview", { scope }] as const,
   discoveries: () => [...lensKeys.all, "discovery"] as const,
-  discovery: (scope: string, source: Settings["source"], hours: number | undefined) =>
-    [...lensKeys.discoveries(), { scope, source, hours }] as const,
+  discovery: (
+    scope: string,
+    source: Settings["source"],
+    hours: number | undefined,
+  ) => [...lensKeys.discoveries(), { scope, source, hours }] as const,
   preview: (scope: string, selection: ActivitySelection, asOf: string) =>
     [...lensKeys.all, "preview", { scope, selection, asOf }] as const,
   agents: (scope: string) => [...lensKeys.all, "agents", { scope }] as const,
@@ -38,16 +60,30 @@ export const lensKeys = {
 
 export const lensQueries = {
   list(api: LensApi) {
-    return queryOptions({ queryKey: lensKeys.list(api.scope), queryFn: () => api.lenses(), staleTime: 5000 });
+    return queryOptions({
+      queryKey: lensKeys.list(api.scope),
+      queryFn: () => api.lenses(),
+      staleTime: 5000,
+    });
   },
   models(api: LensApi) {
-    return queryOptions({ queryKey: lensKeys.models(api.scope), queryFn: () => api.models() });
+    return queryOptions({
+      queryKey: lensKeys.models(api.scope),
+      queryFn: () => api.models(),
+    });
   },
   modelDetails(api: LensApi) {
-    return queryOptions({ queryKey: lensKeys.modelDetails(api.scope), queryFn: () => api.modelDetails() });
+    return queryOptions({
+      queryKey: lensKeys.modelDetails(api.scope),
+      queryFn: () => api.modelDetails(),
+    });
   },
   gateway(api: LensApi) {
-    return queryOptions({ queryKey: lensKeys.gateway(api.scope), queryFn: () => api.gateway(), staleTime: 30_000 });
+    return queryOptions({
+      queryKey: lensKeys.gateway(api.scope),
+      queryFn: () => api.gateway(),
+      staleTime: 30_000,
+    });
   },
   signalConfig(api: LensApi) {
     return queryOptions({
@@ -73,7 +109,13 @@ export const lensQueries = {
     };
     return queryOptions(options);
   },
-  history(api: LensApi, { lensId, historyOffset }: { lensId: string | undefined; historyOffset: number }) {
+  history(
+    api: LensApi,
+    {
+      lensId,
+      historyOffset,
+    }: { lensId: string | undefined; historyOffset: number },
+  ) {
     const options = {
       queryKey: lensKeys.history(api.scope, lensId, historyOffset),
       enabled: !!lensId,
@@ -83,13 +125,11 @@ export const lensQueries = {
     };
     return queryOptions(options);
   },
-  findingHistory(api: LensApi, lens: Pick<Lens, "id" | "jobs">) {
-    const [latest] = lens.jobs;
+  findingHistory(api: LensApi, lensId: string) {
     return queryOptions({
-      queryKey: lensKeys.findingHistory(api.scope, lens.id, `${latest?.id}:${latest?.status}`),
-      queryFn: () => api.findingHistory(lens.id),
+      queryKey: lensKeys.findingHistory(api.scope, lensId),
+      queryFn: () => api.findingHistory(lensId),
       staleTime: 15_000,
-      placeholderData: keepPreviousData,
     });
   },
   run(api: LensApi, lensId: string | undefined, batchId: string) {
@@ -141,25 +181,46 @@ export const lensQueries = {
     const options = {
       queryKey: lensKeys.evidence(api.scope, lensId, evidenceId, requestOffset),
       enabled: !!lensId && source === "requests",
-      queryFn: () => api.execution(lensId as string, evidenceId ?? "", requestOffset),
+      queryFn: () =>
+        api.execution(lensId as string, evidenceId ?? "", requestOffset),
     };
     return queryOptions(options);
   },
-  discovery(api: LensApi, { value, enabled }: { value: ActivitySelection; enabled: boolean }) {
-    const unfiltered = { source: value.source, service: "", filters: [], lookback_hours: value.lookback_hours };
+  discovery(
+    api: LensApi,
+    { value, enabled }: { value: ActivitySelection; enabled: boolean },
+  ) {
+    const unfiltered = {
+      source: value.source,
+      service: "",
+      filters: [],
+      lookback_hours: value.lookback_hours,
+    };
     const options = {
-      queryKey: lensKeys.discovery(api.scope, value.source, value.lookback_hours),
+      queryKey: lensKeys.discovery(
+        api.scope,
+        value.source,
+        value.lookback_hours,
+      ),
       queryFn: () => api.sample(unfiltered, 0, new Date().toISOString()),
       staleTime: 60000,
       enabled,
     };
     return queryOptions(options);
   },
-  preview(api: LensApi, { scope, asOf, enabled }: { scope: ActivitySelection; asOf: string; enabled: boolean }) {
+  preview(
+    api: LensApi,
+    {
+      scope,
+      asOf,
+      enabled,
+    }: { scope: ActivitySelection; asOf: string; enabled: boolean },
+  ) {
     const options = {
       queryKey: lensKeys.preview(api.scope, scope, asOf),
       initialPageParam: 0,
-      queryFn: ({ pageParam }: { pageParam: number }) => api.sample(scope, pageParam, asOf),
+      queryFn: ({ pageParam }: { pageParam: number }) =>
+        api.sample(scope, pageParam, asOf),
       getNextPageParam: (lastPage: Sample) => lastPage.next_offset ?? undefined,
       enabled,
       staleTime: 30000,
