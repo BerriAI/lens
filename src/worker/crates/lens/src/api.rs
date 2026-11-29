@@ -105,6 +105,7 @@ impl Application {
             crate::gateway::GatewayConfig::new(&base, key).ok()
         });
         models.refresh().await;
+        tokio::spawn(reconnect(models.clone()));
         self.optimizations.configure(&models)?;
         let signals = crate::signals::SignalsWorker {
             repository: crate::signals::CachedSignals::new(
@@ -241,6 +242,21 @@ impl Application {
             },
         ));
         Self { router, ..self }
+    }
+}
+
+async fn reconnect(models: crate::gateway::Models) {
+    let mut tick =
+        tokio::time::interval_at(tokio::time::Instant::now() + GATEWAY_RELOAD, GATEWAY_RELOAD);
+    loop {
+        tick.tick().await;
+        let status = models.gateway();
+        if status.configured && !status.connected {
+            let status = models.refresh().await;
+            if let Some(error) = status.error.filter(|_| !status.connected) {
+                tracing::warn!(error = %error, "Lens could not load the gateway models; retrying");
+            }
+        }
     }
 }
 
