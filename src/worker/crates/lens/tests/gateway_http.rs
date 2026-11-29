@@ -169,14 +169,17 @@ async fn signals_validate_against_refreshed_models_without_a_restart(
 }
 
 #[rstest]
+#[case::unavailable(ResponseTemplate::new(503))]
+#[case::no_models_yet(ResponseTemplate::new(200).set_body_json(json!({"data":[]})))]
 #[tokio::test]
 async fn models_load_without_a_restart_when_the_gateway_starts_late(
     #[future(awt)] database: Database,
+    #[case] first_response: ResponseTemplate,
 ) {
     let gateway = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/model_group/info"))
-        .respond_with(ResponseTemplate::new(503))
+        .respond_with(first_response)
         .up_to_n_times(1)
         .mount(&gateway)
         .await;
@@ -199,7 +202,7 @@ async fn models_load_without_a_restart_when_the_gateway_starts_late(
     let _server = database.serve_registry(true, registry.clone()).await;
     assert!(registry.analysis().models().is_empty());
 
-    tokio::time::timeout(std::time::Duration::from_secs(45), async {
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
         while registry.analysis().models().is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }

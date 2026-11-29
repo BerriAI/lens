@@ -19,6 +19,8 @@ use lens_server::models::ModelCatalog;
 use sha2::{Digest, Sha256};
 
 const GATEWAY_RELOAD: std::time::Duration = std::time::Duration::from_secs(30);
+const GATEWAY_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+const GATEWAY_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub struct EvalConfig {
     pub public_url: String,
@@ -255,18 +257,40 @@ impl Application {
 }
 
 async fn reconnect(models: crate::gateway::Models) {
-    let mut tick =
-        tokio::time::interval_at(tokio::time::Instant::now() + GATEWAY_RELOAD, GATEWAY_RELOAD);
+    let mut delay = GATEWAY_RETRY;
+    let mut waiting = false;
     loop {
-        tick.tick().await;
+        tokio::time::sleep(delay).await;
         let status = models.gateway();
-        if status.configured && !status.connected {
-            let status = models.refresh().await;
-            if let Some(error) = status.error.filter(|_| !status.connected) {
-                tracing::warn!(error = %error, "Lens could not load the gateway models; retrying");
-            }
+        if !status.configured || loaded(&status) {
+            delay = GATEWAY_RELOAD;
+            continue;
         }
+        let status = models.refresh().await;
+        if loaded(&status) {
+            if waiting {
+                tracing::info!("Lens loaded the gateway models");
+            }
+            waiting = false;
+            delay = GATEWAY_RETRY;
+            continue;
+        }
+        if !waiting {
+            let error = status
+                .error
+                .unwrap_or_else(|| "The gateway returned no usable models".into());
+            tracing::warn!(
+                error = %error,
+                "Lens has no gateway models, so model work waits; retrying until they load"
+            );
+        }
+        waiting = true;
+        delay = (delay * 2).min(GATEWAY_RETRY_LIMIT);
     }
+}
+
+fn loaded(status: &lens_server::models::GatewayStatus) -> bool {
+    status.connected && status.analysis_models + status.evaluation_models > 0
 }
 
 struct LocalService {
