@@ -12,14 +12,10 @@ export const selectedAgentKey = (demo: boolean): string => (demo ? `${SELECTED_A
 
 const AGENT_PARSERS = { agent: parseAsString.withDefault("") };
 
-/**
- * A shared link's choice first, then this browser's last pick if it still exists, then the most recently active
- * agent. `ALL_AGENTS` is a choice like any agent name once there is an agent to choose between.
- */
 export function resolveAgent(fromUrl: string, remembered: string, available: readonly string[]): string | null {
   if (fromUrl) return fromUrl;
-  if (available.length > 0 && (remembered === ALL_AGENTS || available.includes(remembered))) return remembered;
-  return available[0] ?? null;
+  if (available.length === 0) return null;
+  return available.includes(remembered) ? remembered : ALL_AGENTS;
 }
 
 export interface AgentSelection {
