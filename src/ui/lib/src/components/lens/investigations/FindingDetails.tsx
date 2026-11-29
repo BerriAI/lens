@@ -13,7 +13,8 @@ import { copyToClipboard } from "../../../utils/dataUtils";
 
 import { AddToDatasetButton } from "../datasets/AddToDatasetDialog";
 import { evidenceTarget, findingMarkdown } from "../model/findings";
-import { findingTraceFrequency, hasImportedEvidence } from "../model/frequency";
+import { useFindingFrequency } from "../hooks/useFindingFrequency";
+import { findingTraceFrequency, type Frequency } from "../model/frequency";
 import { agoLabel, runTime } from "../model/format";
 import { findingAgents, findingKey, type OwnedFinding, sampledExecutions } from "../model/inbox";
 import type { Finding, Sample } from "../model/types";
@@ -34,7 +35,7 @@ export interface FindingDetailsProps {
   readonly lensId?: string;
   readonly agents?: readonly string[];
   readonly sampledRuns: Sample["executions"];
-  readonly hasUnscopedEvidence?: boolean;
+  readonly frequency?: Frequency;
   readonly readOnly: boolean;
   readonly busy: boolean;
   readonly onOpenEvidence: (evidence: EvidenceRef) => void;
@@ -293,7 +294,7 @@ export function FindingDetails({
   lensId,
   agents = [],
   sampledRuns,
-  hasUnscopedEvidence = hasImportedEvidence(finding),
+  frequency = findingTraceFrequency(finding, sampledRuns),
   readOnly,
   busy,
   onOpenEvidence,
@@ -352,7 +353,7 @@ export function FindingDetails({
             )}
           </div>
           <section className="lens-finding-frequency min-w-0">
-            <FrequencyCard frequency={findingTraceFrequency(finding, sampledRuns, hasUnscopedEvidence)} />
+            <FrequencyCard frequency={frequency} />
           </section>
           <section className="lens-finding-examples flex min-w-0 flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -405,11 +406,13 @@ export function FindingPanelBody({
 }: FindingPanelProps & { readonly owned: OwnedFinding }) {
   useMarkFindingsRead([owned]);
   const { evidence, setEvidence } = useEvidenceRoute();
+  const history = useFindingFrequency([{ lensId: owned.lens.id, finding: owned.finding }]);
   return (
     <>
       <div hidden={evidence !== null} className={evidence ? undefined : "flex min-h-0 flex-1 flex-col"}>
         <FindingDetails
           key={ownedFindingKey(owned)}
+          frequency={sampledRuns ? undefined : history}
           finding={owned.finding}
           lensId={owned.lens.id}
           agents={findingAgents(owned.lens, owned.finding)}

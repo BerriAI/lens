@@ -1,4 +1,7 @@
-use lens_contract::{investigations::FindingRun, worker::Job};
+use lens_contract::{
+    investigations::{DayTraces, FindingDayTraces, FindingFrequency, FindingRun},
+    worker::Job,
+};
 use lens_investigations::RepositoryError;
 use serde::Deserialize;
 
@@ -29,6 +32,57 @@ const FINDING_RUNS: &str = "WITH jobs AS (
 FROM jobs ARRAY JOIN JSONExtractArrayRaw(job, 'findings') AS finding
 WHERE has(JSONExtract({ids:String}, 'Array(String)'), finding_id)
 ORDER BY finding_id, job_id FORMAT JSONEachRow";
+
+const FREQUENCY: &str = "WITH jobs AS (
+    SELECT j.job AS job
+    FROM (SELECT * FROM lens_jobs FINAL WHERE lens_id={lens_id:String} AND status='completed') AS j
+    LEFT JOIN (SELECT key, revision, digest FROM lens_state_heads WHERE key IN (
+        SELECT key FROM lens_jobs WHERE lens_id={lens_id:String}
+    )) AS h USING (key, revision, digest)
+    WHERE (j.key={key:String} AND j.revision={revision:UInt64} AND j.digest={digest:String})
+        OR (j.key != {key:String} AND j.archived_version <= {version:UInt64}
+            AND h.key=j.key AND h.revision=j.revision AND h.digest=j.digest)
+), investigated AS (
+    SELECT JSONExtractString(execution, 'id') AS execution_id,
+        ifNull(toString(min(toDate(parseDateTime64BestEffortOrNull(
+            JSONExtractString(execution, 'start_time'), 6, 'UTC')))), '') AS day
+    FROM jobs ARRAY JOIN JSONExtractArrayRaw(job, 'sample', 'executions') AS execution
+    GROUP BY execution_id
+), cited AS (
+    SELECT DISTINCT JSONExtractString(finding, 'id') AS finding_id,
+        arrayJoin(JSONExtract(finding, 'occurrences', 'Array(String)')) AS execution_id
+    FROM (SELECT arrayJoin(JSONExtractArrayRaw(data, 'lens', 'findings')) AS finding
+        FROM lens_state_blobs
+        WHERE key={key:String} AND revision={revision:UInt64} AND digest={digest:String} LIMIT 1 BY finding)
+)
+SELECT finding_id, day, traces FROM (
+    SELECT '' AS finding_id, day, count() AS traces FROM investigated GROUP BY day
+    UNION ALL
+    SELECT cited.finding_id AS finding_id, investigated.day AS day, count() AS traces
+    FROM cited INNER JOIN investigated ON cited.execution_id=investigated.execution_id
+    GROUP BY finding_id, day
+) ORDER BY finding_id, day FORMAT JSONEachRow";
+
+#[derive(Deserialize)]
+struct FrequencyRow {
+    finding_id: String,
+    day: String,
+    #[serde(deserialize_with = "count")]
+    traces: u64,
+}
+
+fn count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Count {
+        Number(u64),
+        Text(String),
+    }
+    match Count::deserialize(deserializer)? {
+        Count::Number(value) => Ok(value),
+        Count::Text(value) => value.parse().map_err(serde::de::Error::custom),
+    }
+}
 
 #[derive(Deserialize)]
 struct JobRow {
@@ -73,6 +127,58 @@ impl Investigations {
                     .map_err(|error| RepositoryError::Unavailable(Box::new(error)))
             })
             .collect()
+    }
+
+    pub(super) async fn finding_frequency(
+        &self,
+        lens_id: &str,
+    ) -> Result<FindingFrequency, RepositoryError> {
+        let snapshot = self.snapshot(lens_id).await?;
+        if snapshot.value.is_null() {
+            return Ok(FindingFrequency::default());
+        }
+        let stored: StoredLens = decode(snapshot.value)?;
+        let body = self
+            .0
+            .command(
+                FREQUENCY,
+                &[
+                    ("lens_id", stored.lens.id),
+                    ("key", snapshot.head.key),
+                    ("revision", snapshot.head.revision.to_string()),
+                    ("digest", snapshot.head.digest),
+                    ("version", stored.lens.version.to_string()),
+                ],
+                String::new(),
+            )
+            .await
+            .map_err(failure)?;
+        let rows: Vec<FrequencyRow> = body
+            .lines()
+            .map(|line| {
+                serde_json::from_str(line)
+                    .map_err(|error| RepositoryError::Unavailable(Box::new(error)))
+            })
+            .collect::<Result<_, _>>()?;
+        let (investigated, affected): (Vec<_>, Vec<_>) =
+            rows.into_iter().partition(|row| row.finding_id.is_empty());
+        Ok(FindingFrequency {
+            investigated: investigated
+                .into_iter()
+                .map(|row| DayTraces {
+                    day: row.day,
+                    traces: row.traces,
+                })
+                .collect(),
+            affected: affected
+                .into_iter()
+                .map(|row| FindingDayTraces {
+                    finding_id: row.finding_id,
+                    day: row.day,
+                    traces: row.traces,
+                })
+                .collect(),
+        })
     }
 
     pub(super) async fn history(

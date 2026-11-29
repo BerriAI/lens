@@ -12,6 +12,7 @@ import { createOptimizationStore } from "./demoOptimizations";
 import { catalog } from "../../optimizations/model";
 import type { DemoStorage } from "./storage";
 import { demoEvalsApi } from "./demoEvals";
+import { recordedHistory } from "../../model/frequency";
 import { DEFAULT_SIGNAL_THRESHOLD } from "../../model/signals";
 import type { SignalConfig, SignalAlertView, SignalOverview } from "../../model/types";
 import { demoProfilesApi } from "./demoProfiles";
@@ -113,6 +114,7 @@ function demoLensApi(data: LensDemoData, storage?: DemoStorage): LensApi {
     }),
     activity: async () => ({ traces: true, requests: false }),
     runs: (lensId, offset) => found(jobs(lensId)?.slice(offset)),
+    findingHistory: (lensId) => found(data.lenses.find((lens) => lens.id === lensId)).then(recordedHistory),
     run: (lensId, jobId) => found(jobs(lensId)?.find((job) => job.id === jobId)),
     reviews: async (lensId, jobId, after) => {
       const job = await found(jobs(lensId)?.find((item) => item.id === jobId));

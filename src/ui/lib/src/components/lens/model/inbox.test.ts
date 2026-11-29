@@ -5,7 +5,6 @@ import {
   UNKNOWN_AGENT,
   inboxRows,
   inboxFinding,
-  inboxHasImportedEvidence,
   filterInbox,
   findFinding,
   findingAgents,
@@ -94,9 +93,8 @@ it("retains imported evidence provenance after merging and across every grouped 
   for (const current of [imported, merged]) {
     const [row] = inboxRows([lens("legacy", "support", [legacy]), lens("imported", "support", [current])]);
     expect(inboxFinding(row).id).toBe("legacy");
-    expect(inboxHasImportedEvidence(row)).toBe(true);
+    expect(row.sources.map((source) => hasImportedEvidence(source.finding))).toEqual([false, true]);
   }
-  expect(inboxHasImportedEvidence(inboxRows([lens("legacy", "support", [legacy])])[0])).toBe(false);
 });
 
 describe("openFindings", () => {

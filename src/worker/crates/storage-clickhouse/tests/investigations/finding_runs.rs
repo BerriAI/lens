@@ -290,3 +290,130 @@ async fn finding_runs_fail_on_unavailable_storage_and_skip_empty_requests(
         Err(RepositoryError::Unavailable(_))
     ));
 }
+
+fn sampled(job: &Job, id: &str, executions: &[(&str, &str)]) -> Job {
+    let recorded: Value = serde_json::from_str(include_str!(
+        "../../../contract/tests/fixtures/investigations_public.json"
+    ))
+    .unwrap();
+    let template = &recorded["sample"];
+    let executions: Vec<_> = executions
+        .iter()
+        .map(|(id, start_time)| {
+            let mut execution = template["executions"][0].clone();
+            execution["id"] = json!(id);
+            execution["start_time"] = json!(start_time);
+            execution
+        })
+        .collect();
+    let mut sample = template.clone();
+    sample["executions"] = json!(executions);
+    Job {
+        id: id.into(),
+        sample: Some(serde_json::from_value(sample).unwrap()),
+        ..job.clone()
+    }
+}
+
+#[rstest]
+#[tokio::test]
+async fn frequency_counts_each_investigated_trace_once_across_current_and_archived_runs(
+    #[future(awt)] database: Database,
+    lens: Lens,
+    job: Job,
+    finding: Finding,
+) {
+    let first = sampled(
+        &job,
+        "a",
+        &[
+            ("run-1", "2026-01-15 09:00:00"),
+            ("run-2", "2026-01-15 10:00:00"),
+            ("run-3", "not a time"),
+        ],
+    );
+    let second = sampled(
+        &job,
+        "b",
+        &[
+            ("run-1", "2026-01-15 09:00:00"),
+            ("run-4", "2026-01-16 23:59:59"),
+            ("run-5", "2026-01-16 00:00:00"),
+        ],
+    );
+    let failed = Job {
+        status: lens_contract::worker::JobStatus::Failed,
+        ..sampled(&job, "c", &[("run-6", "2026-01-17 00:00:00")])
+    };
+    let findings = vec![
+        Finding {
+            id: "early".into(),
+            occurrences: vec!["run-1".into(), "run-3".into(), "never-sampled".into()],
+            ..finding.clone()
+        },
+        Finding {
+            id: "late".into(),
+            occurrences: vec!["run-4".into(), "run-5".into(), "run-6".into()],
+            ..finding.clone()
+        },
+        Finding {
+            id: "unseen".into(),
+            occurrences: vec!["never-sampled".into()],
+            ..finding
+        },
+    ];
+    let original = Lens {
+        jobs: vec![first],
+        findings: findings.clone(),
+        ..lens
+    };
+    let repository = database.repository();
+    let created = repository.create(&original).await.unwrap();
+    let queued = repository
+        .replace(
+            &created,
+            &Lens {
+                jobs: vec![failed],
+                ..created.clone()
+            },
+        )
+        .await
+        .unwrap();
+    repository
+        .replace(
+            &queued,
+            &Lens {
+                jobs: vec![second],
+                ..queued.clone()
+            },
+        )
+        .await
+        .unwrap();
+    repository
+        .create(&Lens {
+            id: "other-lens".into(),
+            jobs: vec![sampled(&job, "z", &[("run-9", "2026-01-15 00:00:00")])],
+            ..original.clone()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        value(repository.frequency(&original.id).await.unwrap()),
+        json!({
+            "investigated": [
+                {"day": "", "traces": 1},
+                {"day": "2026-01-15", "traces": 2},
+                {"day": "2026-01-16", "traces": 2}
+            ],
+            "affected": [
+                {"finding_id": "early", "day": "", "traces": 1},
+                {"finding_id": "early", "day": "2026-01-15", "traces": 1},
+                {"finding_id": "late", "day": "2026-01-16", "traces": 2}
+            ]
+        })
+    );
+    assert_eq!(
+        value(repository.frequency("missing").await.unwrap()),
+        json!({"investigated": [], "affected": []})
+    );
+}

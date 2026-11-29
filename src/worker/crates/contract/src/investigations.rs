@@ -9,6 +9,28 @@ pub struct FindingRun {
     pub finding_id: String,
     pub job_id: String,
 }
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FindingFrequency {
+    pub investigated: Vec<DayTraces>,
+    pub affected: Vec<FindingDayTraces>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DayTraces {
+    pub day: String,
+    pub traces: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FindingDayTraces {
+    pub finding_id: String,
+    pub day: String,
+    pub traces: u64,
+}
 use std::num::NonZeroU64;
 
 pub mod public;

@@ -9611,6 +9611,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/lens/admin/{lens_id}/frequency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Finding Frequency */
+        get: operations["read_frequency_lens__lens_id__frequency_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/lens/admin/{lens_id}/runs/{job_id}": {
         parameters: {
             query?: never;
@@ -32927,6 +32944,20 @@ export interface components {
             lens_id: string;
         };
         /** FindingUpdate */
+        /** FindingFrequency */
+        FindingFrequency: {
+            /** Investigated */
+            investigated: {
+                day: string;
+                traces: number;
+            }[];
+            /** Affected */
+            affected: {
+                finding_id: string;
+                day: string;
+                traces: number;
+            }[];
+        };
         FindingUpdate: {
             /**
              * Reason
@@ -64962,6 +64993,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_frequency_lens__lens_id__frequency_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lens_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingFrequency"];
                 };
             };
         };

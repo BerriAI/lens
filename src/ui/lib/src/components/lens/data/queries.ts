@@ -13,6 +13,7 @@ export const lensKeys = {
   histories: () => [...lensKeys.all, "history"] as const,
   history: (scope: string, lensId: string | undefined, offset: number) =>
     [...lensKeys.histories(), { scope, lensId, offset }] as const,
+  findingHistory: (scope: string, lensId: string) => [...lensKeys.all, "finding-history", { scope, lensId }] as const,
   runs: () => [...lensKeys.all, "run"] as const,
   run: (scope: string, lensId: string | undefined, batchId: string) =>
     [...lensKeys.runs(), { scope, lensId, batchId }] as const,
@@ -80,6 +81,13 @@ export const lensQueries = {
         state.data && hasActiveJob(state.data) ? 10000 : false,
     };
     return queryOptions(options);
+  },
+  findingHistory(api: LensApi, lensId: string) {
+    return queryOptions({
+      queryKey: lensKeys.findingHistory(api.scope, lensId),
+      queryFn: () => api.findingHistory(lensId),
+      staleTime: 15_000,
+    });
   },
   run(api: LensApi, lensId: string | undefined, batchId: string) {
     const options = {

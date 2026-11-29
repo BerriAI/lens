@@ -6,7 +6,7 @@ use chrono::{Duration, Utc};
 use lens_contract::{
     auth::{Identity, Role},
     execution::ExecutionId,
-    investigations::{BudgetReservation, FindingSource, Lens, Scope, Worker},
+    investigations::{BudgetReservation, FindingFrequency, FindingSource, Lens, Scope, Worker},
     worker::{Evidence, EvidenceRole, Job, JobStatus, LensSettings},
 };
 use lens_investigations::{LensRepository, RepositoryError, ScheduleRepository};
@@ -224,6 +224,9 @@ async fn recorded_python_investigations_replay_over_http_and_clickhouse(
 #[case::viewer_write(Role::ProxyAdminViewer,"POST","/lens/admin/parity-lens/cancel",json!(null),403)]
 #[case::viewer_delete(Role::ProxyAdminViewer,"DELETE","/lens/admin/parity-lens",json!(null),403)]
 #[case::internal_read(Role::InternalUser,"GET","/lens/admin/parity-lens/runs/job",json!(null),403)]
+#[case::viewer_frequency(Role::ProxyAdminViewer,"GET","/lens/admin/parity-lens/frequency",json!(null),200)]
+#[case::internal_frequency(Role::InternalUser,"GET","/lens/admin/parity-lens/frequency",json!(null),403)]
+#[case::missing_frequency(Role::ProxyAdmin,"GET","/lens/admin/absent/frequency",json!(null),404)]
 #[case::internal_write(Role::InternalUser,"PATCH","/lens/admin/parity-lens/findings/finding",json!({"status":"resolved"}),403)]
 #[case::extra_scope(Role::ProxyAdmin,"POST","/lens",json!({"name":"x","model":"analysis","context":"expected","scope":{"team_id":"other"}}),422)]
 #[tokio::test]
@@ -236,6 +239,10 @@ async fn authenticated_roles_and_body_scope_cannot_bypass_authorization(
     #[case] body: Value,
     #[case] status: u16,
 ) {
+    Investigations(database.store.clone())
+        .initialize()
+        .await
+        .unwrap();
     Investigations(database.store.clone())
         .create(&seed)
         .await
@@ -256,8 +263,12 @@ async fn authenticated_roles_and_body_scope_cannot_bypass_authorization(
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), status);
+    let got = response.status();
     let body: Value = response.json().await.unwrap();
+    assert_eq!(got, status, "{body}");
+    if path.ends_with("/frequency") && status == 200 {
+        assert_eq!(body, json!({"investigated": [], "affected": []}));
+    }
     if status == 403 {
         assert_eq!(
             body["detail"],
@@ -619,6 +630,9 @@ impl LensRepository for ConcurrentUpdate {
     async fn jobs(&self, id: &str, offset: u64) -> Result<Vec<Job>, RepositoryError> {
         self.inner.jobs(id, offset).await
     }
+    async fn frequency(&self, id: &str) -> Result<FindingFrequency, RepositoryError> {
+        self.inner.frequency(id).await
+    }
     async fn job(&self, id: &str, job: &str) -> Result<Option<Job>, RepositoryError> {
         self.inner.job(id, job).await
     }
@@ -791,6 +805,9 @@ impl LensRepository for ContendedRepository {
     }
     async fn jobs(&self, _: &str, _: u64) -> Result<Vec<Job>, RepositoryError> {
         Ok(self.lens.jobs.clone())
+    }
+    async fn frequency(&self, _: &str) -> Result<FindingFrequency, RepositoryError> {
+        Ok(FindingFrequency::default())
     }
     async fn job(&self, _: &str, id: &str) -> Result<Option<Job>, RepositoryError> {
         Ok(self.lens.jobs.iter().find(|job| job.id == id).cloned())
