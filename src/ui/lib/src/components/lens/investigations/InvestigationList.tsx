@@ -8,7 +8,7 @@ import {
   type TableOptions,
 } from "@tanstack/react-table";
 import { createContext, useContext, type ReactNode } from "react";
-import { ChevronRight, Pencil, Play, Trash2 } from "lucide-react";
+import { ChevronRight, CircleStop, Pencil, Play, Trash2 } from "lucide-react";
 
 import { useMediaQuery } from "usehooks-ts";
 import { useNow } from "../../../hooks/useNow";
@@ -19,7 +19,7 @@ import { cn } from "../../../lib/cva.config";
 import { agoLabel, scopeLabel } from "../model/format";
 
 import { findingKey, openFindings, scheduleLabel } from "../model/inbox";
-import { lensStatus } from "../model/status";
+import { hasActiveJob, lensStatus } from "../model/status";
 import { SearchBox } from "../../shared/search/SearchBox";
 import { itemValues } from "../../shared/search/valueSource";
 import { type Finding, type Lens } from "../model/types";
@@ -44,9 +44,11 @@ interface ListContextValue {
   readonly now: number;
   readonly connected: boolean;
   readonly readOnly: boolean;
+  readonly busy: boolean;
   readonly demo: boolean;
   readonly onEdit: (id: string) => void;
   readonly onRunNow: (id: string) => void;
+  readonly onCancelRun: (lens: Lens) => void;
   readonly onDelete: (lens: Lens) => void;
 }
 
@@ -121,25 +123,27 @@ function FindingCount({ row: { original: item } }: Cell) {
 }
 
 function ActionsCell({ row: { original: item } }: Cell) {
-  const { readOnly, demo, onEdit, onRunNow, onDelete } = useList();
+  const { readOnly, busy, demo, onEdit, onRunNow, onCancelRun, onDelete } = useList();
   if (item.kind === "finding")
     return <ChevronRight aria-hidden="true" className="mr-2 ml-auto size-3.5 text-muted-foreground/60" />;
   if (readOnly && !demo) return null;
   const { id, settings } = item.lens;
+  const active = hasActiveJob(item.lens.jobs);
   return (
     <span className="flex items-center justify-end gap-0.5">
       <button
         type="button"
-        aria-label={`Run ${settings.name} now`}
-        title={demo ? "Turn off Demo data to run an investigation" : "Run now"}
-        disabled={readOnly}
+        aria-label={active ? `Stop run for ${settings.name}` : `Run ${settings.name} now`}
+        title={demo ? "Turn off Demo data to manage runs" : active ? "Stop run" : "Run now"}
+        disabled={readOnly || (active && busy)}
         onClick={(event) => {
           event.stopPropagation();
-          onRunNow(id);
+          if (active) onCancelRun(item.lens);
+          else onRunNow(id);
         }}
         className={ACTION}
       >
-        <Play className="size-3.5" />
+        {active ? <CircleStop className="size-3.5" /> : <Play className="size-3.5" />}
       </button>
       <button
         type="button"
@@ -190,10 +194,12 @@ export interface InvestigationListProps {
   readonly lenses: readonly Lens[];
   readonly connected: boolean;
   readonly readOnly?: boolean;
+  readonly busy: boolean;
   readonly selected: InvestigationRow | null;
   readonly onSelect: (row: InvestigationRow | null) => void;
   readonly onEdit: (id: string) => void;
   readonly onRunNow: (id: string) => void;
+  readonly onCancelRun: (lens: Lens) => void;
   readonly onDelete: (lens: Lens) => void;
   readonly actions?: ReactNode;
   /** Body of the side panel for the selected row. */
@@ -204,10 +210,12 @@ export function InvestigationList({
   lenses,
   connected,
   readOnly = false,
+  busy,
   selected,
   onSelect,
   onEdit,
   onRunNow,
+  onCancelRun,
   onDelete,
   actions,
   children,
@@ -240,6 +248,7 @@ export function InvestigationList({
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
         <LensPageHeader
+          page="investigations"
           title="Investigations"
           description="Focused checks that turn agent runs into your next fix."
           actions={actions}
@@ -257,7 +266,7 @@ export function InvestigationList({
             <SearchBox.Suggestions />
           </SearchBox.Root>
         </div>
-        <ListContext.Provider value={{ now, connected, readOnly, demo, onEdit, onRunNow, onDelete }}>
+        <ListContext.Provider value={{ now, connected, readOnly, busy, demo, onEdit, onRunNow, onCancelRun, onDelete }}>
           <InspectorTable.Root table={table}>
             <InspectorTable.Grid aria-label="Investigations" className="lens-table text-xs md:min-w-[860px]">
               <InspectorTable.Header />

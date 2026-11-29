@@ -5,6 +5,7 @@ import { renderWithProviders, testQueryClient } from "../../../tests/test-utils"
 import { requestPath } from "../../../tests/lens-test-utils";
 import { LensWorkspace } from "./LensWorkspace";
 import { LensHostProvider } from "../../host/LensHost";
+import { GATEWAY_FRAME_CHANNEL } from "../../host/gatewayFrame";
 import { DEFAULT_SIGNAL_THRESHOLD } from "./model/signals";
 
 const admin = { accessToken: "test-token", userRole: "Admin", readOnly: false };
@@ -79,7 +80,7 @@ describe("Lens navigation", () => {
     ).toBeVisible();
   });
 
-  it("keeps traces accessible and hides the separate investigations tab", async () => {
+  it("opens Investigations from navigation without disrupting traces or Findings", async () => {
     const user = userEvent.setup();
     const onUrlUpdate = vi.fn();
     renderWithProviders(<LensWorkspace {...admin} />, {
@@ -88,7 +89,10 @@ describe("Lens navigation", () => {
     });
     expect(screen.getByRole("tab", { name: "Traces" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Trace polling active")).toBeVisible();
-    expect(screen.queryByRole("tab", { name: "Investigations" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Investigations" }));
+    expect(await screen.findByText("Manage investigations")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Investigations", selected: true })).toBeVisible();
+    await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("tab")).toBe("investigations"));
     await user.click(screen.getByRole("tab", { name: "Findings" }));
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
     expect(screen.getByText("Trace polling paused")).not.toBeVisible();
@@ -97,12 +101,59 @@ describe("Lens navigation", () => {
     expect(await screen.findByText("Trace polling active")).toBeVisible();
   });
 
-  it("should open existing lens links on Findings", async () => {
+  it("opens investigation links that contain only a lens ID", async () => {
     renderWithProviders(<LensWorkspace {...admin} />, {
       searchParams: "?lens=saved-lens",
     });
-    expect(screen.queryByRole("tab", { name: "Investigations" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Investigations", selected: true })).toBeVisible();
+    expect(await screen.findByText("Manage investigations")).toBeVisible();
+  });
+
+  it("opens legacy Findings investigation links and can navigate back to Findings", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LensWorkspace {...admin} />, {
+      searchParams: "?tab=findings&findings_view=investigations",
+    });
+    expect(await screen.findByText("Manage investigations")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Investigations", selected: true })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Findings" }));
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
+  });
+
+  it("publishes and opens the read-only investigations tab in the gateway frame", async () => {
+    const parent = { postMessage: vi.fn() };
+    const parentProperty = vi.spyOn(window, "parent", "get").mockReturnValue(parent as unknown as Window);
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, "", "/lens/ui/");
+    try {
+      renderWithProviders(
+        <LensHostProvider host={{ surface: "embedded", gatewayFrameNavigation: true }}>
+          <LensWorkspace {...admin} userRole="Admin Viewer" />
+        </LensHostProvider>,
+        { searchParams: "?tab=traces" },
+      );
+      expect(parent.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "navigation",
+          navigation: expect.objectContaining({
+            tabs: expect.arrayContaining([{ value: "investigations", label: "Investigations", status: undefined }]),
+          }),
+        }),
+        window.location.origin,
+      );
+      fireEvent(
+        window,
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          source: window.parent,
+          data: { channel: GATEWAY_FRAME_CHANNEL, command: { type: "tab", value: "investigations" } },
+        }),
+      );
+      expect(await screen.findByText("Read-only investigations")).toBeVisible();
+    } finally {
+      parentProperty.mockRestore();
+      window.history.replaceState(null, "", originalUrl);
+    }
   });
 
   it("should connect a model from global Findings without selecting an agent", async () => {
@@ -373,6 +424,7 @@ describe("Lens navigation", () => {
       const user = userEvent.setup();
       renderWithProviders(<LensWorkspace {...admin} userRole={userRole} />, { searchParams: "?tab=traces" });
       expect(await screen.findByText("Trace polling active")).toBeVisible();
+      expect(screen.queryByRole("tab", { name: "Investigations" })).not.toBeInTheDocument();
       await user.click(screen.getByRole("tab", { name: "Findings" }));
       expect(screen.getByText(/Findings require proxy administrator access/)).toBeVisible();
       expect(screen.queryByText("Manage investigations")).not.toBeInTheDocument();
@@ -382,10 +434,14 @@ describe("Lens navigation", () => {
   it.each([
     { userRole: "Admin Viewer", readOnly: false },
     { userRole: "Admin", readOnly: true },
-  ])("should preserve read-only Findings access for $userRole with readOnly=$readOnly", async (session) => {
+  ])("opens Investigations read-only for $userRole with readOnly=$readOnly", async (session) => {
+    const user = userEvent.setup();
     renderWithProviders(<LensWorkspace {...admin} {...session} />, {
       searchParams: "?tab=investigations",
     });
+    expect(await screen.findByText("Read-only investigations")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Investigations", selected: true })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Findings" }));
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Findings settings" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Connect model" })).not.toBeInTheDocument();

@@ -1082,6 +1082,27 @@ it("stops the running job from the run report's primary action", async () => {
   await waitFor(() => expect(proxy.post).toHaveBeenCalledWith("/lens/admin/lens/cancel", expect.anything()));
 });
 
+it.each(["row", "menu"] as const)("stops the active job from the %s action", async (action) => {
+  testQueryClient.clear();
+  const running = { ...lens.jobs[0], id: "live", status: "running" as const, stage: "Reading executions" };
+  proxy.get.mockImplementation(async (path) => {
+    if (path === "/lens") return { lenses: [{ ...lens, jobs: [running] }], workers: [], tracing_enabled: true };
+    if (path.endsWith("/reviews")) return { reviews: [], reviewed: 0 };
+    if (path.endsWith("/runs")) return [running];
+    return { data: [] };
+  });
+  const user = userEvent.setup();
+  renderWithProviders(<InvestigationsView />, { searchParams: action === "menu" ? "?lens=lens" : "" });
+  if (action === "menu") {
+    await user.click(await screen.findByRole("button", { name: "Investigation actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Stop run" }));
+  } else {
+    await user.click(await screen.findByRole("button", { name: `Stop run for ${lens.settings.name}` }));
+    expect(screen.queryByRole("region", { name: "Run report" })).not.toBeInTheDocument();
+  }
+  await waitFor(() => expect(proxy.post).toHaveBeenCalledWith("/lens/admin/lens/cancel", expect.anything()));
+});
+
 it("keeps Stop run on an older run while another run is active", async () => {
   testQueryClient.clear();
   window.history.replaceState({}, "", `/lens/?lens=lens&run=${lens.jobs[0].id}`);

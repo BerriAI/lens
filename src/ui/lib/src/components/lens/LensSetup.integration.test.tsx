@@ -198,7 +198,7 @@ describe("Lens setup journey", () => {
   );
 
   it.each(["/v1/traces", "/lens/admin/activity/available"])(
-    "should open Findings from a saved link while %s is pending",
+    "opens a saved investigation while %s is pending",
     async (pendingPath) => {
       serve();
       list.mockResolvedValue({ lenses: data.lenses, workers: [worker()], tracing_enabled: false });
@@ -207,9 +207,9 @@ describe("Lens setup journey", () => {
         requestPath(input) === pendingPath ? new Promise<Response>(() => {}) : normal(input, init),
       );
       renderWorkspace({ searchParams: `?lens=${data.lenses[0].id}` });
-      expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
-      expect(screen.getByRole("tab", { name: "Findings" })).toHaveAttribute("aria-selected", "true");
-      expect(await screen.findByRole("row", { name: data.lenses[0].findings[0].title })).toBeVisible();
+      expect(await screen.findByRole("table", { name: "Investigations" })).toBeVisible();
+      expect(screen.getByRole("tab", { name: "Investigations", selected: true })).toBeVisible();
+      expect(await screen.findByRole("heading", { name: data.lenses[0].settings.name })).toBeVisible();
     },
   );
 
@@ -292,7 +292,7 @@ describe("Lens setup journey", () => {
   it("should keep Findings available to request-only users without forcing agent instrumentation", async () => {
     serve({ requests: true });
     const user = userEvent.setup();
-    const welcome = renderWorkspace({ searchParams: "?tab=investigations" });
+    const welcome = renderWorkspace({ searchParams: "?tab=findings" });
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Findings" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -331,7 +331,7 @@ describe("Lens setup journey", () => {
 
   it("should keep Findings available when an activity refresh fails", async () => {
     serve({ requests: true, connected: true });
-    renderWorkspace({ searchParams: "?tab=investigations" });
+    renderWorkspace({ searchParams: "?tab=findings" });
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
     const normal = network.getMockImplementation()!;
     network.mockImplementation((input, init) =>

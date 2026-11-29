@@ -10,6 +10,7 @@ import {
   FlaskConical,
   House,
   Plug,
+  ScanSearch,
   Settings,
   Sparkles,
   type LucideIcon,
@@ -29,6 +30,7 @@ interface LensTabsProps {
   readonly orientation: "horizontal" | "vertical";
   readonly collapsed?: boolean;
   readonly canViewAlerts: boolean;
+  readonly canViewInvestigations: boolean;
 }
 
 export const NAVIGATION_ITEMS = [
@@ -38,6 +40,7 @@ export const NAVIGATION_ITEMS = [
   { value: "alerts", label: "Alerts", icon: Bell },
   { value: "profiles", label: "Profiles", icon: ChartNoAxesColumn },
   { value: "findings", label: "Findings", icon: Sparkles },
+  { value: "investigations", label: "Investigations", icon: ScanSearch },
   { value: "datasets", label: "Datasets", icon: Database },
   { value: "evals", label: "Evals", icon: FlaskConical },
   {
@@ -48,7 +51,13 @@ export const NAVIGATION_ITEMS = [
   { value: "connectors", label: "Connectors", icon: Plug },
 ] as const;
 
-export function LensTabs({ activity, workers, onNavigate, orientation, canViewAlerts, collapsed = false }: LensTabsProps) {
+export function visibleNavigationItems(canViewAlerts: boolean, canViewInvestigations: boolean) {
+  return NAVIGATION_ITEMS.filter(({ value }) =>
+    (value !== "alerts" || canViewAlerts) && (value !== "investigations" || canViewInvestigations),
+  );
+}
+
+export function LensTabs({ activity, workers, onNavigate, orientation, canViewAlerts, canViewInvestigations, collapsed = false }: LensTabsProps) {
   const connected = useWorkerConnected(workers);
   const vertical = orientation === "vertical";
   const item = (value: LensTab, label: string, Icon: LucideIcon, status?: string) => (
@@ -100,14 +109,12 @@ export function LensTabs({ activity, workers, onNavigate, orientation, canViewAl
           : "h-9 w-max justify-start gap-1",
       )}
     >
-      {NAVIGATION_ITEMS.map(({ value, label, icon }) =>
-        value === "alerts" && !canViewAlerts ? null : (
-          <Fragment key={value}>
-            {vertical && value === "connectors" && <Separator className="my-2" />}
-            {item(value, label, icon)}
-          </Fragment>
-        ),
-      )}
+      {visibleNavigationItems(canViewAlerts, canViewInvestigations).map(({ value, label, icon }) => (
+        <Fragment key={value}>
+          {vertical && value === "connectors" && <Separator className="my-2" />}
+          {item(value, label, icon)}
+        </Fragment>
+      ))}
       {workers && item("settings", "Settings", Settings, connected ? "Analysis configured" : "Configure analysis")}
     </TabsList>
   );

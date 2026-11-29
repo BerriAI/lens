@@ -9,7 +9,7 @@ import {
 import type { LensAgents } from "./agents/AgentScoped";
 import { ALL_AGENTS_LABEL } from "./agents/AgentPicker";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
-import { NAVIGATION_ITEMS } from "./LensTabs";
+import { visibleNavigationItems } from "./LensTabs";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
 import { LENS_TABS, type LensTab } from "./route";
@@ -21,6 +21,7 @@ interface GatewayFrameNavigationProps {
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
   readonly canViewAlerts: boolean;
+  readonly canViewInvestigations: boolean;
   readonly onNavigate: (tab: LensTab) => void;
 }
 
@@ -30,12 +31,11 @@ export function GatewayFrameNavigation({
   activity,
   workers,
   canViewAlerts,
+  canViewInvestigations,
   onNavigate,
 }: GatewayFrameNavigationProps) {
   const connected = useWorkerConnected(workers);
-  const tabs = NAVIGATION_ITEMS.filter(
-    ({ value }) => value !== "alerts" || canViewAlerts,
-  ).map(({ value, label }) => ({
+  const tabs = visibleNavigationItems(canViewAlerts, canViewInvestigations).map(({ value, label }) => ({
     value,
     label,
     status:
