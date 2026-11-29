@@ -44,6 +44,7 @@ function renderActions(overrides: Partial<InvestigationActionsProps> = {}) {
     onPause: vi.fn(),
     onEnableMonitoring: vi.fn(),
     onRunNow: vi.fn(),
+    onCancelRun: vi.fn(),
   };
   renderWithProviders(<InvestigationActions lens={lens} ready busy={false} {...intents} {...overrides} />);
   return intents;
@@ -54,6 +55,7 @@ describe("InvestigationActions", () => {
     const user = userEvent.setup();
     const intents = renderActions();
     await user.click(screen.getByRole("button", { name: "Investigation actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Stop run" })).not.toBeInTheDocument();
     await user.click(await screen.findByRole("menuitem", { name: "Run now" }));
     expect(intents.onRunNow).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "Investigation actions" }));

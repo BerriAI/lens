@@ -63,7 +63,8 @@ export function InvestigationsView({ readOnly = false }: InvestigationsViewProps
   const invalidateLenses = useInvalidateLenses();
   const actions = useInvestigationActions();
   const [deleting, setDeleting] = useState<Lens | null>(null);
-  const { dialog, target, openDialog, closeDialog } = useDialogRoute();
+  const { dialog: requestedDialog, target, openDialog, closeDialog } = useDialogRoute();
+  const dialog = readOnly ? null : requestedDialog;
   const { issueKey, setIssueKey } = useIssueRoute();
   const { lensId, setLensId, setTab } = useLensRoute();
   const list = useQuery(lensQueries.list(api));
@@ -143,10 +144,12 @@ export function InvestigationsView({ readOnly = false }: InvestigationsViewProps
             lenses={current.lenses}
             connected={connected}
             readOnly={readOnly}
+            busy={actions.busy}
             selected={selectedRow(current.lens)}
             onSelect={selectRow}
             onEdit={(id) => openDialog("edit", id)}
             onRunNow={(id) => openDialog("run_now", id)}
+            onCancelRun={(selected) => void actions.cancelRun(selected)}
             onDelete={(selected) => {
               actions.reset();
               setDeleting(selected);

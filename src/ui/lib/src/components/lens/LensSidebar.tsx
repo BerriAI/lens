@@ -24,6 +24,7 @@ interface LensSidebarProps {
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
   readonly canViewAlerts: boolean;
+  readonly canViewInvestigations: boolean;
   readonly onNavigate: (tab: LensTab) => void;
 }
 
@@ -131,6 +132,7 @@ function SidebarNavigation({
   activity,
   workers,
   canViewAlerts,
+  canViewInvestigations,
   collapsed,
   onNavigate,
   onSelectAgent,
@@ -153,6 +155,7 @@ function SidebarNavigation({
         workers={workers}
         collapsed={collapsed}
         canViewAlerts={canViewAlerts}
+        canViewInvestigations={canViewInvestigations}
         onNavigate={onNavigate}
       />
       {!host.navigation && (

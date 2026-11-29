@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Tabs } from "@base-ui/react/tabs";
 import { ChevronRight, Github, Loader2 } from "lucide-react";
@@ -30,7 +30,6 @@ import {
   LENS_TABS,
   useAlertsRoute,
   useDialogRoute,
-  useFindingsViewRoute,
   useGitHubRoute,
   useIssueRoute,
   useLensRoute,
@@ -118,7 +117,6 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
   const github = useGitHubRoute();
   const alerts = useAlertsRoute();
   const { dialog } = useDialogRoute();
-  const { managingInvestigations, setManagingInvestigations } = useFindingsViewRoute();
   const { issueKey } = useIssueRoute();
   const { trace, openTrace, openSignal } = useOpenTraceRouting();
   const agents = useLensAgents(accessToken);
@@ -132,13 +130,11 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
           github.open(name);
         }
       : undefined;
-  const defaultTab = embedded && entryTab === "home" ? "traces" : entryTab;
+  const allowedEntry = entryTab === "investigations" && !canViewInvestigations ? "findings" : entryTab;
+  const defaultTab = embedded && allowedEntry === "home" ? "traces" : allowedEntry;
   const requestedTab =
     (tab === "settings" && !canConfigure) || (tab === "alerts" && !canViewAlerts) ? defaultTab : (tab ?? defaultTab);
-  const activeTab = requestedTab === "investigations" ? "findings" : requestedTab;
-  useEffect(() => {
-    if (requestedTab === "investigations") setTab("findings");
-  }, [requestedTab, setTab]);
+  const activeTab = requestedTab === "investigations" && !canViewInvestigations ? "findings" : requestedTab;
   const setupState = useLensReadiness(canViewInvestigations);
   const setupLocation = {
     tab: activeTab,
@@ -226,6 +222,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                 activity={activity}
                 workers={workers}
                 canViewAlerts={canViewAlerts}
+                canViewInvestigations={canViewInvestigations}
                 onNavigate={navigate}
               />
             ) : (
@@ -234,6 +231,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                 activity={activity}
                 workers={workers}
                 canViewAlerts={canViewAlerts}
+                canViewInvestigations={canViewInvestigations}
                 onNavigate={navigate}
               />
             )}
@@ -380,16 +378,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                     </TabsContent>
                     <TabsContent value="findings" className={PANEL}>
                       {canViewInvestigations ? (
-                        managingInvestigations ? (
-                          <>
-                            <div className="shrink-0 border-b p-3">
-                              <Button size="sm" variant="outline" onClick={() => setManagingInvestigations(false)}>
-                                Back to findings
-                              </Button>
-                            </div>
-                            <InvestigationsView readOnly={readOnly || !isAdmin || demo} />
-                          </>
-                        ) : dialog === "new" && canConfigure && isAdmin ? (
+                        dialog === "new" && canConfigure && isAdmin ? (
                           <InvestigationsView readOnly={false} />
                         ) : (
                           <FindingsView agent={agents.agent ?? undefined} readOnly={readOnly || !isAdmin} />
@@ -400,6 +389,11 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                         </p>
                       )}
                     </TabsContent>
+                    {canViewInvestigations && activeTab === "investigations" && (
+                      <TabsContent value="investigations" className={PANEL}>
+                        <InvestigationsView readOnly={readOnly || !isAdmin || demo} />
+                      </TabsContent>
+                    )}
                     <TabsContent value="datasets" className={PANEL}>
                       <DatasetsPanel canView={canViewInvestigations} isAdmin={isAdmin} readOnly={readOnly} />
                     </TabsContent>

@@ -85,7 +85,9 @@ export function InvestigationDetail({
                 value={investigationHandoffText(getProxyBaseUrl(), lens.id, batchId, getAuthHeaderName())}
               />
             )}
-            {!readOnly && <InvestigationActions lens={lens} ready={ready} busy={busy} {...intents} />}
+            {!readOnly && (
+              <InvestigationActions lens={lens} ready={ready} busy={busy} onCancelRun={onCancelRun} {...intents} />
+            )}
           </div>
         </div>
         <RunReport

@@ -49,7 +49,7 @@ beforeEach(() => {
   });
 });
 
-it("manages investigations from Findings and deletes only after confirmation", async () => {
+it("opens Investigations from embedded navigation and deletes only after confirmation", async () => {
   const user = userEvent.setup();
   const [first, second] = createLensDemoData().lenses;
   const kept = { ...second, id: "auto-agent-kept", settings: { ...second.settings, name: "Automatic analysis" } };
@@ -73,7 +73,7 @@ it("manages investigations from Findings and deletes only after confirmation", a
     </LensHostProvider>,
     { searchParams: "?tab=findings" },
   );
-  await user.click(await screen.findByRole("button", { name: "Manage investigations" }));
+  await user.click(await screen.findByRole("tab", { name: "Investigations" }));
   const row = await screen.findByRole("row", { name: first.settings.name });
   const deleteButton = within(row).getByRole("button", { name: `Delete ${first.settings.name}` });
   await user.click(deleteButton);
@@ -97,7 +97,7 @@ it("manages investigations from Findings and deletes only after confirmation", a
   expect(automaticConfirmation).toHaveTextContent("Lens won’t recreate it");
   expect(automaticConfirmation).toHaveTextContent("Pause automatic analysis instead if you might want to resume it");
   await user.click(within(automaticConfirmation).getByRole("button", { name: "Cancel" }));
-  await user.click(screen.getByRole("button", { name: "Back to findings" }));
+  await user.click(screen.getByRole("tab", { name: "Findings" }));
   expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
 });
 
@@ -610,7 +610,8 @@ describe("Lens interactive demo", () => {
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
       searchParams: `?tab=investigations&lens=${saved.id}`,
     });
-    expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
+    expect(await screen.findByRole("table", { name: "Investigations" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: saved.settings.name })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Preview sample" })).not.toBeInTheDocument();
     await user.click(within(screen.getByRole("tablist", { name: "Lens" })).getByRole("tab", { name: "Traces" }));
     expect(await screen.findByText("Where is order #1042?")).toBeVisible();
@@ -696,7 +697,7 @@ describe("Lens interactive demo", () => {
       return defaultResponse(path, true);
     });
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
-      searchParams: `?tab=investigations&dialog=new&agent=${saved.settings.agent_name}`,
+      searchParams: `?tab=findings&dialog=new&agent=${saved.settings.agent_name}`,
     });
     const tabs = within(screen.getByRole("tablist", { name: "Lens" }));
     expect(await screen.findByRole("region", { name: "New investigation" })).toBeVisible();
@@ -789,7 +790,7 @@ describe("Lens interactive demo", () => {
       return defaultResponse(path, true);
     });
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
-      searchParams: "?tab=investigations",
+      searchParams: "?tab=findings",
       onUrlUpdate,
     });
     const guide = within(await screen.findByRole("region", { name: "Findings settings" }));
@@ -969,7 +970,7 @@ it("opens editable demo findings without touching live data", async () => {
   const user = userEvent.setup();
   const finding = createLensDemoData().lenses[0].findings.find((item) => item.kind === "issue")!;
   renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
-    searchParams: "?tab=investigations&demo=true&agent=support_agent",
+    searchParams: "?tab=findings&demo=true&agent=support_agent",
   });
   expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Findings settings" })).toBeVisible();

@@ -186,7 +186,7 @@ export interface LensRoute {
 
 /** Lens navigation lives in the URL, sample session included, so any view is a shareable link. */
 export function useLensRoute(): LensRoute {
-  const [{ tab, lens, demo, setup, trace, agent, issue, dataset, eval: evaluation, eval_run }, setParams] =
+  const [{ tab, lens, demo, setup, trace, agent, issue, dataset, eval: evaluation, eval_run, findings_view }, setParams] =
     useQueryStates(SESSION_PARSERS, { history: "push" });
   const defaultTab: LensTab = lens
     ? "investigations"
@@ -199,7 +199,7 @@ export function useLensRoute(): LensRoute {
           : trace || agent || demo
             ? "traces"
             : "home";
-  const setTab = useCallback((next: LensTab) => void setParams({ tab: next }), [setParams]);
+  const setTab = useCallback((next: LensTab) => void setParams({ tab: next, findings_view: null }), [setParams]);
   const openAgent = useCallback(
     (agent: string) => void setParams({ ...CLEARED_AGENT_VIEW, agent, tab: "traces" }),
     [setParams],
@@ -214,7 +214,7 @@ export function useLensRoute(): LensRoute {
   );
   const setSetup = useCallback((next: boolean) => void setParams({ setup: next ? "lens" : null }), [setParams]);
   return {
-    tab,
+    tab: findings_view === "investigations" && (tab === "findings" || tab === null) ? "investigations" : tab,
     defaultTab,
     lensId: lens,
     demo,
@@ -297,27 +297,6 @@ export function useIssueRoute() {
       (next: string | null) => void setParams({ ...CLEARED_RESULTS, lens: null, issue: next }, { history: "push" }),
       [setParams],
     ),
-  };
-}
-
-export function useFindingsViewRoute() {
-  const [{ findings_view }, setParams] = useQueryStates(
-    { tab: LENS_PARSERS.tab, ...FINDINGS_VIEW_PARSERS, ...ISSUE_ROUTE_PARSERS, ...DIALOG_PARSERS, ...LIST_PARSERS },
-    { history: "push" },
-  );
-  return {
-    managingInvestigations: findings_view === "investigations",
-    setManagingInvestigations: (open: boolean) =>
-      void setParams({
-        tab: "findings",
-        findings_view: open ? "investigations" : null,
-        ...CLEARED_RESULTS,
-        lens: null,
-        issue: null,
-        dialog: null,
-        target: null,
-        search: null,
-      }),
   };
 }
 
