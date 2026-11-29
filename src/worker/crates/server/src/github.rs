@@ -56,7 +56,11 @@ impl GitHubSettings {
             ));
         }
         let remote = service_url.map(Remote::new).transpose()?;
-        if (remote.is_some() || service_enabled) && !remote::secure_origin(&public_url) {
+        if github
+            .as_ref()
+            .is_some_and(|github| !remote::secure_origin(&github.public_url))
+            || ((remote.is_some() || service_enabled) && !remote::secure_origin(&public_url))
+        {
             return Err(GitHubError::Configuration(
                 "LENS_PUBLIC_URL must use HTTPS (HTTP localhost is supported for development)",
             ));
@@ -636,6 +640,28 @@ mod tests {
 
     const SECRET: &str = "github-test-gateway-signing-secret-32-characters";
     const ADMIN: &str = "github-test-admin-token-32-characters";
+
+    #[rstest]
+    #[case::public_http("http://lens.test", false)]
+    #[case::public_https("https://lens.test", true)]
+    #[case::localhost("http://localhost:4318", true)]
+    #[case::ipv4_loopback("http://127.0.0.1:4318", true)]
+    #[case::ipv6_loopback("http://[::1]:4318", true)]
+    fn direct_app_requires_a_secure_public_origin(#[case] origin: &str, #[case] allowed: bool) {
+        let public_url: Url = origin.parse().unwrap();
+        let settings = GitHubSettings::new(
+            Some(github_app(public_url.clone())),
+            public_url,
+            ADMIN,
+            None,
+            false,
+        );
+        if allowed {
+            assert!(settings.is_ok());
+        } else {
+            assert!(matches!(settings, Err(GitHubError::Configuration(_))));
+        }
+    }
 
     struct Broker {
         app: Router,
@@ -1641,7 +1667,7 @@ mod tests {
             store,
             GitHubSettings::new(
                 github,
-                "http://lens.test".parse().unwrap(),
+                "https://lens.test".parse().unwrap(),
                 ADMIN,
                 None,
                 false,
@@ -1651,20 +1677,23 @@ mod tests {
     }
 
     fn github(provider: &MockServer) -> GitHubApp {
+        github_app("https://lens.test".parse().unwrap()).with_endpoints(&provider.uri())
+    }
+
+    fn github_app(public_url: Url) -> GitHubApp {
         GitHubApp::new(
             "lens-test".into(),
             "client-id".into(),
             "client-secret".into(),
             include_str!("../tests/fixtures/github-test-key.pem"),
-            "http://lens.test".parse().unwrap(),
+            public_url,
         )
         .unwrap()
-        .with_endpoints(&provider.uri())
     }
 
     fn authentication(state: ClickHouseState) -> Arc<Authentication<Sessions>> {
         Arc::new(Authentication {
-            settings: Settings::new(ADMIN, Some(SECRET.into()), "http://lens.test").unwrap(),
+            settings: Settings::new(ADMIN, Some(SECRET.into()), "https://lens.test").unwrap(),
             sessions: Sessions(state),
         })
     }
@@ -1773,6 +1802,10 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), 200);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let issued =
+            cookie::Cookie::parse(response.headers()[header::SET_COOKIE].to_str().unwrap())
+                .unwrap();
+        assert_eq!(issued.secure(), Some(true));
         let cookie = response.headers()[header::SET_COOKIE]
             .to_str()
             .unwrap()
@@ -1880,9 +1913,14 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), 303);
         assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+        let expired =
+            cookie::Cookie::parse(response.headers()[header::SET_COOKIE].to_str().unwrap())
+                .unwrap();
+        assert_eq!(expired.secure(), Some(true));
+        assert_eq!(expired.max_age(), Some(cookie::time::Duration::ZERO));
         let redirect = response.headers()[header::LOCATION].to_str().unwrap();
         assert!(redirect.starts_with(
-            "http://lens.test/ui/?tab=agents&github_agent=agent&github_authorization="
+            "https://lens.test/ui/?tab=agents&github_agent=agent&github_authorization="
         ));
         assert!(!redirect.contains("code="));
         let poll = format!("/lens/github/authorizations/{id}");
@@ -2265,7 +2303,7 @@ mod tests {
         );
         request
             .headers_mut()
-            .insert(header::ORIGIN, "http://lens.test".parse().unwrap());
+            .insert(header::ORIGIN, "https://lens.test".parse().unwrap());
         let response = fixture.app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), 200);
         let value = body(response).await;
