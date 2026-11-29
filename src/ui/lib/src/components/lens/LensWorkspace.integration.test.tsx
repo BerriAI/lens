@@ -101,6 +101,19 @@ it("opens Investigations from embedded navigation and deletes only after confirm
   expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
 });
 
+it("keeps the Investigations list open after closing an investigation from a bare lens link", async () => {
+  const user = userEvent.setup();
+  const saved = createLensDemoData().lenses[0];
+  renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
+    searchParams: `?demo=true&lens=${saved.id}`,
+  });
+
+  expect(await screen.findByRole("heading", { name: saved.settings.name })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Close investigation (Esc)" }));
+  expect(screen.getByRole("tab", { name: "Investigations", selected: true })).toBeVisible();
+  expect(screen.getByRole("row", { name: saved.settings.name, selected: false })).toBeVisible();
+});
+
 it("connects gateway models on the first embedded visit before opening Settings", async () => {
   let connected = false;
   const connect = vi.fn();

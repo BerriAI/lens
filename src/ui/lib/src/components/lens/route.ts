@@ -184,6 +184,9 @@ export interface LensRoute {
   setSetup(settingUp: boolean): void;
 }
 
+const preserveInvestigationTab = (tab: LensTab | null, lens: string | null) =>
+  tab === null && lens ? { tab: "investigations" as const } : {};
+
 /** Lens navigation lives in the URL, sample session included, so any view is a shareable link. */
 export function useLensRoute(): LensRoute {
   const [{ tab, lens, demo, setup, trace, agent, issue, dataset, eval: evaluation, eval_run, findings_view }, setParams] =
@@ -205,8 +208,9 @@ export function useLensRoute(): LensRoute {
     [setParams],
   );
   const setLensId = useCallback(
-    (next: string | null) => void setParams({ ...CLEARED_RESULTS, lens: next, issue: null }),
-    [setParams],
+    (next: string | null) =>
+      void setParams({ ...CLEARED_RESULTS, ...preserveInvestigationTab(tab, lens), lens: next, issue: null }),
+    [lens, setParams, tab],
   );
   const setDemo = useCallback(
     (next: boolean) => void setParams(next ? { ...CLEARED_SESSION, demo: true } : CLEARED_SESSION),
@@ -284,18 +288,23 @@ export function useProjectSetupRoute() {
 
 const ISSUE_ROUTE_PARSERS = {
   ...ISSUE_PARSERS,
+  tab: LENS_PARSERS.tab,
   lens: LENS_PARSERS.lens,
   ...RESULT_PARSERS,
 };
 
 /** A peeked finding takes the panel over from any open investigation and starts from its summary. */
 export function useIssueRoute() {
-  const [{ issue }, setParams] = useQueryStates(ISSUE_ROUTE_PARSERS);
+  const [{ issue, lens, tab }, setParams] = useQueryStates(ISSUE_ROUTE_PARSERS);
   return {
     issueKey: issue,
     setIssueKey: useCallback(
-      (next: string | null) => void setParams({ ...CLEARED_RESULTS, lens: null, issue: next }, { history: "push" }),
-      [setParams],
+      (next: string | null) =>
+        void setParams(
+          { ...CLEARED_RESULTS, ...preserveInvestigationTab(tab, lens), lens: null, issue: next },
+          { history: "push" },
+        ),
+      [lens, setParams, tab],
     ),
   };
 }
