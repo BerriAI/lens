@@ -16,12 +16,43 @@ pub(crate) enum Operation {
     CreateAgent,
     InvokeAgent,
     InvokeWorkflow,
+    #[strum(
+        serialize = "chat",
+        serialize = "acompletion",
+        serialize = "completion_with_retries",
+        serialize = "anthropic_messages",
+        serialize = "aanthropic_messages",
+        serialize = "responses",
+        serialize = "aresponses"
+    )]
     Chat,
-    #[strum(serialize = "text_completion", serialize = "completion")]
+    #[strum(
+        serialize = "text_completion",
+        serialize = "completion",
+        serialize = "atext_completion"
+    )]
     TextCompletion,
+    #[strum(
+        serialize = "generate_content",
+        serialize = "agenerate_content",
+        serialize = "generate_content_stream",
+        serialize = "agenerate_content_stream",
+        serialize = "image_generation",
+        serialize = "aimage_generation",
+        serialize = "speech",
+        serialize = "aspeech",
+        serialize = "transcription",
+        serialize = "atranscription",
+        serialize = "ocr",
+        serialize = "aocr"
+    )]
     GenerateContent,
     ExecuteTool,
-    #[strum(serialize = "embeddings", serialize = "embedding")]
+    #[strum(
+        serialize = "embeddings",
+        serialize = "embedding",
+        serialize = "aembedding"
+    )]
     Embeddings,
     Retrieval,
 }
