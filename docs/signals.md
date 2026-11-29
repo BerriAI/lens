@@ -39,7 +39,7 @@ In **Alerts > Configure alerts > Model signals**, choose a discovered model unde
 
 Discovered analysis models start each call with an output allowance of 16,384 tokens (or their smaller supported limit) and raise it only after a cut-off response, while retaining their full context capacity for input checks and budget accounting
 
-An unsuccessful refresh shows the connection error and keeps the last usable models. A successful refresh replaces the discovered list. Explicit `LENS_ANALYSIS_MODELS` and `LENS_EVALUATION_MODELS` remain available and take precedence over a discovered alias with the same name
+An unsuccessful refresh shows the connection error and keeps the last usable models. Lens then retries on its own, starting after 2 seconds and backing off to once a minute, until the gateway returns usable models. A successful refresh replaces the discovered list. Explicit `LENS_ANALYSIS_MODELS` and `LENS_EVALUATION_MODELS` remain available and take precedence over a discovered alias with the same name
 
 These API connection variables are separate from `LENS_GATEWAY_URL`, which tells Lens which analysis endpoint is the gateway. Signal calls name the agent `lens-signals` in their `User-Agent`, and Lens does not run signals on traces from that agent
 
