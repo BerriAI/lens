@@ -200,7 +200,6 @@ async fn models_load_without_a_restart_when_the_gateway_starts_late(
     )
     .unwrap();
     let _server = database.serve_registry(true, registry.clone()).await;
-    assert!(registry.analysis().models().is_empty());
 
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         while registry.analysis().models().is_empty() {
@@ -211,4 +210,5 @@ async fn models_load_without_a_restart_when_the_gateway_starts_late(
     .expect("Lens did not retry loading the gateway models");
 
     assert_eq!(registry.analysis().models(), vec!["gateway-chat"]);
+    assert_eq!(gateway.received_requests().await.unwrap().len(), 2);
 }
