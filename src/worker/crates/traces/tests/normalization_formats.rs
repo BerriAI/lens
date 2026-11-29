@@ -754,6 +754,9 @@ fn unrelated_prompt_attributes_do_not_trigger_logfire(span: Span) {
 #[case::atext_completion("atext_completion", ObservationType::Llm)]
 #[case::anthropic_messages("aanthropic_messages", ObservationType::Llm)]
 #[case::responses("aresponses", ObservationType::Llm)]
+#[case::agenerate_content("agenerate_content", ObservationType::Llm)]
+#[case::generate_content_stream("generate_content_stream", ObservationType::Llm)]
+#[case::agenerate_content_stream("agenerate_content_stream", ObservationType::Llm)]
 #[case::image_generation("aimage_generation", ObservationType::Llm)]
 #[case::transcription("atranscription", ObservationType::Llm)]
 fn legacy_operation_names_are_classified(

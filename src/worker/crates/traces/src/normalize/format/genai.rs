@@ -34,6 +34,9 @@ pub(crate) enum Operation {
     TextCompletion,
     #[strum(
         serialize = "generate_content",
+        serialize = "agenerate_content",
+        serialize = "generate_content_stream",
+        serialize = "agenerate_content_stream",
         serialize = "image_generation",
         serialize = "aimage_generation",
         serialize = "speech",
