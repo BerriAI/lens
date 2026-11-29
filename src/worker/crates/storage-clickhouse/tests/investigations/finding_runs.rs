@@ -353,7 +353,12 @@ async fn frequency_counts_each_investigated_trace_once_across_current_and_archiv
         },
         Finding {
             id: "late".into(),
-            occurrences: vec!["run-1".into(), "run-4".into(), "run-5".into(), "run-6".into()],
+            occurrences: vec![
+                "run-1".into(),
+                "run-4".into(),
+                "run-5".into(),
+                "run-6".into(),
+            ],
             ..finding.clone()
         },
         Finding {
