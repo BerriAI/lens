@@ -357,22 +357,27 @@ async fn candidate_control_failure_stops_the_run_without_publishing_partial_find
 }
 
 #[rstest]
-#[case::omitted_references(json!({"groups": [{"members": ["new:0"], "representative": "new:0"}]}), 3)]
+#[case::omitted_references(json!({"groups": [{"members": ["new:0"], "representative": "new:0"}]}), json!([]), 3)]
 #[case::invented_and_repeated_references(json!({"groups": [
     {"members": ["new:0", "new:1", "new:7"], "representative": "new:0"},
     {"members": ["new:1", "new:2"], "representative": "new:2"},
-]}), 2)]
+]}), json!([]), 2)]
 #[case::issue_grouped_with_pattern(json!({"groups": [
     {"members": ["new:0", "new:1", "new:2"], "representative": "new:0"},
-]}), 3)]
+]}), json!([]), 3)]
 #[case::representative_outside_group(json!({"groups": [
     {"members": ["new:0", "new:1"], "representative": "new:2"},
     {"members": ["new:2"], "representative": "new:2"},
-]}), 2)]
-#[case::unparseable(json!("not a grouping"), 3)]
+]}), json!([]), 2)]
+#[case::conflicting_saved_feedback(json!({"groups": [
+    {"members": ["new:0", "new:1", "saved:kept", "saved:dismissed"], "representative": "new:0"},
+    {"members": ["new:2"], "representative": "new:2"},
+]}), json!(["kept", "dismissed"]), 3)]
+#[case::unparseable(json!("not a grouping"), json!([]), 3)]
 #[tokio::test]
 async fn rejected_consolidation_still_publishes_every_checked_finding(
     #[case] rejected: Value,
+    #[case] saved: Value,
     #[case] published: usize,
 ) {
     let server = MockServer::start().await;
@@ -456,7 +461,26 @@ async fn rejected_consolidation_still_publishes_every_checked_finding(
         .expect(1)
         .mount(&server)
         .await;
-    worker::execute(serde_json::from_value(fixture()).unwrap(), client(&server))
+    let mut claim = fixture();
+    claim["findings"] = saved
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            let mut saved = finding();
+            saved["id"] = id.clone();
+            saved["status"] = if id == "dismissed" {
+                json!("dismissed")
+            } else {
+                json!("open")
+            };
+            saved["first_seen"] = json!("2026-01-01T00:00:00Z");
+            saved["last_seen"] = json!("2026-01-01T00:00:00Z");
+            saved["revision"] = json!(1);
+            saved
+        })
+        .collect();
+    worker::execute(serde_json::from_value(claim).unwrap(), client(&server))
         .await
         .unwrap();
     let results = results.lock().unwrap();
@@ -470,6 +494,14 @@ async fn rejected_consolidation_still_publishes_every_checked_finding(
         .map(|finding| serde_json::to_value(finding.kind).unwrap())
         .collect();
     assert!(kinds.contains(&json!("issue")) && kinds.contains(&json!("pattern")));
+    assert_eq!(
+        results[0]
+            .findings
+            .iter()
+            .filter(|finding| finding.existing_finding_id.is_some())
+            .count(),
+        0
+    );
 }
 
 #[rstest]
