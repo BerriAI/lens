@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import { SetupAgentPrompt } from "../../onboarding/SetupAgentPrompt";
 import { useLensHost } from "../../../../host/LensHost";
 
-import { SearchSelect } from "../../../shared/SearchSelect";
+import { SearchSelect, type SearchSelectOption } from "../../../shared/SearchSelect";
 import { StatusDot } from "../../../shared/StatusDot";
 import { Button } from "../../../ui/button";
 import { WatchPicker } from "../../setup/WatchPicker";
@@ -16,9 +16,9 @@ import { Textarea } from "../../../ui/textarea";
 
 import { useLensApi } from "../../data/LensServices";
 import { lensKeys, lensQueries } from "../../data/queries";
-import { chatJudgeModels, SIGNAL_LIBRARY, signalsConfigured, systemOneModels } from "../../model/signals";
+import { chatJudgeModels, configuredSignals, SIGNAL_LIBRARY, systemOneModels } from "../../model/signals";
 import type { SignalConfig } from "../../model/types";
-import { configFrom, draftFrom, draftProblems, newRow, type SignalDraft, type SignalRow } from "./signalDraft";
+import { configFrom, draftFrom, draftProblems, newRow, type RowProblems, type SignalDraft, type SignalRow } from "./signalDraft";
 
 import { SignalAlertSettings } from "./SignalAlertSettings";
 
@@ -99,7 +99,7 @@ function SignalFields({
 }) {
   const label = row.name.trim() || "new signal";
   return (
-    <li className="grid gap-3 rounded-md border p-3 sm:grid-cols-[minmax(120px,1fr)_minmax(0,2fr)_auto]">
+    <div className="grid gap-3 sm:grid-cols-[minmax(120px,1fr)_minmax(0,2fr)_auto]">
       <div>
         <Input
           aria-label="Signal name"
@@ -124,7 +124,85 @@ function SignalFields({
       <Button variant="ghost" size="icon-sm" aria-label={`Remove ${label}`} onClick={onRemove}>
         <Trash2 aria-hidden="true" />
       </Button>
-    </li>
+    </div>
+  );
+}
+
+function SignalEvaluation({
+  row,
+  defaults,
+  options,
+  loading,
+  unavailable,
+  problem,
+  onChange,
+}: {
+  row: SignalRow;
+  defaults: Pick<SignalDraft, "model" | "thresholdPercent">;
+  options: SearchSelectOption[];
+  loading: boolean;
+  unavailable: boolean;
+  problem: RowProblems["threshold"];
+  onChange: (row: SignalRow) => void;
+}) {
+  const modelId = useId();
+  const thresholdId = useId();
+  const label = row.name.trim() || "new signal";
+  const effectiveModel = row.model || defaults.model;
+  const effectiveThreshold = row.thresholdPercent ?? defaults.thresholdPercent;
+  return (
+    <details>
+      <summary className="cursor-pointer rounded-sm py-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <span className="ml-1 font-medium">{label}</span>
+        <span className="ml-2 text-xs text-muted-foreground wrap-anywhere">
+          {effectiveModel || "No model"} · {Number.isFinite(effectiveThreshold) ? `${effectiveThreshold}%` : "Invalid threshold"}
+        </span>
+      </summary>
+      <div className="mt-3 grid gap-3 border-t pt-3 sm:grid-cols-[minmax(0,1fr)_160px]">
+        <div className="space-y-1.5">
+          <label htmlFor={modelId} className="text-xs font-medium">Evaluation model</label>
+          <SearchSelect
+            inputId={modelId}
+            aria-label={`Evaluation model for ${label}`}
+            options={options}
+            value={row.model}
+            onValueChange={(model) => onChange({ ...row, model: model ?? undefined })}
+            placeholder={loading ? "Loading models…" : defaults.model ? `Default (${defaults.model})` : "Use default model"}
+            disabled={loading}
+            className="h-9 [&>[data-slot=input-group-addon]:has(>button)]:mr-0"
+          />
+          {unavailable && (
+            <p className="text-xs text-muted-foreground">{row.model} is not in the current model list. Your selection is kept.</p>
+          )}
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor={thresholdId} className="text-xs font-medium">Match threshold</label>
+          <div className="flex items-center gap-1.5">
+            <Input
+              id={thresholdId}
+              aria-label={`Match threshold for ${label}`}
+              type="number"
+              inputMode="decimal"
+              min={5}
+              max={95}
+              step="any"
+              value={Number.isNaN(row.thresholdPercent) ? "" : row.thresholdPercent ?? ""}
+              placeholder={Number.isFinite(defaults.thresholdPercent) ? String(defaults.thresholdPercent) : undefined}
+              aria-invalid={Boolean(problem)}
+              onChange={(event) => onChange({
+                ...row,
+                thresholdPercent: event.target.value === "" && !event.target.validity.badInput
+                  ? undefined
+                  : event.target.valueAsNumber,
+              })}
+            />
+            <span className="text-sm text-muted-foreground">%</span>
+          </div>
+          <FieldError>{problem}</FieldError>
+        </div>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">Clear either field to use its default.</p>
+    </details>
   );
 }
 
@@ -175,10 +253,13 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
     })),
   ];
   const problems = draftProblems(draft);
+  const knownModels = new Set(models.map((info) => info.model_group));
   const unavailable =
-    Boolean(draft.model) && details.isSuccess && !models.some((info) => info.model_group === draft.model);
+    Boolean(draft.model) && details.isSuccess && !knownModels.has(draft.model);
   const modelUnverified =
-    Boolean(draft.model) && draft.model !== saved.model && !models.some((info) => info.model_group === draft.model);
+    (Boolean(draft.model) && draft.model !== saved.model && !knownModels.has(draft.model))
+    || draft.rows.some((row) => row.model && !knownModels.has(row.model)
+      && !saved.signals?.some((signal) => signal.id === row.id && signal.model === row.model));
   const next = configFrom(draft);
   const dirty = JSON.stringify(next) !== JSON.stringify(configFrom(draftFrom(draftBase)));
   const save = useMutation({
@@ -195,8 +276,10 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
     },
   });
   const setRows = (rows: readonly SignalRow[]) => setDraft((current) => ({ ...current, rows }));
+  const changeRow = (changed: SignalRow) =>
+    setRows(draft.rows.map((row) => (row.key === changed.key ? changed : row)));
   const addRow = () => setRows([...draft.rows, newRow(crypto.randomUUID())]);
-  const active = signalsConfigured(saved);
+  const activeCount = configuredSignals(saved).length;
   const custom = draft.rows.filter((row) => !LIBRARY_QUESTIONS.has(row.question));
   const picked = new Set(
     SIGNAL_LIBRARY.filter((signal) => draft.rows.some((row) => row.question === signal.question)).map(
@@ -226,9 +309,9 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
     <div className="mx-auto w-full max-w-4xl space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p role="status" className="inline-flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <StatusDot state={active ? "ok" : "off"} />
+          <StatusDot state={activeCount > 0 ? "ok" : "off"} />
           <span className="wrap-anywhere">
-            {active ? `${saved.signals?.length} signals enabled` : "Signals are off"}
+            {activeCount > 0 ? `${activeCount} signals enabled` : "Signals are off"}
           </span>
         </p>
       </div>
@@ -253,7 +336,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
               </p>
             )}
           </div>
-        ) : !saved.model && !details.isPending ? (
+        ) : !saved.model && activeCount === 0 && !details.isPending ? (
           <SetupCallout hasModels={models.length > 0} gatewayConnected={Boolean(gateway.data?.connected)} />
         ) : null}
         {savedElsewhere && (
@@ -264,6 +347,10 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
             </Button>
           </div>
         )}
+        <div className="space-y-1">
+          <h3 className="text-sm font-medium">Defaults for signals</h3>
+          <p className="text-xs text-muted-foreground">Signals inherit these settings unless you choose their own.</p>
+        </div>
         <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
           <div className="space-y-1.5">
             <label htmlFor={modelId} className="text-xs font-medium">
@@ -319,7 +406,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
           </div>
         </div>
         <p className="text-xs text-muted-foreground">
-          Lens sends trace content to this model automatically. Your provider may charge for these requests.
+          Lens sends trace content to the selected models automatically. Your providers may charge for these requests.
         </p>
       </section>
       <div className="space-y-4 border-t pt-4">
@@ -330,16 +417,28 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
           onChange={pick}
           onAddCustom={addRow}
         />
-        {custom.length > 0 && (
-          <ul aria-label="Custom signals" className="space-y-2">
-            {custom.map((row) => (
-              <SignalFields
-                key={row.key}
-                row={row}
-                problems={problems.rows.get(row.key)}
-                onChange={(changed) => setRows(draft.rows.map((other) => (other.key === row.key ? changed : other)))}
-                onRemove={() => setRows(draft.rows.filter((other) => other.key !== row.key))}
-              />
+        {draft.rows.length > 0 && (
+          <ul aria-label="Signal settings" className="space-y-2">
+            {draft.rows.map((row) => (
+              <li key={row.key} className="space-y-3 rounded-md border p-3">
+                {!LIBRARY_QUESTIONS.has(row.question) && (
+                  <SignalFields
+                    row={row}
+                    problems={problems.rows.get(row.key)}
+                    onChange={changeRow}
+                    onRemove={() => setRows(draft.rows.filter((other) => other.key !== row.key))}
+                  />
+                )}
+                <SignalEvaluation
+                  row={row}
+                  defaults={draft}
+                  options={options}
+                  loading={details.isPending}
+                  unavailable={Boolean(row.model) && details.isSuccess && !knownModels.has(row.model ?? "")}
+                  problem={problems.rows.get(row.key)?.threshold}
+                  onChange={changeRow}
+                />
+              </li>
             ))}
           </ul>
         )}
@@ -365,7 +464,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
         <summary className="w-fit cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
           Set up with a coding agent
         </summary>
-        <SetupAgentPrompt goal="signals" featureConfigured={active} />
+        <SetupAgentPrompt goal="signals" featureConfigured={activeCount > 0} />
       </details>
     </div>
   );

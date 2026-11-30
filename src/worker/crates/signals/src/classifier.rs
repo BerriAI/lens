@@ -5,10 +5,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_util::future::try_join_all;
 use lens_contract::{
     investigations::Scope,
     signals::{
-        NoulAnswer, SignalAttempt, SignalAttemptStatus, SignalConfig, SignalEvidence,
+        NoulAnswer, Signal, SignalAttempt, SignalAttemptStatus, SignalConfig, SignalEvidence,
         SignalFailure, SignalStep,
     },
     worker::Execution,
@@ -364,27 +365,23 @@ async fn score_response(
 }
 
 async fn attempt(
-    reader: &impl SignalReader,
     completion: &impl Decisions,
-    scope: &Scope,
-    execution: &Execution,
-    config: &SignalConfig,
+    prepared: &EvidenceState,
+    model: &str,
+    signals: &[&Signal],
 ) -> Result<SignalAttempt, Error> {
-    let limits = completion.limits(&config.model);
-    let prepared = evidence_state(source_steps(reader, scope, execution).await?);
+    let limits = completion.limits(model);
     let choices = evidence_choices(0..prepared.candidates.len(), limits.choices);
-    let mut pending = config
-        .signals
+    let mut pending = signals
         .iter()
         .enumerate()
         .filter(|_| !choices.is_empty())
         .map(|(index, _)| (index, choices.clone()))
         .collect::<BTreeMap<_, _>>();
     let mut request = DecisionRequest {
-        model: config.model.clone(),
-        state: prepared.state,
-        questions: config
-            .signals
+        model: model.into(),
+        state: prepared.state.clone(),
+        questions: signals
             .iter()
             .enumerate()
             .flat_map(|(index, signal)| {
@@ -412,8 +409,7 @@ async fn attempt(
     if scores_only {
         pending.clear();
     }
-    let scores = config
-        .signals
+    let scores = signals
         .iter()
         .filter_map(|signal| {
             response
@@ -423,7 +419,7 @@ async fn attempt(
                 .map(|score| (signal.id.clone(), score))
         })
         .collect::<BTreeMap<_, _>>();
-    let complete = scores.len() == config.signals.len();
+    let complete = scores.len() == signals.len();
     let mut evidence = BTreeMap::new();
     let mut evidence_error = None;
     while !pending.is_empty() {
@@ -439,7 +435,7 @@ async fn attempt(
             };
             if range.len() == 1 {
                 if let Some(selected) = prepared.candidates.get(&format!("L{:03}", range.start)) {
-                    evidence.insert(config.signals[index].id.clone(), selected.clone());
+                    evidence.insert(signals[index].id.clone(), selected.clone());
                 }
             } else {
                 next.insert(index, evidence_choices(range, limits.choices));
@@ -454,7 +450,7 @@ async fn attempt(
             .map(|(index, choices)| {
                 (
                     evidence_question_id(*index),
-                    evidence_question(&config.signals[*index].question, choices),
+                    evidence_question(&signals[*index].question, choices),
                 )
             })
             .collect();
@@ -485,7 +481,7 @@ async fn attempt(
         },
         scores,
         evidence,
-        model: config.model.clone(),
+        model: model.into(),
         error: if complete {
             String::new()
         } else {
@@ -529,14 +525,53 @@ pub async fn classify(
     execution: &Execution,
     config: &SignalConfig,
 ) -> SignalAttempt {
-    match attempt(reader, completion, scope, execution, config).await {
-        Ok(attempt) => attempt,
+    let mut groups = BTreeMap::<&str, Vec<&Signal>>::new();
+    for signal in &config.signals {
+        let model = signal.effective_model(config);
+        if !model.is_empty() {
+            groups.entry(model).or_default().push(signal);
+        }
+    }
+    let model = config.shared_active_model().unwrap_or_default();
+    let results = async {
+        let prepared = evidence_state(source_steps(reader, scope, execution).await?);
+        try_join_all(
+            groups
+                .iter()
+                .map(|(&model, signals)| attempt(completion, &prepared, model, signals)),
+        )
+        .await
+    }
+    .await;
+    match results {
+        Ok(results) => {
+            let mut combined = SignalAttempt {
+                partial: false,
+                status: SignalAttemptStatus::Classified,
+                scores: BTreeMap::new(),
+                evidence: BTreeMap::new(),
+                model: model.into(),
+                error: String::new(),
+                failure: None,
+            };
+            for result in results {
+                combined.partial |= result.partial;
+                combined.scores.extend(result.scores);
+                combined.evidence.extend(result.evidence);
+                if result.status == SignalAttemptStatus::Failed {
+                    combined.status = result.status;
+                    combined.error = result.error;
+                }
+                combined.failure = combined.failure.or(result.failure);
+            }
+            combined
+        }
         Err(error) => SignalAttempt {
             partial: false,
             status: SignalAttemptStatus::Failed,
             scores: BTreeMap::new(),
             evidence: BTreeMap::new(),
-            model: config.model.clone(),
+            model: model.into(),
             error: error.to_string(),
             failure: provider_failure(&error),
         },

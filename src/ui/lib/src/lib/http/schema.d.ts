@@ -46155,10 +46155,14 @@ export interface components {
         Signal: {
             /** Id */
             id: string;
+            /** Model */
+            model?: string | null;
             /** Name */
             name: string;
             /** Question */
             question: string;
+            /** Threshold */
+            threshold?: number | null;
         };
         /** SignalConfig */
         SignalConfig: {

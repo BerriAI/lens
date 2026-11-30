@@ -99,12 +99,11 @@ impl SignalAlerts {
                     .await
                     .map_err(|_| Error::Invalid("Signal settings are unavailable"))?;
                 settings.signal_ids.contains(&event.signal_id)
-                    && signals
-                        .signals
-                        .iter()
-                        .any(|signal| signal.id == event.signal_id)
-                    && !signals.model.is_empty()
-                    && event.score >= signals.threshold
+                    && signals.signals.iter().any(|signal| {
+                        signal.id == event.signal_id
+                            && !signal.effective_model(&signals).is_empty()
+                            && event.score >= signal.effective_threshold(&signals)
+                    })
             };
             if !settings.enabled || settings.generation != event.generation || !eligible {
                 event.status = DeliveryStatus::Cancelled;

@@ -200,7 +200,9 @@ async fn save(
     let rules_enabled = rules.active().next().is_some();
     if request.enabled
         && !rules_enabled
-        && (signals.model.is_empty() || request.signal_ids.is_empty())
+        && !signals.signals.iter().any(|signal| {
+            selected.contains(&signal.id) && !signal.effective_model(&signals).is_empty()
+        })
     {
         return Err(Error::Invalid(
             "Enable an alert rule or configure a model and select at least one signal",

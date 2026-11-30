@@ -6,7 +6,7 @@ import { Button } from "../../../ui/button";
 import { Input } from "../../../ui/input";
 import { Checkbox } from "../../../ui/checkbox";
 import { useLensApi } from "../../data/LensServices";
-import { DEFAULT_SIGNAL_THRESHOLD } from "../../model/signals";
+import { configuredSignals } from "../../model/signals";
 import type { SignalAlertView, SignalConfig } from "../../model/types";
 import { useOptionalOnboarding } from "../../onboarding/OnboardingContext";
 import { StatusDot } from "../../../shared/StatusDot";
@@ -110,10 +110,9 @@ function AlertForm({
   const webhookId = useId();
   const [webhook, setWebhook] = useState("");
   const [enabled, setEnabled] = useState(saved.connected ? saved.enabled : true);
-  const [selected, setSelected] = useState(
-    saved.connected ? saved.signal_ids : (signals.signals ?? []).map((signal) => signal.id),
-  );
-  const selectedSignals = selected.filter((id) => (signals.signals ?? []).some((signal) => signal.id === id));
+  const available = configuredSignals(signals);
+  const [selected, setSelected] = useState(saved.connected ? saved.signal_ids : available.map((signal) => signal.id));
+  const selectedSignals = selected.filter((id) => available.some((signal) => signal.id === id));
   const test = useMutation({
     mutationFn: () => api.testSignalAlerts({ webhook_url: webhook.trim() || null }),
   });
@@ -130,7 +129,7 @@ function AlertForm({
       queryClient.setQueryData(["signal-alerts", api.scope], result);
     },
   });
-  const ready = rulesEnabled || (Boolean(signals.model) && selectedSignals.length > 0);
+  const ready = rulesEnabled || selectedSignals.length > 0;
   const connected = Boolean(webhook.trim()) || saved.connected;
   const busy = test.isPending || save.isPending;
   return (
@@ -167,12 +166,12 @@ function AlertForm({
         </p>
       </div>
       {rulesEnabled && <p className="text-sm">All enabled rules are included.</p>}
-      {Boolean(signals.model) && (
+      {available.length > 0 && (
         <fieldset className="space-y-2 border-t pt-5">
           <legend className="sr-only">Alert on these signals</legend>
           <p className="text-sm font-medium">Model signals to include</p>
           <div className="grid gap-x-6 sm:grid-cols-2">
-            {(signals.signals ?? []).map((signal) => (
+            {available.map((signal) => (
               <label
                 key={signal.id}
                 htmlFor={`${webhookId}-${signal.id}`}
@@ -193,9 +192,7 @@ function AlertForm({
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
-            Uses your saved match threshold of{" "}
-            {Math.round((signals.threshold ?? DEFAULT_SIGNAL_THRESHOLD) * 100)}
-            %. Manage the model, questions and threshold in Configure alerts.
+            Uses each signal’s saved match threshold. Manage models, questions and thresholds in Configure alerts.
           </p>
         </fieldset>
       )}

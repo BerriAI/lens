@@ -12,12 +12,39 @@ use sha2::{Digest, Sha256};
 use crate::Error;
 
 pub fn config_key(config: &SignalConfig) -> String {
-    let payload = serde_json::json!({"context_policy":1,"model":config.model,"signals":config.signals.iter().map(|signal| serde_json::json!({"id":signal.id,"question":signal.question})).collect::<Vec<_>>()});
+    let single_model = single_model(config);
+    let signals = config
+        .signals
+        .iter()
+        .map(|signal| {
+            let mut value = serde_json::json!({"id":signal.id,"question":signal.question});
+            if single_model.is_none() {
+                value["model"] = serde_json::json!(signal.effective_model(config));
+            }
+            value
+        })
+        .collect::<Vec<_>>();
+    let payload = match single_model {
+        Some(model) => serde_json::json!({"context_policy":1,"model":model,"signals":signals}),
+        None => serde_json::json!({"context_policy":1,"signals":signals}),
+    };
     format!("{:x}", Sha256::digest(payload.to_string().as_bytes()))
 }
 
+fn single_model(config: &SignalConfig) -> Option<&str> {
+    let mut models = config
+        .signals
+        .iter()
+        .map(|signal| signal.effective_model(config));
+    let first = models.next().unwrap_or(&config.model);
+    models.all(|model| model == first).then_some(first)
+}
+
 pub fn enabled(config: &SignalConfig) -> bool {
-    !config.model.is_empty() && !config.signals.is_empty()
+    config
+        .signals
+        .iter()
+        .any(|signal| !signal.effective_model(config).is_empty())
 }
 
 pub fn candidate(
@@ -132,10 +159,11 @@ pub fn trace_signals(
     result.flags = config
         .signals
         .iter()
+        .filter(|signal| !signal.effective_model(config).is_empty())
         .filter_map(|signal| {
             data.scores
                 .get(&signal.id)
-                .filter(|score| **score >= config.threshold)
+                .filter(|score| **score >= signal.effective_threshold(config))
                 .map(|score| SignalFlag {
                     signal_id: signal.id.clone(),
                     name: signal.name.clone(),

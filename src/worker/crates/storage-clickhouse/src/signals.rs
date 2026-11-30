@@ -216,7 +216,7 @@ impl SignalRepository for Signals {
             span_count: execution.span_count,
             claimed_until: Some(claimed_until),
             classified_at: None,
-            data: json!({"status": "pending", "scores": {}, "model": config.model, "error": ""}),
+            data: json!({"status": "pending", "scores": {}, "model": config.shared_active_model().unwrap_or_default(), "error": ""}),
         })?;
         for attempt in 0..40 {
             let pause = self.0.read(&cooldown_key(config)).await.map_err(failure)?;

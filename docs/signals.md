@@ -66,7 +66,9 @@ docker compose -f deploy/lens/compose.yaml up -d --wait
 
 Open **Alerts > Configure alerts > Model signals**, choose `signals`, select the questions to evaluate and save. Run your agent and open its trace to check the resulting flags. Provider calls can incur charges and include captured trace content
 
-The threshold controls which scores appear as flags. New configurations start at 95%. This starting point was tested on synthetic traces with a chat judge; check known matching and non-matching traces with your own judge before enabling Slack delivery
+Expand a selected signal to set its evaluation model and match threshold. Leave either field unset to inherit the corresponding value under **Defaults for signals**. Existing signals inherit their saved model and threshold unless you set an override. The default threshold for new configurations is 95%. Check known matching and non-matching traces with your own judge before enabling Slack delivery
+
+Lens evaluates signals that share a model together. Selecting different models sends the trace to each of those models and can increase provider costs. Changing a threshold updates which saved scores appear as flags without sending the trace again
 
 Saved questions and thresholds do not change on upgrade. To adopt a revised built-in question, remove the previous question, select the built-in again, and save. When writing a custom question, ask for one observable condition and say which near misses to exclude
 
@@ -110,7 +112,7 @@ Select the signals, choose **Send test alert**, and check the Slack channel. A s
 
 Alert links open the standalone Lens UI at `/ui/` on `LENS_PUBLIC_URL` by default. To open Lens inside the Gateway instead, set `LENS_SIGNAL_ALERTS_UI_URL` on the Lens service to the full page URL, for example `https://gateway.example.com/ui/lens/`, and restart Lens. This changes alert links only; recipients still need permission to view the trace
 
-Model alerts use your saved signal threshold across all agents and teams. Each message includes the alert, its measured result or model score, and a link to the trace, without captured prompts or responses. Inspect the trace to confirm a detection. A prompt injection signal reports a model judgment after classification; it does not block the original request
+Model alerts use each signal's effective threshold across all agents and teams. Each message includes the alert, its measured result or model score, and a link to the trace, without captured prompts or responses. Inspect the trace to confirm a detection. A prompt injection signal reports a model judgment after classification; it does not block the original request
 
 Only traces started after alerts are enabled are eligible. Lens records each signal and trace once, so later trace updates do not normally repeat an alert. Changing the webhook or re-enabling alerts starts a new activation window and skips queued alerts from the previous window. Uncheck **Enable Slack notifications** and save to pause delivery while keeping the connection
 

@@ -1,10 +1,12 @@
-import type { AnalysisModelInfo, SignalConfig } from "./types";
+import type { AnalysisModelInfo, Signal, SignalConfig } from "./types";
 
 export const isDecisionsMode = (mode: string | null | undefined): boolean =>
   mode === "decisions" || mode === "evaluation";
 
-export const signalsConfigured = (config: SignalConfig): boolean =>
-  Boolean(config.model) && (config.signals?.length ?? 0) > 0;
+export const configuredSignals = (config?: SignalConfig): Signal[] =>
+  (config?.signals ?? []).filter((signal) => Boolean(signal.model || config?.model));
+
+export const signalsConfigured = (config: SignalConfig): boolean => configuredSignals(config).length > 0;
 
 export const systemOneModels = (details: readonly AnalysisModelInfo[]): AnalysisModelInfo[] =>
   details

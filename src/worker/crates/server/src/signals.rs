@@ -119,10 +119,20 @@ async fn save<R: SessionRepository, S: SignalRepository, M: ModelCatalog>(
         body_validation::Model::Signals(validation::Model::Config),
     )?;
     authorize(identity.user_role, true)?;
-    if !config.model.is_empty()
-        && !app.models.model_groups().iter().any(|model| {
-            (lens_contract::activity::is_decisions_mode(&model.mode) || model.mode == "chat")
-                && model.model_group == config.model
+    let models = app.models.model_groups();
+    if std::iter::once(config.model.as_str())
+        .chain(
+            config
+                .signals
+                .iter()
+                .filter_map(|signal| signal.model.as_deref()),
+        )
+        .filter(|model| !model.is_empty())
+        .any(|requested| {
+            !models.iter().any(|model| {
+                (lens_contract::activity::is_decisions_mode(&model.mode) || model.mode == "chat")
+                    && model.model_group == requested
+            })
         })
     {
         return Err(SignalError::Model);

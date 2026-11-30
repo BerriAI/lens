@@ -29,6 +29,17 @@ describe("signal drafts", () => {
     expect(configFrom(draftFrom(saved))).toEqual(saved);
   });
 
+  it("round-trips an override and validates its threshold independently of the default", () => {
+    const customized = { ...saved, signals: [{ ...saved.signals[0], model: "judge", threshold: 0.645 }] };
+    const draft = draftFrom(customized);
+    expect(configFrom(draft)).toEqual(customized);
+    expect(draftProblems(draft).any).toBe(false);
+    const invalid = draftProblems({ ...draft, rows: [{ ...draft.rows[0], thresholdPercent: 96 }] });
+    expect(invalid.threshold).toBeUndefined();
+    expect(invalid.any).toBe(true);
+    expect(invalid.rows.get("user_frustration")?.threshold).toBe("Use a number from 5 to 95");
+  });
+
   it("uses the default threshold when the config has no saved value", () => {
     expect(configFrom(draftFrom({ model: "", signals: [] })).threshold).toBe(0.95);
   });

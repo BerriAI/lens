@@ -70,6 +70,49 @@ async fn classifier_sends_recorded_steps_questions_and_logging_tags(
 }
 
 #[rstest]
+#[case::with_fallback("signals", json!({"a":0.9,"b":0.2,"c":0.6}))]
+#[case::only_overrides("", json!({"b":0.2,"c":0.6}))]
+#[tokio::test]
+async fn classifier_batches_questions_by_effective_model(
+    reader: Reader,
+    completion: Completion,
+    scope: Scope,
+    execution: Execution,
+    #[case] default: &str,
+    #[case] expected: Value,
+) {
+    let config: SignalConfig =
+        serde_json::from_value(json!({"model":default,"threshold":0.5,"signals":[
+            {"id":"a","name":"A","question":"Question A?"},
+            {"id":"b","name":"B","question":"Question B?","model":"other"},
+            {"id":"c","name":"C","question":"Question C?","model":"other"}
+        ]}))
+        .unwrap();
+    let completion = Completion {
+        response: json!({"answers":{
+            "a":{"type":"noul","noul":0.9},"b":{"type":"noul","noul":0.2},"c":{"type":"noul","noul":0.6}
+        }}),
+        ..completion
+    };
+    let result = classify(&reader, &completion, &scope, &execution, &config).await;
+    assert_eq!(result.status, SignalAttemptStatus::Classified);
+    assert_eq!(json!(result.scores), expected);
+    assert_eq!(*reader.content_calls.lock().unwrap(), vec![""]);
+    let calls = completion.calls.lock().unwrap();
+    assert_eq!(calls.len(), if default.is_empty() { 1 } else { 2 });
+    assert_eq!(calls[0].model, "other");
+    assert!(calls[0].questions.contains_key("b"));
+    assert!(calls[0].questions.contains_key("c"));
+    assert!(!calls[0].questions.contains_key("a"));
+    if !default.is_empty() {
+        assert_eq!(calls[1].model, default);
+        assert!(calls[1].questions.contains_key("a"));
+        assert!(!calls[1].questions.contains_key("b"));
+        assert!(!calls[1].questions.contains_key("c"));
+    }
+}
+
+#[rstest]
 #[case::small(1)]
 #[case::last_direct_choice(251)]
 #[case::first_grouped_choice(252)]
