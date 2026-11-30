@@ -21,6 +21,7 @@ import type { SignalConfig } from "../../model/types";
 import { configFrom, draftFrom, draftProblems, newRow, type SignalDraft, type SignalRow } from "./signalDraft";
 
 import { SignalAlertSettings } from "./SignalAlertSettings";
+import { SignalGuardrailExports } from "./SignalGuardrailExports";
 
 const LIBRARY_QUESTIONS: ReadonlySet<string> = new Set(SIGNAL_LIBRARY.map((signal) => signal.question));
 
@@ -361,6 +362,10 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
           {save.isPending ? "Saving…" : "Save signals"}
         </Button>
       </div>
+      <SignalGuardrailExports
+        saved={saved}
+        decisionModels={details.isSuccess ? systemOne.map((info) => info.model_group) : undefined}
+      />
       <details className="text-xs text-muted-foreground">
         <summary className="w-fit cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
           Set up with a coding agent

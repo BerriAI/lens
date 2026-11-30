@@ -7,6 +7,7 @@ import { parseAsBoolean, useQueryState } from "nuqs";
 import { z } from "zod";
 import {
   configureLensHttp,
+  gatewayGuardrailExporter,
   hostedApiPath,
   hostedApiRoot,
   LensHostProvider,
@@ -151,6 +152,11 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
     return (
       <Surface
         accessToken={auth?.accessToken ?? ""}
+        exportSignalGuardrail={gatewayGuardrailExporter(
+          typeof window === "undefined" ? undefined : window.location,
+          auth,
+          session.data.user_role,
+        )}
         userRole={session.data.user_role}
         readOnly={session.data.user_role === "proxy_admin_viewer"}
         user={
@@ -236,11 +242,13 @@ function HostedUnavailable({
 
 function Surface({
   accessToken = "",
+  exportSignalGuardrail,
   userRole,
   readOnly,
   user,
 }: {
   accessToken?: string;
+  exportSignalGuardrail?: LensHost["exportSignalGuardrail"];
   userRole: string;
   readOnly: boolean;
   user?: LensHost["user"];
@@ -251,6 +259,7 @@ function Surface({
       <LensHostProvider
         host={{
           analysis: "deployment",
+          exportSignalGuardrail,
           surface:
             Boolean(accessToken) || Boolean(forcedTheme)
               ? "embedded"
