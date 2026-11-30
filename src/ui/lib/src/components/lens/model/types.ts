@@ -20,6 +20,7 @@ export type SignalAlertTest = Wire.SignalAlertTest;
 export type Signal = NonNullable<SignalConfig["signals"]>[number];
 
 export type Finding = components["schemas"]["Finding"];
+export type FindingHistory = components["schemas"]["FindingFrequency"];
 
 export type Sample = components["schemas"]["Sample"];
 

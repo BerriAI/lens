@@ -9,6 +9,7 @@ import type {
   AlertRuleConfig,
   AlertRuleOverview,
   AnalysisModelInfo,
+  FindingHistory,
   GatewayStatus,
   Job,
   Lens,
@@ -37,6 +38,7 @@ export interface LensApi {
   activity(): Promise<components["schemas"]["ActivityAvailability"]>;
   runs(lensId: string, offset: number): Promise<Job[]>;
   run(lensId: string, jobId: string): Promise<Job>;
+  findingHistory(lensId: string): Promise<FindingHistory>;
   reviews(lensId: string, jobId: string, after: number): Promise<ReviewPage>;
   execution(lensId: string, executionId: string, offset: number): Promise<ExecutionContent>;
   sample(selection: ActivitySelection, offset: number, asOf: string): Promise<Sample>;
@@ -91,6 +93,7 @@ export function liveLensApi(client: LensClient, apiClient: ApiClient, accessToke
       required(
         client.GET("/lens/admin/{lens_id}/runs", { headers, params: { path: { lens_id: lensId }, query: { offset } } }),
       ),
+    findingHistory: (lensId) => required(client.GET("/lens/admin/{lens_id}/frequency", lens(lensId))),
     run: (lensId, jobId) =>
       required(
         client.GET("/lens/admin/{lens_id}/runs/{job_id}", {

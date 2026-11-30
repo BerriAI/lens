@@ -10,7 +10,7 @@ mod writes;
 
 use chrono::{DateTime, Utc};
 use lens_contract::{
-    investigations::{Lens, Scope, public},
+    investigations::{FindingFrequency, Lens, Scope, public},
     worker::Job,
 };
 use lens_investigations::{
@@ -267,6 +267,10 @@ impl LensRepository for Investigations {
 
     async fn jobs(&self, lens_id: &str, offset: u64) -> Result<Vec<Job>, RepositoryError> {
         self.history(lens_id, offset, None).await
+    }
+
+    async fn frequency(&self, lens_id: &str) -> Result<FindingFrequency, RepositoryError> {
+        self.finding_frequency(lens_id).await
     }
 
     async fn job(&self, lens_id: &str, job_id: &str) -> Result<Option<Job>, RepositoryError> {

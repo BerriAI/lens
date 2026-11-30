@@ -164,7 +164,7 @@ pub async fn redirect_trailing_slash(request: Request, next: Next) -> Response {
             | ["", "lens", _]
             | ["", "lens", _, "findings", "import"]
             | ["", "lens", "admin", _]
-            | ["", "lens", "admin", _, "runs" | "cancel"]
+            | ["", "lens", "admin", _, "runs" | "cancel" | "frequency"]
             | ["", "lens", "admin", _, "runs" | "findings", _]
             | ["", "lens", "admin", _, "runs", _, "reviews"]
             | ["", "lens", "admin", _, "executions", _]

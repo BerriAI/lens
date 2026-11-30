@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { renderWithLens, stubGateway } from "../../../../tests/lens-test-utils";
 import { testQueryClient } from "../../../../tests/test-utils";
 import { createLensDemoData } from "../data/demo/fixtures";
+import { recordedHistory } from "../model/frequency";
 import { findingKey, inboxRows } from "../model/inbox";
 import type { Lens } from "../model/types";
 import { FindingsView } from "./FindingsView";
@@ -19,11 +20,53 @@ const twin: Lens = {
 const lenses = [support, twin, data.lenses[1]];
 const issue = support.findings.find((finding) => finding.kind === "issue")!;
 
+function serve(served: readonly Lens[], histories: readonly Lens[] = served) {
+  proxy.get.mockImplementation(async (path) => {
+    if (path === "/lens") return { lenses: served, workers: [], tracing_enabled: true };
+    const history = histories.find((lens) => path === `/lens/admin/${lens.id}/frequency`);
+    return history ? recordedHistory(history) : { data: [] };
+  });
+}
+
 beforeEach(() => {
   testQueryClient.clear();
   proxy = stubGateway();
-  proxy.get.mockImplementation(async (path) =>
-    path === "/lens" ? { lenses, workers: [], tracing_enabled: true } : { data: [] },
+  serve(lenses);
+});
+
+it("measures a finding against every run of its investigations, not only the runs still listed", async () => {
+  const [first, ...others] = support.jobs[0].sample!.executions;
+  const later = Array.from({ length: 6 }, (_, index) => ({
+    ...first,
+    id: `later-${index}`,
+    trace_id: `later-${index}`,
+  }));
+  const earlier = {
+    ...support.jobs[0],
+    id: "earlier",
+    sample: { ...support.jobs[0].sample!, executions: [first, ...others] },
+  };
+  const latest = { ...support.jobs[0], id: "latest", sample: { ...support.jobs[0].sample!, executions: later } };
+  const finding = { ...issue, occurrences: [first.id] };
+  const current = { ...support, findings: [finding], jobs: [latest] };
+  const merged = { ...twin, findings: [{ ...finding, occurrences: ["later-0", "later-1"] }], jobs: [latest] };
+  serve(
+    [current, merged],
+    [
+      { ...current, jobs: [earlier, latest] },
+      { ...merged, jobs: [latest] },
+    ],
+  );
+  const user = userEvent.setup();
+  renderWithLens(<FindingsView readOnly />, { searchParams: "?tab=findings" });
+  const row = await screen.findByRole("row", { name: issue.title });
+  const total = others.length + 1 + later.length * 2;
+  const percent = `${Number(((3 / total) * 100).toFixed(1))}%`;
+  await waitFor(() => expect(row).toHaveTextContent(`${percent} affected`));
+  await user.click(row);
+  const panel = await screen.findByRole("complementary", { name: "Finding details" });
+  expect(within(panel).getByRole("region", { name: "Frequency" })).toHaveTextContent(
+    new RegExp(`${percent.replace(".", "\\.")}\\s*3 of ${total} traces affected`),
   );
 });
 
@@ -63,18 +106,10 @@ it("omits inferred percentages when any grouped source contains imported evidenc
     priority: "low" as const,
     merged_finding_ids: [`agent-${"a".repeat(64)}`],
   };
-  proxy.get.mockImplementation(async (path) =>
-    path === "/lens"
-      ? {
-          lenses: [
-            { ...support, findings: [legacy] },
-            { ...twin, findings: [imported] },
-          ],
-          workers: [],
-          tracing_enabled: true,
-        }
-      : { data: [] },
-  );
+  serve([
+    { ...support, findings: [legacy] },
+    { ...twin, findings: [imported] },
+  ]);
   const user = userEvent.setup();
   renderWithLens(<FindingsView readOnly />, { searchParams: "?tab=findings" });
   const row = await screen.findByRole("row", { name: issue.title });
@@ -146,9 +181,7 @@ it("keeps imported tool-call evidence without inferring trace prevalence from an
       },
     ],
   };
-  proxy.get.mockImplementation(async (path) =>
-    path === "/lens" ? { lenses: [imported], workers: [], tracing_enabled: true } : { data: [] },
-  );
+  serve([imported]);
   renderWithLens(<FindingsView readOnly />, {
     searchParams: `?tab=findings&issue=${encodeURIComponent(findingKey(imported, finding))}`,
   });
@@ -187,15 +220,7 @@ it("reviews only the selected check when two findings have the same title", asyn
     id: "different-check",
     check_id: "different-check",
   };
-  proxy.get.mockImplementation(async (path) =>
-    path === "/lens"
-      ? {
-          lenses: [{ ...support, findings: [issue, other] }],
-          workers: [],
-          tracing_enabled: true,
-        }
-      : { data: [] },
-  );
+  serve([{ ...support, findings: [issue, other] }]);
   const user = userEvent.setup();
   renderWithLens(<FindingsView />, { searchParams: "?tab=findings" });
   const rows = await screen.findAllByRole("row", { name: issue.title });
@@ -233,15 +258,7 @@ it("ranks findings under high, medium and low priority headings with the highest
     at("medium", "medium", "2026-10-05T00:00:00Z"),
     at("new-high", "high", "2026-10-04T00:00:00Z"),
   ];
-  proxy.get.mockImplementation(async (path) =>
-    path === "/lens"
-      ? {
-          lenses: [{ ...support, findings }],
-          workers: [],
-          tracing_enabled: true,
-        }
-      : { data: [] },
-  );
+  serve([{ ...support, findings }]);
   renderWithLens(<FindingsView readOnly />, { searchParams: "?tab=findings" });
   const groups = await screen.findAllByRole("rowgroup");
   expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([

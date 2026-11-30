@@ -10,14 +10,13 @@ import { useLensApi } from "../data/LensServices";
 import { useLensUpdate } from "../data/mutations";
 import { lensQueries } from "../data/queries";
 import { agoLabel } from "../model/format";
-import { findingTraceFrequency, percentLabel } from "../model/frequency";
+import { percentLabel } from "../model/frequency";
 import {
   ALL_AGENTS,
   filterInbox,
   findingKey,
   inboxAgents,
   inboxFinding,
-  inboxHasImportedEvidence,
   inboxRows,
   inboxSampledRuns,
   type InboxRow,
@@ -27,6 +26,7 @@ import type { Finding } from "../model/types";
 import { useEvidenceRoute, useInboxFilters, useIssueRoute } from "../route";
 import { FINDING_PANEL_WIDTH_KEY } from "../storage";
 import { LensPageHeader } from "../ui/LensPageHeader";
+import { useFindingFrequency } from "../hooks/useFindingFrequency";
 import { useWorkerConnected } from "../hooks/useWorkerConnected";
 import { AutomaticAnalysis } from "./AutomaticAnalysis";
 import { EvidenceView } from "./Evidence";
@@ -75,7 +75,7 @@ function FilterSelect<T extends string>({
 }
 
 function FindingRow({ row, now, unread }: { row: InboxRow; now: number; unread: boolean }) {
-  const frequency = findingTraceFrequency(inboxFinding(row), inboxSampledRuns(row), inboxHasImportedEvidence(row));
+  const frequency = useFindingFrequency(row.sources);
   const percent = percentLabel(frequency.affected, frequency.total);
   return (
     <Inspector.Row
@@ -156,6 +156,7 @@ function InboxDetail({
   onReview: (row: InboxRow, status: Finding["status"], reason: string) => void;
 }) {
   const { close } = useInspector<InboxRow>();
+  const frequency = useFindingFrequency(row.sources);
   useMarkFindingsRead(row.sources);
   const { evidence, setEvidence } = useEvidenceRoute();
   const owner = row.sources.find(
@@ -172,7 +173,7 @@ function InboxDetail({
           finding={inboxFinding(row)}
           agents={row.agents}
           sampledRuns={inboxSampledRuns(row)}
-          hasUnscopedEvidence={inboxHasImportedEvidence(row)}
+          frequency={frequency}
           readOnly={readOnly}
           busy={busy}
           onOpenEvidence={setEvidence}

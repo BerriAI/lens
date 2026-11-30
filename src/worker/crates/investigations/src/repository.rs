@@ -1,6 +1,6 @@
 use crate::RepositoryError;
 use lens_contract::{
-    investigations::{Lens, Scope},
+    investigations::{FindingFrequency, Lens, Scope},
     worker::Job,
 };
 use std::future::Future;
@@ -41,4 +41,9 @@ pub trait LensRepository: Send + Sync {
         lens_id: &str,
         job_id: &str,
     ) -> impl Future<Output = Result<Option<Job>, RepositoryError>> + Send;
+
+    fn frequency(
+        &self,
+        lens_id: &str,
+    ) -> impl Future<Output = Result<FindingFrequency, RepositoryError>> + Send;
 }

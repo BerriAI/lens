@@ -150,7 +150,7 @@ export function InvestigationDetail({
             <FindingPanel
               readOnly={readOnly}
               busy={busy}
-              sampledRuns={job?.sample?.executions}
+              sampledRuns={batchId === "all" ? undefined : job?.sample?.executions}
               onReview={onReviewFinding}
             />
           </FindingsTab>
