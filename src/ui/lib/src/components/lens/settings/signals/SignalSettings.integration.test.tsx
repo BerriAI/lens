@@ -170,6 +170,41 @@ describe("signal settings", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("keeps saved signals editable and pausable after clearing their default model", async () => {
+    const user = userEvent.setup();
+    const server = persistSignals(saved);
+    renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Model settings" }));
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Needs model")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Edit User frustration" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Question for User frustration" }), {
+      target: { value: "Does the user need more help?" },
+    });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const toggle = await screen.findByRole("switch", { name: "Enable User frustration" });
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(server.read()).toMatchObject({
+      model: "",
+      signals: [{ id: "user_frustration", question: "Does the user need more help?", enabled: false }],
+    });
+  });
+
+  it("lets users leave model setup to manage saved signals without selecting a model", async () => {
+    const user = userEvent.setup();
+    const server = persistSignals({ ...saved, model: "" });
+    renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Back to signals" }));
+    expect(screen.getByRole("button", { name: "Edit User frustration" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Model settings" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit User frustration" })).toBeVisible();
+    expect(server.put).not.toHaveBeenCalled();
+  });
+
   it("keeps dirty edits until the user loads the latest settings", async () => {
     const user = userEvent.setup();
     const { rerender } = renderWithLens(<SignalForm saved={saved} />);

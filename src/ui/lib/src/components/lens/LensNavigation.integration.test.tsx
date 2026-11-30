@@ -293,6 +293,7 @@ describe("Lens navigation", () => {
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     await user.click(screen.getByRole("button", { name: "Configure alerts" }));
     const modelSettings = within(screen.getByRole("tabpanel", { name: "Model signals" }));
+    await user.click(await modelSettings.findByRole("button", { name: "Model settings" }));
     expect(await modelSettings.findByRole("spinbutton", { name: "Match threshold" })).toHaveValue(70);
     expect(screen.getByRole("tab", { name: "Model signals" })).toHaveAttribute("aria-selected", "true");
     fireEvent.change(modelSettings.getByRole("spinbutton", { name: "Match threshold" }), {
@@ -442,6 +443,7 @@ describe("Lens navigation", () => {
       }),
     ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Configure alerts" }));
+    await user.click(await screen.findByRole("button", { name: "Model settings" }));
     expect(await screen.findByRole("spinbutton", { name: "Match threshold" })).toHaveValue(
       DEFAULT_SIGNAL_THRESHOLD * 100,
     );

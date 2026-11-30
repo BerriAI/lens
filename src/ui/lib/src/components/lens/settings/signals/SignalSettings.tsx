@@ -95,7 +95,9 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   const [draftBase, setDraftBase] = useState<SignalConfig>(() => saved);
   const [previousSaved, setPreviousSaved] = useState(saved);
   const [savedElsewhere, setSavedElsewhere] = useState(false);
-  const [editingDefaults, setEditingDefaults] = useState(false);
+  const [editingDefaults, setEditingDefaults] = useState(
+    () => !saved.model && !saved.signals?.some((signal) => signal.model),
+  );
   const [openRow, setOpenRow] = useState<string | null>(null);
   const savedKey = JSON.stringify(saved);
   if (savedKey !== JSON.stringify(previousSaved)) {
@@ -172,7 +174,8 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   };
   const activeCount = configuredSignals(saved).length;
   const modelConfigured = Boolean(draftBase.model || draftBase.signals?.some((signal) => signal.model));
-  const showDefaults = editingDefaults || !modelConfigured;
+  const showDefaults = editingDefaults;
+  const choosingModel = showDefaults && !modelConfigured;
   const selectedRow = draft.rows.find((row) => row.key === openRow);
   const editingSignal = Boolean(selectedRow);
   const addingSignal = Boolean(selectedRow && !selectedRow.id);
@@ -237,17 +240,15 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
       )}
       {showDefaults ? (
         <section aria-label="Evaluation" className="space-y-5">
-          {modelConfigured && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-ml-2 text-muted-foreground"
-              disabled={save.isPending}
-              onClick={loadLatest}
-            >
-              <ArrowLeft aria-hidden="true" /> Back to signals
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ml-2 text-muted-foreground"
+            disabled={save.isPending}
+            onClick={loadLatest}
+          >
+            <ArrowLeft aria-hidden="true" /> Back to signals
+          </Button>
           <div className="space-y-1">
             <h3 className="text-base font-semibold">
               {modelConfigured ? "Model settings" : "Choose an evaluation model"}
@@ -432,24 +433,16 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
               <span />
             )}
             <div className="flex items-center gap-2">
-              {modelConfigured && (
-                <Button variant="ghost" size="sm" disabled={save.isPending} onClick={loadLatest}>
-                  Cancel
-                </Button>
-              )}
+              <Button variant="ghost" size="sm" disabled={save.isPending} onClick={loadLatest}>
+                Cancel
+              </Button>
               <Button
                 disabled={
-                  !dirty || problems.any || modelUnverified || save.isPending || (!modelConfigured && !draft.model)
+                  !dirty || problems.any || modelUnverified || save.isPending || (choosingModel && !draft.model)
                 }
                 onClick={() => save.mutate(next)}
               >
-                {save.isPending
-                  ? "Saving…"
-                  : !modelConfigured
-                    ? "Continue"
-                    : addingSignal
-                      ? "Add signal"
-                      : "Save changes"}
+                {save.isPending ? "Saving…" : choosingModel ? "Continue" : addingSignal ? "Add signal" : "Save changes"}
               </Button>
             </div>
           </div>
