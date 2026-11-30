@@ -17,6 +17,7 @@ pub struct Run {
     pub category: String,
     pub input_preview: String,
     pub agent_count: u64,
+    pub classification_pending: bool,
 }
 
 /// One gateway ledger row strict matching tied to a call, with the deployment it recorded.
@@ -440,6 +441,7 @@ pub fn source(profile_id: &str) -> ProfileSource {
         "recorded" => ProfileSource::Recorded,
         "task" => ProfileSource::Enhanced,
         "pending" => ProfileSource::Pending,
+        "failed" => ProfileSource::Failed,
         "unknown" => ProfileSource::Unknown,
         "unconfigured" => ProfileSource::Unconfigured,
         _ => ProfileSource::Unclassified,
@@ -472,6 +474,7 @@ mod tests {
 
     fn run(trace_id: &str, profile_id: &str, agent_count: u64) -> Run {
         Run {
+            classification_pending: false,
             team_id: "team".into(),
             api_key_hash: "key".into(),
             trace_id: trace_id.into(),

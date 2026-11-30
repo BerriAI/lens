@@ -239,7 +239,7 @@ describe("signal evidence navigation", () => {
     expect((await screen.findByRole("mark")).textContent).toBe(flag.evidence?.quote);
     await waitFor(() => expect(lastUrl(onUrlUpdate).get("trace")).toBe(next.summary.trace_id));
     expect(lastUrl(onUrlUpdate).get("signal")).toBe(flag.signal_id);
-    expect(screen.getByRole("treeitem", { selected: true })).toHaveAttribute("data-row-id", step.span_id);
+    await waitFor(() => expect(screen.getByRole("treeitem", { selected: true })).toHaveAttribute("data-row-id", step.span_id));
   });
 
   it("opens a table signal on its step and highlights the exact retained excerpt without putting text in the URL", async () => {

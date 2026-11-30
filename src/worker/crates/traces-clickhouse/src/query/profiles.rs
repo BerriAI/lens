@@ -45,6 +45,8 @@ pub struct ProfileRunsRow {
     pub end_ms: i64,
     pub profile_id: String,
     pub category: String,
+    #[serde(deserialize_with = "super::number::boolean")]
+    pub classification_pending: bool,
     pub input_preview: String,
     #[serde(deserialize_with = "super::number::deserialize")]
     #[cfg_attr(

@@ -180,6 +180,8 @@ export function demoProfilesApi(data: LensDemoData, usage: ProfilesApi["usage"])
       options: { discovery: [], embedding: [], classification: [] },
       can_write: false,
     }),
+    start: readOnly,
+    categories: readOnly,
     saveSettings: readOnly,
     preview: readOnly,
     discover: readOnly,

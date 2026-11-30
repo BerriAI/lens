@@ -68,7 +68,8 @@ export type OptimizationStatus = "running" | "paused" | "completed";
  * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "ProfileSource".
  */
-export type ProfileSource = "recorded" | "enhanced" | "pending" | "unknown" | "unconfigured" | "unclassified";
+export type ProfileSource =
+  "recorded" | "enhanced" | "pending" | "failed" | "unknown" | "unconfigured" | "unclassified";
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "TraceSignalStatus".
@@ -240,6 +241,32 @@ export interface Execution {
 export interface MetadataFilter {
   key: string;
   value: string;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "CategoryUpdate".
+ */
+export interface CategoryUpdate {
+  agent: string;
+  revision: number;
+  tasks: TaskDefinition[];
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "TaskDefinition".
+ */
+export interface TaskDefinition {
+  description: string;
+  example_trace_ids: string[];
+  exclusion_criteria: string;
+  inclusion_criteria: string;
+  name: string;
+  /**
+   * Deprecated: discovery no longer generates requirements, so new categories leave it empty.
+   */
+  required_capabilities: Capability[];
+  task_id: string;
+  [k: string]: unknown;
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
@@ -1037,6 +1064,14 @@ export interface OptimizationRun {
   [k: string]: unknown;
 }
 /**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfileAutomation".
+ */
+export interface ProfileAutomation {
+  start_ms: number;
+  [k: string]: unknown;
+}
+/**
  * How much of the window the figures rest on. When `truncated` is set, `runs_listed` is a
  * lower bound and the request, cost and latency figures cover only `runs_resolved` runs.
  *
@@ -1060,23 +1095,6 @@ export interface ProfileDetail {
   profile: ProfileSummary;
   runs: ProfileRunRef[];
   window: ProfileWindow;
-  [k: string]: unknown;
-}
-/**
- * This interface was referenced by `LensWorker`'s JSON-Schema
- * via the `definition` "TaskDefinition".
- */
-export interface TaskDefinition {
-  description: string;
-  example_trace_ids: string[];
-  exclusion_criteria: string;
-  inclusion_criteria: string;
-  name: string;
-  /**
-   * Deprecated: discovery no longer generates requirements, so new categories leave it empty.
-   */
-  required_capabilities: Capability[];
-  task_id: string;
   [k: string]: unknown;
 }
 /**
@@ -1124,6 +1142,36 @@ export interface ProfileWindow {
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfileProjection".
+ */
+export interface ProfileProjection {
+  anchors: ProjectionAnchor[];
+  model: string;
+  skipped?: ProfileRunKey[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProjectionAnchor".
+ */
+export interface ProjectionAnchor {
+  vector: number[];
+  x: number;
+  y: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfileRunKey".
+ */
+export interface ProfileRunKey {
+  api_key_hash: string;
+  team_id: string;
+  trace_id: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "ProfileRef".
  */
 export interface ProfileRef {
@@ -1142,6 +1190,7 @@ export interface ProfileRef {
  */
 export interface ProfileSettings {
   agent: string;
+  automation?: ProfileAutomation | null;
   enabled: boolean;
   models: DiscoveryModelChoice;
   revision: number;
@@ -1168,6 +1217,17 @@ export interface ProfileSettingsView {
   options: DiscoveryModelOptions;
   settings: ProfileSettings;
   [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfileStartRequest".
+ */
+export interface ProfileStartRequest {
+  agent: string;
+  models: DiscoveryModelChoice;
+  reclassify?: boolean;
+  revision: number;
+  start_ms: number;
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
@@ -1206,6 +1266,7 @@ export interface ProfilesMatrix {
  */
 export interface ProfilesOverview {
   coverage: ProfileCoverage;
+  pending_runs?: number;
   points: MapPoint[];
   profiles: ProfileSummary[];
   totals: ProfileTotals;
@@ -1397,6 +1458,8 @@ export interface Taxonomy {
   job?: DiscoveryJob | null;
   models: TaxonomyModels;
   points: DiscoveryPoint[];
+  progress?: string | null;
+  projection?: ProfileProjection | null;
   /**
    * Changes on every write, so a stale browser edit is rejected.
    */

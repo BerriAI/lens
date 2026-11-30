@@ -239,6 +239,8 @@ async fn reviewed() -> Reviewed {
     .expect("ledger");
     let id = taxonomy_id(&every_team(), AGENT).expect("id");
     let active = Taxonomy {
+        projection: None,
+        progress: None,
         taxonomy_id: id.clone(),
         agent: AGENT.into(),
         version: 1,

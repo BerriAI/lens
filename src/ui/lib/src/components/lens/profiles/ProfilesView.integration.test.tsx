@@ -203,7 +203,7 @@ function routes(
           embedding: [],
           classification: data.decisionModels ?? [],
         },
-        can_write: true,
+        can_write: data.admin ?? false,
       };
     throw new Error(`unexpected ${path}`);
   });
@@ -493,7 +493,7 @@ it("lets a failed overview be retried without showing stale figures", async () =
   expect((await ranked()).getByRole("button", { name: /Coding/ })).toBeVisible();
 });
 
-it("hides earlier figures when a later refetch of the same range fails", async () => {
+it("preserves earlier figures and reports a failed background refresh", async () => {
   const user = userEvent.setup();
   const proxy = stubGateway();
   routes(proxy);
@@ -511,8 +511,8 @@ it("hides earlier figures when a later refetch of the same range fails", async (
   await testQueryClient.refetchQueries({ queryKey: ["lens"] });
 
   expect(await screen.findByText("Could not load usage profiles")).toBeVisible();
-  expect(screen.queryByRole("list", { name: "Profiles ranked by runs" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Coding on claude-sonnet: 12" })).not.toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Profiles ranked by runs" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Coding on claude-sonnet: 12" })).toBeVisible();
   proxy.get.mockImplementation(async (path, request) => serve?.(path, request));
   await user.click(screen.getByRole("button", { name: "Refresh usage profiles" }));
 
@@ -596,11 +596,11 @@ it("opens the similarity map from a shared link", async () => {
     searchParams: "?tab=profiles&agent=assistant&profile_view=similarity",
   });
 
-  expect(await screen.findByText(/1 of 20 runs on the map/)).toBeVisible();
+  expect(await screen.findByText(/2 of 20 runs on the map/)).toBeVisible();
   expect(screen.getByRole("tab", { name: "Similarity map" })).toHaveAttribute("aria-selected", "true");
-  expect(
-    within(screen.getByRole("region", { name: "Categories" })).getByRole("button", { name: /^Unclassified/ }),
-  ).toHaveAccessibleName("Unclassified, 10 runs, Not grouped yet, not mapped");
+  expect(within(screen.getByRole("region", { name: "Categories" })).getByRole("button", { name: /^Unclassified/ })).toHaveAccessibleName(
+    "Unclassified, 10 runs, 1 shown on map",
+  );
 });
 
 it("lets the map focus and zoom a group without a modal in the way, and opens details on request", async () => {
@@ -699,8 +699,8 @@ it("opens task discovery settings from the header for admins without calling a m
   expect(screen.queryByRole("region", { name: "Reviewed tasks" })).not.toBeInTheDocument();
   await user.click(await screen.findByRole("button", { name: "Task discovery" }));
 
-  expect(await screen.findByRole("dialog", { name: "Task discovery" })).toBeVisible();
-  expect(await screen.findByRole("button", { name: "Save models" })).toBeVisible();
+  expect(await screen.findByRole("dialog", { name: "Set up task discovery" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Start classifying" })).toBeVisible();
   expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   expect(
     proxy.post.mock.calls.map(([path]) => path).filter((path) => path !== "/lens/profiles/discovery/preview"),
@@ -738,19 +738,19 @@ it.each([
     who: "an admin without decision models",
     admin: true,
     decisionModels: [],
-    text: "Add a decision model to your LiteLLM gateway",
+    text: "Choose an available model for all three roles",
   },
   {
     who: "an admin with a decision model",
     admin: true,
     decisionModels: ["typesafe"],
-    text: "Choose models in Task discovery",
+    text: "Choose an available model for all three roles",
   },
   {
     who: "a reader",
     admin: false,
     decisionModels: [],
-    text: "Ask your Lens administrator",
+    text: "A Lens administrator can start classification",
   },
 ])("tells $who that task classification is not configured", async ({ admin, decisionModels, text }) => {
   const proxy = stubGateway();
@@ -759,10 +759,14 @@ it.each([
     searchParams: "?tab=profiles&agent=assistant",
   });
 
-  expect(await screen.findByText("Group your agent’s runs by task")).toBeVisible();
+  expect(await screen.findByText("Task discovery is disabled")).toBeVisible();
+  await userEvent.setup().click(
+    screen.getByRole("button", {
+      name: admin ? "Set it up" : "View setup",
+    }),
+  );
   expect(await screen.findByText(new RegExp(text))).toBeVisible();
-  if (admin) expect(screen.getByRole("button", { name: "Set up task discovery" })).toBeVisible();
-  else expect(screen.queryByRole("button", { name: "Set up task discovery" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start classifying" })).toBeDisabled();
 });
 
 it("opens task discovery from the not configured notice", async () => {
@@ -778,12 +782,12 @@ it("opens task discovery from the not configured notice", async () => {
     searchParams: "?tab=profiles&agent=assistant",
   });
 
-  await user.click(await screen.findByRole("button", { name: "Set up task discovery" }));
+  await user.click(await screen.findByRole("button", { name: "Set it up" }));
 
-  expect(await screen.findByRole("dialog", { name: "Task discovery" })).toBeVisible();
+  expect(await screen.findByRole("dialog", { name: "Set up task discovery" })).toBeVisible();
 });
 
-it("shows no setup notice once runs carry a category", async () => {
+it("keeps recorded category data visible alongside the optional setup bar", async () => {
   const proxy = stubGateway();
   routes(proxy, { admin: true });
   renderWithLens(<ProfilesView agents={agents} />, {
@@ -791,5 +795,5 @@ it("shows no setup notice once runs carry a category", async () => {
   });
 
   expect(await ranked()).toBeTruthy();
-  expect(screen.queryByText("Group your agent’s runs by task")).not.toBeInTheDocument();
+  expect(screen.getByText("Task discovery is disabled")).toBeVisible();
 });

@@ -200,6 +200,7 @@ fn choice() -> DiscoveryModelChoice {
 
 fn settings(enabled: bool) -> ProfileSettings {
     ProfileSettings {
+        automation: None,
         agent: AGENT.into(),
         enabled,
         models: choice(),
@@ -222,6 +223,8 @@ fn billing() -> TaskDefinition {
 
 fn taxonomy(status: TaxonomyStatus, windows: Vec<ClassificationWindow>) -> Taxonomy {
     Taxonomy {
+        projection: None,
+        progress: None,
         taxonomy_id: "tax".into(),
         agent: AGENT.into(),
         version: 2,
@@ -258,6 +261,7 @@ fn open() -> Vec<ClassificationWindow> {
 
 fn run(trace: &str, profile_id: &str, category: &str) -> Run {
     Run {
+        classification_pending: false,
         team_id: "team".into(),
         api_key_hash: "key".into(),
         trace_id: trace.into(),
@@ -1033,7 +1037,7 @@ async fn the_overview_resolves_runs_against_the_active_taxonomy_and_its_windows(
         Some(vec![
             json!("Refunds"),
             json!("Answer billing questions"),
-            json!("login help")
+            json!("Other")
         ])
     );
     assert_eq!(body["totals"]["spend_usd"], json!(0.25));

@@ -150,7 +150,7 @@ pub async fn decide(
     taxonomy: &Taxonomy,
     input: &str,
 ) -> Result<Decision, DiscoveryError> {
-    if input.trim().is_empty() {
+    if input.trim().is_empty() || taxonomy.tasks.is_empty() {
         return Ok(Decision::Unknown);
     }
     let reply = decisions
@@ -169,6 +169,8 @@ mod tests {
 
     fn taxonomy() -> Taxonomy {
         Taxonomy {
+            projection: None,
+            progress: None,
             taxonomy_id: "tax".into(),
             agent: "agent".into(),
             version: 2,
@@ -283,7 +285,7 @@ mod tests {
 
         let decided = decide(&provider, "jev", &empty, "anything").await;
 
-        assert_eq!(decided, Err(DiscoveryError::InvalidReply("taxonomy")));
+        assert_eq!(decided, Ok(Decision::Unknown));
         assert!(provider.models.lock().expect("models").is_empty());
     }
 

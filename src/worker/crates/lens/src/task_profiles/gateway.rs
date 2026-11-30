@@ -107,26 +107,34 @@ struct EmbeddingResponse {
 #[derive(Deserialize)]
 struct Embedding {
     index: usize,
-    embedding: Vec<f32>,
+    #[serde(default)]
+    embedding: serde_json::Value,
 }
 
-fn ordered(reply: EmbeddingResponse, expected: usize) -> Result<Vec<Vec<f32>>, EmbedError> {
+fn ordered(
+    reply: EmbeddingResponse,
+    expected: usize,
+    allow_unusable: bool,
+) -> Result<Vec<Vec<f32>>, EmbedError> {
     let mut data = reply.data;
     data.sort_by_key(|item| item.index);
-    let valid = data.len() == expected
-        && data
-            .iter()
-            .enumerate()
-            .all(|(position, item)| item.index == position)
-        && data.iter().all(|item| {
-            !item.embedding.is_empty()
-                && item.embedding.len() == data[0].embedding.len()
-                && item.embedding.iter().all(|value| value.is_finite())
-        });
-    if !valid {
+    if data.len() != expected || data.iter().enumerate().any(|(i, item)| item.index != i) {
         return Err(EmbedError::InvalidReply);
     }
-    Ok(data.into_iter().map(|item| item.embedding).collect())
+    let vectors: Vec<Vec<f32>> = data
+        .into_iter()
+        .map(|item| serde_json::from_value(item.embedding).unwrap_or_default())
+        .collect();
+    if !allow_unusable
+        && vectors.iter().any(|vector| {
+            vector.is_empty()
+                || vector.len() != vectors[0].len()
+                || vector.iter().any(|value| !value.is_finite())
+        })
+    {
+        return Err(EmbedError::InvalidReply);
+    }
+    Ok(vectors)
 }
 
 /// Embeds one batch of at most `EMBED_BATCH` texts through the gateway's OpenAI-compatible
@@ -136,6 +144,25 @@ pub async fn embed(
     connection: &GatewayConfig,
     model: &str,
     batch: &[String],
+) -> Result<Vec<Vec<f32>>, EmbedError> {
+    request_embeddings(client, connection, model, batch, false).await
+}
+
+pub async fn embed_for_mapping(
+    client: &reqwest::Client,
+    connection: &GatewayConfig,
+    model: &str,
+    batch: &[String],
+) -> Result<Vec<Vec<f32>>, EmbedError> {
+    request_embeddings(client, connection, model, batch, true).await
+}
+
+async fn request_embeddings(
+    client: &reqwest::Client,
+    connection: &GatewayConfig,
+    model: &str,
+    batch: &[String],
+    allow_unusable: bool,
 ) -> Result<Vec<Vec<f32>>, EmbedError> {
     let endpoint =
         Url::parse(&connection.endpoint("/v1/embeddings")).map_err(|_| EmbedError::Connection)?;
@@ -157,7 +184,7 @@ pub async fn embed(
         .json::<EmbeddingResponse>()
         .await
         .map_err(|_| EmbedError::InvalidReply)?;
-    ordered(reply, batch.len())
+    ordered(reply, batch.len(), allow_unusable)
 }
 
 #[cfg(test)]
@@ -197,7 +224,30 @@ mod tests {
         ]}))
         .expect("reply");
 
-        assert_eq!(ordered(reply, 2), Ok(vec![vec![1.0, 0.0], vec![0.0, 1.0]]));
+        assert_eq!(
+            ordered(reply, 2, false),
+            Ok(vec![vec![1.0, 0.0], vec![0.0, 1.0]])
+        );
+    }
+
+    #[rstest]
+    #[case::wrong_dimensions(json!([1.0]))]
+    #[case::empty(json!([]))]
+    #[case::null_component(json!([null, 1.0]))]
+    fn only_mapping_accepts_an_unusable_vector_in_an_indexed_reply(
+        #[case] broken: serde_json::Value,
+    ) {
+        let reply = || {
+            serde_json::from_value(json!({"data": [
+                {"index": 1, "embedding": [0.0, 1.0]},
+                {"index": 0, "embedding": broken}
+            ]}))
+            .expect("reply")
+        };
+
+        let mapping = ordered(reply(), 2, true).expect("mapping accepts partial replies");
+        assert_eq!(mapping[1], vec![0.0, 1.0]);
+        assert_eq!(ordered(reply(), 2, false), Err(EmbedError::InvalidReply));
     }
 
     fn texts(count: usize) -> Vec<String> {
@@ -330,6 +380,6 @@ mod tests {
     fn malformed_embedding_replies_are_rejected(#[case] reply: serde_json::Value) {
         let reply: EmbeddingResponse = serde_json::from_value(reply).expect("reply");
 
-        assert_eq!(ordered(reply, 2), Err(EmbedError::InvalidReply));
+        assert_eq!(ordered(reply, 2, false), Err(EmbedError::InvalidReply));
     }
 }

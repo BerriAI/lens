@@ -4,6 +4,18 @@
  */
 
 export interface paths {
+    "/lens/profiles/start": {
+        post: {
+            requestBody: { content: { "application/json": import("./worker").ProfileStartRequest } };
+            responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
+        };
+    };
+    "/lens/profiles/categories": {
+        put: {
+            requestBody: { content: { "application/json": import("./worker").CategoryUpdate } };
+            responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
+        };
+    };
     "/lens/admin/signals/alerts": {
         get: {
             responses: { 200: { content: { "application/json": import("./worker").SignalAlertView } } };

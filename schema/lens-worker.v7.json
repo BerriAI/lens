@@ -388,6 +388,30 @@
       ],
       "type": "object"
     },
+    "CategoryUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/definitions/TaskDefinition"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agent",
+        "revision",
+        "tasks"
+      ],
+      "type": "object"
+    },
     "Check": {
       "additionalProperties": false,
       "properties": {
@@ -2789,6 +2813,17 @@
       ],
       "type": "string"
     },
+    "ProfileAutomation": {
+      "properties": {
+        "start_ms": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start_ms"
+      ],
+      "type": "object"
+    },
     "ProfileCoverage": {
       "description": "How much of the window the figures rest on. When `truncated` is set, `runs_listed` is a\nlower bound and the request, cost and latency figures cover only `runs_resolved` runs.",
       "properties": {
@@ -2854,6 +2889,30 @@
       ],
       "type": "object"
     },
+    "ProfileProjection": {
+      "properties": {
+        "anchors": {
+          "items": {
+            "$ref": "#/definitions/ProjectionAnchor"
+          },
+          "type": "array"
+        },
+        "model": {
+          "type": "string"
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/definitions/ProfileRunKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "model",
+        "anchors"
+      ],
+      "type": "object"
+    },
     "ProfileRef": {
       "properties": {
         "name": {
@@ -2884,6 +2943,25 @@
         "profile_id",
         "name",
         "source"
+      ],
+      "type": "object"
+    },
+    "ProfileRunKey": {
+      "properties": {
+        "api_key_hash": {
+          "type": "string"
+        },
+        "team_id": {
+          "type": "string"
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "team_id",
+        "api_key_hash",
+        "trace_id"
       ],
       "type": "object"
     },
@@ -2934,6 +3012,16 @@
       "properties": {
         "agent": {
           "type": "string"
+        },
+        "automation": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProfileAutomation"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "enabled": {
           "type": "boolean"
@@ -3018,11 +3106,41 @@
         "recorded",
         "enhanced",
         "pending",
+        "failed",
         "unknown",
         "unconfigured",
         "unclassified"
       ],
       "type": "string"
+    },
+    "ProfileStartRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "models": {
+          "$ref": "#/definitions/DiscoveryModelChoice"
+        },
+        "reclassify": {
+          "default": false,
+          "type": "boolean"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start_ms": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "revision",
+        "models",
+        "start_ms"
+      ],
+      "type": "object"
     },
     "ProfileSummary": {
       "properties": {
@@ -3192,6 +3310,11 @@
         "coverage": {
           "$ref": "#/definitions/ProfileCoverage"
         },
+        "pending_runs": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
         "points": {
           "items": {
             "$ref": "#/definitions/MapPoint"
@@ -3288,6 +3411,28 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ProjectionAnchor": {
+      "properties": {
+        "vector": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "vector",
+        "x",
+        "y"
+      ],
       "type": "object"
     },
     "PythonAgentTurn[Extraction]": {
@@ -4182,6 +4327,26 @@
             "$ref": "#/definitions/DiscoveryPoint"
           },
           "type": "array"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProfileProjection"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "revision": {
           "description": "Changes on every write, so a stale browser edit is rejected.",
