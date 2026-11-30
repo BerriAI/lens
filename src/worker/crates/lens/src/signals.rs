@@ -99,15 +99,15 @@ impl<R: SignalRepository + Clone> SignalRepository for CachedSignals<R> {
         self.store.recent_results(config, since, limit).await
     }
 
-    async fn claim(
+    async fn claim_with_result(
         &self,
         execution: &Execution,
         config: &SignalConfig,
         claimed_until: DateTime<Utc>,
         now: DateTime<Utc>,
-    ) -> Result<bool, RepositoryError> {
+    ) -> Result<Option<lens_signals::SignalClaim>, RepositoryError> {
         self.store
-            .claim(execution, config, claimed_until, now)
+            .claim_with_result(execution, config, claimed_until, now)
             .await
     }
 
@@ -294,14 +294,14 @@ mod tests {
             Ok(Vec::new())
         }
 
-        async fn claim(
+        async fn claim_with_result(
             &self,
             _: &Execution,
             _: &SignalConfig,
             _: DateTime<Utc>,
             _: DateTime<Utc>,
-        ) -> Result<bool, RepositoryError> {
-            Ok(false)
+        ) -> Result<Option<lens_signals::SignalClaim>, RepositoryError> {
+            Ok(None)
         }
 
         async fn store(

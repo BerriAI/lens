@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -6,7 +6,8 @@ import { renderWithLens } from "../../../../../tests/lens-test-utils";
 import { testQueryClient } from "../../../../../tests/test-utils";
 
 import type { SignalConfig } from "../../model/types";
-import { SignalForm } from "./SignalSettings";
+import { SIGNAL_LIBRARY } from "../../model/signals";
+import { SignalForm, SignalSettings } from "./SignalSettings";
 import { LensHostProvider } from "../../../../host/LensHost";
 
 const saved: SignalConfig = {
@@ -36,7 +37,7 @@ describe("signal settings", () => {
     );
     expect(
       await screen.findByText(
-        "Lens sends trace content to this model automatically. Your provider may charge for these requests.",
+        "Lens sends trace content to the selected models automatically. Your providers may charge for these requests.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save signals" })).toBeInTheDocument();
@@ -49,6 +50,61 @@ describe("signal settings", () => {
       return Response.json(path === "/lens/admin/model_group/info" ? { data: [] } : {});
     });
     vi.stubGlobal("fetch", network);
+  });
+
+  it("saves and clears a built-in signal’s model and threshold without changing other signals", async () => {
+    const user = userEvent.setup();
+    const [builtIn] = SIGNAL_LIBRARY;
+    const custom = { id: "custom", name: "Custom", question: "Does my custom condition apply?" };
+    let persisted: SignalConfig = {
+      model: "jev",
+      threshold: 0.5,
+      signals: [{ id: builtIn.id, name: builtIn.name, question: builtIn.question }, custom],
+    };
+    network.mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"), init);
+      const path = new URL(request.url).pathname;
+      if (path === "/lens/admin/model_group/info") {
+        return Response.json({ data: [
+          { model_group: "jev", providers: ["typesafe"], mode: "evaluation" },
+          { model_group: "chat-judge", providers: ["openai_compatible"], mode: "chat" },
+        ] });
+      }
+      if (path === "/lens/admin/signals") {
+        if (request.method === "PUT") persisted = await request.json();
+        return Response.json(persisted);
+      }
+      return Response.json({});
+    });
+    renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+
+    const list = within(await screen.findByRole("list", { name: "Signal settings" }));
+    await user.click(list.getByText(builtIn.name, { exact: true }));
+    const model = screen.getByRole("combobox", { name: `Evaluation model for ${builtIn.name}` });
+    const threshold = screen.getByRole("spinbutton", { name: `Match threshold for ${builtIn.name}` });
+    expect(model).toHaveAttribute("placeholder", "Default (jev)");
+    expect(threshold).toHaveAttribute("placeholder", "50");
+    await user.click(model);
+    await user.type(model, "chat");
+    await user.click(await screen.findByRole("option", { name: /chat-judge/ }));
+    fireEvent.change(threshold, { target: { value: "75" } });
+
+    await user.click(screen.getByRole("button", { name: "Save signals" }));
+    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(persisted).toMatchObject({
+      model: "jev",
+      threshold: 0.5,
+      signals: [{ id: builtIn.id, model: "chat-judge", threshold: 0.75 }, custom],
+    });
+    expect(persisted.signals[1]).toEqual(custom);
+    expect(model).toHaveValue("chat-judge");
+    expect(threshold).toHaveValue(75);
+
+    await user.click(list.getByRole("button", { name: "Clear" }));
+    fireEvent.change(threshold, { target: { value: "" } });
+    await user.click(screen.getByRole("button", { name: "Save signals" }));
+    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(persisted.signals[0]).toEqual({ id: builtIn.id, name: builtIn.name, question: builtIn.question });
   });
 
   it("updates a clean draft when saved settings change", async () => {

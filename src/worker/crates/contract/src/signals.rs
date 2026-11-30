@@ -17,6 +17,28 @@ pub struct Signal {
     #[serde(deserialize_with = "signal_question")]
     #[schemars(length(min = 3))]
     pub question: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "optional_threshold",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.05, max = 0.95))]
+    pub threshold: Option<f64>,
+}
+
+impl Signal {
+    pub fn effective_model<'a>(&'a self, config: &'a SignalConfig) -> &'a str {
+        self.model
+            .as_deref()
+            .filter(|model| !model.is_empty())
+            .unwrap_or(&config.model)
+    }
+
+    pub fn effective_threshold(&self, config: &SignalConfig) -> f64 {
+        self.threshold.unwrap_or(config.threshold)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
@@ -41,6 +63,18 @@ impl Default for SignalConfig {
     }
 }
 
+impl SignalConfig {
+    pub fn shared_active_model(&self) -> Option<&str> {
+        let mut models = self
+            .signals
+            .iter()
+            .map(|signal| signal.effective_model(self))
+            .filter(|model| !model.is_empty());
+        let first = models.next()?;
+        models.all(|model| model == first).then_some(first)
+    }
+}
+
 fn default_threshold() -> f64 {
     0.95
 }
@@ -52,7 +86,7 @@ fn default_signals() -> Vec<Signal> {
         ("repeated_request", "Repeated request", "Did the user make the same concrete request in two distinct live user turns? Count an explicit retry or rephrasing that still seeks the same requested result, including after access was restored. Supplying a missing field, reporting that access is restored, or consenting to a proposed next step is not by itself another request. A change of target, a new follow-up, or reformatting a result already delivered as requested is not repetition. Quoted dialogue, duplicated history pasted into later model inputs, and automatic tool retries do not add user turns."),
     ]
     .into_iter()
-    .map(|(id, name, question)| Signal { id: id.into(), name: name.into(), question: question.into() })
+    .map(|(id, name, question)| Signal { id: id.into(), name: name.into(), question: question.into(), model: None, threshold: None })
     .collect()
 }
 
@@ -155,6 +189,8 @@ pub struct SignalData {
     pub error: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<SignalFailure>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_failures: BTreeMap<String, SignalModelFailure>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
@@ -162,6 +198,13 @@ pub struct SignalData {
 pub enum SignalFailure {
     Permanent,
     Transient { retry_after_seconds: Option<u64> },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
+pub struct SignalModelFailure {
+    pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<SignalFailure>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
@@ -186,6 +229,8 @@ pub struct SignalAttempt {
     pub error: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<SignalFailure>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_failures: BTreeMap<String, SignalModelFailure>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
@@ -243,9 +288,18 @@ fn probability(value: Value, min: f64, max: f64) -> Option<f64> {
 }
 
 fn threshold<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
-    probability(Value::deserialize(deserializer)?, 0.05, 0.95).ok_or_else(|| {
-        D::Error::custom("Signal threshold must be finite and between 0.05 and 0.95")
-    })
+    checked_threshold(Value::deserialize(deserializer)?)
+}
+
+fn optional_threshold<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    Option::<Value>::deserialize(deserializer)?
+        .map(checked_threshold)
+        .transpose()
+}
+
+fn checked_threshold<E: Error>(value: Value) -> Result<f64, E> {
+    probability(value, 0.05, 0.95)
+        .ok_or_else(|| E::custom("Signal threshold must be finite and between 0.05 and 0.95"))
 }
 
 fn score<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {

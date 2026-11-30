@@ -6,7 +6,7 @@ use lens_contract::{
     signals::{SignalAttempt, SignalAttemptStatus, SignalConfig, SignalFailure, StoredTraceSignal},
     worker::Execution,
 };
-use lens_signals::{RepositoryError, SignalRepository, claimable, config_key};
+use lens_signals::{RepositoryError, SignalClaim, SignalRepository, claimable, config_key};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -200,13 +200,13 @@ impl SignalRepository for Signals {
             .collect()
     }
 
-    async fn claim(
+    async fn claim_with_result(
         &self,
         execution: &Execution,
         config: &SignalConfig,
         claimed_until: DateTime<Utc>,
         now: DateTime<Utc>,
-    ) -> Result<bool, RepositoryError> {
+    ) -> Result<Option<SignalClaim>, RepositoryError> {
         let key = key(&execution.trace_id, &execution.trace_ref)?;
         let config_key = config_key(config);
         let pending = document(StoredTraceSignal {
@@ -216,7 +216,7 @@ impl SignalRepository for Signals {
             span_count: execution.span_count,
             claimed_until: Some(claimed_until),
             classified_at: None,
-            data: json!({"status": "pending", "scores": {}, "model": config.model, "error": ""}),
+            data: json!({"status": "pending", "scores": {}, "model": config.shared_active_model().unwrap_or_default(), "error": ""}),
         })?;
         for attempt in 0..40 {
             let pause = self.0.read(&cooldown_key(config)).await.map_err(failure)?;
@@ -228,23 +228,37 @@ impl SignalRepository for Signals {
                 .then(|| decode(previous.value.clone()))
                 .transpose()?;
             if !claimable(execution, existing.as_ref(), &config_key, now) {
-                return Ok(false);
+                return Ok(None);
             }
-            match self
-                .0
-                .commit(vec![Change {
-                    previous,
-                    value: pending.clone(),
-                }])
-                .await
-            {
-                Ok(()) => return Ok(true),
+            let retry = existing
+                .filter(|row| {
+                    row.config_key == config_key && row.span_count == execution.span_count
+                })
+                .filter(|row| row.data.get("model_failures").is_some());
+            let (value, result) = match retry {
+                Some(row) => {
+                    let result = decode(row.data.clone())?;
+                    let value = document(StoredTraceSignal {
+                        claimed_until: Some(claimed_until),
+                        ..row
+                    })?;
+                    (
+                        value,
+                        SignalClaim {
+                            previous: Some(result),
+                        },
+                    )
+                }
+                None => (pending.clone(), SignalClaim::default()),
+            };
+            match self.0.commit(vec![Change { previous, value }]).await {
+                Ok(()) => return Ok(Some(result)),
                 Err(Error::StateConflict) => (),
                 Err(error) => return Err(failure(error)),
             }
             backoff(attempt).await;
         }
-        Ok(false)
+        Ok(None)
     }
 
     async fn store(

@@ -246,12 +246,12 @@ function SignalsCell({ run }: { run: TraceSummary }) {
   const flags = flaggedSignals(state.signals);
   if (!flags.length)
     return state.signals.partial ? (
-      muted("Partial check", "Only part of this trace fit the model context")
+      muted("Partial check", "Some signal checks could not be completed")
     ) : (
       <span title="No signals detected" />
     );
   return (
-    <div title={state.signals.partial ? "Signals based on a partial trace" : undefined}>
+    <div title={state.signals.partial ? "Some signal checks could not be completed" : undefined}>
       <SignalPills
         flags={flags}
         className="overflow-hidden"

@@ -141,6 +141,7 @@ async fn overview_filters_current_results_and_never_returns_trace_quotes(
             },
         )]),
         failure: None,
+        model_failures: BTreeMap::new(),
     };
     let clear = SignalAttempt {
         scores: BTreeMap::from([("example".into(), 0.2)]),
@@ -302,6 +303,7 @@ async fn stored_classifications_keep_trace_identity_order_and_live_display_setti
                 scores: BTreeMap::from([("first".into(), 0.5), ("second".into(), 0.8)]),
                 evidence: BTreeMap::new(),
                 failure: None,
+                model_failures: BTreeMap::new(),
             },
         )
         .await
@@ -409,6 +411,42 @@ async fn a_model_that_cannot_judge_cannot_be_saved_with_empty_signals(
             .unwrap(),
         SignalConfig::default()
     );
+}
+
+#[rstest]
+#[case::valid(json!("chat-judge"), json!(0.65), 200)]
+#[case::unknown_model(json!("not-configured"), json!(0.65), 400)]
+#[case::unsupported_model(json!("embeddings"), json!(0.65), 400)]
+#[case::invalid_threshold(json!("chat-judge"), json!(0.96), 422)]
+#[tokio::test]
+async fn validates_and_stores_per_signal_settings(
+    #[future(awt)] database: Database,
+    #[case] model: Value,
+    #[case] threshold: Value,
+    #[case] status: u16,
+) {
+    let server = serve(&database).await;
+    let config = json!({"model":"","threshold":0.5,"signals":[
+        {"id":"custom","name":"Custom","question":"Did this happen?","model":model,"threshold":threshold}
+    ]});
+    let response = server
+        .client
+        .put(server.url.join("/lens/admin/signals").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&config)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), status);
+    let persisted = Signals(database.sessions.clone())
+        .get_config()
+        .await
+        .unwrap();
+    if status == 200 {
+        assert_eq!(serde_json::to_value(persisted).unwrap(), config);
+    } else {
+        assert_eq!(persisted, SignalConfig::default());
+    }
 }
 
 #[rstest]

@@ -10,8 +10,8 @@ use lens_contract::{
 };
 
 use crate::{
-    Decisions, Error, RepositoryError, SignalReader, SignalRepository, candidate, classify,
-    config_key, enabled,
+    Decisions, Error, RepositoryError, SignalReader, SignalRepository, candidate,
+    classifier::classify_with_previous, config_key, enabled,
 };
 
 pub const MAX_PER_TICK: usize = 50;
@@ -157,16 +157,16 @@ pub async fn run_signal_tick<S: SignalReader, R: SignalRepository, D: Decisions>
             async move {
                 let now = clock();
                 let lease = now + TimeDelta::minutes(5);
-                match repository.claim(&execution, config, lease, now).await {
-                    Ok(true) => (),
-                    Ok(false) => return (0, false),
+                let claim = match repository.claim_with_result(&execution, config, lease, now).await {
+                    Ok(Some(claim)) => claim,
+                    Ok(None) => return (0, false),
                     Err(RepositoryError::Cooldown) => return (0, true),
                     Err(error) => {
                         tracing::error!(%error, "Lens signal claim failed");
                         return (0, true);
                     }
-                }
-                let attempt = classify(reader, completion, scope, &execution, config).await;
+                };
+                let attempt = classify_with_previous(reader, completion, scope, &execution, config, claim.previous).await;
                 if attempt.status == SignalAttemptStatus::Failed {
                     tracing::warn!(reason = %attempt.error, "Lens signal classification failed");
                 }

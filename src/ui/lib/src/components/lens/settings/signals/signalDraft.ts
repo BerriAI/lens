@@ -8,6 +8,8 @@ export interface SignalRow {
   readonly id: string;
   readonly name: string;
   readonly question: string;
+  readonly model?: string;
+  readonly thresholdPercent?: number;
 }
 
 export interface SignalDraft {
@@ -19,6 +21,7 @@ export interface SignalDraft {
 export interface RowProblems {
   readonly name?: string;
   readonly question?: string;
+  readonly threshold?: string;
 }
 
 export interface DraftProblems {
@@ -35,6 +38,8 @@ export const draftFrom = (config: SignalConfig): SignalDraft => ({
     id: signal.id,
     name: signal.name,
     question: signal.question,
+    model: signal.model || undefined,
+    thresholdPercent: signal.threshold == null ? undefined : Number((signal.threshold * 100).toPrecision(15)),
   })),
 });
 
@@ -76,6 +81,9 @@ const rowProblems = (row: SignalRow, duplicateName: boolean): RowProblems => {
     duplicateName ? "Another signal has this name" : undefined,
   ].find((problem) => problem !== undefined);
   const questionProblem = question.length < 3 ? "Ask a yes or no question about the run" : undefined;
+  if (row.thresholdPercent != null && !(row.thresholdPercent >= 5 && row.thresholdPercent <= 95)) {
+    return { name: nameProblem, question: questionProblem, threshold: "Use a number from 5 to 95" };
+  }
   return { name: nameProblem, question: questionProblem };
 };
 
@@ -87,7 +95,7 @@ export function draftProblems(draft: SignalDraft): DraftProblems {
         row.key,
         rowProblems(row, names[index] !== "" && names.indexOf(names[index]) !== index),
       ])
-      .filter(([, problems]) => problems.name || problems.question),
+      .filter(([, problems]) => problems.name || problems.question || problems.threshold),
   );
   const { thresholdPercent } = draft;
   const threshold =
@@ -102,6 +110,12 @@ export function configFrom(draft: SignalDraft): SignalConfig {
   return {
     model: draft.model,
     threshold: draft.thresholdPercent / 100,
-    signals: draft.rows.map((row, index) => ({ id: ids[index], name: row.name.trim(), question: row.question.trim() })),
+    signals: draft.rows.map((row, index) => ({
+      id: ids[index],
+      name: row.name.trim(),
+      question: row.question.trim(),
+      ...(row.model ? { model: row.model } : {}),
+      ...(row.thresholdPercent == null ? {} : { threshold: row.thresholdPercent / 100 }),
+    })),
   };
 }
