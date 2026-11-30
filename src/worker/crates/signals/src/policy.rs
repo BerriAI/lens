@@ -77,15 +77,7 @@ pub fn candidate(
             .classified_at
             .is_some_and(|time| time < now - TimeDelta::minutes(5));
     }
-    status == Some("failed")
-        && existing
-            .data
-            .pointer("/failure/kind")
-            .and_then(serde_json::Value::as_str)
-            != Some("permanent")
-        && existing
-            .classified_at
-            .is_some_and(|time| time < now - TimeDelta::minutes(30))
+    retry_due(existing, status, now)
 }
 
 pub fn claimable(
@@ -112,16 +104,35 @@ pub fn claimable(
         && existing
             .classified_at
             .is_some_and(|time| time < now - TimeDelta::minutes(5));
-    let retry = status == Some("failed")
+    expired_pending || grew || retry_due(existing, status, now)
+}
+
+fn retry_due(existing: &StoredTraceSignal, status: Option<&str>, now: DateTime<Utc>) -> bool {
+    if !existing
+        .classified_at
+        .is_some_and(|time| time < now - TimeDelta::minutes(30))
+    {
+        return false;
+    }
+    if let Some(failures) = existing
+        .data
+        .get("model_failures")
+        .and_then(serde_json::Value::as_object)
+        .filter(|failures| !failures.is_empty())
+    {
+        return failures.values().any(|failure| {
+            failure
+                .pointer("/failure/kind")
+                .and_then(serde_json::Value::as_str)
+                != Some("permanent")
+        });
+    }
+    status == Some("failed")
         && existing
             .data
             .pointer("/failure/kind")
             .and_then(serde_json::Value::as_str)
             != Some("permanent")
-        && existing
-            .classified_at
-            .is_some_and(|time| time < now - TimeDelta::minutes(30));
-    expired_pending || grew || retry
 }
 
 pub fn trace_signals(
@@ -144,7 +155,7 @@ pub fn trace_signals(
     let object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_value(existing.data.clone())?;
     let data: SignalData = serde_json::from_value(serde_json::Value::Object(object))?;
-    result.partial = data.partial;
+    result.partial = data.partial || !data.model_failures.is_empty();
     result.model = data.model;
     if data.status == SignalStatus::Pending {
         result.status = TraceSignalStatus::Pending;

@@ -189,6 +189,8 @@ pub struct SignalData {
     pub error: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<SignalFailure>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_failures: BTreeMap<String, SignalModelFailure>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
@@ -196,6 +198,13 @@ pub struct SignalData {
 pub enum SignalFailure {
     Permanent,
     Transient { retry_after_seconds: Option<u64> },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
+pub struct SignalModelFailure {
+    pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<SignalFailure>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
@@ -220,6 +229,8 @@ pub struct SignalAttempt {
     pub error: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<SignalFailure>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_failures: BTreeMap<String, SignalModelFailure>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]

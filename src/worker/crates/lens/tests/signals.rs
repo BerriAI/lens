@@ -141,6 +141,7 @@ async fn overview_filters_current_results_and_never_returns_trace_quotes(
             },
         )]),
         failure: None,
+        model_failures: BTreeMap::new(),
     };
     let clear = SignalAttempt {
         scores: BTreeMap::from([("example".into(), 0.2)]),
@@ -302,6 +303,7 @@ async fn stored_classifications_keep_trace_identity_order_and_live_display_setti
                 scores: BTreeMap::from([("first".into(), 0.5), ("second".into(), 0.8)]),
                 evidence: BTreeMap::new(),
                 failure: None,
+                model_failures: BTreeMap::new(),
             },
         )
         .await

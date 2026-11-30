@@ -112,6 +112,83 @@ async fn classifier_batches_questions_by_effective_model(
     }
 }
 
+struct MixedProviderFailure(u16);
+
+impl Decisions for MixedProviderFailure {
+    async fn complete(&self, request: &DecisionRequest) -> Result<Value, DecisionsError> {
+        if request.model == "broken" {
+            if self.0 == 200 {
+                return Ok(json!({"answers":{}}));
+            }
+            return Refusal(self.0).complete(request).await;
+        }
+        Ok(json!({"answers":{"a":{"type":"noul","noul":0.9}}}))
+    }
+}
+
+#[rstest]
+#[case::permanent_failure(400, false)]
+#[case::transient_failure(429, true)]
+#[case::incomplete_response(200, true)]
+#[tokio::test]
+async fn model_failure_does_not_hide_other_models_scores_or_flags(
+    reader: Reader,
+    scope: Scope,
+    execution: Execution,
+    #[case] status: u16,
+    #[case] retryable: bool,
+) {
+    use chrono::TimeDelta;
+    use lens_contract::{
+        feedback::TraceIdentity,
+        signals::{StoredTraceSignal, TraceSignalStatus},
+    };
+    use lens_signals::{candidate, claimable, config_key, trace_signals};
+
+    let config: SignalConfig =
+        serde_json::from_value(json!({"model":"healthy","threshold":0.5,"signals":[
+            {"id":"a","name":"A","question":"Question A?"},
+            {"id":"b","name":"B","question":"Question B?","model":"broken"}
+        ]}))
+        .unwrap();
+    let result = classify(
+        &reader,
+        &MixedProviderFailure(status),
+        &scope,
+        &execution,
+        &config,
+    )
+    .await;
+    assert_eq!(result.scores, BTreeMap::from([("a".into(), 0.9)]));
+    let identity = TraceIdentity {
+        trace_id: execution.trace_id.clone(),
+        trace_ref: execution.trace_ref.clone(),
+    };
+    let stored = StoredTraceSignal {
+        trace_id: identity.trace_id.clone(),
+        trace_ref: identity.trace_ref.clone(),
+        config_key: config_key(&config),
+        span_count: execution.span_count,
+        claimed_until: None,
+        classified_at: Some(now()),
+        data: serde_json::to_value(&result).unwrap(),
+    };
+    let public = trace_signals(&identity, Some(&stored), &config).unwrap();
+    assert_eq!(public.status, TraceSignalStatus::Classified);
+    assert!(public.partial);
+    assert_eq!(public.flags.len(), 1);
+    assert_eq!(public.flags[0].signal_id, "a");
+    let later = now() + TimeDelta::minutes(31);
+    assert_eq!(
+        candidate(&execution, Some(&stored), &stored.config_key, later),
+        retryable
+    );
+    assert_eq!(
+        claimable(&execution, Some(&stored), &stored.config_key, later),
+        retryable
+    );
+}
+
 #[rstest]
 #[case::small(1)]
 #[case::last_direct_choice(251)]
