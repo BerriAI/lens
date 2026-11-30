@@ -373,8 +373,8 @@ async fn attempt(
     let limits = completion.limits(&config.model);
     let prepared = evidence_state(source_steps(reader, scope, execution).await?);
     let choices = evidence_choices(0..prepared.candidates.len(), limits.choices);
-    let mut pending = config
-        .signals
+    let signals = config.enabled_signals().collect::<Vec<_>>();
+    let mut pending = signals
         .iter()
         .enumerate()
         .filter(|_| !choices.is_empty())
@@ -383,8 +383,7 @@ async fn attempt(
     let mut request = DecisionRequest {
         model: config.model.clone(),
         state: prepared.state,
-        questions: config
-            .signals
+        questions: signals
             .iter()
             .enumerate()
             .flat_map(|(index, signal)| {
@@ -412,8 +411,7 @@ async fn attempt(
     if scores_only {
         pending.clear();
     }
-    let scores = config
-        .signals
+    let scores = signals
         .iter()
         .filter_map(|signal| {
             response
@@ -423,7 +421,7 @@ async fn attempt(
                 .map(|score| (signal.id.clone(), score))
         })
         .collect::<BTreeMap<_, _>>();
-    let complete = scores.len() == config.signals.len();
+    let complete = scores.len() == signals.len();
     let mut evidence = BTreeMap::new();
     let mut evidence_error = None;
     while !pending.is_empty() {
@@ -439,7 +437,7 @@ async fn attempt(
             };
             if range.len() == 1 {
                 if let Some(selected) = prepared.candidates.get(&format!("L{:03}", range.start)) {
-                    evidence.insert(config.signals[index].id.clone(), selected.clone());
+                    evidence.insert(signals[index].id.clone(), selected.clone());
                 }
             } else {
                 next.insert(index, evidence_choices(range, limits.choices));
@@ -454,7 +452,7 @@ async fn attempt(
             .map(|(index, choices)| {
                 (
                     evidence_question_id(*index),
-                    evidence_question(&config.signals[*index].question, choices),
+                    evidence_question(&signals[*index].question, choices),
                 )
             })
             .collect();

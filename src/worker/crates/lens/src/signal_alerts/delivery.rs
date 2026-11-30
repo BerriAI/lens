@@ -100,8 +100,7 @@ impl SignalAlerts {
                     .map_err(|_| Error::Invalid("Signal settings are unavailable"))?;
                 settings.signal_ids.contains(&event.signal_id)
                     && signals
-                        .signals
-                        .iter()
+                        .enabled_signals()
                         .any(|signal| signal.id == event.signal_id)
                     && !signals.model.is_empty()
                     && event.score >= signals.threshold

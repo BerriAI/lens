@@ -12,12 +12,12 @@ use sha2::{Digest, Sha256};
 use crate::Error;
 
 pub fn config_key(config: &SignalConfig) -> String {
-    let payload = serde_json::json!({"context_policy":1,"model":config.model,"signals":config.signals.iter().map(|signal| serde_json::json!({"id":signal.id,"question":signal.question})).collect::<Vec<_>>()});
+    let payload = serde_json::json!({"context_policy":1,"model":config.model,"signals":config.enabled_signals().map(|signal| serde_json::json!({"id":signal.id,"question":signal.question})).collect::<Vec<_>>()});
     format!("{:x}", Sha256::digest(payload.to_string().as_bytes()))
 }
 
 pub fn enabled(config: &SignalConfig) -> bool {
-    !config.model.is_empty() && !config.signals.is_empty()
+    !config.model.is_empty() && config.enabled_signals().next().is_some()
 }
 
 pub fn candidate(
@@ -130,8 +130,7 @@ pub fn trace_signals(
     }
     result.status = TraceSignalStatus::Classified;
     result.flags = config
-        .signals
-        .iter()
+        .enabled_signals()
         .filter_map(|signal| {
             data.scores
                 .get(&signal.id)

@@ -70,6 +70,32 @@ async fn classifier_sends_recorded_steps_questions_and_logging_tags(
 }
 
 #[rstest]
+#[tokio::test]
+async fn classifier_only_asks_for_enabled_signals(
+    reader: Reader,
+    completion: Completion,
+    mut config: SignalConfig,
+    scope: Scope,
+    execution: Execution,
+) {
+    config.signals[0].enabled = false;
+    let result = classify(&reader, &completion, &scope, &execution, &config).await;
+
+    assert_eq!(result.status, SignalAttemptStatus::Classified);
+    assert_eq!(result.scores, BTreeMap::from([("b".into(), 0.2)]));
+    let calls = completion.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0]
+            .questions
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["__evidence_0", "b"]
+    );
+}
+
+#[rstest]
 #[case::small(1)]
 #[case::last_direct_choice(251)]
 #[case::first_grouped_choice(252)]

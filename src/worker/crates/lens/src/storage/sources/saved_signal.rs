@@ -57,7 +57,10 @@ impl SourceReader {
             .get_config()
             .await
             .map_err(|_| Error::Unavailable)?;
-        if !config.signals.iter().any(|signal| signal.id == signal_id) {
+        if !config
+            .enabled_signals()
+            .any(|signal| signal.id == signal_id)
+        {
             return if snapshot.is_some() {
                 Err(Error::Unavailable)
             } else {

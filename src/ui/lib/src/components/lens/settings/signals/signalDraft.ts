@@ -8,6 +8,7 @@ export interface SignalRow {
   readonly id: string;
   readonly name: string;
   readonly question: string;
+  readonly enabled: boolean;
 }
 
 export interface SignalDraft {
@@ -35,10 +36,11 @@ export const draftFrom = (config: SignalConfig): SignalDraft => ({
     id: signal.id,
     name: signal.name,
     question: signal.question,
+    enabled: signal.enabled !== false,
   })),
 });
 
-export const newRow = (key: string): SignalRow => ({ key, id: "", name: "", question: "" });
+export const newRow = (key: string): SignalRow => ({ key, id: "", name: "", question: "", enabled: true });
 
 const slug = (name: string): string => {
   const words = name
@@ -102,6 +104,11 @@ export function configFrom(draft: SignalDraft): SignalConfig {
   return {
     model: draft.model,
     threshold: draft.thresholdPercent / 100,
-    signals: draft.rows.map((row, index) => ({ id: ids[index], name: row.name.trim(), question: row.question.trim() })),
+    signals: draft.rows.map((row, index) => ({
+      id: ids[index],
+      name: row.name.trim(),
+      question: row.question.trim(),
+      ...(row.enabled ? {} : { enabled: false }),
+    })),
   };
 }

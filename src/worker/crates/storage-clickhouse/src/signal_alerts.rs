@@ -143,7 +143,7 @@ pub async fn enqueue(
         return Ok(Vec::new());
     }
     let mut changes = Vec::new();
-    for signal in &config.signals {
+    for signal in config.enabled_signals() {
         let Some(score) = attempt
             .scores
             .get(&signal.id)

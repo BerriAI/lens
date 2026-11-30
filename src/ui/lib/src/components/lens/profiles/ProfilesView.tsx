@@ -16,6 +16,7 @@ import { AgentPicker } from "../agents/AgentPicker";
 import { ALL_AGENTS } from "../traces/routing";
 import { useLensApi, useProfilesApi } from "../data/LensServices";
 import { lensQueries } from "../data/queries";
+import { enabledSignals } from "../model/signals";
 import { useTracesLive } from "../traces/api";
 import { LensPageHeader } from "../ui/LensPageHeader";
 import { PROFILE_VIEWS, useLensRoute, useProfileRoute } from "../route";
@@ -114,7 +115,7 @@ export function ProfilesView({
     ...lensQueries.signalConfig(lensApi),
     enabled: showSignalFilter,
   });
-  const signals = signalConfig.data?.model ? signalConfig.data.signals : [];
+  const signals = signalConfig.data?.model ? enabledSignals(signalConfig.data) : [];
   const signalId = showSignalFilter ? profile.signalId : null;
   const overview = useQuery({
     queryKey: ["lens", "profile-overview", api.scope, window, agent, signalId],

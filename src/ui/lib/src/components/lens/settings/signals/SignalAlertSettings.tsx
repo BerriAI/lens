@@ -6,7 +6,7 @@ import { Button } from "../../../ui/button";
 import { Input } from "../../../ui/input";
 import { Checkbox } from "../../../ui/checkbox";
 import { useLensApi } from "../../data/LensServices";
-import { DEFAULT_SIGNAL_THRESHOLD } from "../../model/signals";
+import { DEFAULT_SIGNAL_THRESHOLD, enabledSignals } from "../../model/signals";
 import type { SignalAlertView, SignalConfig } from "../../model/types";
 import { useOptionalOnboarding } from "../../onboarding/OnboardingContext";
 import { StatusDot } from "../../../shared/StatusDot";
@@ -113,6 +113,7 @@ function AlertForm({
   const [selected, setSelected] = useState(
     saved.connected ? saved.signal_ids : (signals.signals ?? []).map((signal) => signal.id),
   );
+  const available = enabledSignals(signals);
   const selectedSignals = selected.filter((id) => (signals.signals ?? []).some((signal) => signal.id === id));
   const test = useMutation({
     mutationFn: () => api.testSignalAlerts({ webhook_url: webhook.trim() || null }),
@@ -130,7 +131,7 @@ function AlertForm({
       queryClient.setQueryData(["signal-alerts", api.scope], result);
     },
   });
-  const ready = rulesEnabled || (Boolean(signals.model) && selectedSignals.length > 0);
+  const ready = rulesEnabled || (Boolean(signals.model) && available.some((signal) => selected.includes(signal.id)));
   const connected = Boolean(webhook.trim()) || saved.connected;
   const busy = test.isPending || save.isPending;
   return (
@@ -172,7 +173,7 @@ function AlertForm({
           <legend className="sr-only">Alert on these signals</legend>
           <p className="text-sm font-medium">Model signals to include</p>
           <div className="grid gap-x-6 sm:grid-cols-2">
-            {(signals.signals ?? []).map((signal) => (
+            {available.map((signal) => (
               <label
                 key={signal.id}
                 htmlFor={`${webhookId}-${signal.id}`}

@@ -17,6 +17,8 @@ pub struct Signal {
     #[serde(deserialize_with = "signal_question")]
     #[schemars(length(min = 3))]
     pub question: String,
+    #[serde(default = "default_enabled", skip_serializing_if = "is_enabled")]
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
@@ -41,6 +43,20 @@ impl Default for SignalConfig {
     }
 }
 
+impl SignalConfig {
+    pub fn enabled_signals(&self) -> impl Iterator<Item = &Signal> {
+        self.signals.iter().filter(|signal| signal.enabled)
+    }
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+fn is_enabled(enabled: &bool) -> bool {
+    *enabled
+}
+
 fn default_threshold() -> f64 {
     0.95
 }
@@ -52,7 +68,7 @@ fn default_signals() -> Vec<Signal> {
         ("repeated_request", "Repeated request", "Did the user make the same concrete request in two distinct live user turns? Count an explicit retry or rephrasing that still seeks the same requested result, including after access was restored. Supplying a missing field, reporting that access is restored, or consenting to a proposed next step is not by itself another request. A change of target, a new follow-up, or reformatting a result already delivered as requested is not repetition. Quoted dialogue, duplicated history pasted into later model inputs, and automatic tool retries do not add user turns."),
     ]
     .into_iter()
-    .map(|(id, name, question)| Signal { id: id.into(), name: name.into(), question: question.into() })
+    .map(|(id, name, question)| Signal { id: id.into(), name: name.into(), question: question.into(), enabled: true })
     .collect()
 }
 

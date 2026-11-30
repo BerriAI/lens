@@ -29,6 +29,21 @@ describe("signal drafts", () => {
     expect(configFrom(draftFrom(saved))).toEqual(saved);
   });
 
+  it("preserves off signals and defaults legacy and new signals to applied", () => {
+    const config = {
+      ...saved,
+      signals: [
+        ...saved.signals,
+        { id: "custom", name: "Custom", question: "Does it match?", enabled: false },
+      ],
+    };
+    const draft = draftFrom(config);
+
+    expect(draft.rows.map((row) => row.enabled)).toEqual([true, false]);
+    expect(newRow("new").enabled).toBe(true);
+    expect(configFrom(draft)).toEqual(config);
+  });
+
   it("uses the default threshold when the config has no saved value", () => {
     expect(configFrom(draftFrom({ model: "", signals: [] })).threshold).toBe(0.95);
   });

@@ -15,7 +15,7 @@ import { Input } from "../../../ui/input";
 import { SearchSelect } from "../../../shared/SearchSelect";
 import { useLensApi } from "../../data/LensServices";
 import { lensQueries } from "../../data/queries";
-import { signalsConfigured } from "../../model/signals";
+import { enabledSignals } from "../../model/signals";
 import type { InvestigationInput } from "../investigationSchema";
 import type { ScopeOptions } from "../useMatchingActivity";
 
@@ -27,7 +27,7 @@ export function ScopeFields({ names, agentsLoading, agentsError, retryAgents, at
   const api = useLensApi();
   const signals = useQuery(lensQueries.signalConfig(api));
   const selection = useWatch({ control, name: "selection" });
-  const configuredSignals = signals.data && signalsConfigured(signals.data) ? signals.data.signals : [];
+  const configuredSignals = signals.data?.model ? enabledSignals(signals.data) : [];
   const selectedSignal = configuredSignals.find((signal) => signal.id === selection.signal_id);
   const signalItems = configuredSignals.map((signal) => ({ value: signal.id, label: signal.name }));
   const filters = selection.filters ?? [];

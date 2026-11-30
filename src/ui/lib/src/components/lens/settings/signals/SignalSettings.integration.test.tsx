@@ -136,6 +136,51 @@ describe("signal settings", () => {
     expect(question).toHaveValue(customQuestion);
   });
 
+  it("saves a custom signal as off without removing its name or question", async () => {
+    const user = userEvent.setup();
+    let config = saved;
+    let rejectSave = true;
+    const put = async (request: Request) => {
+      if (rejectSave) return Response.json({ detail: "Save unavailable" }, { status: 503 });
+      const next: SignalConfig = await request.json();
+      config = next;
+      return Response.json(next);
+    };
+    network.mockImplementation(async (request) =>
+      request instanceof Request && request.method === "PUT"
+        ? put(request)
+        : Response.json({ data: [] }),
+    );
+    const { rerender } = renderWithLens(<SignalForm saved={config} />);
+    const toggle = await screen.findByRole("switch", { name: "Apply User frustration" });
+    expect(toggle).toBeChecked();
+    expect(screen.getByText("Applied")).toBeVisible();
+
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText("Off")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save signals" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save signals: Save unavailable");
+    expect(config).toEqual(saved);
+    expect(toggle).not.toBeChecked();
+
+    rejectSave = false;
+    await user.click(screen.getByRole("button", { name: "Save signals" }));
+    expect(await screen.findByText("Saved")).toBeVisible();
+
+    expect(config).toEqual({ ...saved, signals: [{ ...saved.signals[0], enabled: false }] });
+    rerender(<SignalForm saved={config} />);
+    expect(screen.getByText("Signals are off")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Question for User frustration" })).toHaveValue(
+      saved.signals[0].question,
+    );
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save signals" }));
+    expect(await screen.findByText("Saved")).toBeVisible();
+    expect(config).toEqual(saved);
+  });
+
   it("should distinguish model discovery errors from missing configuration and keep the draft on retry", async () => {
     const user = userEvent.setup();
     network.mockImplementation(async () => Response.json({ detail: "Model discovery unavailable" }, { status: 503 }));

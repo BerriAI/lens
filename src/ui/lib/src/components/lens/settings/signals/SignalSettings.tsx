@@ -12,11 +12,12 @@ import { Button } from "../../../ui/button";
 import { WatchPicker } from "../../setup/WatchPicker";
 import { Input } from "../../../ui/input";
 import { Skeleton } from "../../../ui/skeleton";
+import { Switch } from "../../../ui/switch";
 import { Textarea } from "../../../ui/textarea";
 
 import { useLensApi } from "../../data/LensServices";
 import { lensKeys, lensQueries } from "../../data/queries";
-import { chatJudgeModels, SIGNAL_LIBRARY, signalsConfigured, systemOneModels } from "../../model/signals";
+import { chatJudgeModels, enabledSignals, SIGNAL_LIBRARY, systemOneModels } from "../../model/signals";
 import type { SignalConfig } from "../../model/types";
 import { configFrom, draftFrom, draftProblems, newRow, type SignalDraft, type SignalRow } from "./signalDraft";
 
@@ -99,7 +100,9 @@ function SignalFields({
 }) {
   const label = row.name.trim() || "new signal";
   return (
-    <li className="grid gap-3 rounded-md border p-3 sm:grid-cols-[minmax(120px,1fr)_minmax(0,2fr)_auto]">
+    <li
+      className={`grid grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-md border p-3 ${row.enabled ? "" : "bg-muted/40"}`}
+    >
       <div>
         <Input
           aria-label="Signal name"
@@ -110,7 +113,22 @@ function SignalFields({
         />
         <FieldError>{problems?.name}</FieldError>
       </div>
-      <div>
+      <div className="flex items-center justify-between gap-4 self-start">
+        <div className="flex items-center gap-2">
+          <Switch
+            aria-label={`Apply ${label}`}
+            checked={row.enabled}
+            onCheckedChange={(enabled) => onChange({ ...row, enabled })}
+          />
+          <span className={`w-12 text-xs ${row.enabled ? "font-medium" : "text-muted-foreground"}`}>
+            {row.enabled ? "Applied" : "Off"}
+          </span>
+        </div>
+        <Button variant="ghost" size="icon-sm" aria-label={`Remove ${label}`} onClick={onRemove}>
+          <Trash2 aria-hidden="true" />
+        </Button>
+      </div>
+      <div className="col-span-full">
         <Textarea
           aria-label={`Question for ${label}`}
           placeholder="Does the user show frustration with the agent in this run?"
@@ -121,9 +139,6 @@ function SignalFields({
         />
         <FieldError>{problems?.question}</FieldError>
       </div>
-      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${label}`} onClick={onRemove}>
-        <Trash2 aria-hidden="true" />
-      </Button>
     </li>
   );
 }
@@ -196,23 +211,28 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   });
   const setRows = (rows: readonly SignalRow[]) => setDraft((current) => ({ ...current, rows }));
   const addRow = () => setRows([...draft.rows, newRow(crypto.randomUUID())]);
-  const active = signalsConfigured(saved);
+  const enabledCount = saved.model ? enabledSignals(saved).length : 0;
+  const active = enabledCount > 0;
   const custom = draft.rows.filter((row) => !LIBRARY_QUESTIONS.has(row.question));
   const picked = new Set(
-    SIGNAL_LIBRARY.filter((signal) => draft.rows.some((row) => row.question === signal.question)).map(
+    SIGNAL_LIBRARY.filter((signal) => draft.rows.some((row) => row.enabled && row.question === signal.question)).map(
       (signal) => signal.id,
     ),
   );
   const pick = (next: ReadonlySet<string>) =>
     setRows([
-      ...SIGNAL_LIBRARY.filter((signal) => next.has(signal.id)).map(
-        (signal) =>
-          draft.rows.find((row) => row.question === signal.question) ?? {
-            key: crypto.randomUUID(),
-            id: draft.rows.some((row) => row.id === signal.id) ? "" : signal.id,
-            name: signal.name,
-            question: signal.question,
-          },
+      ...SIGNAL_LIBRARY.filter((signal) => next.has(signal.id)).map((signal) => ({
+        ...(draft.rows.find((row) => row.question === signal.question) ?? {
+          key: crypto.randomUUID(),
+          id: draft.rows.some((row) => row.id === signal.id) ? "" : signal.id,
+          name: signal.name,
+          question: signal.question,
+        }),
+        enabled: true,
+      })),
+      ...draft.rows.filter(
+        (row) =>
+          !row.enabled && SIGNAL_LIBRARY.some((signal) => signal.question === row.question && !next.has(signal.id)),
       ),
       ...custom,
     ]);
@@ -228,7 +248,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
         <p role="status" className="inline-flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           <StatusDot state={active ? "ok" : "off"} />
           <span className="wrap-anywhere">
-            {active ? `${saved.signals?.length} signals enabled` : "Signals are off"}
+            {active ? `${enabledCount} ${enabledCount === 1 ? "signal" : "signals"} enabled` : "Signals are off"}
           </span>
         </p>
       </div>
