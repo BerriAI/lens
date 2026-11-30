@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type { LogEntry } from "../components/logs/types";
-import type { ExportSignalGuardrail } from "./gatewayGuardrails";
+import type { SignalGuardrails } from "./gatewayGuardrails";
 
 export const STANDALONE_DOCS_URL =
   "https://github.com/BerriAI/lens/blob/main/deploy/lens/README.md";
@@ -31,7 +31,7 @@ export interface SpendLogDrawerProps {
 
 export interface LensHost {
   readonly surface?: "standalone" | "embedded";
-  readonly exportSignalGuardrail?: ExportSignalGuardrail;
+  readonly signalGuardrails?: SignalGuardrails;
   readonly analysis?: "deployment";
   readonly gatewayFrameNavigation?: boolean;
   readonly navigation?: {

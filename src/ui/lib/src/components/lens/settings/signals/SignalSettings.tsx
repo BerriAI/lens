@@ -362,10 +362,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
           {save.isPending ? "Saving…" : "Save signals"}
         </Button>
       </div>
-      <SignalGuardrailExports
-        saved={saved}
-        decisionModels={details.isSuccess ? systemOne.map((info) => info.model_group) : undefined}
-      />
+      <SignalGuardrailExports saved={saved} />
       <details className="text-xs text-muted-foreground">
         <summary className="w-fit cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
           Set up with a coding agent

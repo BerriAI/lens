@@ -1,9 +1,9 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
 
 import { useLensHost } from "../../../../host/LensHost";
-import type { ExportSignalGuardrail } from "../../../../host/gatewayGuardrails";
+import type { SignalGuardrails } from "../../../../host/gatewayGuardrails";
 import { ApiError, extractProxyErrorMessage } from "../../../../lib/http/client";
 import { Button } from "../../../ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../ui/tooltip";
@@ -15,21 +15,21 @@ type SavedSignal = Signal & {
   threshold?: number | null;
 };
 
-export function SignalGuardrailExports({
-  saved,
-  decisionModels,
-}: {
-  saved: SignalConfig;
-  decisionModels: readonly string[] | undefined;
-}) {
+export function SignalGuardrailExports({ saved }: { saved: SignalConfig }) {
   const host = useLensHost();
   const signals: readonly SavedSignal[] = saved.signals ?? [];
+  const gateway = host.surface === "embedded" ? host.signalGuardrails : undefined;
+  const decisionModels = useQuery({
+    queryKey: ["gateway-guardrail-models"],
+    queryFn: gateway && signals.length > 0 ? ({ signal }) => gateway.listDecisionModels(signal) : skipToken,
+    retry: false,
+  });
   if (signals.length === 0) return null;
 
   const hostRestriction =
     host.surface !== "embedded"
       ? "Open Lens from the LiteLLM dashboard to create a guardrail."
-      : !host.exportSignalGuardrail
+      : !gateway
         ? "Only LiteLLM Gateway admins can create guardrails."
         : undefined;
 
@@ -47,11 +47,13 @@ export function SignalGuardrailExports({
               hostRestriction ??
               (signal.enabled === false
                 ? "Turn on this signal and save your changes before exporting."
-                : !decisionModels
-                  ? "LiteLLM must verify the evaluation model before export."
-                  : !decisionModels.includes(model)
-                    ? "Save an evaluation model that supports the Decisions API to export this signal."
-                    : undefined);
+                : decisionModels.isError
+                  ? "Could not check evaluation models in LiteLLM. Reload Lens to try again."
+                  : !decisionModels.data
+                    ? "Checking evaluation models in LiteLLM."
+                    : !decisionModels.data.has(model)
+                      ? "Save an evaluation model configured for the Decisions API in LiteLLM."
+                      : undefined);
             return (
               <ExportRow
                 key={signal.id}
@@ -59,7 +61,7 @@ export function SignalGuardrailExports({
                 model={model}
                 threshold={signal.threshold ?? saved.threshold}
                 reason={reason}
-                exportGuardrail={host.exportSignalGuardrail}
+                exportGuardrail={gateway?.create}
               />
             );
           })}
@@ -80,7 +82,7 @@ function ExportRow({
   model: string;
   threshold: number;
   reason: string | undefined;
-  exportGuardrail: ExportSignalGuardrail | undefined;
+  exportGuardrail: SignalGuardrails["create"] | undefined;
 }) {
   const create = useMutation({
     mutationFn: () => {

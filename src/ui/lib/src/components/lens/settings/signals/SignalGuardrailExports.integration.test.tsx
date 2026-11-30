@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithLens, requestPath } from "../../../../../tests/lens-test-utils";
 import { LensHostProvider, type LensHost } from "../../../../host/LensHost";
-import { gatewayGuardrailExporter } from "../../../../host/gatewayGuardrails";
+import { gatewaySignalGuardrails } from "../../../../host/gatewayGuardrails";
 import type { SignalConfig } from "../../model/types";
 import { SignalForm } from "./SignalSettings";
 
@@ -18,7 +18,7 @@ const saved = { model: "default-model", threshold: 0.5, signals: [signal] };
 const label = "Export Payment request as guardrail";
 const embedded: LensHost = {
   surface: "embedded",
-  exportSignalGuardrail: gatewayGuardrailExporter(
+  signalGuardrails: gatewaySignalGuardrails(
     { origin: "http://localhost", pathname: "/lens/ui/" },
     { type: "auth", headerName: "Authorization", accessToken: "test-admin" },
     "proxy_admin",
@@ -29,12 +29,27 @@ const renderForm = (host: LensHost, guardrailResponse = Response.json({}), confi
   const network = vi.fn<typeof fetch>(async (input) => {
     const path = requestPath(input);
     if (path === "/guardrails") return guardrailResponse;
+    if (path === "/guardrails/ui/add_guardrail_settings") {
+      return Response.json({ decision_model_providers: ["typesafe"] });
+    }
+    if (path === "/model_group/info") {
+      return Response.json({
+        data: [
+          { model_group: "decisions", mode: "evaluation", providers: ["typesafe"] },
+          { model_group: "default-model", mode: "decisions", providers: ["typesafe"] },
+          { model_group: "chat-judge", mode: "chat", providers: ["typesafe"] },
+          { model_group: "unsupported-judge", mode: "evaluation", providers: ["unsupported-provider"] },
+        ],
+      });
+    }
     if (path === "/lens/admin/model_group/info") {
       return Response.json({
         data: [
           { model_group: "decisions", mode: "decisions", providers: [] },
           { model_group: "default-model", mode: "decisions", providers: [] },
           { model_group: "chat-judge", mode: "chat", providers: [] },
+          { model_group: "lens-only-judge", mode: "evaluation", providers: ["typesafe"] },
+          { model_group: "unsupported-judge", mode: "evaluation", providers: ["unsupported-provider"] },
         ],
       });
     }
@@ -70,14 +85,15 @@ describe("Export as guardrail", () => {
     expect(trigger).toHaveFocus();
     expect(await screen.findByText(tooltip)).toBeVisible();
     await user.click(trigger);
-    expect(network.mock.calls.some(([input]) => requestPath(input) === "/guardrails")).toBe(false);
+    expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/guardrails");
+    expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/model_group/info");
   });
 
   it("exports the saved per-signal settings rather than unsaved edits or shared defaults", async () => {
     const user = userEvent.setup();
     const network = renderForm(
       embedded,
-      Response.json({ guardrail_id: "created-id", guardrail_name: "lens-payment_request" }),
+      Response.json({ guardrail_id: "created-id" }),
     );
     const question = screen.getByRole("textbox", { name: "Question for Payment request" });
     fireEvent.change(question, { target: { value: "Unsaved question" } });
@@ -106,16 +122,15 @@ describe("Export as guardrail", () => {
     expect(screen.queryByText(/Created .* in LiteLLM/)).not.toBeInTheDocument();
   });
 
-  it("does not export a chat-only evaluation model as a Decision Model guardrail", async () => {
-    const chatSignal = { ...signal, model: "chat-judge" };
+  it.each(["chat-judge", "lens-only-judge", "unsupported-judge"])("does not export %s as a Gateway guardrail", async (model) => {
     const network = renderForm(embedded, Response.json({}), {
       ...saved,
-      signals: [chatSignal],
+      signals: [{ ...signal, model }],
     });
     const trigger = screen.getByRole("group", { name: label });
     fireEvent.mouseEnter(trigger);
 
-    expect(await screen.findByText("Save an evaluation model that supports the Decisions API to export this signal."))
+    expect(await screen.findByText("Save an evaluation model configured for the Decisions API in LiteLLM."))
       .toBeVisible();
     expect(screen.getByRole("button", { name: label })).toBeDisabled();
     expect(network.mock.calls.some(([input]) => requestPath(input) === "/guardrails")).toBe(false);

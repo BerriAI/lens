@@ -7,7 +7,7 @@ import { parseAsBoolean, useQueryState } from "nuqs";
 import { z } from "zod";
 import {
   configureLensHttp,
-  gatewayGuardrailExporter,
+  gatewaySignalGuardrails,
   hostedApiPath,
   hostedApiRoot,
   LensHostProvider,
@@ -152,7 +152,7 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
     return (
       <Surface
         accessToken={auth?.accessToken ?? ""}
-        exportSignalGuardrail={gatewayGuardrailExporter(
+        signalGuardrails={gatewaySignalGuardrails(
           typeof window === "undefined" ? undefined : window.location,
           auth,
           session.data.user_role,
@@ -242,13 +242,13 @@ function HostedUnavailable({
 
 function Surface({
   accessToken = "",
-  exportSignalGuardrail,
+  signalGuardrails,
   userRole,
   readOnly,
   user,
 }: {
   accessToken?: string;
-  exportSignalGuardrail?: LensHost["exportSignalGuardrail"];
+  signalGuardrails?: LensHost["signalGuardrails"];
   userRole: string;
   readOnly: boolean;
   user?: LensHost["user"];
@@ -259,7 +259,7 @@ function Surface({
       <LensHostProvider
         host={{
           analysis: "deployment",
-          exportSignalGuardrail,
+          signalGuardrails,
           surface:
             Boolean(accessToken) || Boolean(forcedTheme)
               ? "embedded"
