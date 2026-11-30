@@ -410,6 +410,15 @@ pub fn activate(
             active.revision.max(taxonomy.revision)
         })
         .saturating_add(1);
+    let decision = state
+        .settings
+        .as_ref()
+        .filter(|settings| settings.automation.is_some())
+        .and_then(|_| state.models())
+        .map_or_else(
+            || taxonomy.models.decision.clone(),
+            |models| models.decision,
+        );
     Ok(Changes {
         working: Some(cleared(&taxonomy)),
         active: Some(Taxonomy {
@@ -418,6 +427,10 @@ pub fn activate(
             job: None,
             windows,
             revision,
+            models: TaxonomyModels {
+                decision,
+                ..taxonomy.models
+            },
             version: if state
                 .active
                 .as_ref()

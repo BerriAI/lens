@@ -912,6 +912,37 @@ fn continuous_start_preserves_a_completed_rediscovery(
 }
 
 #[rstest]
+fn publishing_a_preserved_rediscovery_uses_the_current_classifier(active: AgentState) {
+    let drafted = finish(&start(&active, "job-2").expect("rediscover"), "job-2");
+    let mut options = options();
+    let classifier = "typesafe/alternate";
+    options.classification.push(classifier.into());
+    let request = ProfileStartRequest {
+        models: DiscoveryModelChoice {
+            classification: classifier.into(),
+            ..choice()
+        },
+        ..continuous_request(&drafted)
+    };
+    let switched = applied(
+        &drafted,
+        start_continuous(&drafted, &request, &options, later(1)).expect("switch classifier"),
+    );
+    assert_eq!(switched.under_review(), drafted.under_review());
+    assert_eq!(
+        switched.active().expect("active").models.decision,
+        classifier
+    );
+
+    let published = activated(&switched, true);
+    let replacement = published.active().expect("replacement");
+    let draft = drafted.under_review().expect("draft");
+    assert_eq!(replacement.models.decision, classifier);
+    assert_eq!(replacement.models.embedding, draft.models.embedding);
+    assert_eq!(replacement.tasks, draft.tasks);
+}
+
+#[rstest]
 fn continuous_resume_keeps_the_paused_discovery_sample(enabled: AgentState) {
     let started = applied(
         &enabled,
