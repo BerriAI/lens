@@ -1147,6 +1147,7 @@ export interface ProfileWindow {
 export interface ProfileProjection {
   anchors: ProjectionAnchor[];
   model: string;
+  skipped?: ProfileRunKey[];
   [k: string]: unknown;
 }
 /**
@@ -1157,6 +1158,16 @@ export interface ProjectionAnchor {
   vector: number[];
   x: number;
   y: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfileRunKey".
+ */
+export interface ProfileRunKey {
+  api_key_hash: string;
+  team_id: string;
+  trace_id: string;
   [k: string]: unknown;
 }
 /**

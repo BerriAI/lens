@@ -4,7 +4,8 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lens_contract::{
     profiles::{
-        ClassificationWindow, DiscoveryModelOptions, DiscoveryRequest, Taxonomy, TaxonomyStatus,
+        ClassificationWindow, DiscoveryModelOptions, DiscoveryPoint, DiscoveryRequest,
+        ProfileRunKey, Taxonomy, TaxonomyStatus,
     },
     worker::{ModelRequest, ModelRequestPrompt, ModelRequestPurpose},
 };
@@ -14,8 +15,9 @@ use lens_server::profiles::{
 };
 use litellm_storage_clickhouse::state::{Change, ClickHouseState};
 use litellm_traces_clickhouse::profiles::{
-    AssignmentOutcome, AssignmentRecord, BucketingParams, TaskAssignment, assignment_start,
-    bucketing_candidates, discovery_eligible, discovery_samples, record_assignment,
+    AssignmentOutcome, AssignmentRecord, BucketingCandidate, BucketingParams, MappedRuns,
+    TaskAssignment, assignment_start, bucketing_candidates, discovery_eligible, discovery_samples,
+    mapping_candidates, record_assignment,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +33,7 @@ use crate::{State, error::DiscoveryError, gateway::Models};
 const TICK: Duration = Duration::from_secs(5);
 const IDLE: Duration = Duration::from_secs(30);
 const BUCKET_BATCH: u32 = 20;
+const MAP_SIZE: usize = 5000;
 const KEY_PAGE: u32 = 100;
 const BUCKET_ATTEMPTS: u8 = 3;
 const DISCOVERY_BUDGET: Duration = Duration::from_secs(25 * 60);
@@ -361,7 +364,10 @@ impl Embeddings for MappingGateway<'_> {
             .models
             .connection()
             .ok_or(DiscoveryError::Unconfigured("embedding"))?;
-        Ok(gateway::embed(&self.worker.models.client(), &connection, model, texts).await?)
+        Ok(
+            gateway::embed_for_mapping(&self.worker.models.client(), &connection, model, texts)
+                .await?,
+        )
     }
 }
 
@@ -563,24 +569,38 @@ impl ProfilesWorker {
     async fn mapping(
         &self,
         taxonomy: &Taxonomy,
-        candidates: &[litellm_traces_clickhouse::profiles::BucketingCandidate],
-    ) -> Result<(), DiscoveryError> {
+        windows: &[(i64, i64)],
+    ) -> Result<bool, DiscoveryError> {
         let Some(projection) = &taxonomy.projection else {
-            return Ok(());
+            return Ok(false);
         };
-        let missing: Vec<_> = candidates
-            .iter()
-            .filter(|candidate| {
-                !candidate.input_preview.trim().is_empty()
-                    && !taxonomy.points.iter().any(|point| {
-                        point.team_id == candidate.team_id
-                            && point.api_key_hash == candidate.api_key_hash
-                            && point.trace_id == candidate.trace_id
-                    })
-            })
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
+        let seen = || {
+            taxonomy
+                .points
+                .iter()
+                .map(|point| (&point.team_id, &point.api_key_hash, &point.trace_id))
+                .chain(
+                    projection
+                        .skipped
+                        .iter()
+                        .map(|key| (&key.team_id, &key.api_key_hash, &key.trace_id)),
+                )
+        };
+        let missing = mapping_candidates(
+            &self.state.storage.client,
+            &self.state.storage.config,
+            &BucketingParams::windows(&taxonomy.agent, windows, BUCKET_BATCH),
+            MappedRuns {
+                team_ids: seen().map(|(team, _, _)| team.clone()).collect(),
+                api_key_hashes: seen().map(|(_, hash, _)| hash.clone()).collect(),
+                trace_ids: seen().map(|(_, _, trace)| trace.clone()).collect(),
+            },
+            MAP_SIZE as u32,
+        )
+        .await
+        .map_err(|_| DiscoveryError::StateUnavailable)?;
+        if missing.is_empty() && taxonomy.error.is_none() {
+            return Ok(false);
         }
         let gateway = MappingGateway {
             worker: self,
@@ -592,24 +612,8 @@ impl ProfilesWorker {
             .collect();
         let intents = discovery::distill(&gateway, &taxonomy.models.distill, &texts).await?;
         let vectors = discovery::embed(&gateway, &projection.model, &intents).await?;
-        let points: Vec<_> = missing
-            .iter()
-            .zip(vectors)
-            .filter_map(|(candidate, vector)| {
-                let (x, y) = super::projection::position(projection, &vector)?;
-                Some(lens_contract::profiles::DiscoveryPoint {
-                    team_id: candidate.team_id.clone(),
-                    api_key_hash: candidate.api_key_hash.clone(),
-                    trace_id: candidate.trace_id.clone(),
-                    task_id: None,
-                    x,
-                    y,
-                })
-            })
-            .collect();
-        if points.len() != missing.len() {
-            return Err(DiscoveryError::InvalidReply("embedding"));
-        }
+        let mapped = !missing.is_empty();
+        let (points, skipped) = project_batch(projection, missing, vectors);
         let (state, heads) = load_state(&self.store, &taxonomy.taxonomy_id)
             .await
             .map_err(|_| DiscoveryError::StateUnavailable)?;
@@ -620,8 +624,14 @@ impl ProfilesWorker {
             return Err(DiscoveryError::Cancelled);
         };
         active.points.extend(points);
-        if active.points.len() > 5000 {
-            active.points.drain(..active.points.len() - 5000);
+        active
+            .points
+            .drain(..active.points.len().saturating_sub(MAP_SIZE));
+        if let Some(projection) = &mut active.projection {
+            projection.skipped.extend(skipped);
+            projection
+                .skipped
+                .drain(..projection.skipped.len().saturating_sub(MAP_SIZE));
         }
         active.error = None;
         save_state(
@@ -633,7 +643,8 @@ impl ProfilesWorker {
             },
         )
         .await
-        .map_err(|_| DiscoveryError::StateUnavailable)
+        .map_err(|_| DiscoveryError::StateUnavailable)?;
+        Ok(mapped)
     }
 
     async fn mapping_error(&self, taxonomy: &Taxonomy, error: &DiscoveryError) {
@@ -646,9 +657,12 @@ impl ProfilesWorker {
         let Some(mut active) = state.active else {
             return;
         };
-        active.error = Some(format!(
-            "Could not update the similarity map: {error}. Retrying automatically."
-        ));
+        let message =
+            format!("Could not update the similarity map: {error}. Retrying automatically.");
+        if active.error.as_deref() == Some(message.as_str()) {
+            return;
+        }
+        active.error = Some(message);
         let _ = save_state(
             &self.store,
             heads,
@@ -797,6 +811,23 @@ impl ProfilesWorker {
             return false;
         };
         let windows = ranges(&taxonomy.windows, Utc::now().timestamp_millis() + SETTLE_MS);
+        let map = async {
+            match self.mapping(&taxonomy, &windows).await {
+                Ok(worked) => worked,
+                Err(DiscoveryError::Cancelled) => false,
+                Err(error) => {
+                    self.mapping_error(&taxonomy, &error).await;
+                    false
+                }
+            }
+        };
+        let (mapped, classified) = tokio::join!(map, self.classify(&taxonomy, &windows));
+        mapped || classified
+    }
+
+    async fn classify(&self, taxonomy: &Taxonomy, windows: &[(i64, i64)]) -> bool {
+        let version = taxonomy.version;
+        let taxonomy_id = &taxonomy.taxonomy_id;
         let client = &self.state.storage.client;
         let config = &self.state.storage.config;
         let Ok(candidates) = bucketing_candidates(
@@ -807,17 +838,13 @@ impl ProfilesWorker {
                 taxonomy_version: taxonomy.version,
                 require_input: 0,
                 max_attempts: BUCKET_ATTEMPTS,
-                ..BucketingParams::windows(&taxonomy.agent, &windows, BUCKET_BATCH)
+                ..BucketingParams::windows(&taxonomy.agent, windows, BUCKET_BATCH)
             },
         )
         .await
         else {
             return false;
         };
-        if let Err(error) = self.mapping(&taxonomy, &candidates).await {
-            self.mapping_error(&taxonomy, &error).await;
-            return false;
-        }
         let evaluation = self.models.evaluation();
         let longest_task = taxonomy
             .tasks
@@ -842,17 +869,17 @@ impl ProfilesWorker {
                     renew(current, &self.owner, version, Utc::now())
                 })
                 .await;
-            if !self.still_current(&taxonomy).await || renewed.is_none() {
+            if !self.still_current(taxonomy).await || renewed.is_none() {
                 return true;
             }
             let decided = bucketing::decide(
                 evaluation.as_ref(),
                 &taxonomy.models.decision,
-                &taxonomy,
+                taxonomy,
                 &candidate.input_preview,
             )
             .await;
-            if !self.still_current(&taxonomy).await {
+            if !self.still_current(taxonomy).await {
                 return true;
             }
             let Ok(stored) = assignment_start(client, config, candidate).await else {
@@ -890,14 +917,91 @@ impl ProfilesWorker {
     }
 }
 
+fn project_batch(
+    projection: &lens_contract::profiles::ProfileProjection,
+    candidates: Vec<BucketingCandidate>,
+    vectors: Vec<Vec<f32>>,
+) -> (Vec<DiscoveryPoint>, Vec<ProfileRunKey>) {
+    candidates.into_iter().zip(vectors).fold(
+        (Vec::new(), Vec::new()),
+        |(mut points, mut skipped), (candidate, vector)| {
+            let BucketingCandidate {
+                team_id,
+                api_key_hash,
+                trace_id,
+                ..
+            } = candidate;
+            if let Some((x, y)) = super::projection::position(projection, &vector) {
+                points.push(DiscoveryPoint {
+                    team_id,
+                    api_key_hash,
+                    trace_id,
+                    task_id: None,
+                    x,
+                    y,
+                });
+            } else {
+                skipped.push(ProfileRunKey {
+                    team_id,
+                    api_key_hash,
+                    trace_id,
+                });
+            }
+            (points, skipped)
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use lens_contract::profiles::{
-        ClassificationWindow, DiscoveryJob, DiscoveryModelChoice, ProfileSettings, TaxonomyModels,
+        ClassificationWindow, DiscoveryJob, DiscoveryModelChoice, ProfileProjection,
+        ProfileSettings, ProjectionAnchor, TaxonomyModels,
     };
     use litellm_traces_clickhouse::profiles::BucketingCandidate;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::zero(vec![0.0, 0.0])]
+    #[case::wrong_dimensions(vec![1.0])]
+    #[case::nonfinite(vec![f32::NAN, 1.0])]
+    fn an_unprojectable_vector_does_not_discard_other_runs(#[case] broken: Vec<f32>) {
+        let projection = ProfileProjection {
+            model: "embedding".into(),
+            anchors: vec![ProjectionAnchor {
+                vector: vec![1.0, 0.0],
+                x: 2.0,
+                y: 3.0,
+            }],
+            skipped: Vec::new(),
+        };
+        let candidate = |trace_id: &str| BucketingCandidate {
+            team_id: "team".into(),
+            api_key_hash: "key".into(),
+            trace_id: trace_id.into(),
+            user_ids: Vec::new(),
+            start_ms: 0,
+            input_preview: "request".into(),
+            attempts: 0,
+        };
+        let (points, skipped) = project_batch(
+            &projection,
+            vec![candidate("broken"), candidate("valid")],
+            vec![broken, vec![1.0, 0.0]],
+        );
+        assert_eq!(points[0].trace_id, "valid");
+        assert_eq!((points[0].x, points[0].y), (2.0, 3.0));
+        assert_eq!(points.len(), 1);
+        assert_eq!(
+            skipped,
+            vec![ProfileRunKey {
+                team_id: "team".into(),
+                api_key_hash: "key".into(),
+                trace_id: "broken".into()
+            }]
+        );
+    }
 
     #[rstest]
     #[case::perplexity(lens_decisions::Provider::Perplexity, true)]

@@ -271,6 +271,7 @@ pub async fn discover(
         projection: ProfileProjection {
             model: models.embedding.clone(),
             anchors,
+            skipped: Vec::new(),
         },
     })
 }

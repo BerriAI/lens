@@ -875,6 +875,43 @@ fn continuous_resume_preserves_results_and_catches_up(active: AgentState) {
 }
 
 #[rstest]
+#[case::resume(false)]
+#[case::reclassify(true)]
+fn continuous_start_preserves_a_completed_rediscovery(
+    active: AgentState,
+    #[case] reclassify: bool,
+) {
+    let drafted = finish(&start(&active, "job-2").expect("rediscover"), "job-2");
+    let paused = applied(
+        &drafted,
+        update_settings(
+            &drafted,
+            &update(&drafted, false, choice()),
+            &options(),
+            later(1),
+        )
+        .expect("pause"),
+    );
+    let request = ProfileStartRequest {
+        reclassify,
+        ..continuous_request(&paused)
+    };
+    let resumed = applied(
+        &paused,
+        start_continuous(&paused, &request, &options(), later(2)).expect("start"),
+    );
+    assert_eq!(resumed.under_review(), drafted.under_review());
+    let draft = resumed.under_review().expect("draft");
+    let current = resumed.active().expect("active");
+    assert_eq!(current.tasks, active.active().expect("original").tasks);
+    assert_eq!(current.version > draft.version, reclassify);
+
+    let activated = activated(&resumed, false);
+    assert_eq!(activated.active().expect("replacement").tasks, draft.tasks);
+    assert!(activated.active().expect("replacement").version > current.version);
+}
+
+#[rstest]
 fn continuous_resume_keeps_the_paused_discovery_sample(enabled: AgentState) {
     let started = applied(
         &enabled,

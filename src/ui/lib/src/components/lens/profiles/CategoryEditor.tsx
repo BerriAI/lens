@@ -13,10 +13,11 @@ import type { TaskDefinition, Taxonomy } from "./schemas";
 function Editor({ agent, active, canWrite, onSaved }: { agent: string; active: Taxonomy; canWrite: boolean; onSaved: () => void }) {
   const api = useProfilesApi();
   const client = useQueryClient();
+  const [revision] = useState(active.revision);
   const [tasks, setTasks] = useState(active.tasks);
   const [merge, setMerge] = useState<Record<string, string>>({});
   const save = useMutation({
-    mutationFn: () => api.categories({ agent, revision: active.revision, tasks }),
+    mutationFn: () => api.categories({ agent, revision, tasks }),
     onSuccess: async (view) => {
       client.setQueryData(taxonomyKey(api.scope, agent), view);
       await client.invalidateQueries({
@@ -202,7 +203,7 @@ export function CategoryEditor({
           <SheetTitle>Edit categories</SheetTitle>
           <SheetDescription>Define the work {agent} handles</SheetDescription>
         </SheetHeader>
-        {open && <Editor agent={agent} active={active} canWrite={canWrite} onSaved={() => onOpenChange(false)} />}
+        {open && <Editor key={agent} agent={agent} active={active} canWrite={canWrite} onSaved={() => onOpenChange(false)} />}
       </SheetContent>
     </Sheet>
   );

@@ -31,7 +31,8 @@ pub fn start(
         .automation
         .as_ref()
         .map_or(request.start_ms, |automation| automation.start_ms);
-    let active = state.active().or_else(|| {
+    let previous = state.active();
+    let active = previous.or_else(|| {
         state
             .under_review()
             .filter(|draft| draft.status == TaxonomyStatus::Draft && !draft.tasks.is_empty())
@@ -51,16 +52,17 @@ pub fn start(
         let classifier_changed = active.models.decision != models.decision;
         next(Taxonomy {
             status: TaxonomyStatus::Frozen,
-            version: active
-                .version
-                .saturating_add(u32::from(classifier_changed || request.reclassify)),
+            version: if classifier_changed || request.reclassify {
+                state.generation().saturating_add(1)
+            } else {
+                active.version
+            },
             models: models.clone(),
             windows: vec![ClassificationWindow {
                 start_ms,
                 end_ms: None,
             }],
             frozen_at: active.frozen_at.or(Some(now)),
-            error: None,
             ..active.clone()
         })
     });
@@ -72,7 +74,12 @@ pub fn start(
                     ..draft.clone()
                 })
             })
-            .or_else(|| state.under_review().map(cleared)),
+            .or_else(|| {
+                state.under_review().and_then(|working| {
+                    (working.status == TaxonomyStatus::Failed || previous.is_none())
+                        .then(|| cleared(working))
+                })
+            }),
         active: activated,
         settings: Some(ProfileSettings {
             agent: request.agent.clone(),
@@ -140,8 +147,11 @@ pub fn categories(
     Ok(Changes {
         active: Some(next(Taxonomy {
             tasks,
-            version: active.version.saturating_add(u32::from(!same_membership)),
-            error: None,
+            version: if same_membership {
+                active.version
+            } else {
+                state.generation().saturating_add(1)
+            },
             ..active.clone()
         })),
         ..Changes::default()

@@ -2899,6 +2899,12 @@
         },
         "model": {
           "type": "string"
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/definitions/ProfileRunKey"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -2937,6 +2943,25 @@
         "profile_id",
         "name",
         "source"
+      ],
+      "type": "object"
+    },
+    "ProfileRunKey": {
+      "properties": {
+        "api_key_hash": {
+          "type": "string"
+        },
+        "team_id": {
+          "type": "string"
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "team_id",
+        "api_key_hash",
+        "trace_id"
       ],
       "type": "object"
     },

@@ -418,6 +418,15 @@ pub fn activate(
             job: None,
             windows,
             revision,
+            version: if state
+                .active
+                .as_ref()
+                .is_some_and(|active| active.version >= taxonomy.version)
+            {
+                state.generation().saturating_add(1)
+            } else {
+                taxonomy.version
+            },
             ..taxonomy
         }),
         settings: None,

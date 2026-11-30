@@ -73,6 +73,7 @@ mod tests {
                     y: 8.0,
                 },
             ],
+            skipped: Vec::new(),
         }
     }
 

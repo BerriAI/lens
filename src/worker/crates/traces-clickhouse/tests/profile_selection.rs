@@ -2,8 +2,9 @@ use litellm_storage_clickhouse::fetch;
 use litellm_traces_clickhouse::{
     Config, InsertTable, insert_rows,
     profiles::{
-        AssignmentOutcome, BucketingCandidate, BucketingParams, TaskAssignment, assignment_start,
-        bucketing_candidates, discovery_eligible, discovery_samples, record_assignment,
+        AssignmentOutcome, BucketingCandidate, BucketingParams, MappedRuns, TaskAssignment,
+        assignment_start, bucketing_candidates, discovery_eligible, discovery_samples,
+        mapping_candidates, record_assignment,
     },
     query::profiles::{ProfileRuns, ProfileRunsParams},
 };
@@ -273,6 +274,19 @@ async fn classification_skips_runs_its_version_settled_while_rediscovery_still_s
     );
     assert_eq!(traces(&next_version), traces(&before));
     assert_eq!(rediscovery, 4);
+    let missing_points = mapping_candidates(
+        &fixture.database.client,
+        &config,
+        &BucketingParams::windows("assistant", &[whole_hour()], 20),
+        MappedRuns {
+            team_ids: vec!["other".into(), "team".into()],
+            api_key_hashes: vec!["key".into(), "different-key".into()],
+            trace_ids: vec!["first".into(), "third".into()],
+        },
+        3,
+    )
+    .await?;
+    assert_eq!(traces(&missing_points), vec!["team/third", "team/second"]);
     Ok(())
 }
 

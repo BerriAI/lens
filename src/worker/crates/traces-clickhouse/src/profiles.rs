@@ -195,6 +195,53 @@ pub async fn bucketing_candidates(
     )
 }
 
+#[derive(Serialize)]
+pub struct MappedRuns {
+    pub team_ids: Vec<String>,
+    pub api_key_hashes: Vec<String>,
+    pub trace_ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct MappingParams {
+    #[serde(flatten)]
+    retained: Retained,
+    #[serde(flatten)]
+    mapped: MappedRuns,
+    map_size: u32,
+}
+
+struct MappingCandidates;
+
+impl Query for MappingCandidates {
+    type Params = MappingParams;
+    type Row = BucketingCandidate;
+    const READ_LIMITS: ReadLimits = BucketingCandidates::READ_LIMITS;
+    const SQL: &'static str = concat!(
+        include_str!("../query/profile_selection.sql"),
+        include_str!("../query/profile_mapping_candidates.sql")
+    );
+}
+
+pub async fn mapping_candidates(
+    client: &Client,
+    config: &Config,
+    params: &BucketingParams,
+    mapped: MappedRuns,
+    map_size: u32,
+) -> Result<Vec<BucketingCandidate>, Error> {
+    Ok(fetch::<MappingCandidates>(
+        client,
+        config.storage().reader(),
+        &MappingParams {
+            retained: retained(config, params),
+            mapped,
+            map_size,
+        },
+    )
+    .await?)
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssignmentOutcome {

@@ -284,6 +284,15 @@ pub struct ProjectionAnchor {
 pub struct ProfileProjection {
     pub model: String,
     pub anchors: Vec<ProjectionAnchor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<ProfileRunKey>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+pub struct ProfileRunKey {
+    pub team_id: String,
+    pub api_key_hash: String,
+    pub trace_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]

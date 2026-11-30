@@ -196,6 +196,42 @@ it("preserves matching rules and examples when editing a description", async () 
   );
 });
 
+it("keeps a stale category draft after a background refresh and refuses to overwrite newer edits", async () => {
+  const { proxy, server } = serve(true);
+  const latest = {
+    ...active,
+    revision: active.revision + 1,
+    tasks: [{ ...active.tasks[0], description: "Another administrator changed the description" }],
+  };
+  const setOpen = vi.fn();
+  const editor = (taxonomy: Taxonomy, open: boolean) => (
+    <CategoryEditor agent="assistant" active={taxonomy} canWrite open={open} onOpenChange={setOpen} />
+  );
+  proxy.put.mockImplementation(async (_path, request) => {
+    if ((request?.body as { revision: number }).revision !== latest.revision) {
+      throw new Error("The taxonomy has changed");
+    }
+    return server.taxonomy;
+  });
+  const user = userEvent.setup();
+  const view = renderWithLens(editor(active, true));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Rename locally" } });
+  server.taxonomy.active = latest;
+  view.rerender(editor(latest, true));
+
+  await user.click(screen.getByRole("button", { name: "Save categories" }));
+  expect(await screen.findByText(/The taxonomy has changed/)).toBeVisible();
+  expect(screen.getByLabelText("Name")).toHaveValue("Rename locally");
+  expect(setOpen).not.toHaveBeenCalled();
+
+  view.rerender(editor(latest, false));
+  view.rerender(editor(latest, true));
+  expect(await screen.findByLabelText("Description")).toHaveValue(latest.tasks[0].description);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Rename locally" } });
+  await user.click(screen.getByRole("button", { name: "Save categories" }));
+  await waitFor(() => expect(setOpen).toHaveBeenCalledWith(false));
+});
+
 it("explains the administrator requirement when saved setup is forbidden", async () => {
   vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json({ detail: "Forbidden" }, { status: 403 })));
   renderWithLens(<ContinuousProfiles agent="assistant" window={{ startMs: 0, endMs: 1 }} configuring={false} onConfiguring={vi.fn()} />);
