@@ -218,7 +218,15 @@ function SettingsForm({
           {writes.error.message}
         </p>
       )}
-      {taxonomy && <CategoryLifecycle agent={agent} view={taxonomy} busy={busy} onWrite={perform} />}
+      {taxonomy && (
+        <CategoryLifecycle
+          agent={agent}
+          view={taxonomy}
+          decisionModel={saved.automation && completeModels(saved.models) ? saved.models.classification : undefined}
+          busy={busy}
+          onWrite={perform}
+        />
+      )}
       {!discovering && (
         <section aria-label={action} className="flex flex-col gap-3">
           <h3 className="lens-section-label">{action}</h3>

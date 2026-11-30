@@ -158,6 +158,7 @@ function ActiveCategories({
 function DraftCategories({
   agent,
   draft,
+  decisionModel,
   hasActive,
   activeRunning,
   write,
@@ -166,6 +167,7 @@ function DraftCategories({
 }: {
   agent: string;
   draft: Taxonomy;
+  decisionModel: string;
   hasActive: boolean;
   activeRunning: boolean;
   write: boolean;
@@ -286,7 +288,7 @@ function DraftCategories({
           )}
           <p className="text-xs text-muted-foreground">
             {hasActive ? "Replaces the active categories. " : ""}
-            {`Calls ${draft.models.decision} once for each new run.`}
+            {`Calls ${decisionModel} once for each new run.`}
           </p>
           <div>
             <Button
@@ -306,11 +308,13 @@ function DraftCategories({
 export function CategoryLifecycle({
   agent,
   view,
+  decisionModel,
   busy,
   onWrite,
 }: {
   agent: string;
   view: TaxonomyView;
+  decisionModel?: string;
   busy: boolean;
   onWrite: (write: ProfileWrite) => void;
 }) {
@@ -323,6 +327,7 @@ export function CategoryLifecycle({
           key={`${draft.taxonomy_id}:${draft.version}`}
           agent={agent}
           draft={draft}
+          decisionModel={decisionModel ?? draft.models.decision}
           hasActive={!!view.active}
           activeRunning={!!view.active && classification(view.active).kind === "running"}
           write={view.can_write}

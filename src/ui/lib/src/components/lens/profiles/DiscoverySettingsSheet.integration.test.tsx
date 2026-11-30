@@ -482,6 +482,21 @@ it("starts classifying new runs without historical backfill unless it is chosen"
   });
 });
 
+it.each([
+  { automation: { start_ms: 1000 }, classifier: "alternate-decision-model" },
+  { automation: null, classifier: models.classification },
+])("names the classifier used to publish a preserved draft with automation $automation", async ({ automation, classifier }) => {
+  const proxy = stubGateway();
+  serve(proxy, {
+    settings: configured({ automation, models: { ...models, classification: "alternate-decision-model" } }),
+    taxonomy: view({ active: active(), taxonomy: taxonomy() }),
+  });
+  render();
+
+  const discovered = within(await screen.findByRole("region", { name: "Discovered categories" }));
+  expect(discovered.getByText(`Replaces the active categories. Calls ${classifier} once for each new run.`)).toBeVisible();
+});
+
 it("backfills the discovery range only when the box is checked", async () => {
   const user = userEvent.setup();
   const proxy = stubGateway();
