@@ -15,7 +15,7 @@ import { Input } from "../../../ui/input";
 import { SearchSelect } from "../../../shared/SearchSelect";
 import { useLensApi } from "../../data/LensServices";
 import { lensQueries } from "../../data/queries";
-import { signalsConfigured } from "../../model/signals";
+import { configuredSignals } from "../../model/signals";
 import type { InvestigationInput } from "../investigationSchema";
 import type { ScopeOptions } from "../useMatchingActivity";
 
@@ -27,9 +27,9 @@ export function ScopeFields({ names, agentsLoading, agentsError, retryAgents, at
   const api = useLensApi();
   const signals = useQuery(lensQueries.signalConfig(api));
   const selection = useWatch({ control, name: "selection" });
-  const configuredSignals = signals.data && signalsConfigured(signals.data) ? signals.data.signals : [];
-  const selectedSignal = configuredSignals.find((signal) => signal.id === selection.signal_id);
-  const signalItems = configuredSignals.map((signal) => ({ value: signal.id, label: signal.name }));
+  const available = configuredSignals(signals.data);
+  const selectedSignal = available.find((signal) => signal.id === selection.signal_id);
+  const signalItems = available.map((signal) => ({ value: signal.id, label: signal.name }));
   const filters = selection.filters ?? [];
   const filterCount = filters.length + Number(!!selection.signal_id);
   const hasOptionalScope = !!selection.team_id || !!selection.service;
@@ -109,7 +109,7 @@ export function ScopeFields({ names, agentsLoading, agentsError, retryAgents, at
                 ? "Loading signals from Alerts…"
                 : signals.error
                   ? "Could not load signals from Alerts. Your selected filter is preserved."
-                  : !configuredSignals.length
+                  : !available.length
                     ? "Configure model signals in Alerts to filter runs by their saved results."
                     : selection.signal_id && !selectedSignal
                       ? "This signal is no longer configured in Alerts. Choose another signal or clear the filter."

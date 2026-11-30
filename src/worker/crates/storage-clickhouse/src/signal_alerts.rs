@@ -143,11 +143,14 @@ pub async fn enqueue(
         return Ok(Vec::new());
     }
     let mut changes = Vec::new();
-    for signal in &config.signals {
+    for signal in config
+        .enabled_signals()
+        .filter(|signal| !signal.effective_model(config).is_empty())
+    {
         let Some(score) = attempt
             .scores
             .get(&signal.id)
-            .filter(|score| **score >= config.threshold)
+            .filter(|score| **score >= signal.effective_threshold(config))
         else {
             continue;
         };

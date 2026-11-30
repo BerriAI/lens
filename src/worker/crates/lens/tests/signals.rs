@@ -141,6 +141,7 @@ async fn overview_filters_current_results_and_never_returns_trace_quotes(
             },
         )]),
         failure: None,
+        model_failures: BTreeMap::new(),
     };
     let clear = SignalAttempt {
         scores: BTreeMap::from([("example".into(), 0.2)]),
@@ -302,6 +303,7 @@ async fn stored_classifications_keep_trace_identity_order_and_live_display_setti
                 scores: BTreeMap::from([("first".into(), 0.5), ("second".into(), 0.8)]),
                 evidence: BTreeMap::new(),
                 failure: None,
+                model_failures: BTreeMap::new(),
             },
         )
         .await
@@ -412,6 +414,42 @@ async fn a_model_that_cannot_judge_cannot_be_saved_with_empty_signals(
 }
 
 #[rstest]
+#[case::valid(json!("chat-judge"), json!(0.65), 200)]
+#[case::unknown_model(json!("not-configured"), json!(0.65), 400)]
+#[case::unsupported_model(json!("embeddings"), json!(0.65), 400)]
+#[case::invalid_threshold(json!("chat-judge"), json!(0.96), 422)]
+#[tokio::test]
+async fn validates_and_stores_per_signal_settings(
+    #[future(awt)] database: Database,
+    #[case] model: Value,
+    #[case] threshold: Value,
+    #[case] status: u16,
+) {
+    let server = serve(&database).await;
+    let config = json!({"model":"","threshold":0.5,"signals":[
+        {"id":"custom","name":"Custom","question":"Did this happen?","model":model,"threshold":threshold}
+    ]});
+    let response = server
+        .client
+        .put(server.url.join("/lens/admin/signals").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&config)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), status);
+    let persisted = Signals(database.sessions.clone())
+        .get_config()
+        .await
+        .unwrap();
+    if status == 200 {
+        assert_eq!(serde_json::to_value(persisted).unwrap(), config);
+    } else {
+        assert_eq!(persisted, SignalConfig::default());
+    }
+}
+
+#[rstest]
 #[tokio::test]
 async fn a_chat_model_can_be_saved_as_the_signal_judge(#[future(awt)] database: Database) {
     let server = serve(&database).await;
@@ -432,6 +470,49 @@ async fn a_chat_model_can_be_saved_as_the_signal_judge(#[future(awt)] database: 
             .model,
         "chat-judge"
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn disabled_signal_round_trips_through_the_admin_api(#[future(awt)] database: Database) {
+    let server = serve(&database).await;
+    let url = server.url.join("/lens/admin/signals").unwrap();
+    let config = json!({
+        "model": "evaluation",
+        "threshold": 0.5,
+        "signals": [
+            {"id": "custom", "name": "Custom", "question": "Did an incident occur?", "enabled": false, "model": "chat-judge", "threshold": 0.8},
+            {"id": "legacy", "name": "Legacy", "question": "Was it resolved?"}
+        ]
+    });
+    let saved = server
+        .client
+        .put(url.clone())
+        .bearer_auth(ADMIN)
+        .json(&config)
+        .send()
+        .await
+        .unwrap();
+    let status = saved.status();
+    let saved: Value = saved.json().await.unwrap();
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved, config);
+    drop(server);
+
+    let server = serve(&database).await;
+    let loaded: Value = server
+        .client
+        .get(server.url.join("/lens/admin/signals").unwrap())
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(loaded, config);
 }
 
 #[rstest]

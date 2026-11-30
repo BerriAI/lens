@@ -12,12 +12,36 @@ use sha2::{Digest, Sha256};
 use crate::Error;
 
 pub fn config_key(config: &SignalConfig) -> String {
-    let payload = serde_json::json!({"context_policy":1,"model":config.model,"signals":config.signals.iter().map(|signal| serde_json::json!({"id":signal.id,"question":signal.question})).collect::<Vec<_>>()});
+    let single_model = single_model(config);
+    let signals = config
+        .enabled_signals()
+        .map(|signal| {
+            let mut value = serde_json::json!({"id":signal.id,"question":signal.question});
+            if single_model.is_none() {
+                value["model"] = serde_json::json!(signal.effective_model(config));
+            }
+            value
+        })
+        .collect::<Vec<_>>();
+    let payload = match single_model {
+        Some(model) => serde_json::json!({"context_policy":1,"model":model,"signals":signals}),
+        None => serde_json::json!({"context_policy":1,"signals":signals}),
+    };
     format!("{:x}", Sha256::digest(payload.to_string().as_bytes()))
 }
 
+fn single_model(config: &SignalConfig) -> Option<&str> {
+    let mut models = config
+        .enabled_signals()
+        .map(|signal| signal.effective_model(config));
+    let first = models.next().unwrap_or(&config.model);
+    models.all(|model| model == first).then_some(first)
+}
+
 pub fn enabled(config: &SignalConfig) -> bool {
-    !config.model.is_empty() && !config.signals.is_empty()
+    config
+        .enabled_signals()
+        .any(|signal| !signal.effective_model(config).is_empty())
 }
 
 pub fn candidate(
@@ -50,15 +74,7 @@ pub fn candidate(
             .classified_at
             .is_some_and(|time| time < now - TimeDelta::minutes(5));
     }
-    status == Some("failed")
-        && existing
-            .data
-            .pointer("/failure/kind")
-            .and_then(serde_json::Value::as_str)
-            != Some("permanent")
-        && existing
-            .classified_at
-            .is_some_and(|time| time < now - TimeDelta::minutes(30))
+    retry_due(existing, status, now)
 }
 
 pub fn claimable(
@@ -85,16 +101,35 @@ pub fn claimable(
         && existing
             .classified_at
             .is_some_and(|time| time < now - TimeDelta::minutes(5));
-    let retry = status == Some("failed")
+    expired_pending || grew || retry_due(existing, status, now)
+}
+
+fn retry_due(existing: &StoredTraceSignal, status: Option<&str>, now: DateTime<Utc>) -> bool {
+    if !existing
+        .classified_at
+        .is_some_and(|time| time < now - TimeDelta::minutes(30))
+    {
+        return false;
+    }
+    if let Some(failures) = existing
+        .data
+        .get("model_failures")
+        .and_then(serde_json::Value::as_object)
+        .filter(|failures| !failures.is_empty())
+    {
+        return failures.values().any(|failure| {
+            failure
+                .pointer("/failure/kind")
+                .and_then(serde_json::Value::as_str)
+                != Some("permanent")
+        });
+    }
+    status == Some("failed")
         && existing
             .data
             .pointer("/failure/kind")
             .and_then(serde_json::Value::as_str)
             != Some("permanent")
-        && existing
-            .classified_at
-            .is_some_and(|time| time < now - TimeDelta::minutes(30));
-    expired_pending || grew || retry
 }
 
 pub fn trace_signals(
@@ -117,7 +152,7 @@ pub fn trace_signals(
     let object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_value(existing.data.clone())?;
     let data: SignalData = serde_json::from_value(serde_json::Value::Object(object))?;
-    result.partial = data.partial;
+    result.partial = data.partial || !data.model_failures.is_empty();
     result.model = data.model;
     if data.status == SignalStatus::Pending {
         result.status = TraceSignalStatus::Pending;
@@ -130,12 +165,12 @@ pub fn trace_signals(
     }
     result.status = TraceSignalStatus::Classified;
     result.flags = config
-        .signals
-        .iter()
+        .enabled_signals()
+        .filter(|signal| !signal.effective_model(config).is_empty())
         .filter_map(|signal| {
             data.scores
                 .get(&signal.id)
-                .filter(|score| **score >= config.threshold)
+                .filter(|score| **score >= signal.effective_threshold(config))
                 .map(|score| SignalFlag {
                     signal_id: signal.id.clone(),
                     name: signal.name.clone(),

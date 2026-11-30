@@ -20,7 +20,22 @@ fn defaults_match_the_signal_config_fixture() {
 }
 
 #[rstest]
+#[case::implicit(json!({}), true)]
+#[case::disabled(json!({"enabled": false}), false)]
+fn signal_activation_defaults_on_and_round_trips_off(#[case] fields: Value, #[case] enabled: bool) {
+    let mut value = json!({"id":"custom","name":"Custom","question":"Does it match?"});
+    value
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    let signal: Signal = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(signal.enabled, enabled);
+    assert_eq!(serde_json::to_value(signal).unwrap(), value);
+}
+
+#[rstest]
 #[case::empty_id("id", json!(""))]
+#[case::invalid_enabled("enabled", json!("false"))]
 #[case::uppercase("id", json!("A"))]
 #[case::dash("id", json!("a-b"))]
 #[case::digit_start("id", json!("1a"))]
@@ -28,10 +43,27 @@ fn defaults_match_the_signal_config_fixture() {
 #[case::long_id("id", json!("a".repeat(65)))]
 #[case::empty_name("name", json!(""))]
 #[case::short_question("question", json!("ab"))]
+#[case::threshold_below_min("threshold", json!(0.04))]
+#[case::threshold_above_max("threshold", json!(0.96))]
+#[case::model_not_string("model", json!(5))]
 fn invalid_signal_fields_are_rejected(#[case] field: &str, #[case] value: Value) {
     let mut signal = json!({"id":"a","name":"Name","question":"Question?"});
     signal[field] = value;
     assert!(serde_json::from_value::<Signal>(signal).is_err());
+}
+
+#[rstest]
+fn signal_overrides_round_trip_without_changing_unset_fields() {
+    let config = json!({"model":"default","threshold":0.5,"signals":[
+        {"id":"a","name":"A","question":"Question A?","model":"other","threshold":0.65},
+        {"id":"b","name":"B","question":"Question B?"}
+    ]});
+    let parsed: SignalConfig = serde_json::from_value(config.clone()).unwrap();
+    assert_eq!(parsed.signals[0].effective_model(&parsed), "other");
+    assert_eq!(parsed.signals[0].effective_threshold(&parsed), 0.65);
+    assert_eq!(parsed.signals[1].effective_model(&parsed), "default");
+    assert_eq!(parsed.signals[1].effective_threshold(&parsed), 0.5);
+    assert_eq!(serde_json::to_value(parsed).unwrap(), config);
 }
 
 #[rstest]

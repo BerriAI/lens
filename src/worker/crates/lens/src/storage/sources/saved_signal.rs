@@ -57,17 +57,20 @@ impl SourceReader {
             .get_config()
             .await
             .map_err(|_| Error::Unavailable)?;
-        if !config.signals.iter().any(|signal| signal.id == signal_id) {
+        let Some(signal) = config
+            .enabled_signals()
+            .find(|signal| signal.id == signal_id && !signal.effective_model(&config).is_empty())
+        else {
             return if snapshot.is_some() {
                 Err(Error::Unavailable)
             } else {
                 Ok(Vec::new())
             };
-        }
+        };
         let parameters = Parameters {
             signal_id: signal_id.to_owned(),
             signal_config: config_key(&config),
-            signal_threshold: config.threshold,
+            signal_threshold: signal.effective_threshold(&config),
             scope: LensSampleParams { after, ..scope },
         };
         let rows = self.read::<SavedSignalSample>(&parameters).await?;

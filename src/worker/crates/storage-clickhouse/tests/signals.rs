@@ -680,6 +680,66 @@ async fn configuration_and_results_survive_abrupt_restart(
 }
 
 #[rstest]
+#[tokio::test]
+async fn retry_claim_keeps_successful_group_results_visible_and_recoverable(
+    #[future(awt)] database: Database,
+    execution: Execution,
+    now: DateTime<Utc>,
+) {
+    let config: SignalConfig =
+        serde_json::from_value(json!({"model":"healthy","threshold":0.5,"signals":[
+            {"id":"a","name":"A","question":"Question A?"},
+            {"id":"b","name":"B","question":"Question B?","model":"broken"}
+        ]}))
+        .unwrap();
+    let repository = database.repository();
+    let lease = now + Duration::minutes(5);
+    assert!(
+        repository
+            .claim(&execution, &config, lease, now)
+            .await
+            .unwrap()
+    );
+    let result: SignalAttempt = serde_json::from_value(json!({
+        "status":"classified","model":"","scores":{"a":0.9},
+        "model_failures":{"broken":{"error":"unavailable","failure":{"kind":"transient"}}}
+    }))
+    .unwrap();
+    repository
+        .store(&execution, &config, lease, now, &result)
+        .await
+        .unwrap();
+    let later = now + Duration::minutes(31);
+    let retry_lease = later + Duration::minutes(5);
+    let retry = repository
+        .claim_with_result(&execution, &config, retry_lease, later)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retry.previous, Some(result.clone()));
+    let identity = identity(&execution);
+    let rows = repository
+        .traces(std::slice::from_ref(&identity))
+        .await
+        .unwrap();
+    let projected = lens_signals::trace_signals(&identity, rows.first(), &config).unwrap();
+    assert_eq!(projected.flags.len(), 1);
+    assert_eq!(projected.flags[0].signal_id, "a");
+    let after_expiry = retry_lease + Duration::seconds(1);
+    let reclaimed = repository
+        .claim_with_result(
+            &execution,
+            &config,
+            after_expiry + Duration::minutes(5),
+            after_expiry,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reclaimed.previous, Some(result));
+}
+
+#[rstest]
 #[case::ordinary(None, 60)]
 #[case::retry_after(Some(600), 600)]
 #[tokio::test]

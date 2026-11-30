@@ -39,6 +39,11 @@ pub trait SignalReader: Send + Sync {
     ) -> impl Future<Output = Result<lens_contract::worker::Sample, SourceError>> + Send;
 }
 
+#[derive(Default)]
+pub struct SignalClaim {
+    pub previous: Option<SignalAttempt>,
+}
+
 pub trait SignalRepository: Send + Sync {
     fn get_config(&self) -> impl Future<Output = Result<SignalConfig, RepositoryError>> + Send;
     fn save_config(
@@ -61,7 +66,21 @@ pub trait SignalRepository: Send + Sync {
         config: &SignalConfig,
         claimed_until: DateTime<Utc>,
         now: DateTime<Utc>,
-    ) -> impl Future<Output = Result<bool, RepositoryError>> + Send;
+    ) -> impl Future<Output = Result<bool, RepositoryError>> + Send {
+        async move {
+            Ok(self
+                .claim_with_result(execution, config, claimed_until, now)
+                .await?
+                .is_some())
+        }
+    }
+    fn claim_with_result(
+        &self,
+        execution: &Execution,
+        config: &SignalConfig,
+        claimed_until: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> impl Future<Output = Result<Option<SignalClaim>, RepositoryError>> + Send;
     fn store(
         &self,
         execution: &Execution,

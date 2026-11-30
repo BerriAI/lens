@@ -43,6 +43,23 @@ describe("Lens demo data", () => {
     expect(history.next_cursor).toBeNull();
   });
 
+  it("hides a disabled demo signal from alerts and traces without removing its configuration", async () => {
+    const { lens, traces } = createLensDemo();
+    const config = await lens.signalConfig();
+    const [match] = (await lens.signalOverview()).matches;
+    const id = match.flags?.[0]?.signal_id;
+    await lens.saveSignalConfig({
+      ...config,
+      signals: config.signals.map((signal) => (signal.id === id ? { ...signal, enabled: false } : signal)),
+    });
+
+    expect((await lens.signalConfig()).signals.find((signal) => signal.id === id)?.enabled).toBe(false);
+    expect((await lens.signalOverview()).matches).not.toContainEqual(match);
+    expect(await traces.signals([{ trace_id: match.trace_id, trace_ref: match.trace_ref ?? "" }])).toEqual([
+      expect.objectContaining({ status: "unclassified", flags: [] }),
+    ]);
+  });
+
   it("links every finding to the quoted original step and assessed run", () => {
     const data = createLensDemoData();
     for (const lens of data.lenses) {

@@ -5,11 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_util::future::join_all;
 use lens_contract::{
     investigations::Scope,
     signals::{
-        NoulAnswer, SignalAttempt, SignalAttemptStatus, SignalConfig, SignalEvidence,
-        SignalFailure, SignalStep,
+        NoulAnswer, Signal, SignalAttempt, SignalAttemptStatus, SignalConfig, SignalEvidence,
+        SignalFailure, SignalModelFailure, SignalStep,
     },
     worker::Execution,
 };
@@ -364,27 +365,23 @@ async fn score_response(
 }
 
 async fn attempt(
-    reader: &impl SignalReader,
     completion: &impl Decisions,
-    scope: &Scope,
-    execution: &Execution,
-    config: &SignalConfig,
+    prepared: &EvidenceState,
+    model: &str,
+    signals: &[&Signal],
 ) -> Result<SignalAttempt, Error> {
-    let limits = completion.limits(&config.model);
-    let prepared = evidence_state(source_steps(reader, scope, execution).await?);
+    let limits = completion.limits(model);
     let choices = evidence_choices(0..prepared.candidates.len(), limits.choices);
-    let mut pending = config
-        .signals
+    let mut pending = signals
         .iter()
         .enumerate()
         .filter(|_| !choices.is_empty())
         .map(|(index, _)| (index, choices.clone()))
         .collect::<BTreeMap<_, _>>();
     let mut request = DecisionRequest {
-        model: config.model.clone(),
-        state: prepared.state,
-        questions: config
-            .signals
+        model: model.into(),
+        state: prepared.state.clone(),
+        questions: signals
             .iter()
             .enumerate()
             .flat_map(|(index, signal)| {
@@ -412,8 +409,7 @@ async fn attempt(
     if scores_only {
         pending.clear();
     }
-    let scores = config
-        .signals
+    let scores = signals
         .iter()
         .filter_map(|signal| {
             response
@@ -423,7 +419,7 @@ async fn attempt(
                 .map(|score| (signal.id.clone(), score))
         })
         .collect::<BTreeMap<_, _>>();
-    let complete = scores.len() == config.signals.len();
+    let complete = scores.len() == signals.len();
     let mut evidence = BTreeMap::new();
     let mut evidence_error = None;
     while !pending.is_empty() {
@@ -439,7 +435,7 @@ async fn attempt(
             };
             if range.len() == 1 {
                 if let Some(selected) = prepared.candidates.get(&format!("L{:03}", range.start)) {
-                    evidence.insert(config.signals[index].id.clone(), selected.clone());
+                    evidence.insert(signals[index].id.clone(), selected.clone());
                 }
             } else {
                 next.insert(index, evidence_choices(range, limits.choices));
@@ -454,7 +450,7 @@ async fn attempt(
             .map(|(index, choices)| {
                 (
                     evidence_question_id(*index),
-                    evidence_question(&config.signals[*index].question, choices),
+                    evidence_question(&signals[*index].question, choices),
                 )
             })
             .collect();
@@ -485,7 +481,7 @@ async fn attempt(
         },
         scores,
         evidence,
-        model: config.model.clone(),
+        model: model.into(),
         error: if complete {
             String::new()
         } else {
@@ -495,6 +491,7 @@ async fn attempt(
             .as_ref()
             .and_then(provider_failure)
             .filter(|failure| matches!(failure, SignalFailure::Transient { .. })),
+        model_failures: BTreeMap::new(),
     })
 }
 
@@ -529,18 +526,133 @@ pub async fn classify(
     execution: &Execution,
     config: &SignalConfig,
 ) -> SignalAttempt {
-    match attempt(reader, completion, scope, execution, config).await {
-        Ok(attempt) => attempt,
-        Err(error) => SignalAttempt {
-            partial: false,
-            status: SignalAttemptStatus::Failed,
-            scores: BTreeMap::new(),
-            evidence: BTreeMap::new(),
-            model: config.model.clone(),
-            error: error.to_string(),
-            failure: provider_failure(&error),
-        },
+    classify_with_previous(reader, completion, scope, execution, config, None).await
+}
+
+fn failed_attempt(model: &str, error: &Error) -> SignalAttempt {
+    SignalAttempt {
+        partial: false,
+        status: SignalAttemptStatus::Failed,
+        scores: BTreeMap::new(),
+        evidence: BTreeMap::new(),
+        model: model.into(),
+        error: error.to_string(),
+        failure: provider_failure(error),
+        model_failures: BTreeMap::new(),
     }
+}
+
+fn retry_after(failure: Option<&SignalFailure>) -> Option<Option<u64>> {
+    match failure {
+        Some(SignalFailure::Transient {
+            retry_after_seconds,
+        }) => Some(*retry_after_seconds),
+        _ => None,
+    }
+}
+
+pub(crate) async fn classify_with_previous(
+    reader: &impl SignalReader,
+    completion: &impl Decisions,
+    scope: &Scope,
+    execution: &Execution,
+    config: &SignalConfig,
+    previous: Option<SignalAttempt>,
+) -> SignalAttempt {
+    let mut groups = BTreeMap::<&str, Vec<&Signal>>::new();
+    for signal in config.enabled_signals() {
+        let model = signal.effective_model(config);
+        if !model.is_empty() {
+            groups.entry(model).or_default().push(signal);
+        }
+    }
+    let model = config.shared_active_model().unwrap_or_default();
+    let prepared = source_steps(reader, scope, execution)
+        .await
+        .map(evidence_state);
+    if groups.len() <= 1 {
+        return match prepared {
+            Ok(prepared) => match groups.get(model) {
+                Some(signals) => attempt(completion, &prepared, model, signals)
+                    .await
+                    .unwrap_or_else(|error| failed_attempt(model, &error)),
+                None => SignalAttempt {
+                    partial: false,
+                    status: SignalAttemptStatus::Classified,
+                    scores: BTreeMap::new(),
+                    evidence: BTreeMap::new(),
+                    model: model.into(),
+                    error: String::new(),
+                    failure: None,
+                    model_failures: BTreeMap::new(),
+                },
+            },
+            Err(error) => failed_attempt(model, &error),
+        };
+    }
+
+    let mut combined = previous.unwrap_or_else(|| SignalAttempt {
+        partial: false,
+        status: SignalAttemptStatus::Failed,
+        scores: BTreeMap::new(),
+        evidence: BTreeMap::new(),
+        model: model.into(),
+        error: String::new(),
+        failure: None,
+        model_failures: BTreeMap::new(),
+    });
+    let retrying = !combined.model_failures.is_empty();
+    let results = join_all(groups.iter().filter_map(|(&model, signals)| {
+        let should_attempt = !retrying
+            || combined
+                .model_failures
+                .get(model)
+                .is_some_and(|failure| failure.failure != Some(SignalFailure::Permanent));
+        let prepared = &prepared;
+        should_attempt.then_some(async move {
+            let result = match prepared {
+                Ok(prepared) => attempt(completion, prepared, model, signals)
+                    .await
+                    .unwrap_or_else(|error| failed_attempt(model, &error)),
+                Err(error) => failed_attempt(model, error),
+            };
+            (model, result)
+        })
+    }))
+    .await;
+    let mut cooldown = None;
+    for (model, result) in results {
+        cooldown = cooldown.max(retry_after(result.failure.as_ref()));
+        if result.status == SignalAttemptStatus::Classified {
+            combined.model_failures.remove(model);
+            combined.partial |= result.partial;
+            combined.scores.extend(result.scores);
+            combined.evidence.extend(result.evidence);
+        } else {
+            tracing::warn!(model, reason = %result.error, "Lens signal model group failed");
+            combined.model_failures.insert(
+                model.into(),
+                SignalModelFailure {
+                    error: result.error,
+                    failure: result.failure,
+                },
+            );
+        }
+    }
+    combined.status = if combined.scores.is_empty() {
+        SignalAttemptStatus::Failed
+    } else {
+        SignalAttemptStatus::Classified
+    };
+    combined.error = if combined.status == SignalAttemptStatus::Failed {
+        "No signal model group completed".into()
+    } else {
+        String::new()
+    };
+    combined.failure = cooldown.map(|retry_after_seconds| SignalFailure::Transient {
+        retry_after_seconds,
+    });
+    combined
 }
 
 #[cfg(test)]
