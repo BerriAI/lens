@@ -36,6 +36,7 @@ impl Model {
                 ("id", true, FieldKind::Signals(Kind::Id)),
                 ("name", true, FieldKind::String(1, None)),
                 ("question", true, FieldKind::String(3, None)),
+                ("enabled", false, FieldKind::Boolean),
             ],
         }
     }
