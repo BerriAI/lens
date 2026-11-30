@@ -6,12 +6,13 @@ export type HeatMetric = (typeof HEAT_METRICS)[number];
 export const RANKS = ["runs", "spend"] as const;
 export type Rank = (typeof RANKS)[number];
 
-const OUTSIDE_GROUPS: readonly ProfileSource[] = ["pending", "unknown", "unconfigured", "unclassified"];
+const OUTSIDE_GROUPS: readonly ProfileSource[] = ["pending", "failed", "unknown", "unconfigured", "unclassified"];
 
 export const SOURCE_LABELS: Record<ProfileSource, string> = {
   recorded: "Recorded category",
   enhanced: "Discovered category",
   pending: "Awaiting classification",
+  failed: "Classification failed",
   unknown: "Fits no category",
   unconfigured: "Classification not configured",
   unclassified: "Not grouped yet",
@@ -74,9 +75,7 @@ export interface Similarity {
 }
 
 export function similarity(overview: ProfilesOverview): Similarity {
-  const mappable = new Set(
-    overview.profiles.filter((profile) => !isOutsideGroups(profile.source)).map((profile) => profile.profile_id),
-  );
+  const mappable = new Set(overview.profiles.map((profile) => profile.profile_id));
   const genuine = overview.points
     .map(({ profile_id, trace_id, x, y }, index) => ({ key: `${index}:${trace_id}`, profile_id, x, y }))
     .filter((point) => mappable.has(point.profile_id));

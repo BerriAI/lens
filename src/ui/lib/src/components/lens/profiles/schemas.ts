@@ -3,7 +3,7 @@ import { z } from "zod";
 const money = z.number().finite().nullable();
 const count = z.number().int().nonnegative();
 
-export const profileSources = ["recorded", "enhanced", "pending", "unknown", "unconfigured", "unclassified"] as const;
+export const profileSources = ["recorded", "enhanced", "failed", "pending", "unknown", "unconfigured", "unclassified"] as const;
 export const capabilities = ["function_calling", "vision", "reasoning", "structured_output"] as const;
 
 export const windowSchema = z.object({ agent: z.string(), start_ms: z.number(), end_ms: z.number() });
@@ -34,6 +34,7 @@ const taxonomyStatus = z.enum(["discovering", "draft", "frozen", "failed", "clea
 
 export const overviewSchema = z.object({
   unfiltered_runs: count.optional(),
+  pending_runs: count.optional(),
   window: windowSchema,
   coverage: coverageSchema,
   totals: z.object({
@@ -130,6 +131,7 @@ export const detailSchema = z.object({
 });
 
 export const taxonomySchema = z.object({
+  progress: z.string().nullable().optional(),
   taxonomy_id: z.string(),
   agent: z.string(),
   version: count,
@@ -182,6 +184,7 @@ export const settingsSchema = z.object({
   models: modelChoiceSchema,
   revision: count,
   updated_at: z.string().nullable(),
+  automation: z.object({ start_ms: z.number() }).nullable().optional(),
 });
 
 export const settingsViewSchema = z.object({

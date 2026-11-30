@@ -291,6 +291,7 @@ mod tests {
 
     fn listed(index: usize) -> Run {
         Run {
+            classification_pending: false,
             team_id: "team".into(),
             api_key_hash: "key".into(),
             trace_id: format!("trace-{index}"),

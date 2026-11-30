@@ -10,6 +10,7 @@ pub enum ProfileSource {
     Recorded,
     Enhanced,
     Pending,
+    Failed,
     Unknown,
     Unconfigured,
     Unclassified,
@@ -83,6 +84,8 @@ pub struct ProfilesOverview {
     pub unfiltered_runs: Option<u64>,
     pub profiles: Vec<ProfileSummary>,
     pub points: Vec<MapPoint>,
+    #[serde(default)]
+    pub pending_runs: u64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -264,6 +267,23 @@ pub struct Taxonomy {
     pub models: TaxonomyModels,
     pub discovery: Option<DiscoveryRun>,
     pub windows: Vec<ClassificationWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<ProfileProjection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+pub struct ProjectionAnchor {
+    pub vector: Vec<f32>,
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+pub struct ProfileProjection {
+    pub model: String,
+    pub anchors: Vec<ProjectionAnchor>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -291,6 +311,32 @@ pub struct ProfileSettings {
     pub models: DiscoveryModelChoice,
     pub revision: u32,
     pub updated_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<ProfileAutomation>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+pub struct ProfileAutomation {
+    pub start_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileStartRequest {
+    #[serde(default)]
+    pub reclassify: bool,
+    pub agent: String,
+    pub revision: u32,
+    pub models: DiscoveryModelChoice,
+    pub start_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CategoryUpdate {
+    pub agent: String,
+    pub revision: u32,
+    pub tasks: Vec<TaskDefinition>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]

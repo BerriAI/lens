@@ -51,7 +51,7 @@ export function useProfileWrites(agent: string) {
   const run = async (write: ProfileWrite) => {
     switch (write.kind) {
       case "save":
-        return save(true, write.models);
+        return save(current()?.enabled ?? false, write.models);
       case "pause":
         await save(false);
         return queryClient.invalidateQueries({ queryKey: taxonomy });
@@ -148,7 +148,7 @@ function ActiveCategories({
       </p>
       {source && <p className="text-xs text-muted-foreground">{source}</p>}
       {write && state.kind === "running" && discovering && (
-        <p className="text-xs text-muted-foreground">Pausing also cancels the running discovery.</p>
+        <p className="text-xs text-muted-foreground">Pausing also stops the running discovery and keeps its saved state.</p>
       )}
       <CategoryList tasks={active.tasks} />
     </section>

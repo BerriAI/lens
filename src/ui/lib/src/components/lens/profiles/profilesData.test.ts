@@ -136,7 +136,7 @@ describe("similarity", () => {
     points,
   });
 
-  it("draws only positions of real groups and lists every category once with its coverage", () => {
+  it("preserves mapped positions across classification states and lists every category once with its coverage", () => {
     const data = similarity(
       overview(
         [
@@ -151,11 +151,14 @@ describe("similarity", () => {
       ),
     );
 
-    expect(data.groups.map((group) => [group.profile.profile_id, group.points.length])).toEqual([["task:a", 1]]);
+    expect(data.groups.map((group) => [group.profile.profile_id, group.points.length])).toEqual([
+      ["task:a", 1],
+      ["unknown", 1],
+    ]);
     expect(data.coverage.map((entry) => [entry.profile.profile_id, entry.runs, entry.shown, entry.mappable])).toEqual([
       ["task:a", 3, 1, true],
       ["recorded:Billing", 2, 0, true],
-      ["unknown", 2, 0, false],
+      ["unknown", 2, 1, true],
     ]);
     expect(data.placed).toBe(data.coverage.reduce((sum, entry) => sum + entry.shown, 0));
   });

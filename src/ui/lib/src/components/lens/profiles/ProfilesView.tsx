@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChartNoAxesColumn, CircleAlert, List, RefreshCw, Sparkles } from "lucide-react";
 import { Button } from "../../ui/button";
@@ -21,48 +21,12 @@ import { LensPageHeader } from "../ui/LensPageHeader";
 import { PROFILE_VIEWS, useLensRoute, useProfileRoute } from "../route";
 import { ProfileDetailSheet } from "./ProfileDetailSheet";
 import { ProfileHeatmap } from "./ProfileHeatmap";
-import { settingsKey } from "./CategoryLifecycle";
-import { DiscoverySettingsSheet } from "./DiscoverySettingsSheet";
+import { ContinuousProfiles } from "./ContinuousProfiles";
 import { ProfileSignalFilter } from "./ProfileSignalFilter";
 import { ProfileBreakdown } from "./ProfileBreakdown";
 import { ProfileMap } from "./ProfileMap";
 import { formatCount, formatUsd, profileColors, selectedProfileId } from "./profilesData";
 import type { ProfilesOverview } from "./schemas";
-
-function ClassificationSetup({
-  agent,
-  canWrite,
-  onConfigure,
-}: {
-  agent: string;
-  canWrite: boolean;
-  onConfigure: () => void;
-}) {
-  const api = useProfilesApi();
-  const settings = useQuery({
-    queryKey: settingsKey(api.scope, agent),
-    queryFn: ({ signal }) => api.settings(agent, signal),
-    enabled: canWrite,
-  });
-  const description = !canWrite
-    ? "Ask your Lens administrator to set up task discovery. You can then compare how often your agent handles each task and what it costs."
-    : settings.data?.options.classification.length === 0
-      ? "Add a decision model to your LiteLLM gateway, then discover categories under Task discovery to start grouping runs."
-      : "Choose models in Task discovery, discover task categories from your traces, then review and activate them. New runs will appear under those categories.";
-  return (
-    <div role="status" className="lens-panel flex flex-wrap items-center justify-between gap-3 p-4">
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-sm font-medium">Group your agent’s runs by task</p>
-        <p className="text-sm text-muted-foreground">{description}</p>
-      </div>
-      {canWrite && (
-        <Button variant="outline" size="sm" onClick={onConfigure}>
-          <Sparkles className="size-3.5" aria-hidden="true" /> Set up task discovery
-        </Button>
-      )}
-    </div>
-  );
-}
 
 function Totals({ overview, agent, live }: { overview: ProfilesOverview; agent: string; live: boolean }) {
   const { totals, coverage, unfiltered_runs } = overview;
@@ -129,6 +93,13 @@ export function ProfilesView({
   const queryClient = useQueryClient();
   const [refreshAt, setRefreshAt] = useState(Date.now);
   const [zoom, setZoom] = useZoomRouting();
+  useEffect(() => {
+    if (zoom) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") setRefreshAt(Date.now());
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [zoom]);
   const profile = useProfileRoute();
   const agent = agents.agent ?? "";
   const route = useLensRoute();
@@ -149,13 +120,17 @@ export function ProfilesView({
     queryKey: ["lens", "profile-overview", api.scope, window, agent, signalId],
     queryFn: ({ signal }) => api.overview(window, agent, signal, signalId),
     enabled: !!agent,
-    staleTime: 30_000,
+    staleTime: 5000,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[4] === agent && previousQuery?.queryKey[5] === signalId ? previous : undefined,
   });
   const matrix = useQuery({
     queryKey: ["lens", "profile-matrix", api.scope, window, agent, signalId],
     queryFn: ({ signal }) => api.matrix(window, agent, signal, signalId),
     enabled: !!agent,
-    staleTime: 30_000,
+    staleTime: 5000,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[4] === agent && previousQuery?.queryKey[5] === signalId ? previous : undefined,
   });
   const taxonomy = useQuery({
     queryKey: ["lens", "profile-taxonomy", api.scope, agent],
@@ -163,8 +138,8 @@ export function ProfilesView({
     enabled: !!agent,
   });
   const [configuring, setConfiguring] = useState(false);
-  const shown = overview.error ? undefined : overview.data;
-  const heatmap = matrix.error ? undefined : matrix.data;
+  const shown = overview.data;
+  const heatmap = matrix.data;
   const profiles = shown?.profiles ?? [];
   const colors = useMemo(() => profileColors(profiles), [profiles]);
   const selected = selectedProfileId(profiles, profile.profile);
@@ -228,6 +203,16 @@ export function ProfilesView({
             onChange={profile.selectSignal}
           />
         )}
+        {!!agent && (
+          <ContinuousProfiles
+            key={agent}
+            agent={agent}
+            window={window}
+            overview={shown}
+            configuring={configuring}
+            onConfiguring={setConfiguring}
+          />
+        )}
         {shown && (shown.totals.runs > 0 || signalId) && <Totals overview={shown} agent={agent} live={live} />}
         {((!!agent && overview.isPending) || agents.list.isLoading) && (
           <LoadingState
@@ -239,12 +224,8 @@ export function ProfilesView({
           <StateMessage
             role="status"
             icon={<ChartNoAxesColumn className="size-5" />}
-            title={
-              agents.list.agents.length
-                ? "Select an agent to explore its tasks"
-                : "Connect an agent to discover its tasks"
-            }
-            description="Profiles group similar runs so you can compare task volume, cost, and speed. Start with an agent that has sent traces, then use Task discovery to create its categories."
+            title={agents.list.agents.length ? "Select an agent to explore its tasks" : "Connect an agent to discover its tasks"}
+            description="Profiles group similar runs so you can compare task volume, cost, and speed. Select an agent, choose your models, and Lens handles the categories automatically."
           >
             {agents.list.agents.length ? (
               <AgentPicker
@@ -290,13 +271,7 @@ export function ProfilesView({
             }
           />
         )}
-        {shown && profiles.some((summary) => summary.source === "unconfigured") && (
-          <ClassificationSetup
-            agent={agent}
-            canWrite={taxonomy.data?.can_write ?? false}
-            onConfigure={() => setConfiguring(true)}
-          />
-        )}
+
         {shown && shown.totals.runs > 0 && (
           <>
             <Tabs
@@ -364,9 +339,7 @@ export function ProfilesView({
           </>
         )}
       </div>
-      {!!agent && (
-        <DiscoverySettingsSheet agent={agent} window={window} open={configuring} onOpenChange={setConfiguring} />
-      )}
+
       <ProfileDetailSheet
         agent={agent}
         window={window}

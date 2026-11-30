@@ -1,13 +1,13 @@
 use chrono::{DateTime, Duration, Utc};
 use lens_contract::profiles::{
-    ActivationRequest, ClassificationWindow, DiscoveryModelChoice, DiscoveryModelOptions,
-    DiscoveryPoint, DiscoveryRequest, DiscoveryRun, ProfileSettings, ProfileSettingsUpdate,
-    ResetRequest, TaskDefinition, TaskEdit, Taxonomy, TaxonomyRevisionRequest, TaxonomyStatus,
-    TaxonomyTarget,
+    ActivationRequest, CategoryUpdate, ClassificationWindow, DiscoveryModelChoice,
+    DiscoveryModelOptions, DiscoveryPoint, DiscoveryRequest, DiscoveryRun, ProfileSettings,
+    ProfileSettingsUpdate, ProfileStartRequest, ResetRequest, TaskDefinition, TaskEdit, Taxonomy,
+    TaxonomyRevisionRequest, TaxonomyStatus, TaxonomyTarget,
 };
 use lens_server::profiles::taxonomy::{
     AgentState, Changes, LEASE, ModelRole, TransitionError, activate, claim, complete, edit_task,
-    reset, resume, start_discovery, update_settings,
+    reset, resume, start_continuous, start_discovery, update_categories, update_settings,
 };
 use rstest::{fixture, rstest};
 
@@ -37,6 +37,7 @@ fn options() -> DiscoveryModelOptions {
 
 fn settings(enabled: bool) -> ProfileSettings {
     ProfileSettings {
+        automation: None,
         agent: "agent".into(),
         enabled,
         models: choice(),
@@ -331,7 +332,7 @@ fn the_active_taxonomy_keeps_rendering_while_a_new_draft_is_discovered(active: A
 }
 
 #[rstest]
-fn turning_discovery_off_closes_classification_and_cancels_a_running_job(active: AgentState) {
+fn pausing_closes_classification_and_preserves_the_discovery_job(active: AgentState) {
     let rediscovering = start(&active, "job-2").expect("rediscover");
     let off = applied(
         &rediscovering,
@@ -357,7 +358,33 @@ fn turning_discovery_off_closes_classification_and_cancels_a_running_job(active:
             end_ms: Some(later(5).timestamp_millis())
         }]
     );
-    assert_eq!(working.status, TaxonomyStatus::Failed);
+    assert_eq!(working.status, TaxonomyStatus::Discovering);
+    assert_eq!(
+        working.tasks,
+        rediscovering.working.as_ref().expect("working").tasks
+    );
+    assert_eq!(
+        working.points,
+        rediscovering.working.as_ref().expect("working").points
+    );
+    let paused_job = working.job.as_ref().expect("paused job");
+    let original_job = rediscovering
+        .working
+        .as_ref()
+        .expect("working")
+        .job
+        .as_ref()
+        .expect("job");
+    assert_eq!(
+        (paused_job.start_ms, paused_job.end_ms, paused_job.max_runs),
+        (
+            original_job.start_ms,
+            original_job.end_ms,
+            original_job.max_runs
+        )
+    );
+    assert!(paused_job.lease_until.is_none());
+    assert!(working.error.is_none());
     assert_eq!(
         complete(
             Some(working),
@@ -772,4 +799,199 @@ fn a_held_lease_is_not_reclaimed_and_exhausted_jobs_fail(enabled: AgentState) {
     assert_eq!(exhausted.job, None);
     assert_eq!(exhausted.revision, third.revision + 1);
     assert_eq!(claim(&exhausted, after(4)), None);
+}
+
+fn continuous_request(state: &AgentState) -> ProfileStartRequest {
+    ProfileStartRequest {
+        agent: "agent".into(),
+        revision: state
+            .settings
+            .as_ref()
+            .map_or(0, |settings| settings.revision),
+        models: choice(),
+        start_ms: 1_000,
+        reclassify: false,
+    }
+}
+
+#[rstest]
+fn continuous_start_persists_without_traffic() {
+    let state = AgentState::default();
+    let started = applied(
+        &state,
+        start_continuous(&state, &continuous_request(&state), &options(), now()).expect("start"),
+    );
+    let saved = started.settings.as_ref().expect("settings");
+    assert!(started.enabled());
+    assert_eq!(
+        saved.automation.as_ref().expect("automation").start_ms,
+        1_000
+    );
+    assert_eq!(saved.models, choice());
+    assert!(started.working.is_none());
+    assert!(started.active.is_none());
+    assert_eq!(
+        start_continuous(&started, &continuous_request(&state), &options(), now()),
+        Err(TransitionError::Stale)
+    );
+}
+
+#[rstest]
+fn continuous_resume_preserves_results_and_catches_up(active: AgentState) {
+    let started = applied(
+        &active,
+        start_continuous(&active, &continuous_request(&active), &options(), now()).expect("start"),
+    );
+    let paused = applied(
+        &started,
+        update_settings(
+            &started,
+            &update(&started, false, choice()),
+            &options(),
+            later(5),
+        )
+        .expect("pause"),
+    );
+    let request = ProfileStartRequest {
+        start_ms: later(10).timestamp_millis(),
+        ..continuous_request(&paused)
+    };
+    let resumed = applied(
+        &paused,
+        start_continuous(&paused, &request, &options(), later(10)).expect("resume"),
+    );
+    let before = started.active().expect("active");
+    let after = resumed.active().expect("active");
+    assert_eq!(after.tasks, before.tasks);
+    assert_eq!(after.points, before.points);
+    assert_eq!(after.version, before.version);
+    assert_eq!(
+        after.windows,
+        vec![ClassificationWindow {
+            start_ms: 1_000,
+            end_ms: None
+        }]
+    );
+}
+
+#[rstest]
+fn continuous_resume_keeps_the_paused_discovery_sample(enabled: AgentState) {
+    let started = applied(
+        &enabled,
+        start_continuous(&enabled, &continuous_request(&enabled), &options(), now())
+            .expect("start"),
+    );
+    let discovering = start(&started, "initial-job").expect("discover");
+    let paused = applied(
+        &discovering,
+        update_settings(
+            &discovering,
+            &update(&discovering, false, choice()),
+            &options(),
+            later(1),
+        )
+        .expect("pause"),
+    );
+    let resumed = applied(
+        &paused,
+        start_continuous(&paused, &continuous_request(&paused), &options(), later(2))
+            .expect("resume"),
+    );
+    let before = paused.working.as_ref().expect("paused");
+    let after = resumed.working.as_ref().expect("resumed");
+    assert_eq!(after.job, before.job);
+    assert_eq!(after.progress, before.progress);
+    assert_eq!(after.status, TaxonomyStatus::Discovering);
+    assert!(claim(after, later(2)).is_some());
+    assert_eq!(
+        start_continuous(
+            &resumed,
+            &continuous_request(&resumed),
+            &options(),
+            later(3)
+        ),
+        Err(TransitionError::Running)
+    );
+}
+
+#[rstest]
+fn explicit_retry_reclassifies_without_resetting_categories(active: AgentState) {
+    let request = ProfileStartRequest {
+        reclassify: true,
+        ..continuous_request(&active)
+    };
+    let retried = applied(
+        &active,
+        start_continuous(&active, &request, &options(), now()).expect("retry"),
+    );
+    let before = active.active().expect("active");
+    let after = retried.active().expect("active");
+    assert_eq!(after.version, before.version + 1);
+    assert_eq!(after.tasks, before.tasks);
+    assert_eq!(after.points, before.points);
+}
+
+#[rstest]
+fn changing_the_map_model_requires_explicit_rediscovery(active: AgentState) {
+    let request = ProfileStartRequest {
+        models: DiscoveryModelChoice {
+            discovery: "claude-sonnet".into(),
+            ..choice()
+        },
+        ..continuous_request(&active)
+    };
+    assert_eq!(
+        start_continuous(&active, &request, &options(), now()),
+        Err(TransitionError::ChangedMapModels)
+    );
+}
+
+#[rstest]
+#[case::rename_only("Debugging", "", 0)]
+#[case::change_membership("Debugging", "Investigate failed tests", 1)]
+fn editing_categories_preserves_positions_and_reclassifies_only_membership_changes(
+    active: AgentState,
+    #[case] name: &str,
+    #[case] description: &str,
+    #[case] generation_change: u32,
+) {
+    let before = active.active().expect("active");
+    let edited = TaskDefinition {
+        name: name.into(),
+        description: description.into(),
+        required_capabilities: vec![lens_contract::profiles::Capability::Vision],
+        ..before.tasks[0].clone()
+    };
+    let request = CategoryUpdate {
+        agent: "agent".into(),
+        revision: before.revision,
+        tasks: vec![edited.clone()],
+    };
+    let result = applied(&active, update_categories(&active, &request).expect("edit"));
+    let after = result.active().expect("active");
+    assert_eq!(after.tasks, vec![edited]);
+    assert_eq!(after.points, before.points);
+    assert_eq!(after.version, before.version + generation_change);
+    assert_eq!(
+        update_categories(&result, &request),
+        Err(TransitionError::Stale)
+    );
+}
+
+#[rstest]
+fn removing_all_categories_keeps_classification_active(active: AgentState) {
+    let before = active.active().expect("active");
+    let request = CategoryUpdate {
+        agent: "agent".into(),
+        revision: before.revision,
+        tasks: vec![],
+    };
+    let result = applied(
+        &active,
+        update_categories(&active, &request).expect("remove"),
+    );
+    let after = result.active().expect("active");
+    assert!(after.tasks.is_empty());
+    assert_eq!(after.windows, before.windows);
+    assert_eq!(after.version, before.version + 1);
 }

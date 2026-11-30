@@ -3,22 +3,24 @@ use std::{sync::Arc, time::Duration};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lens_contract::{
-    profiles::{DiscoveryModelOptions, Taxonomy, TaxonomyStatus},
+    profiles::{
+        ClassificationWindow, DiscoveryModelOptions, DiscoveryRequest, Taxonomy, TaxonomyStatus,
+    },
     worker::{ModelRequest, ModelRequestPrompt, ModelRequestPurpose},
 };
 use lens_server::profiles::{
     ProfileStoreError,
-    taxonomy::{AgentState, Changes, claim, complete},
+    taxonomy::{AgentState, Changes, MIN_DISCOVERY_RUNS, claim, complete, start_discovery},
 };
 use litellm_storage_clickhouse::state::{Change, ClickHouseState};
 use litellm_traces_clickhouse::profiles::{
     AssignmentOutcome, AssignmentRecord, BucketingParams, TaskAssignment, assignment_start,
-    bucketing_candidates, discovery_samples, record_assignment,
+    bucketing_candidates, discovery_eligible, discovery_samples, record_assignment,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ACTIVE_PREFIX, TAXONOMY_PREFIX,
+    ACTIVE_PREFIX, SETTINGS_PREFIX, TAXONOMY_PREFIX,
     bucketing::{self, DECISION_PROVIDERS, Decision},
     discovery::{self, Embeddings, Language, Sample},
     gateway::{self, InternalMetadata},
@@ -173,6 +175,15 @@ pub struct ProfilesWorker {
 
 /// Where a running discovery reads whether its job is still current.
 trait StateSource: Send + Sync {
+    fn progress<'s>(
+        &'s self,
+        _: &'s str,
+        _: &'s str,
+        _: u32,
+        _: &'s str,
+    ) -> BoxFuture<'s, Result<(), ProfileStoreError>> {
+        Box::pin(async { Ok(()) })
+    }
     fn load<'s>(
         &'s self,
         taxonomy_id: &'s str,
@@ -180,6 +191,35 @@ trait StateSource: Send + Sync {
 }
 
 impl StateSource for ClickHouseState {
+    fn progress<'s>(
+        &'s self,
+        id: &'s str,
+        job: &'s str,
+        attempt: u32,
+        progress: &'s str,
+    ) -> BoxFuture<'s, Result<(), ProfileStoreError>> {
+        Box::pin(async move {
+            let (state, heads) = load_state(self, id).await?;
+            if !discovery_current(&state, job, attempt) {
+                return Err(ProfileStoreError::Conflict);
+            }
+            let Some(working) = state.working else {
+                return Err(ProfileStoreError::Conflict);
+            };
+            save_state(
+                self,
+                heads,
+                Changes {
+                    working: Some(Taxonomy {
+                        progress: Some(progress.into()),
+                        ..working
+                    }),
+                    ..Changes::default()
+                },
+            )
+            .await
+        })
+    }
     fn load<'s>(
         &'s self,
         taxonomy_id: &'s str,
@@ -197,6 +237,12 @@ struct JobGuard<'a> {
 }
 
 impl JobGuard<'_> {
+    async fn progress(&self, text: &str) -> Result<(), DiscoveryError> {
+        self.source
+            .progress(self.taxonomy_id, self.job_id, self.attempt, text)
+            .await
+            .map_err(|_| DiscoveryError::StateUnavailable)
+    }
     async fn check(&self) -> Result<(), DiscoveryError> {
         match self.source.load(self.taxonomy_id).await {
             Ok(state) if discovery_current(&state, self.job_id, self.attempt) => Ok(()),
@@ -223,6 +269,13 @@ struct GatewayLanguage<'a> {
 impl Language for GatewayLanguage<'_> {
     async fn complete(&self, model: &str, prompt: String) -> Result<String, DiscoveryError> {
         self.guard.check().await?;
+        self.guard
+            .progress(if prompt.starts_with("Each numbered") {
+                "Reading requests"
+            } else {
+                "Naming categories"
+            })
+            .await?;
         let analysis = self.models.analysis();
         let prepared = analysis
             .prepare(
@@ -255,11 +308,60 @@ struct GatewayEmbeddings<'a> {
 impl Embeddings for GatewayEmbeddings<'_> {
     async fn embed(&self, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>, DiscoveryError> {
         self.guard.check().await?;
+        self.guard.progress("Grouping similar requests").await?;
         let connection = self
             .models
             .connection()
             .ok_or(DiscoveryError::Unconfigured("embedding"))?;
         Ok(gateway::embed(&self.models.client(), &connection, model, texts).await?)
+    }
+}
+
+struct MappingGateway<'a> {
+    worker: &'a ProfilesWorker,
+    taxonomy: &'a Taxonomy,
+}
+
+impl Language for MappingGateway<'_> {
+    async fn complete(&self, model: &str, prompt: String) -> Result<String, DiscoveryError> {
+        if !self.worker.still_current(self.taxonomy).await {
+            return Err(DiscoveryError::Cancelled);
+        }
+        let analysis = self.worker.models.analysis();
+        let prepared = analysis
+            .prepare(
+                model,
+                &ModelRequest {
+                    messages: Vec::new(),
+                    prompt: ModelRequestPrompt::try_from(prompt.as_str())
+                        .map_err(|_| DiscoveryError::InvalidReply("prompt"))?,
+                    purpose: ModelRequestPurpose::Cluster,
+                },
+            )
+            .await
+            .map_err(|_| DiscoveryError::Unconfigured("language"))?;
+        if prepared.context_exceeded {
+            return Err(DiscoveryError::Provider("language"));
+        }
+        analysis
+            .complete_with_gateway_metadata(&prepared, &InternalMetadata::new())
+            .await
+            .map(|completion| completion.result.content)
+            .map_err(|_| DiscoveryError::Provider("language"))
+    }
+}
+
+impl Embeddings for MappingGateway<'_> {
+    async fn embed(&self, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>, DiscoveryError> {
+        if !self.worker.still_current(self.taxonomy).await {
+            return Err(DiscoveryError::Cancelled);
+        }
+        let connection = self
+            .worker
+            .models
+            .connection()
+            .ok_or(DiscoveryError::Unconfigured("embedding"))?;
+        Ok(gateway::embed(&self.worker.models.client(), &connection, model, texts).await?)
     }
 }
 
@@ -303,11 +405,64 @@ impl ProfilesWorker {
         }
     }
 
+    async fn prepare(&self, id: &str) -> bool {
+        let Ok((state, heads)) = load_state(&self.store, id).await else {
+            return false;
+        };
+        if !state.enabled() || state.active().is_some() || state.under_review().is_some() {
+            return false;
+        }
+        let Some(settings) = &state.settings else {
+            return false;
+        };
+        let Some(automation) = &settings.automation else {
+            return false;
+        };
+        let now = Utc::now();
+        let request = DiscoveryRequest {
+            agent: settings.agent.clone(),
+            start_ms: automation.start_ms,
+            end_ms: now.timestamp_millis(),
+            max_runs: 200,
+            revision: 0,
+        };
+        let Ok(eligible) = discovery_eligible(
+            &self.state.storage.client,
+            &self.state.storage.config,
+            &BucketingParams::windows(
+                &request.agent,
+                &[(request.start_ms, request.end_ms)],
+                request.max_runs,
+            ),
+        )
+        .await
+        else {
+            return false;
+        };
+        if eligible < u64::from(MIN_DISCOVERY_RUNS) {
+            return false;
+        }
+        let Ok(changes) = start_discovery(
+            &state,
+            id,
+            &request,
+            eligible,
+            uuid::Uuid::new_v4().to_string(),
+            now,
+        ) else {
+            return false;
+        };
+        save_state(&self.store, heads, changes).await.is_ok()
+    }
+
     async fn tick(&self) -> Result<bool, litellm_storage_clickhouse::Error> {
         if self.state.require_storage().is_err() {
             return Ok(false);
         }
         let mut worked = false;
+        for id in self.ids(SETTINGS_PREFIX).await? {
+            worked |= self.prepare(&id).await;
+        }
         for id in self.ids(TAXONOMY_PREFIX).await? {
             worked |= self.discover(&id).await;
         }
@@ -353,19 +508,156 @@ impl ProfilesWorker {
             return true;
         }
         if let Ok(finished) = complete(
-            latest.working,
+            latest.working.clone(),
             &job.job_id,
             job.attempts,
-            outcome,
+            outcome
+                .as_ref()
+                .map(|result| (result.tasks.clone(), result.points.clone()))
+                .map_err(Clone::clone),
             Utc::now(),
         ) {
-            let changes = Changes {
-                working: Some(finished),
-                ..Changes::default()
+            let finished = Taxonomy {
+                projection: outcome.ok().map(|result| result.projection),
+                progress: None,
+                ..finished
+            };
+            let changes = match latest
+                .settings
+                .as_ref()
+                .and_then(|settings| settings.automation.as_ref())
+            {
+                Some(automation)
+                    if finished.status == TaxonomyStatus::Draft && latest.active().is_none() =>
+                {
+                    Changes {
+                        working: Some(Taxonomy {
+                            status: TaxonomyStatus::Cleared,
+                            points: Vec::new(),
+                            tasks: Vec::new(),
+                            projection: None,
+                            ..finished.clone()
+                        }),
+                        active: Some(Taxonomy {
+                            status: TaxonomyStatus::Frozen,
+                            frozen_at: Some(Utc::now()),
+                            windows: vec![ClassificationWindow {
+                                start_ms: automation.start_ms,
+                                end_ms: None,
+                            }],
+                            ..finished
+                        }),
+                        ..Changes::default()
+                    }
+                }
+                _ => Changes {
+                    working: Some(finished),
+                    ..Changes::default()
+                },
             };
             let _ = save_state(&self.store, heads, changes).await;
         }
         true
+    }
+
+    async fn mapping(
+        &self,
+        taxonomy: &Taxonomy,
+        candidates: &[litellm_traces_clickhouse::profiles::BucketingCandidate],
+    ) -> Result<(), DiscoveryError> {
+        let Some(projection) = &taxonomy.projection else {
+            return Ok(());
+        };
+        let missing: Vec<_> = candidates
+            .iter()
+            .filter(|candidate| {
+                !candidate.input_preview.trim().is_empty()
+                    && !taxonomy.points.iter().any(|point| {
+                        point.team_id == candidate.team_id
+                            && point.api_key_hash == candidate.api_key_hash
+                            && point.trace_id == candidate.trace_id
+                    })
+            })
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let gateway = MappingGateway {
+            worker: self,
+            taxonomy,
+        };
+        let texts: Vec<_> = missing
+            .iter()
+            .map(|candidate| candidate.input_preview.clone())
+            .collect();
+        let intents = discovery::distill(&gateway, &taxonomy.models.distill, &texts).await?;
+        let vectors = discovery::embed(&gateway, &projection.model, &intents).await?;
+        let points: Vec<_> = missing
+            .iter()
+            .zip(vectors)
+            .filter_map(|(candidate, vector)| {
+                let (x, y) = super::projection::position(projection, &vector)?;
+                Some(lens_contract::profiles::DiscoveryPoint {
+                    team_id: candidate.team_id.clone(),
+                    api_key_hash: candidate.api_key_hash.clone(),
+                    trace_id: candidate.trace_id.clone(),
+                    task_id: None,
+                    x,
+                    y,
+                })
+            })
+            .collect();
+        if points.len() != missing.len() {
+            return Err(DiscoveryError::InvalidReply("embedding"));
+        }
+        let (state, heads) = load_state(&self.store, &taxonomy.taxonomy_id)
+            .await
+            .map_err(|_| DiscoveryError::StateUnavailable)?;
+        if !classification_current(&state, taxonomy) {
+            return Err(DiscoveryError::Cancelled);
+        }
+        let Some(mut active) = state.active else {
+            return Err(DiscoveryError::Cancelled);
+        };
+        active.points.extend(points);
+        if active.points.len() > 5000 {
+            active.points.drain(..active.points.len() - 5000);
+        }
+        active.error = None;
+        save_state(
+            &self.store,
+            heads,
+            Changes {
+                active: Some(active),
+                ..Changes::default()
+            },
+        )
+        .await
+        .map_err(|_| DiscoveryError::StateUnavailable)
+    }
+
+    async fn mapping_error(&self, taxonomy: &Taxonomy, error: &DiscoveryError) {
+        let Ok((state, heads)) = load_state(&self.store, &taxonomy.taxonomy_id).await else {
+            return;
+        };
+        if !classification_current(&state, taxonomy) {
+            return;
+        }
+        let Some(mut active) = state.active else {
+            return;
+        };
+        active.error = Some(format!(
+            "Could not update the similarity map: {error}. Retrying automatically."
+        ));
+        let _ = save_state(
+            &self.store,
+            heads,
+            Changes {
+                active: Some(active),
+                ..Changes::default()
+            },
+        )
+        .await;
     }
 
     fn decision_supported(&self, model: &str) -> bool {
@@ -379,13 +671,7 @@ impl ProfilesWorker {
         &self,
         taxonomy: &Taxonomy,
         guard: &JobGuard<'_>,
-    ) -> Result<
-        (
-            Vec<lens_contract::profiles::TaskDefinition>,
-            Vec<lens_contract::profiles::DiscoveryPoint>,
-        ),
-        DiscoveryError,
-    > {
+    ) -> Result<discovery::Discovered, DiscoveryError> {
         if !self.decision_supported(&taxonomy.models.decision) {
             return Err(DiscoveryError::Unconfigured("decision"));
         }
@@ -528,6 +814,10 @@ impl ProfilesWorker {
         else {
             return false;
         };
+        if let Err(error) = self.mapping(&taxonomy, &candidates).await {
+            self.mapping_error(&taxonomy, &error).await;
+            return false;
+        }
         let evaluation = self.models.evaluation();
         let longest_task = taxonomy
             .tasks
@@ -637,6 +927,8 @@ mod tests {
 
     fn taxonomy(status: TaxonomyStatus, windows: Vec<ClassificationWindow>) -> Taxonomy {
         Taxonomy {
+            projection: None,
+            progress: None,
             taxonomy_id: "tax".into(),
             agent: "agent".into(),
             version: 3,
@@ -674,6 +966,7 @@ mod tests {
             working,
             active,
             settings: Some(ProfileSettings {
+                automation: None,
                 agent: "agent".into(),
                 enabled,
                 models: DiscoveryModelChoice::default(),

@@ -23,13 +23,17 @@ use serde::Deserialize;
 use super::{App, ProfileHttpError, ProfileStore, ProfileStoreError, scope, taxonomy_id};
 use crate::{auth, routing::PublicRoutes};
 
+mod continuous;
+pub use continuous::{categories as update_categories, start as start_continuous};
+
+pub const DEFAULT_SETTINGS_ID: &str = "defaults";
+
 pub const MIN_DISCOVERY_RUNS: u32 = 20;
 pub const MAX_DISCOVERY_RUNS: u32 = 500;
 pub const MAX_ATTEMPTS: u32 = 3;
 pub const LEASE: Duration = Duration::minutes(30);
 const NAME_LIMIT: usize = 80;
 const TEXT_LIMIT: usize = 600;
-const CANCELLED: &str = "Discovery was cancelled because task discovery was turned off";
 
 /// The three stored documents of one agent's enhanced profiles.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -152,6 +156,8 @@ pub enum TransitionError {
     Unconfigured,
     #[error("A chosen model is not available on the gateway")]
     UnavailableModel(ModelRole),
+    #[error("Use rediscovery to change the discovery or embedding model for an existing map")]
+    ChangedMapModels,
     #[error("This agent has no active taxonomy")]
     NotActive,
     #[error("Classification is already running for new runs")]
@@ -225,6 +231,8 @@ fn cleared(taxonomy: &Taxonomy) -> Taxonomy {
         status: TaxonomyStatus::Cleared,
         tasks: Vec::new(),
         points: Vec::new(),
+        projection: None,
+        progress: None,
         job: None,
         discovered_at: None,
         frozen_at: None,
@@ -275,6 +283,8 @@ pub fn start_discovery(
         return Err(TransitionError::Stale);
     }
     let working = Taxonomy {
+        projection: None,
+        progress: Some("Waiting for worker".into()),
         taxonomy_id: taxonomy_id.to_owned(),
         agent: request.agent.clone(),
         version: state.generation().saturating_add(1),
@@ -466,8 +476,6 @@ pub fn reset(state: &AgentState, request: &ResetRequest) -> Result<Changes, Tran
     }
 }
 
-/// Saving never starts model calls. Turning discovery off stops classification of new runs and
-/// cancels a running discovery; turning it on again leaves both stopped until asked.
 pub fn update_settings(
     state: &AgentState,
     update: &ProfileSettingsUpdate,
@@ -488,6 +496,7 @@ pub fn update_settings(
         models,
         revision: current.revision.saturating_add(1),
         updated_at: Some(now),
+        automation: current.automation,
     };
     if update.enabled {
         return Ok(Changes {
@@ -508,20 +517,23 @@ pub fn update_settings(
             ..active.clone()
         })
     });
-    let cancelled = state
+    let paused = state
         .working
         .as_ref()
         .filter(|working| working.status == TaxonomyStatus::Discovering)
         .map(|working| {
             next(Taxonomy {
-                status: TaxonomyStatus::Failed,
-                job: None,
-                error: Some(CANCELLED.into()),
+                job: working.job.as_ref().map(|job| DiscoveryJob {
+                    job_id: uuid::Uuid::new_v4().to_string(),
+                    lease_until: None,
+                    attempts: 0,
+                    ..job.clone()
+                }),
                 ..working.clone()
             })
         });
     Ok(Changes {
-        working: cancelled,
+        working: paused,
         active: closed,
         settings: Some(settings),
     })
@@ -612,6 +624,9 @@ fn can_read(identity: &Identity) -> bool {
 impl From<TransitionError> for ProfileHttpError {
     fn from(error: TransitionError) -> Self {
         match error {
+            TransitionError::ChangedMapModels => ProfileHttpError::Invalid(
+                "Use advanced rediscovery to change the discovery or embedding model for this map",
+            ),
             TransitionError::Running | TransitionError::Stale => {
                 ProfileHttpError::Store(ProfileStoreError::Conflict)
             }
@@ -665,6 +680,11 @@ pub(super) fn router<
     S: ProfileStore + TaxonomyStore + DiscoveryCatalog + 'static,
 >() -> Router<Arc<App<R, S>>> {
     Router::new()
+        .public_route("/lens/profiles/start", post(start_route::<R, S>))
+        .public_route(
+            "/lens/profiles/categories",
+            axum::routing::put(categories_route::<R, S>),
+        )
         .public_route(
             "/lens/profiles/settings",
             get(settings_view::<R, S>).put(settings_update::<R, S>),
@@ -684,6 +704,47 @@ pub(super) fn router<
 }
 
 const ADMINS_ONLY: &str = "Only proxy admins who can read every team can change task discovery";
+
+async fn start_route<R: SessionRepository, S: TaxonomyStore + DiscoveryCatalog>(
+    State(app): Profiles<R, S>,
+    headers: HeaderMap,
+    method: Method,
+    Json(request): Json<lens_contract::profiles::ProfileStartRequest>,
+) -> Result<Json<lens_contract::profiles::TaxonomyView>, ProfileHttpError> {
+    let id = writer(&app, &headers, &method, &request.agent).await?;
+    let options = app.store.options().await;
+    let state = apply(&app, &id, |state| {
+        start_continuous(state, &request, &options, Utc::now())
+    })
+    .await?;
+    let _ = apply(&app, DEFAULT_SETTINGS_ID, |defaults| {
+        Ok(Changes {
+            settings: Some(ProfileSettings {
+                models: request.models.clone(),
+                revision: defaults
+                    .settings
+                    .as_ref()
+                    .map_or(1, |saved| saved.revision.saturating_add(1)),
+                ..ProfileSettings::default()
+            }),
+            ..Changes::default()
+        })
+    })
+    .await;
+    Ok(Json(view(&state)))
+}
+
+async fn categories_route<R: SessionRepository, S: TaxonomyStore>(
+    State(app): Profiles<R, S>,
+    headers: HeaderMap,
+    method: Method,
+    Json(request): Json<lens_contract::profiles::CategoryUpdate>,
+) -> Result<Json<lens_contract::profiles::TaxonomyView>, ProfileHttpError> {
+    let id = writer(&app, &headers, &method, &request.agent).await?;
+    Ok(Json(view(
+        &apply(&app, &id, |state| update_categories(state, &request)).await?,
+    )))
+}
 const READERS_ONLY: &str = "Only proxy admins who can read every team can view task discovery";
 
 async fn writer<R: SessionRepository, S>(
@@ -729,10 +790,17 @@ async fn apply<R, S: TaxonomyStore>(
     })
 }
 
+fn public_taxonomy(taxonomy: &Taxonomy) -> Taxonomy {
+    Taxonomy {
+        projection: None,
+        ..taxonomy.clone()
+    }
+}
+
 fn view(state: &AgentState) -> lens_contract::profiles::TaxonomyView {
     lens_contract::profiles::TaxonomyView {
-        taxonomy: state.under_review().cloned(),
-        active: state.active().cloned(),
+        taxonomy: state.under_review().map(public_taxonomy),
+        active: state.active().map(public_taxonomy),
         discovery_available: state.enabled() && state.models().is_some(),
         can_write: true,
     }
@@ -757,7 +825,13 @@ async fn settings_view<R: SessionRepository, S: TaxonomyStore + DiscoveryCatalog
             agent: query.agent,
             ..ProfileSettings::default()
         }),
-        defaults: app.defaults.clone(),
+        defaults: app
+            .store
+            .load(DEFAULT_SETTINGS_ID)
+            .await
+            .ok()
+            .and_then(|(saved, _)| saved.settings)
+            .map_or_else(|| app.defaults.clone(), |saved| saved.models),
         options: app.store.options().await,
         can_write: can_write(&identity),
     }))

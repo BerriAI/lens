@@ -77,22 +77,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("draws only positions of real groups and lists every category once with its map coverage", async () => {
+it("draws mapped positions including runs outside categories and lists every category once with its map coverage", async () => {
   render(discovered);
 
-  expect(await screen.findByRole("group", { name: "Similarity map of 5 runs in 2 groups" })).toBeVisible();
-  expect(screen.getByText(/5 of 10 runs on the map/)).toBeVisible();
+  expect(
+    await screen.findByRole("group", {
+      name: "Similarity map of 6 runs in 3 groups",
+    }),
+  ).toBeVisible();
+  expect(screen.getByText(/6 of 10 runs on the map/)).toBeVisible();
   const categories = within(screen.getByRole("region", { name: "Categories" }));
   expect(categories.getAllByRole("button").map((entry) => entry.getAttribute("aria-label"))).toEqual([
     "Answer billing questions, 3 runs, 3 shown on map",
     "Reset a forgotten password, 3 runs, 2 shown on map",
     "Refunds, 2 runs, 0 shown on map",
-    "Unknown, 2 runs, Fits no category, not mapped",
+    "Unknown, 2 runs, 1 shown on map",
   ]);
-  const map = within(screen.getByRole("group", { name: "Similarity map of 5 runs in 2 groups" }));
+  const map = within(screen.getByRole("group", { name: "Similarity map of 6 runs in 3 groups" }));
   expect(map.getAllByRole("button").map((label) => label.getAttribute("aria-label"))).toEqual([
     "Answer billing questions, 3 runs on the map",
     "Reset a forgotten password, 2 runs on the map",
+    "Unknown, 1 run on the map",
   ]);
 });
 
@@ -194,7 +199,7 @@ it("previews a group's emphasis while hovering its label without choosing it", a
 it("opens details for a category or unknown assignment that has no position instead of focusing the map", async () => {
   const user = userEvent.setup();
   const onOpenDetails = vi.fn();
-  render(discovered, null, onOpenDetails);
+  render(overview(discovered.points.filter((point) => point.profile_id !== "unknown")), null, onOpenDetails);
 
   const categories = within(await screen.findByRole("region", { name: "Categories" }));
   await user.click(categories.getByRole("button", { name: /^Refunds/ }));
@@ -226,7 +231,11 @@ it("measures and draws the map when positions arrive after an empty range", asyn
 
   rerender(<ProfileMap overview={discovered} colors={profileColors(profiles)} selected={null} onOpenDetails={vi.fn()} />);
 
-  expect(await screen.findByRole("group", { name: "Similarity map of 5 runs in 2 groups" })).toBeVisible();
+  expect(
+    await screen.findByRole("group", {
+      name: "Similarity map of 6 runs in 3 groups",
+    }),
+  ).toBeVisible();
 });
 
 it("starts a newly chosen group in the full view after an earlier zoom was cleared", async () => {

@@ -156,7 +156,7 @@ it("saves the three chosen models with one eligible run without calling a model"
   await waitFor(() =>
     expect(proxy.put).toHaveBeenCalledWith(
       "/lens/profiles/settings",
-      expect.objectContaining({ body: { agent: "assistant", revision: 0, enabled: true, models } }),
+      expect.objectContaining({ body: { agent: "assistant", revision: 0, enabled: false, models } }),
     ),
   );
   expect(await screen.findByText("Saved")).toBeVisible();
@@ -286,7 +286,7 @@ it("saves models the gateway lists after a refresh for each role without startin
     expect(proxy.put).toHaveBeenCalledWith(
       "/lens/profiles/settings",
       expect.objectContaining({
-        body: { agent: "assistant", revision: 0, enabled: true, models: { ...models, discovery: "claude-sonnet" } },
+        body: { agent: "assistant", revision: 0, enabled: false, models: { ...models, discovery: "claude-sonnet" } },
       }),
     ),
   );

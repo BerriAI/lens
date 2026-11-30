@@ -284,6 +284,26 @@ async fn load_runs<S: ProfileStore + taxonomy::TaxonomyStore>(
             },
         )
         .await?;
+    if let Some(active) = &taxonomy {
+        for run in &mut runs {
+            if let Some(id) = run.profile_id.strip_prefix("task:")
+                && !active.tasks.iter().any(|task| task.task_id == id)
+            {
+                run.profile_id = if run.classification_pending {
+                    "pending"
+                } else {
+                    "unknown"
+                }
+                .into();
+                run.category = if run.classification_pending {
+                    "Pending classification"
+                } else {
+                    "Other"
+                }
+                .into();
+            }
+        }
+    }
     let truncated = runs.len() > MAX_RUNS as usize;
     runs.truncate(MAX_RUNS as usize);
     if state.is_none() {
@@ -339,6 +359,11 @@ async fn overview<R: SessionRepository, S: ProfileStore + taxonomy::TaxonomyStor
             &loaded.runs,
             loaded.taxonomy.as_ref().or(loaded.draft.as_ref()),
         ),
+        pending_runs: loaded
+            .runs
+            .iter()
+            .filter(|run| run.classification_pending)
+            .count() as u64,
         profiles: loaded.summaries(&query.agent),
     }))
 }
@@ -566,6 +591,8 @@ mod tests {
 
     fn stored(taxonomy_id: &str, status: TaxonomyStatus) -> Taxonomy {
         Taxonomy {
+            projection: None,
+            progress: None,
             taxonomy_id: taxonomy_id.into(),
             agent: "agent".into(),
             version: 1,

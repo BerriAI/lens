@@ -68,6 +68,8 @@ pub fn worker_contract() -> Value {
     let _ = generator.subschema_for::<profiles::ProfileDetail>();
     let _ = generator.subschema_for::<profiles::TaxonomyView>();
     let _ = generator.subschema_for::<profiles::DiscoveryRequest>();
+    let _ = generator.subschema_for::<profiles::ProfileStartRequest>();
+    let _ = generator.subschema_for::<profiles::CategoryUpdate>();
     let _ = generator.subschema_for::<profiles::TaskEdit>();
     let _ = generator.subschema_for::<profiles::TaxonomyRevisionRequest>();
     let _ = generator.subschema_for::<profiles::ActivationRequest>();
