@@ -41,6 +41,7 @@ fn key_uses_canonical_unicode_json_without_names_or_threshold() {
 #[case::different_model("model",json!("another"),false)]
 #[case::same_model("model",json!("decision"),true)]
 #[case::threshold("threshold",json!(0.9),true)]
+#[case::disabled("enabled",json!(false),false)]
 fn key_tracks_definition_but_not_presentation(
     config: SignalConfig,
     #[case] field: &str,
@@ -99,6 +100,20 @@ fn enabled_requires_model_and_signals(
         }),
         expected
     );
+}
+
+#[rstest]
+fn all_disabled_signals_turn_off_evaluation_and_match_an_empty_config_key(
+    mut config: SignalConfig,
+) {
+    config.signals.truncate(1);
+    config.signals[0].enabled = false;
+    assert!(!enabled(&config));
+    let empty = SignalConfig {
+        signals: vec![],
+        ..config.clone()
+    };
+    assert_eq!(config_key(&config), config_key(&empty));
 }
 
 #[rstest]

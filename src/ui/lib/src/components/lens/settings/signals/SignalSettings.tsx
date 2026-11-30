@@ -1,26 +1,25 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Flag, Trash2 } from "lucide-react";
+import { ArrowLeft, Flag, Plus, Settings2 } from "lucide-react";
 import { useId, useState } from "react";
 import { SetupAgentPrompt } from "../../onboarding/SetupAgentPrompt";
 import { useLensHost } from "../../../../host/LensHost";
 
-import { SearchSelect, type SearchSelectOption } from "../../../shared/SearchSelect";
-import { StatusDot } from "../../../shared/StatusDot";
+import { SearchSelect } from "../../../shared/SearchSelect";
 import { Button } from "../../../ui/button";
-import { WatchPicker } from "../../setup/WatchPicker";
+import { Checkbox } from "../../../ui/checkbox";
 import { Input } from "../../../ui/input";
 import { Skeleton } from "../../../ui/skeleton";
-import { Textarea } from "../../../ui/textarea";
 
 import { useLensApi } from "../../data/LensServices";
 import { lensKeys, lensQueries } from "../../data/queries";
 import { chatJudgeModels, configuredSignals, SIGNAL_LIBRARY, systemOneModels } from "../../model/signals";
 import type { SignalConfig } from "../../model/types";
-import { configFrom, draftFrom, draftProblems, newRow, type RowProblems, type SignalDraft, type SignalRow } from "./signalDraft";
+import { configFrom, draftFrom, draftProblems, newRow, type SignalDraft, type SignalRow } from "./signalDraft";
 
 import { SignalAlertSettings } from "./SignalAlertSettings";
+import { SignalCard, SignalEditor } from "./SignalCard";
 
 const LIBRARY_QUESTIONS: ReadonlySet<string> = new Set(SIGNAL_LIBRARY.map((signal) => signal.question));
 
@@ -86,126 +85,6 @@ function SetupCallout({ hasModels, gatewayConnected }: { hasModels: boolean; gat
   );
 }
 
-function SignalFields({
-  row,
-  problems,
-  onChange,
-  onRemove,
-}: {
-  row: SignalRow;
-  problems?: { name?: string; question?: string };
-  onChange: (row: SignalRow) => void;
-  onRemove: () => void;
-}) {
-  const label = row.name.trim() || "new signal";
-  return (
-    <div className="grid gap-3 sm:grid-cols-[minmax(120px,1fr)_minmax(0,2fr)_auto]">
-      <div>
-        <Input
-          aria-label="Signal name"
-          placeholder="User frustration"
-          value={row.name}
-          aria-invalid={Boolean(problems?.name)}
-          onChange={(event) => onChange({ ...row, name: event.target.value })}
-        />
-        <FieldError>{problems?.name}</FieldError>
-      </div>
-      <div>
-        <Textarea
-          aria-label={`Question for ${label}`}
-          placeholder="Does the user show frustration with the agent in this run?"
-          rows={2}
-          value={row.question}
-          aria-invalid={Boolean(problems?.question)}
-          onChange={(event) => onChange({ ...row, question: event.target.value })}
-        />
-        <FieldError>{problems?.question}</FieldError>
-      </div>
-      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${label}`} onClick={onRemove}>
-        <Trash2 aria-hidden="true" />
-      </Button>
-    </div>
-  );
-}
-
-function SignalEvaluation({
-  row,
-  defaults,
-  options,
-  loading,
-  unavailable,
-  problem,
-  onChange,
-}: {
-  row: SignalRow;
-  defaults: Pick<SignalDraft, "model" | "thresholdPercent">;
-  options: SearchSelectOption[];
-  loading: boolean;
-  unavailable: boolean;
-  problem: RowProblems["threshold"];
-  onChange: (row: SignalRow) => void;
-}) {
-  const modelId = useId();
-  const thresholdId = useId();
-  const label = row.name.trim() || "new signal";
-  const effectiveModel = row.model || defaults.model;
-  const effectiveThreshold = row.thresholdPercent ?? defaults.thresholdPercent;
-  return (
-    <details>
-      <summary className="cursor-pointer rounded-sm py-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <span className="ml-1 font-medium">{label}</span>
-        <span className="ml-2 text-xs text-muted-foreground wrap-anywhere">
-          {effectiveModel || "No model"} · {Number.isFinite(effectiveThreshold) ? `${effectiveThreshold}%` : "Invalid threshold"}
-        </span>
-      </summary>
-      <div className="mt-3 grid gap-3 border-t pt-3 sm:grid-cols-[minmax(0,1fr)_160px]">
-        <div className="space-y-1.5">
-          <label htmlFor={modelId} className="text-xs font-medium">Evaluation model</label>
-          <SearchSelect
-            inputId={modelId}
-            aria-label={`Evaluation model for ${label}`}
-            options={options}
-            value={row.model}
-            onValueChange={(model) => onChange({ ...row, model: model ?? undefined })}
-            placeholder={loading ? "Loading models…" : defaults.model ? `Default (${defaults.model})` : "Use default model"}
-            disabled={loading}
-            className="h-9 [&>[data-slot=input-group-addon]:has(>button)]:mr-0"
-          />
-          {unavailable && (
-            <p className="text-xs text-muted-foreground">{row.model} is not in the current model list. Your selection is kept.</p>
-          )}
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor={thresholdId} className="text-xs font-medium">Match threshold</label>
-          <div className="flex items-center gap-1.5">
-            <Input
-              id={thresholdId}
-              aria-label={`Match threshold for ${label}`}
-              type="number"
-              inputMode="decimal"
-              min={5}
-              max={95}
-              step="any"
-              value={Number.isNaN(row.thresholdPercent) ? "" : row.thresholdPercent ?? ""}
-              placeholder={Number.isFinite(defaults.thresholdPercent) ? String(defaults.thresholdPercent) : undefined}
-              aria-invalid={Boolean(problem)}
-              onChange={(event) => onChange({
-                ...row,
-                thresholdPercent: event.target.value === "" && !event.target.validity.badInput
-                  ? undefined
-                  : event.target.valueAsNumber,
-              })}
-            />
-            <span className="text-sm text-muted-foreground">%</span>
-          </div>
-          <FieldError>{problem}</FieldError>
-        </div>
-      </div>
-      <p className="mt-2 text-xs text-muted-foreground">Clear either field to use its default.</p>
-    </details>
-  );
-}
-
 export function SignalForm({ saved }: { saved: SignalConfig }) {
   const api = useLensApi();
   const standalone = useLensHost().surface === "standalone";
@@ -214,12 +93,15 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   const thresholdId = useId();
   const [draft, setDraft] = useState<SignalDraft>(() => draftFrom(saved));
   const [draftBase, setDraftBase] = useState<SignalConfig>(() => saved);
+  const [previousSaved, setPreviousSaved] = useState(saved);
   const [savedElsewhere, setSavedElsewhere] = useState(false);
+  const [editingDefaults, setEditingDefaults] = useState(false);
+  const [openRow, setOpenRow] = useState<string | null>(null);
   const savedKey = JSON.stringify(saved);
-  const draftBaseKey = JSON.stringify(draftBase);
-  if (savedKey !== draftBaseKey) {
+  if (savedKey !== JSON.stringify(previousSaved)) {
     const draftIsDirty = JSON.stringify(configFrom(draft)) !== JSON.stringify(configFrom(draftFrom(draftBase)));
     setDraftBase(saved);
+    setPreviousSaved(saved);
     if (draftIsDirty) {
       setSavedElsewhere(true);
     } else {
@@ -254,17 +136,22 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   ];
   const problems = draftProblems(draft);
   const knownModels = new Set(models.map((info) => info.model_group));
-  const unavailable =
-    Boolean(draft.model) && details.isSuccess && !knownModels.has(draft.model);
+  const unavailable = Boolean(draft.model) && details.isSuccess && !knownModels.has(draft.model);
   const modelUnverified =
-    (Boolean(draft.model) && draft.model !== saved.model && !knownModels.has(draft.model))
-    || draft.rows.some((row) => row.model && !knownModels.has(row.model)
-      && !saved.signals?.some((signal) => signal.id === row.id && signal.model === row.model));
+    (Boolean(draft.model) && draft.model !== draftBase.model && !knownModels.has(draft.model)) ||
+    draft.rows.some(
+      (row) =>
+        row.model &&
+        !knownModels.has(row.model) &&
+        !draftBase.signals?.some((signal) => signal.id === row.id && signal.model === row.model),
+    );
   const next = configFrom(draft);
   const dirty = JSON.stringify(next) !== JSON.stringify(configFrom(draftFrom(draftBase)));
   const save = useMutation({
     mutationFn: (config: SignalConfig) => api.saveSignalConfig(config),
     onSuccess: (config) => {
+      setOpenRow(null);
+      setEditingDefaults(false);
       queryClient.setQueryData(lensKeys.signalConfig(api.scope), config);
       setDraft(draftFrom(config));
       setDraftBase(config);
@@ -276,82 +163,104 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
     },
   });
   const setRows = (rows: readonly SignalRow[]) => setDraft((current) => ({ ...current, rows }));
-  const changeRow = (changed: SignalRow) =>
-    setRows(draft.rows.map((row) => (row.key === changed.key ? changed : row)));
-  const addRow = () => setRows([...draft.rows, newRow(crypto.randomUUID())]);
+  const changeRow = (changed: SignalRow) => setRows(draft.rows.map((row) => (row.key === changed.key ? changed : row)));
+  const addRow = () => {
+    save.reset();
+    const row = newRow(crypto.randomUUID());
+    setRows([row, ...draft.rows]);
+    setOpenRow(row.key);
+  };
   const activeCount = configuredSignals(saved).length;
-  const custom = draft.rows.filter((row) => !LIBRARY_QUESTIONS.has(row.question));
-  const picked = new Set(
-    SIGNAL_LIBRARY.filter((signal) => draft.rows.some((row) => row.question === signal.question)).map(
-      (signal) => signal.id,
-    ),
-  );
-  const pick = (next: ReadonlySet<string>) =>
-    setRows([
-      ...SIGNAL_LIBRARY.filter((signal) => next.has(signal.id)).map(
-        (signal) =>
-          draft.rows.find((row) => row.question === signal.question) ?? {
-            key: crypto.randomUUID(),
-            id: draft.rows.some((row) => row.id === signal.id) ? "" : signal.id,
-            name: signal.name,
-            question: signal.question,
-          },
-      ),
-      ...custom,
-    ]);
+  const modelConfigured = Boolean(draftBase.model || draftBase.signals?.some((signal) => signal.model));
+  const showDefaults = editingDefaults || !modelConfigured;
+  const selectedRow = draft.rows.find((row) => row.key === openRow);
+  const editingSignal = Boolean(selectedRow);
+  const addingSignal = Boolean(selectedRow && !selectedRow.id);
+  const saveRows = (rows: readonly SignalRow[]) => save.mutate(configFrom({ ...draft, rows }));
+  const pick = (signal: (typeof SIGNAL_LIBRARY)[number], selected: boolean) => {
+    const existing = draft.rows.find((row) => row.question === signal.question);
+    if (!selected) {
+      saveRows(draft.rows.filter((row) => row.question !== signal.question));
+      return;
+    }
+    if (existing) return;
+    const row: SignalRow = {
+      key: crypto.randomUUID(),
+      id: draft.rows.some((row) => row.id === signal.id) ? "" : signal.id,
+      name: draft.rows.some((row) => row.name === signal.name) ? `${signal.name} (preset)` : signal.name,
+      question: signal.question,
+      enabled: true,
+    };
+    saveRows([...draft.rows, row]);
+  };
   const loadLatest = () => {
-    setDraft(draftFrom(saved));
-    setDraftBase(saved);
+    setDraft(draftFrom(draftBase));
     setSavedElsewhere(false);
+    setOpenRow(null);
+    setEditingDefaults(false);
+    save.reset();
   };
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <p role="status" className="inline-flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <StatusDot state={activeCount > 0 ? "ok" : "off"} />
-          <span className="wrap-anywhere">
-            {activeCount > 0 ? `${activeCount} signals enabled` : "Signals are off"}
-          </span>
-        </p>
-      </div>
-      <section aria-label="Evaluation" className="space-y-4">
-        {discoveryError ? (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
-            <p className="text-destructive">Could not load evaluation models: {discoveryError}</p>
-            {details.isError ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={details.isFetching || gateway.isFetching}
-                onClick={() => {
-                  void details.refetch();
-                }}
-              >
-                Retry model check
-              </Button>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Your selection is kept. Refresh gateway models in Settings to try again.
-              </p>
-            )}
-          </div>
-        ) : !saved.model && activeCount === 0 && !details.isPending ? (
-          <SetupCallout hasModels={models.length > 0} gatewayConnected={Boolean(gateway.data?.connected)} />
-        ) : null}
-        {savedElsewhere && (
-          <div role="alert" className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
-            <span>Signals were changed elsewhere</span>
-            <Button type="button" variant="outline" size="sm" onClick={loadLatest}>
-              Load latest
-            </Button>
-          </div>
-        )}
-        <div className="space-y-1">
-          <h3 className="text-sm font-medium">Defaults for signals</h3>
-          <p className="text-xs text-muted-foreground">Signals inherit these settings unless you choose their own.</p>
+    <div className="mx-auto w-full max-w-4xl space-y-6">
+      {savedElsewhere && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
+          <span>Signals were changed elsewhere</span>
+          <Button type="button" variant="outline" size="sm" onClick={loadLatest}>
+            Load latest
+          </Button>
         </div>
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
+      )}
+      {discoveryError && (
+        <div role="alert" className="space-y-2 rounded-md border p-3 text-sm">
+          <p className="text-destructive">Could not load evaluation models: {discoveryError}</p>
+          {details.isError ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={details.isFetching || gateway.isFetching}
+              onClick={() => void details.refetch()}
+            >
+              Retry model check
+            </Button>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Your selection is kept. Refresh gateway models in Settings to try again.
+            </p>
+          )}
+        </div>
+      )}
+      {save.error && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not save signals: {save.error.message}
+        </p>
+      )}
+      {showDefaults ? (
+        <section aria-label="Evaluation" className="space-y-5">
+          {modelConfigured && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-2 text-muted-foreground"
+              disabled={save.isPending}
+              onClick={loadLatest}
+            >
+              <ArrowLeft aria-hidden="true" /> Back to signals
+            </Button>
+          )}
+          <div className="space-y-1">
+            <h3 className="text-base font-semibold">
+              {modelConfigured ? "Model settings" : "Choose an evaluation model"}
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              {modelConfigured
+                ? "Signals use these defaults unless you set their own."
+                : "This model answers your signal questions about each trace."}
+            </p>
+          </div>
+          {!modelConfigured && !details.isPending && !discoveryError && !models.length && (
+            <SetupCallout hasModels={false} gatewayConnected={Boolean(gateway.data?.connected)} />
+          )}
           <div className="space-y-1.5">
             <label htmlFor={modelId} className="text-xs font-medium">
               Evaluation model
@@ -365,12 +274,10 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
               placeholder={details.isPending ? "Loading models…" : "Choose a model"}
               disabled={details.isPending}
               emptyText={discoveryError ? "Model list unavailable" : "No evaluation or chat models configured for Lens"}
-              className="h-9 [&>[data-slot=input-group-addon]:has(>button)]:mr-0"
               allowClear
             />
             <p className="text-xs text-muted-foreground">
-              Use an evaluation model or a chat model available to Lens. Chat models can handle longer traces, at a
-              higher cost per trace.
+              Chat models can read longer traces and may cost more per trace.
             </p>
             {unavailable && !discoveryError && (
               <p className="text-xs text-muted-foreground">
@@ -378,94 +285,185 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
               </p>
             )}
           </div>
-          <div className="space-y-1.5">
-            <label htmlFor={thresholdId} className="text-xs font-medium">
-              Match threshold
-            </label>
-            <div className="flex items-center gap-1.5">
-              <Input
-                id={thresholdId}
-                type="number"
-                inputMode="numeric"
-                min={5}
-                max={95}
-                step={5}
-                value={Number.isNaN(draft.thresholdPercent) ? "" : draft.thresholdPercent}
-                aria-invalid={Boolean(problems.threshold)}
-                onChange={(event) =>
-                  setDraft((current) => ({
-                    ...current,
-                    thresholdPercent: event.target.valueAsNumber,
-                  }))
-                }
-              />
-              <span className="text-sm text-muted-foreground">%</span>
+          {modelConfigured && (
+            <div className="space-y-1.5">
+              <label htmlFor={thresholdId} className="text-xs font-medium">
+                Default match threshold
+              </label>
+              <div className="flex max-w-40 items-center gap-2">
+                <Input
+                  id={thresholdId}
+                  aria-label="Match threshold"
+                  type="number"
+                  inputMode="numeric"
+                  min={5}
+                  max={95}
+                  step={5}
+                  value={Number.isNaN(draft.thresholdPercent) ? "" : draft.thresholdPercent}
+                  aria-invalid={Boolean(problems.threshold)}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      thresholdPercent: event.target.valueAsNumber,
+                    }))
+                  }
+                />
+                <span className="text-sm text-muted-foreground">%</span>
+              </div>
+              <FieldError>{problems.threshold}</FieldError>
+              <p className="text-xs text-muted-foreground">Flag a trace when its score reaches this threshold.</p>
             </div>
-            <FieldError>{problems.threshold}</FieldError>
-            <p className="text-xs leading-5 text-muted-foreground">Flag a trace at or above this score.</p>
-          </div>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Lens sends trace content to the selected models automatically. Your providers may charge for these requests.
-        </p>
-      </section>
-      <div className="space-y-4 border-t pt-4">
-        <WatchPicker
-          label="Flag traces where"
-          options={SIGNAL_LIBRARY}
-          selected={picked}
-          onChange={pick}
-          onAddCustom={addRow}
-        />
-        {draft.rows.length > 0 && (
-          <ul aria-label="Signal settings" className="space-y-2">
-            {draft.rows.map((row) => (
-              <li key={row.key} className="space-y-3 rounded-md border p-3">
-                {!LIBRARY_QUESTIONS.has(row.question) && (
-                  <SignalFields
-                    row={row}
-                    problems={problems.rows.get(row.key)}
-                    onChange={changeRow}
-                    onRemove={() => setRows(draft.rows.filter((other) => other.key !== row.key))}
+          )}
+          <details className="text-xs text-muted-foreground">
+            <summary className="w-fit cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              Set up with a coding agent
+            </summary>
+            <SetupAgentPrompt goal="signals" featureConfigured={activeCount > 0} />
+          </details>
+        </section>
+      ) : selectedRow ? (
+        <section aria-label={addingSignal ? "Add signal" : "Edit signal"} className="space-y-5">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ml-2 text-muted-foreground"
+            disabled={save.isPending}
+            onClick={loadLatest}
+          >
+            <ArrowLeft aria-hidden="true" /> Back to signals
+          </Button>
+          <h3 className="text-base font-semibold">{addingSignal ? "Add signal" : selectedRow.name}</h3>
+          <SignalEditor
+            row={selectedRow}
+            defaults={draft}
+            custom={!LIBRARY_QUESTIONS.has(selectedRow.question)}
+            options={options}
+            loading={details.isPending || save.isPending}
+            unavailable={Boolean(selectedRow.model) && details.isSuccess && !knownModels.has(selectedRow.model ?? "")}
+            problems={problems.rows.get(selectedRow.key)}
+            onChange={changeRow}
+          />
+        </section>
+      ) : (
+        <>
+          <section aria-label="Flag traces" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold">Flag traces</h3>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground"
+                disabled={save.isPending}
+                onClick={() => {
+                  save.reset();
+                  setEditingDefaults(true);
+                }}
+              >
+                <Settings2 aria-hidden="true" /> Model settings
+              </Button>
+            </div>
+            <fieldset className="grid grid-cols-2 gap-x-4 gap-y-3">
+              <legend className="sr-only">Preset signals</legend>
+              {SIGNAL_LIBRARY.map((signal) => (
+                <label
+                  key={signal.id}
+                  className="flex cursor-pointer items-center gap-2.5 text-sm"
+                  title={signal.summary}
+                >
+                  <Checkbox
+                    disabled={save.isPending}
+                    checked={draft.rows.some((row) => row.question === signal.question)}
+                    onCheckedChange={(selected) => pick(signal, selected)}
                   />
-                )}
-                <SignalEvaluation
+                  {signal.name}
+                </label>
+              ))}
+            </fieldset>
+          </section>
+          <section aria-label="Your signals" className="border-t pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-medium">
+                Your signals{" "}
+                <span className="ml-1 font-normal text-muted-foreground">
+                  {draft.rows.filter((row) => row.enabled).length} on
+                </span>
+              </h3>
+              <Button variant="outline" size="sm" disabled={save.isPending} onClick={addRow}>
+                <Plus aria-hidden="true" /> Add signal
+              </Button>
+            </div>
+            {!draft.rows.length && (
+              <p className="py-8 text-sm text-muted-foreground">Choose a preset above or add a question of your own.</p>
+            )}
+            <ul aria-label="Signal settings" className="mt-1">
+              {[...draft.rows.filter((row) => row.enabled), ...draft.rows.filter((row) => !row.enabled)].map((row) => (
+                <SignalCard
+                  key={row.key}
                   row={row}
                   defaults={draft}
-                  options={options}
-                  loading={details.isPending}
-                  unavailable={Boolean(row.model) && details.isSuccess && !knownModels.has(row.model ?? "")}
-                  problem={problems.rows.get(row.key)?.threshold}
-                  onChange={changeRow}
+                  disabled={save.isPending}
+                  onOpen={() => {
+                    save.reset();
+                    setOpenRow(row.key);
+                  }}
+                  onToggle={(enabled) =>
+                    saveRows(draft.rows.map((other) => (other.key === row.key ? { ...other, enabled } : other)))
+                  }
                 />
-              </li>
-            ))}
-          </ul>
-        )}
-        {draft.rows.length === 0 && (
-          <p className="text-xs text-muted-foreground">Pick at least one signal to flag traces</p>
-        )}
-      </div>
-      <div className="flex items-center justify-end gap-3 border-t border-border pt-4">
-        {save.error && (
-          <p role="alert" className="text-sm text-destructive">
-            Could not save signals: {save.error.message}
-          </p>
-        )}
-        {save.isSuccess && !dirty && <p className="text-xs text-muted-foreground">Saved</p>}
-        <Button
-          disabled={!dirty || problems.any || modelUnverified || save.isPending}
-          onClick={() => save.mutate(next)}
-        >
-          {save.isPending ? "Saving…" : "Save signals"}
-        </Button>
-      </div>
-      <details className="text-xs text-muted-foreground">
-        <summary className="w-fit cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          Set up with a coding agent
-        </summary>
-        <SetupAgentPrompt goal="signals" featureConfigured={activeCount > 0} />
-      </details>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+      {showDefaults || editingSignal ? (
+        <div className="sticky bottom-0 z-10 -mx-1 space-y-3 border-t bg-background px-1 pb-1 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {selectedRow?.id ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-destructive"
+                disabled={save.isPending}
+                onClick={() => saveRows(draft.rows.filter((row) => row.key !== selectedRow.key))}
+              >
+                Delete signal
+              </Button>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2">
+              {modelConfigured && (
+                <Button variant="ghost" size="sm" disabled={save.isPending} onClick={loadLatest}>
+                  Cancel
+                </Button>
+              )}
+              <Button
+                disabled={
+                  !dirty || problems.any || modelUnverified || save.isPending || (!modelConfigured && !draft.model)
+                }
+                onClick={() => save.mutate(next)}
+              >
+                {save.isPending
+                  ? "Saving…"
+                  : !modelConfigured
+                    ? "Continue"
+                    : addingSignal
+                      ? "Add signal"
+                      : "Save changes"}
+              </Button>
+            </div>
+          </div>
+          {showDefaults && (
+            <p className="text-xs leading-5 text-muted-foreground">
+              Enabled signals send trace content to the selected models. Your providers may charge for these requests.
+            </p>
+          )}
+        </div>
+      ) : (
+        <p role="status" className="text-xs text-muted-foreground">
+          {save.isPending ? "Saving…" : save.isSuccess ? "Saved" : ""}
+        </p>
+      )}
     </div>
   );
 }

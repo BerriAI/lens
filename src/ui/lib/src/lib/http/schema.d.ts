@@ -46153,6 +46153,7 @@ export interface components {
         };
         /** Signal */
         Signal: {
+            enabled?: boolean;
             /** Id */
             id: string;
             /** Model */

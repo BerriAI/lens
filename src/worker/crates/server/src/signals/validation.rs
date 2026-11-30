@@ -46,6 +46,7 @@ impl Model {
                     false,
                     FieldKind::Optional(&FieldKind::Signals(Kind::Threshold)),
                 ),
+                ("enabled", false, FieldKind::Boolean),
             ],
         }
     }

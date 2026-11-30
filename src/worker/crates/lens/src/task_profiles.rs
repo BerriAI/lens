@@ -296,7 +296,9 @@ impl ProfileStore for ProfilesApi {
             .await
             .map_err(|_| ProfileStoreError::Unavailable)?;
         if !lens_signals::enabled(&config)
-            || !config.signals.iter().any(|signal| signal.id == signal_id)
+            || !config
+                .enabled_signals()
+                .any(|signal| signal.id == signal_id)
         {
             return Ok(None);
         }

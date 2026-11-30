@@ -3,8 +3,11 @@ import type { AnalysisModelInfo, Signal, SignalConfig } from "./types";
 export const isDecisionsMode = (mode: string | null | undefined): boolean =>
   mode === "decisions" || mode === "evaluation";
 
+export const enabledSignals = (config: SignalConfig): Signal[] =>
+  (config.signals ?? []).filter((signal) => signal.enabled !== false);
+
 export const configuredSignals = (config?: SignalConfig): Signal[] =>
-  (config?.signals ?? []).filter((signal) => Boolean(signal.model || config?.model));
+  (config?.signals ?? []).filter((signal) => signal.enabled !== false && Boolean(signal.model || config?.model));
 
 export const signalsConfigured = (config: SignalConfig): boolean => configuredSignals(config).length > 0;
 

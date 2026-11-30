@@ -144,8 +144,7 @@ pub async fn enqueue(
     }
     let mut changes = Vec::new();
     for signal in config
-        .signals
-        .iter()
+        .enabled_signals()
         .filter(|signal| !signal.effective_model(config).is_empty())
     {
         let Some(score) = attempt
