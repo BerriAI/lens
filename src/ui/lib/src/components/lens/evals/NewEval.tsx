@@ -79,9 +79,8 @@ export function NewEval({
       >
         <div className="lens-page-body grid max-w-3xl gap-4 text-sm">
           <p className="text-sm leading-6 text-muted-foreground">
-            Choose an agent API or code entry point. Saving an eval does not
-            execute your agent. Run its cases locally or in CI to see results
-            here
+            Choose an agent API or code entry point. Save the eval to see its
+            run options.
           </p>
           {datasets.isError && (
             <div role="alert" className="lens-panel space-y-2 p-4">
