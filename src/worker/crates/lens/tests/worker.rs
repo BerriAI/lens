@@ -1295,6 +1295,8 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
         .mount(&server)
         .await;
     let calls = AtomicUsize::new(0);
+    let recovered = Arc::new(Mutex::new(String::new()));
+    let history = recovered.clone();
     Mock::given(method("POST"))
         .and(path("/replay/lens-test/job-test/model"))
         .respond_with(move |request: &Request| {
@@ -1304,7 +1306,16 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
             let call = calls.fetch_add(1, Ordering::SeqCst);
             let overflow = matches!(call, 0 | 1 | 4);
             let content = match call {
-                0 | 1 | 4 => json!({}),
+                0 | 1 => json!({}),
+                4 => {
+                    let page = &last["tool_results"][0];
+                    history
+                        .lock()
+                        .unwrap()
+                        .push_str(page["excerpt"].as_str().unwrap());
+                    assert!(page["next_request"].is_object());
+                    json!({})
+                }
                 2 | 5 => {
                     assert_eq!(
                         model.messages.last().unwrap().role,
@@ -1318,25 +1329,25 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
                     assert_eq!(last["resume_history_request"]["turn_end"], 0);
                     json!({"tools":[last["resume_history_request"].clone()]})
                 }
-                7 => {
+                7.. => {
                     let page = &last["tool_results"][0];
-                    assert!(
-                        page["excerpt"]
-                            .as_str()
-                            .unwrap()
-                            .contains("END_OF_ASSIGNMENT")
-                    );
-                    assert!(page["next_request"].is_null());
-                    json!({"result":{"observations":[]}})
+                    history
+                        .lock()
+                        .unwrap()
+                        .push_str(page["excerpt"].as_str().unwrap());
+                    if page["next_request"].is_null() {
+                        json!({"result":{"observations":[]}})
+                    } else {
+                        json!({"tools":[page["next_request"]]})
+                    }
                 }
-                _ => panic!("Unexpected recovery call"),
             };
             ResponseTemplate::new(200).set_body_json(
                 json!({"content":content.to_string(),"cost":0,"context_exceeded":overflow}),
             )
         })
-        .expect(8)
-        .up_to_n_times(8)
+        .expect(8..=16)
+        .up_to_n_times(16)
         .mount(&server)
         .await;
     let client = client(&server);
@@ -1350,6 +1361,7 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
     )
     .await
     .unwrap();
+    let task = format!("{}END_OF_ASSIGNMENT", "x".repeat(9000));
     let result = agent::run::<wire::Extraction>(
         &serde_json::from_value(fixture()).unwrap(),
         &workspace,
@@ -1357,11 +1369,13 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
             stage: "test",
             task: "Recover assignment".into(),
             purpose: wire::ModelRequestPurpose::Extract,
-            supplied: json!({"task":format!("{}END_OF_ASSIGNMENT", "x".repeat(9000))}),
+            supplied: json!({"task":task}),
         },
         &tracker,
     )
     .await
     .unwrap();
     assert!(result.observations.is_empty());
+    let journal: Value = serde_json::from_str(&recovered.lock().unwrap()).unwrap();
+    assert_eq!(journal["initial_context"]["supplied"]["task"], task);
 }
