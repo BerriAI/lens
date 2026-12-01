@@ -16,6 +16,7 @@ export interface ReportRequest {
   agents: string[];
   filters: { key: string; value: string }[];
   signal_id?: string;
+  max_traces?: number;
   budget_usd: number;
 }
 

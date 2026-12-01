@@ -57,6 +57,14 @@ export function reportTimeRangeError(
   return null;
 }
 
+export function reportTraceLimitError(value: string): string | null {
+  if (!value.trim()) return null;
+  const limit = Number(value);
+  return Number.isInteger(limit) && limit >= 1 && limit <= 1000
+    ? null
+    : "Choose a whole number from 1 to 1,000, or leave Maximum traces blank.";
+}
+
 function Choice({
   label,
   value,
@@ -142,12 +150,16 @@ export function ReportForm({
   const [signal, setSignal] = useState(initial?.signal_id ?? "");
   const [filters, setFilters] = useState(initial?.filters ?? []);
   const [budget, setBudget] = useState(String(initial?.budget_usd ?? 10));
+  const [maxTraces, setMaxTraces] = useState(
+    initial?.max_traces === undefined ? "" : String(initial.max_traces),
+  );
   const endMs = new Date(end).getTime();
   const startMs =
     period === "custom"
       ? new Date(start).getTime()
       : endMs - Number(period) * 86_400_000;
   const dateError = reportTimeRangeError(startMs, endMs);
+  const traceLimitError = reportTraceLimitError(maxTraces);
   const validBudget = Number(budget) >= 0.000001 && Number(budget) <= 10;
   const completeFilters = filters.every(
     ({ key, value }) => Boolean(key.trim()) === Boolean(value.trim()),
@@ -159,7 +171,12 @@ export function ReportForm({
   const validScope =
     allAgents || (selected.length > 0 && selected.length <= 25);
   const valid =
-    !dateError && validBudget && completeFilters && validText && validScope;
+    !dateError &&
+    !traceLimitError &&
+    validBudget &&
+    completeFilters &&
+    validText &&
+    validScope;
   const request = useMemo<ReportRequest | null>(
     () =>
       valid
@@ -177,6 +194,7 @@ export function ReportForm({
                 value: value.trim(),
               })),
             ...(signal ? { signal_id: signal } : {}),
+            ...(maxTraces.trim() ? { max_traces: Number(maxTraces) } : {}),
             budget_usd: Number(budget),
           }
         : null,
@@ -192,6 +210,7 @@ export function ReportForm({
       filters,
       signal,
       budget,
+      maxTraces,
     ],
   );
   const [settled, setSettled] = useState<ReportRequest | null>(null);
@@ -439,17 +458,40 @@ export function ReportForm({
             </Button>
           </div>
         </details>
-        <label className="grid max-w-xs gap-2 text-sm font-medium">
-          Analysis spending limit (USD)
-          <Input
-            type="number"
-            min="0.000001"
-            max="10"
-            step="any"
-            value={budget}
-            onChange={(event) => setBudget(event.target.value)}
-          />
-        </label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="grid content-start gap-2 text-sm font-medium">
+            Analysis spending limit (USD)
+            <Input
+              type="number"
+              min="0.000001"
+              max="10"
+              step="any"
+              value={budget}
+              onChange={(event) => setBudget(event.target.value)}
+            />
+          </label>
+          <div className="space-y-2">
+            <label className="grid gap-2 text-sm font-medium">
+              Maximum traces (optional)
+              <Input
+                type="number"
+                min="1"
+                max="1000"
+                step="1"
+                placeholder="100"
+                value={maxTraces}
+                aria-describedby="report-max-traces-help"
+                onChange={(event) => setMaxTraces(event.target.value)}
+              />
+            </label>
+            <p
+              id="report-max-traces-help"
+              className="text-xs text-muted-foreground"
+            >
+              Leave blank to select up to 100 traces. Maximum 1,000.
+            </p>
+          </div>
+        </div>
       </fieldset>
       <div className="space-y-3">
         <div
@@ -466,6 +508,8 @@ export function ReportForm({
             </p>
           ) : dateError ? (
             <p role="alert">{dateError}</p>
+          ) : traceLimitError ? (
+            <p role="alert">{traceLimitError}</p>
           ) : !validBudget ? (
             <p role="alert">
               Choose a spending limit between $0.000001 and $10.

@@ -30,6 +30,7 @@ use backend::ReportProgress;
 
 const TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const PREFIX: &str = "report/";
+const MAX_TRACES: u32 = 1000;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -99,10 +100,16 @@ struct Request {
     filters: Vec<MetadataFilter>,
     #[serde(default)]
     signal_id: Option<SavedSignalId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_traces: Option<u32>,
     budget_usd: f64,
 }
 
 impl Request {
+    fn sample_size(&self) -> u32 {
+        self.max_traces.unwrap_or(SAMPLE_SIZE)
+    }
+
     fn question(&self) -> &str {
         if self.question.trim().is_empty() {
             self.template.question()
@@ -142,6 +149,9 @@ impl Request {
             return Err(Error::Invalid(
                 "Choose a report budget between $0.000001 and $10",
             ));
+        }
+        if !(1..=MAX_TRACES).contains(&self.sample_size()) {
+            return Err(Error::Invalid("Choose a maximum of 1 to 1,000 traces"));
         }
         Ok(())
     }
@@ -461,7 +471,7 @@ async fn prepare<R: SessionRepository>(
     let selection = ActivitySelection {
         filters: request.filters.clone(),
         signal_id: request.signal_id.clone(),
-        sample_size: std::num::NonZeroU64::new(SAMPLE_SIZE.into()),
+        sample_size: std::num::NonZeroU64::new(request.sample_size().into()),
         ..ActivitySelection::default()
     };
     let mut plan = Plan {
@@ -484,7 +494,7 @@ async fn prepare<R: SessionRepository>(
                 start: request.start.timestamp_millis() as u64,
                 end: request.end.timestamp_millis() as u64,
                 offset: 0,
-                page_size: SAMPLE_SIZE,
+                page_size: request.sample_size(),
                 preview: false,
                 cursor: "",
             },
@@ -585,6 +595,44 @@ mod tests {
             } else {
                 question
             }
+        );
+    }
+
+    #[rstest]
+    #[case::default(None, SAMPLE_SIZE, true)]
+    #[case::smaller(Some(1), 1, true)]
+    #[case::larger(Some(MAX_TRACES), MAX_TRACES, true)]
+    #[case::zero(Some(0), 0, false)]
+    #[case::too_large(Some(MAX_TRACES + 1), MAX_TRACES + 1, false)]
+    fn request_validates_and_preserves_trace_limit(
+        #[case] max_traces: Option<u32>,
+        #[case] selected: u32,
+        #[case] valid: bool,
+    ) {
+        let now = Utc::now();
+        let request: Request = serde_json::from_value(json!({
+            "template": "cost", "start": now - TimeDelta::days(1), "end": now,
+            "budget_usd": 1, "max_traces": max_traces,
+        }))
+        .unwrap();
+        assert_eq!(request.validate(now).is_ok(), valid);
+        assert_eq!(request.sample_size(), selected);
+        let restored: Request =
+            serde_json::from_value(serde_json::to_value(request).unwrap()).unwrap();
+        assert_eq!(restored.max_traces, max_traces);
+    }
+
+    #[rstest]
+    #[case::negative(json!(-1))]
+    #[case::fractional(json!(1.5))]
+    fn request_rejects_non_integer_trace_limit(#[case] max_traces: serde_json::Value) {
+        let now = Utc::now();
+        assert!(
+            serde_json::from_value::<Request>(json!({
+                "template": "cost", "start": now - TimeDelta::days(1), "end": now,
+                "budget_usd": 1, "max_traces": max_traces,
+            }))
+            .is_err()
         );
     }
 }

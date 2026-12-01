@@ -132,7 +132,7 @@ it("opens completed reports for returning users with a direct route back to temp
   );
 });
 
-it("plans the edited question and instructions for explicit agents and restores a failed request", async () => {
+it("plans the edited question and trace limit for explicit agents and restores a failed request", async () => {
   const planned = vi.fn();
   const submitted = vi.fn();
   network.mockImplementation(async (input, init) => {
@@ -176,6 +176,12 @@ it("plans the edited question and instructions for explicit agents and restores 
   fireEvent.change(screen.getByRole("textbox", { name: "What to look for" }), {
     target: { value: request.instructions },
   });
+  fireEvent.change(
+    screen.getByRole("spinbutton", { name: "Maximum traces (optional)" }),
+    {
+      target: { value: "25" },
+    },
+  );
   await user.click(screen.getByRole("button", { name: "Agents", exact: true }));
   await user.click(
     screen.getByRole("checkbox", { name: "Support", exact: true }),
@@ -197,6 +203,7 @@ it("plans the edited question and instructions for explicit agents and restores 
       instructions: request.instructions,
       agents: ["Support"],
       budget_usd: 10,
+      max_traces: 25,
     }),
   );
   expect(submitted).not.toHaveBeenCalled();
@@ -212,6 +219,9 @@ it("plans the edited question and instructions for explicit agents and restores 
   expect(screen.getByRole("textbox", { name: "What to look for" })).toHaveValue(
     request.instructions,
   );
+  expect(
+    screen.getByRole("spinbutton", { name: "Maximum traces (optional)" }),
+  ).toHaveValue(25);
   expect(
     screen.getByRole("button", { name: "Agents", exact: true }),
   ).toHaveTextContent("Support");

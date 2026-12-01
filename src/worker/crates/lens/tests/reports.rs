@@ -112,7 +112,7 @@ const LATE_SPAN: &str = "0000000000000041";
 const LATE_QUOTE: &str =
     "lookup_tool returned permission_denied; python3 support_handoff.py completed the transfer";
 
-fn late_evidence_trace(nanos: i64) -> Value {
+fn late_evidence_trace(nanos: i64, trace_id: &str) -> Value {
     let spans = (1..=65).map(|index| {
         let content = if index == 65 {
             format!("{}{}", "recorded context ".repeat(80), LATE_QUOTE)
@@ -120,7 +120,7 @@ fn late_evidence_trace(nanos: i64) -> Value {
             "Routine context recorded before the lookup outcome.".into()
         };
         let mut span = json!({
-            "traceId":"01020304050607080102030405060708",
+            "traceId":trace_id,
             "spanId":format!("{index:016x}"), "name":format!("Support step {index}"),
             "startTimeUnixNano":(nanos + index).to_string(),
             "endTimeUnixNano":(nanos + index + 100_000).to_string(),
@@ -252,7 +252,10 @@ async fn report_reads_late_evidence_through_model_tools_and_synthesizes_verified
     let ingestion = client
         .post(format!("{}/v1/traces", server.url))
         .bearer_auth(key["key"].as_str().unwrap())
-        .json(&late_evidence_trace(nanos))
+        .json(&json!({"resourceSpans":[
+            late_evidence_trace(nanos, "01020304050607080102030405060708")["resourceSpans"][0],
+            late_evidence_trace(nanos, "02020304050607080102030405060708")["resourceSpans"][0]
+        ]}))
         .send()
         .await
         .unwrap();
@@ -260,13 +263,29 @@ async fn report_reads_late_evidence_through_model_tools_and_synthesizes_verified
     let endpoint = format!("{}/lens/admin/reports", server.url);
     let question = "Which support handoffs should we fix?";
     let instructions = "Inspect permission failures and the visible handoff outcome.";
+    let body = json!({
+        "template":"cost","question":question,"instructions":instructions,
+        "start":now-TimeDelta::hours(1),"end":Utc::now(),"budget_usd":1.0,
+        "max_traces":1
+    });
+    let plan: Value = client
+        .post(format!("{endpoint}/plan"))
+        .bearer_auth(ADMIN)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(plan["metrics"]["traces"], 2, "{plan}");
+    assert_eq!(plan["sampled_traces"], 1, "{plan}");
     let accepted: Value = client
         .post(&endpoint)
         .bearer_auth(ADMIN)
-        .json(&json!({
-            "template":"cost","question":question,"instructions":instructions,
-            "start":now-TimeDelta::hours(1),"end":Utc::now(),"budget_usd":1.0
-        }))
+        .json(&body)
         .send()
         .await
         .unwrap()
@@ -297,6 +316,7 @@ async fn report_reads_late_evidence_through_model_tools_and_synthesizes_verified
     .unwrap();
     assert_eq!(progress["status"], "running", "{progress}");
     assert_eq!(progress["sampled_traces"], 1);
+    assert_eq!(progress["metrics"]["traces"], 2);
     assert!(progress["completed_at"].is_null());
     let completed: Value = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
@@ -320,6 +340,8 @@ async fn report_reads_late_evidence_through_model_tools_and_synthesizes_verified
     assert_eq!(completed["status"], "completed", "{completed}");
     assert_eq!(completed["question"], question);
     assert_eq!(completed["request"]["instructions"], instructions);
+    assert_eq!(completed["request"]["max_traces"], 1);
+    assert_eq!(completed["progress"]["coverage"]["selected"], 1);
     assert!(completed["completed_at"].as_str().is_some());
     assert_eq!(completed["document"], document);
     assert!(
