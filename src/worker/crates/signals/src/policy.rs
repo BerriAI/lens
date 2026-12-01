@@ -14,8 +14,7 @@ use crate::Error;
 pub fn config_key(config: &SignalConfig) -> String {
     let single_model = single_model(config);
     let signals = config
-        .signals
-        .iter()
+        .enabled_signals()
         .map(|signal| {
             let mut value = serde_json::json!({"id":signal.id,"question":signal.question});
             if single_model.is_none() {
@@ -33,8 +32,7 @@ pub fn config_key(config: &SignalConfig) -> String {
 
 fn single_model(config: &SignalConfig) -> Option<&str> {
     let mut models = config
-        .signals
-        .iter()
+        .enabled_signals()
         .map(|signal| signal.effective_model(config));
     let first = models.next().unwrap_or(&config.model);
     models.all(|model| model == first).then_some(first)
@@ -42,8 +40,7 @@ fn single_model(config: &SignalConfig) -> Option<&str> {
 
 pub fn enabled(config: &SignalConfig) -> bool {
     config
-        .signals
-        .iter()
+        .enabled_signals()
         .any(|signal| !signal.effective_model(config).is_empty())
 }
 
@@ -168,8 +165,7 @@ pub fn trace_signals(
     }
     result.status = TraceSignalStatus::Classified;
     result.flags = config
-        .signals
-        .iter()
+        .enabled_signals()
         .filter(|signal| !signal.effective_model(config).is_empty())
         .filter_map(|signal| {
             data.scores

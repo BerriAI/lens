@@ -13,7 +13,7 @@ import { catalog } from "../../optimizations/model";
 import type { DemoStorage } from "./storage";
 import { demoEvalsApi } from "./demoEvals";
 import { recordedHistory } from "../../model/frequency";
-import { DEFAULT_SIGNAL_THRESHOLD } from "../../model/signals";
+import { DEFAULT_SIGNAL_THRESHOLD, enabledSignals } from "../../model/signals";
 import type { SignalConfig, SignalAlertView, SignalOverview } from "../../model/types";
 import { demoProfilesApi } from "./demoProfiles";
 
@@ -38,7 +38,8 @@ const DEMO_SIGNALS = [
   },
 ];
 
-function demoSignals(data: LensDemoData): SignalOverview["matches"] {
+function demoSignals(data: LensDemoData, config: SignalConfig): SignalOverview["matches"] {
+  const enabled = new Set(enabledSignals(config).map((signal) => signal.id));
   return data.runs.flatMap(({ trace, details }) => {
     const responseId = trace.spans.find((span) => span.type === "llm")?.span_id;
     const response = details.find((span) => span.span_id === responseId);
@@ -47,7 +48,7 @@ function demoSignals(data: LensDemoData): SignalOverview["matches"] {
       : response?.output.includes("40% faster")
         ? DEMO_SIGNALS[1]
         : null;
-    if (!signal || !response) return [];
+    if (!signal || !response || !enabled.has(signal.id)) return [];
     return [
       {
         trace_id: trace.summary.trace_id,
@@ -199,15 +200,18 @@ function demoLensApi(data: LensDemoData, storage?: DemoStorage): LensApi {
       truncated: false,
       matches: [],
     }),
-    signalOverview: async () => ({
-      since: new Date(Date.now() - 86_400_000).toISOString(),
-      limit: 500,
-      truncated: false,
-      evaluated: demoSignals(data).length,
-      failed: 0,
-      partial: 0,
-      matches: demoSignals(data),
-    }),
+    signalOverview: async () => {
+      const matches = demoSignals(data, signalConfig);
+      return {
+        since: new Date(Date.now() - 86_400_000).toISOString(),
+        limit: 500,
+        truncated: false,
+        evaluated: matches.length,
+        failed: 0,
+        partial: 0,
+        matches,
+      };
+    },
     saveSignalConfig: async (config) => {
       signalConfig = config;
       return config;
@@ -257,7 +261,7 @@ const summariesIn = (data: LensDemoData, startMs: number, endMs: number) =>
     .map((item) => item.trace.summary)
     .filter((trace) => Date.parse(trace.start_time) >= startMs && Date.parse(trace.start_time) <= endMs);
 
-function demoTracesApi(data: LensDemoData): TracesApi {
+function demoTracesApi(data: LensDemoData, lens: Pick<LensApi, "signalConfig">): TracesApi {
   const run = (traceId: string) => data.runs.find(({ trace }) => trace.summary.trace_id === traceId);
   const feedback = demoFeedback(data.runs);
   const feedbackFor = (traceId: string) => feedback.filter((entry) => entry.trace_id === traceId);
@@ -312,17 +316,19 @@ function demoTracesApi(data: LensDemoData): TracesApi {
           finding_count: assessed.length ? findings.size : null,
         };
       }),
-    signals: async (traces) =>
-      traces.map(
+    signals: async (traces) => {
+      const matches = demoSignals(data, await lens.signalConfig());
+      return traces.map(
         (trace) =>
-          demoSignals(data).find((match) => match.trace_id === trace.trace_id) ?? {
+          matches.find((match) => match.trace_id === trace.trace_id) ?? {
             ...trace,
             status: "unclassified" as const,
             flags: [],
             model: "",
             classified_at: null,
           },
-      ),
+      );
+    },
     feedbackSummary: async (traces) =>
       traces.map((trace) => {
         const scores = feedbackFor(trace.trace_id).map((entry) => entry.score);
@@ -392,7 +398,7 @@ export function createLensDemo(now = Date.now(), storage?: DemoStorage): LensSer
     accessToken: "lens-demo",
     lens,
     optimizations: createOptimizationStore(data, lens.datasets, storage, now),
-    traces: demoTracesApi(data),
+    traces: demoTracesApi(data, lens),
     profiles: demoProfilesApi(data, async ({ startMs, endMs }, agent) => {
       const counts = new Map<string, number>();
       for (const run of data.runs) {

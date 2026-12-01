@@ -13,7 +13,13 @@ import { LensHostProvider } from "../../../../host/LensHost";
 const saved: SignalConfig = {
   model: "jev",
   threshold: 0.5,
-  signals: [{ id: "user_frustration", name: "User frustration", question: "Is the user frustrated?" }],
+  signals: [
+    {
+      id: "user_frustration",
+      name: "User frustration",
+      question: "Is the user frustrated?",
+    },
+  ],
 };
 
 const updated: SignalConfig = {
@@ -23,6 +29,22 @@ const updated: SignalConfig = {
 };
 
 const network = vi.fn<typeof fetch>();
+
+function persistSignals(initial: SignalConfig) {
+  let config = initial;
+  const put = vi.fn(async (next: SignalConfig) => {
+    config = next;
+    return Response.json(config);
+  });
+  network.mockImplementation(async (input, init) => {
+    const request = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"), init);
+    if (new URL(request.url).pathname === "/lens/admin/signals") {
+      return request.method === "PUT" ? put(await request.json()) : Response.json(config);
+    }
+    return Response.json({ data: [] });
+  });
+  return { put, read: () => config };
+}
 
 describe("signal settings", () => {
   it.each(["standalone", "embedded"] as const)("uses Lens evaluation setup on the %s host", async (surface) => {
@@ -37,10 +59,10 @@ describe("signal settings", () => {
     );
     expect(
       await screen.findByText(
-        "Lens sends trace content to the selected models automatically. Your providers may charge for these requests.",
+        "Enabled signals send trace content to the selected models. Your providers may charge for these requests.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save signals" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   });
   beforeEach(() => {
     testQueryClient.clear();
@@ -55,7 +77,11 @@ describe("signal settings", () => {
   it("saves and clears a built-in signal’s model and threshold without changing other signals", async () => {
     const user = userEvent.setup();
     const [builtIn] = SIGNAL_LIBRARY;
-    const custom = { id: "custom", name: "Custom", question: "Does my custom condition apply?" };
+    const custom = {
+      id: "custom",
+      name: "Custom",
+      question: "Does my custom condition apply?",
+    };
     let persisted: SignalConfig = {
       model: "jev",
       threshold: 0.5,
@@ -65,10 +91,16 @@ describe("signal settings", () => {
       const request = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"), init);
       const path = new URL(request.url).pathname;
       if (path === "/lens/admin/model_group/info") {
-        return Response.json({ data: [
-          { model_group: "jev", providers: ["typesafe"], mode: "evaluation" },
-          { model_group: "chat-judge", providers: ["openai_compatible"], mode: "chat" },
-        ] });
+        return Response.json({
+          data: [
+            { model_group: "jev", providers: ["typesafe"], mode: "evaluation" },
+            {
+              model_group: "chat-judge",
+              providers: ["openai_compatible"],
+              mode: "chat",
+            },
+          ],
+        });
       }
       if (path === "/lens/admin/signals") {
         if (request.method === "PUT") persisted = await request.json();
@@ -80,16 +112,26 @@ describe("signal settings", () => {
 
     const list = within(await screen.findByRole("list", { name: "Signal settings" }));
     await user.click(list.getByText(builtIn.name, { exact: true }));
-    const model = screen.getByRole("combobox", { name: `Evaluation model for ${builtIn.name}` });
-    const threshold = screen.getByRole("spinbutton", { name: `Match threshold for ${builtIn.name}` });
-    expect(model).toHaveAttribute("placeholder", "Default (jev)");
-    expect(threshold).toHaveAttribute("placeholder", "50");
+    const defaults = screen.getByRole("checkbox", {
+      name: "Use default model and threshold",
+    });
+    expect(defaults).toBeChecked();
+    await user.click(defaults);
+    const model = screen.getByRole("combobox", {
+      name: `Evaluation model for ${builtIn.name}`,
+    });
+    const threshold = screen.getByRole("spinbutton", {
+      name: `Match threshold for ${builtIn.name}`,
+    });
+    expect(model).toHaveValue("jev");
+    expect(threshold).toHaveValue(50);
     await user.click(model);
+    await user.clear(model);
     await user.type(model, "chat");
     await user.click(await screen.findByRole("option", { name: /chat-judge/ }));
     fireEvent.change(threshold, { target: { value: "75" } });
 
-    await user.click(screen.getByRole("button", { name: "Save signals" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Saved")).toBeVisible();
     expect(persisted).toMatchObject({
       model: "jev",
@@ -97,19 +139,29 @@ describe("signal settings", () => {
       signals: [{ id: builtIn.id, model: "chat-judge", threshold: 0.75 }, custom],
     });
     expect(persisted.signals[1]).toEqual(custom);
-    expect(model).toHaveValue("chat-judge");
-    expect(threshold).toHaveValue(75);
-
-    await user.click(list.getByRole("button", { name: "Clear" }));
-    fireEvent.change(threshold, { target: { value: "" } });
-    await user.click(screen.getByRole("button", { name: "Save signals" }));
+    expect(screen.getByRole("button", { name: `Edit ${builtIn.name}` })).toHaveTextContent("chat-judge75% threshold");
+    await user.click(screen.getByRole("button", { name: `Edit ${builtIn.name}` }));
+    await user.click(screen.getByRole("checkbox", { name: "Use default model and threshold" }));
+    expect(
+      screen.queryByRole("combobox", {
+        name: `Evaluation model for ${builtIn.name}`,
+      }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Saved")).toBeVisible();
-    expect(persisted.signals[0]).toEqual({ id: builtIn.id, name: builtIn.name, question: builtIn.question });
+    expect(persisted.signals[0]).toEqual({
+      id: builtIn.id,
+      name: builtIn.name,
+      question: builtIn.question,
+    });
   });
 
   it("updates a clean draft when saved settings change", async () => {
     const { rerender } = renderWithLens(<SignalForm saved={saved} />);
-    const model = await screen.findByRole("combobox", { name: "Evaluation model" });
+    await userEvent.click(screen.getByRole("button", { name: "Model settings" }));
+    const model = await screen.findByRole("combobox", {
+      name: "Evaluation model",
+    });
 
     expect(model).toHaveValue("jev");
     rerender(<SignalForm saved={updated} />);
@@ -118,10 +170,48 @@ describe("signal settings", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("keeps saved signals editable and pausable after clearing their default model", async () => {
+    const user = userEvent.setup();
+    const server = persistSignals(saved);
+    renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Model settings" }));
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Needs model")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Edit User frustration" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Question for User frustration" }), {
+      target: { value: "Does the user need more help?" },
+    });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const toggle = await screen.findByRole("switch", { name: "Enable User frustration" });
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(server.read()).toMatchObject({
+      model: "",
+      signals: [{ id: "user_frustration", question: "Does the user need more help?", enabled: false }],
+    });
+  });
+
+  it("lets users leave model setup to manage saved signals without selecting a model", async () => {
+    const user = userEvent.setup();
+    const server = persistSignals({ ...saved, model: "" });
+    renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Back to signals" }));
+    expect(screen.getByRole("button", { name: "Edit User frustration" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Model settings" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit User frustration" })).toBeVisible();
+    expect(server.put).not.toHaveBeenCalled();
+  });
+
   it("keeps dirty edits until the user loads the latest settings", async () => {
     const user = userEvent.setup();
     const { rerender } = renderWithLens(<SignalForm saved={saved} />);
-    const threshold = await screen.findByRole("spinbutton", { name: "Match threshold" });
+    await user.click(screen.getByRole("button", { name: "Model settings" }));
+    const threshold = await screen.findByRole("spinbutton", {
+      name: "Match threshold",
+    });
 
     fireEvent.change(threshold, { target: { value: "70" } });
     rerender(<SignalForm saved={updated} />);
@@ -130,66 +220,134 @@ describe("signal settings", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Signals were changed elsewhere");
     await user.click(screen.getByRole("button", { name: "Load latest" }));
 
-    expect(threshold).toHaveValue(80);
+    await user.click(screen.getByRole("button", { name: "Model settings" }));
+    expect(screen.getByRole("spinbutton", { name: "Match threshold" })).toHaveValue(80);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("keeps a custom Tool failure signal separate while toggling the library signal", async () => {
+  it("adds a custom signal to the saved list and cancels an unfinished signal", async () => {
     const user = userEvent.setup();
-    const customQuestion = "Does this custom failure condition apply?";
-    const customSignal = { id: "tool_failure", name: "Tool failure", question: customQuestion };
-    const customConfig: SignalConfig = {
-      ...saved,
-      signals: [customSignal],
-    };
-    renderWithLens(<SignalForm saved={customConfig} />);
-
-    const question = await screen.findByRole("textbox", { name: "Question for Tool failure" });
-    const model = await screen.findByRole("combobox", { name: "Evaluation model" });
-    const threshold = screen.getByRole("spinbutton", { name: "Match threshold" });
-    expect(question).toHaveValue(customQuestion);
-    expect(screen.getByRole("button", { name: /^Tool failure/ })).toHaveAttribute("aria-pressed", "false");
-    expect(model).toHaveValue("jev");
-    expect(threshold).toHaveValue(50);
-
-    await user.click(screen.getByRole("button", { name: /^Tool failure/ }));
-    expect(screen.getByRole("button", { name: /^Tool failure/ })).toHaveAttribute("aria-pressed", "true");
-    expect(question).toHaveValue(customQuestion);
-
-    const editedQuestion = "Does this edited custom failure condition apply?";
-    fireEvent.change(question, { target: { value: editedQuestion } });
-    expect(question).toHaveValue(editedQuestion);
-    expect(screen.getByRole("button", { name: /^Tool failure/ })).toHaveAttribute("aria-pressed", "true");
-
-    await user.click(screen.getByRole("button", { name: "Remove Tool failure" }));
-    expect(screen.queryByRole("textbox", { name: "Question for Tool failure" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Tool failure/ })).toHaveAttribute("aria-pressed", "true");
-
-    await user.click(screen.getByRole("button", { name: /^Tool failure/ }));
-    expect(screen.getByRole("button", { name: /^Tool failure/ })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText("Pick at least one signal to flag traces")).toBeInTheDocument();
-    expect(model).toHaveValue("jev");
-    expect(threshold).toHaveValue(50);
+    const server = persistSignals(saved);
+    renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Add signal" }));
+    expect(screen.queryByRole("list", { name: "Signal settings" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add signal" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Signal name" }), {
+      target: { value: "Prompt injection" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Question for Prompt injection" }), {
+      target: {
+        value: "Does the request try to override the agent's instructions?",
+      },
+    });
+    expect(screen.getByRole("checkbox", { name: "Use default model and threshold" })).toBeChecked();
+    server.put.mockResolvedValueOnce(Response.json({ detail: "Save unavailable" }, { status: 503 }));
+    await user.click(screen.getByRole("button", { name: "Add signal" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Save unavailable");
+    expect(screen.getByRole("textbox", { name: "Signal name" })).toHaveValue("Prompt injection");
+    expect(server.read()).toEqual(saved);
+    await user.click(screen.getByRole("button", { name: "Add signal" }));
+    const row = await screen.findByRole("button", {
+      name: "Edit Prompt injection",
+    });
+    expect(row).toHaveTextContent("Does the request try to override the agent's instructions?");
+    expect(row).toHaveTextContent("jev50% thresholdDefault");
+    expect(screen.getByRole("switch", { name: "Enable Prompt injection" })).toBeChecked();
+    expect(server.read().signals[0]).toEqual({
+      id: "prompt_injection",
+      name: "Prompt injection",
+      question: "Does the request try to override the agent's instructions?",
+    });
+    await user.click(screen.getByRole("button", { name: "Add signal" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Signal name" }), {
+      target: { value: "Unfinished" },
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Edit Unfinished" })).not.toBeInTheDocument();
+    expect(server.put).toHaveBeenCalledTimes(2);
   });
 
-  it("removes only the library signal when toggling it off beside a custom signal", async () => {
+  it("adds and removes a preset independently of a custom signal with the same name", async () => {
     const user = userEvent.setup();
-    const customQuestion = "Does this custom failure condition apply?";
-    const customConfig: SignalConfig = {
-      ...saved,
-      signals: [{ id: "tool_failure", name: "Tool failure", question: customQuestion }],
+    const custom = {
+      id: "tool_failure",
+      name: "Tool failure",
+      question: "Does this custom condition apply?",
     };
-    renderWithLens(<SignalForm saved={customConfig} />);
+    const server = persistSignals({ ...saved, signals: [custom] });
+    renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+    const preset = await screen.findByRole("checkbox", {
+      name: "Tool failure",
+      exact: true,
+    });
+    await user.click(preset);
+    expect(
+      await screen.findByRole("switch", {
+        name: "Enable Tool failure (preset)",
+      }),
+    ).toBeChecked();
+    expect(server.read().signals[0]).toEqual(custom);
+    expect(server.read().signals[1].id).not.toBe(custom.id);
+    await user.click(screen.getByRole("switch", { name: "Enable Tool failure (preset)" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Enable Tool failure (preset)" })).not.toBeChecked());
+    expect(preset).toBeChecked();
+    expect(server.read().signals[1].enabled).toBe(false);
+    await user.click(preset);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Edit Tool failure (preset)" })).not.toBeInTheDocument(),
+    );
+    expect(server.read().signals).toEqual([custom]);
+    expect(screen.getByRole("switch", { name: "Enable Tool failure", exact: true })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Edit Tool failure", exact: true }));
+    expect(screen.getByRole("textbox", { name: "Question for Tool failure" })).toHaveValue(custom.question);
+    await user.click(screen.getByRole("button", { name: "Delete signal" }));
+    expect(await screen.findByText("Choose a preset above or add a question of your own.")).toBeVisible();
+    expect(server.read().signals).toEqual([]);
+  });
 
-    const question = await screen.findByRole("textbox", { name: "Question for Tool failure" });
-    const tile = screen.getByRole("button", { name: /^Tool failure/ });
-
-    await user.click(tile);
-    expect(tile).toHaveAttribute("aria-pressed", "true");
-    await user.click(tile);
-
-    expect(screen.getByRole("button", { name: /^Tool failure/ })).toHaveAttribute("aria-pressed", "false");
-    expect(question).toHaveValue(customQuestion);
+  it("retains overrides when switching off and keeps the saved state if the request fails", async () => {
+    const user = userEvent.setup();
+    const original: SignalConfig = {
+      ...saved,
+      signals: [{ ...saved.signals[0], model: "custom-model", threshold: 0.8 }],
+    };
+    const server = persistSignals(original);
+    const view = renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+    const toggle = await screen.findByRole("switch", {
+      name: "Enable User frustration",
+    });
+    server.put.mockResolvedValueOnce(Response.json({ detail: "Save unavailable" }, { status: 503 }));
+    await user.click(toggle);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Save unavailable");
+    expect(toggle).toBeChecked();
+    expect(server.read()).toEqual(original);
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(server.read()).toEqual({
+      ...original,
+      signals: [{ ...original.signals[0], enabled: false }],
+    });
+    view.unmount();
+    renderWithLens(<SignalForm saved={server.read()} />);
+    expect(screen.getByRole("switch", { name: "Enable User frustration" })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Edit User frustration" }));
+    expect(screen.getByRole("textbox", { name: "Question for User frustration" })).toHaveValue(
+      original.signals[0].question,
+    );
+    expect(
+      screen.getByRole("combobox", {
+        name: "Evaluation model for User frustration",
+      }),
+    ).toHaveValue("custom-model");
+    expect(
+      screen.getByRole("spinbutton", {
+        name: "Match threshold for User frustration",
+      }),
+    ).toHaveValue(80);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("switch", { name: "Enable User frustration" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Enable User frustration" })).toBeChecked());
+    expect(server.read()).toEqual(original);
   });
 
   it("should distinguish model discovery errors from missing configuration and keep the draft on retry", async () => {
@@ -200,18 +358,29 @@ describe("signal settings", () => {
       "Could not load evaluation models: Model discovery unavailable",
     );
     expect(screen.queryByText("Choose a model to start checking traces")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Model settings" }));
     const model = screen.getByRole("combobox", { name: "Evaluation model" });
-    const threshold = screen.getByRole("spinbutton", { name: "Match threshold" });
+    const threshold = screen.getByRole("spinbutton", {
+      name: "Match threshold",
+    });
     act(() => fireEvent.change(threshold, { target: { value: "70" } }));
     expect(model).toHaveValue(saved.model);
     network.mockImplementation(async () =>
-      Response.json({ data: [{ model_group: saved.model, providers: ["typesafe"], mode: "evaluation" }] }),
+      Response.json({
+        data: [
+          {
+            model_group: saved.model,
+            providers: ["typesafe"],
+            mode: "evaluation",
+          },
+        ],
+      }),
     );
     await user.click(screen.getByRole("button", { name: "Retry model check" }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(model).toHaveValue(saved.model);
     expect(threshold).toHaveValue(70);
-    expect(screen.getByRole("button", { name: "Save signals" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 
   it("accepts a chat model configured for analysis as the judge", async () => {
@@ -219,26 +388,46 @@ describe("signal settings", () => {
       Response.json({
         data: [
           { model_group: "jev", providers: ["typesafe"], mode: "evaluation" },
-          { model_group: "long-context-chat", providers: ["openai_compatible"], mode: "chat" },
-          { model_group: "embeddings", providers: ["openai"], mode: "embedding" },
+          {
+            model_group: "long-context-chat",
+            providers: ["openai_compatible"],
+            mode: "chat",
+          },
+          {
+            model_group: "embeddings",
+            providers: ["openai"],
+            mode: "embedding",
+          },
         ],
       }),
     );
     renderWithLens(<SignalForm saved={{ ...saved, model: "long-context-chat" }} />);
-    const threshold = await screen.findByRole("spinbutton", { name: "Match threshold" });
+    await userEvent.click(screen.getByRole("button", { name: "Model settings" }));
+    const threshold = await screen.findByRole("spinbutton", {
+      name: "Match threshold",
+    });
     await waitFor(() => expect(network).toHaveBeenCalled());
     act(() => fireEvent.change(threshold, { target: { value: "70" } }));
 
     expect(screen.getByRole("combobox", { name: "Evaluation model" })).toHaveValue("long-context-chat");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save signals" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled());
     expect(screen.queryByText(/is not in the current model list/)).not.toBeInTheDocument();
   });
 
   it("does not accept a model that can neither decide nor chat", async () => {
     network.mockImplementation(async () =>
-      Response.json({ data: [{ model_group: "embeddings", providers: ["openai"], mode: "embedding" }] }),
+      Response.json({
+        data: [
+          {
+            model_group: "embeddings",
+            providers: ["openai"],
+            mode: "embedding",
+          },
+        ],
+      }),
     );
     renderWithLens(<SignalForm saved={{ ...saved, model: "embeddings" }} />);
+    await userEvent.click(screen.getByRole("button", { name: "Model settings" }));
 
     expect(
       await screen.findByText("embeddings is not in the current model list. Your selection is kept."),
@@ -247,11 +436,20 @@ describe("signal settings", () => {
 
   it("should retain a saved model that disappears from the discovered catalogue", async () => {
     network.mockImplementation(async () =>
-      Response.json({ data: [{ model_group: "another-jev", providers: ["typesafe"], mode: "evaluation" }] }),
+      Response.json({
+        data: [
+          {
+            model_group: "another-jev",
+            providers: ["typesafe"],
+            mode: "evaluation",
+          },
+        ],
+      }),
     );
     renderWithLens(<SignalForm saved={saved} />);
+    await userEvent.click(screen.getByRole("button", { name: "Model settings" }));
     expect(await screen.findByText("jev is not in the current model list. Your selection is kept.")).toBeVisible();
     expect(screen.getByRole("combobox", { name: "Evaluation model" })).toHaveValue(saved.model);
-    expect(screen.getByRole("button", { name: "Save signals" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 });

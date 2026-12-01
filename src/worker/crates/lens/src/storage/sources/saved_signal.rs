@@ -58,8 +58,7 @@ impl SourceReader {
             .await
             .map_err(|_| Error::Unavailable)?;
         let Some(signal) = config
-            .signals
-            .iter()
+            .enabled_signals()
             .find(|signal| signal.id == signal_id && !signal.effective_model(&config).is_empty())
         else {
             return if snapshot.is_some() {

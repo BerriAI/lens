@@ -560,7 +560,7 @@ pub(crate) async fn classify_with_previous(
     previous: Option<SignalAttempt>,
 ) -> SignalAttempt {
     let mut groups = BTreeMap::<&str, Vec<&Signal>>::new();
-    for signal in &config.signals {
+    for signal in config.enabled_signals() {
         let model = signal.effective_model(config);
         if !model.is_empty() {
             groups.entry(model).or_default().push(signal);

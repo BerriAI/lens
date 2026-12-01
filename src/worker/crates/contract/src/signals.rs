@@ -17,6 +17,8 @@ pub struct Signal {
     #[serde(deserialize_with = "signal_question")]
     #[schemars(length(min = 3))]
     pub question: String,
+    #[serde(default = "default_enabled", skip_serializing_if = "is_enabled")]
+    pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(
@@ -64,15 +66,26 @@ impl Default for SignalConfig {
 }
 
 impl SignalConfig {
+    pub fn enabled_signals(&self) -> impl Iterator<Item = &Signal> {
+        self.signals.iter().filter(|signal| signal.enabled)
+    }
+
     pub fn shared_active_model(&self) -> Option<&str> {
         let mut models = self
-            .signals
-            .iter()
+            .enabled_signals()
             .map(|signal| signal.effective_model(self))
             .filter(|model| !model.is_empty());
         let first = models.next()?;
         models.all(|model| model == first).then_some(first)
     }
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+fn is_enabled(enabled: &bool) -> bool {
+    *enabled
 }
 
 fn default_threshold() -> f64 {
@@ -86,7 +99,7 @@ fn default_signals() -> Vec<Signal> {
         ("repeated_request", "Repeated request", "Did the user make the same concrete request in two distinct live user turns? Count an explicit retry or rephrasing that still seeks the same requested result, including after access was restored. Supplying a missing field, reporting that access is restored, or consenting to a proposed next step is not by itself another request. A change of target, a new follow-up, or reformatting a result already delivered as requested is not repetition. Quoted dialogue, duplicated history pasted into later model inputs, and automatic tool retries do not add user turns."),
     ]
     .into_iter()
-    .map(|(id, name, question)| Signal { id: id.into(), name: name.into(), question: question.into(), model: None, threshold: None })
+    .map(|(id, name, question)| Signal { id: id.into(), name: name.into(), question: question.into(), enabled: true, model: None, threshold: None })
     .collect()
 }
 

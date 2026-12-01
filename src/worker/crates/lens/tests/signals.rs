@@ -474,6 +474,49 @@ async fn a_chat_model_can_be_saved_as_the_signal_judge(#[future(awt)] database: 
 
 #[rstest]
 #[tokio::test]
+async fn disabled_signal_round_trips_through_the_admin_api(#[future(awt)] database: Database) {
+    let server = serve(&database).await;
+    let url = server.url.join("/lens/admin/signals").unwrap();
+    let config = json!({
+        "model": "evaluation",
+        "threshold": 0.5,
+        "signals": [
+            {"id": "custom", "name": "Custom", "question": "Did an incident occur?", "enabled": false, "model": "chat-judge", "threshold": 0.8},
+            {"id": "legacy", "name": "Legacy", "question": "Was it resolved?"}
+        ]
+    });
+    let saved = server
+        .client
+        .put(url.clone())
+        .bearer_auth(ADMIN)
+        .json(&config)
+        .send()
+        .await
+        .unwrap();
+    let status = saved.status();
+    let saved: Value = saved.json().await.unwrap();
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved, config);
+    drop(server);
+
+    let server = serve(&database).await;
+    let loaded: Value = server
+        .client
+        .get(server.url.join("/lens/admin/signals").unwrap())
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(loaded, config);
+}
+
+#[rstest]
+#[tokio::test]
 async fn invalid_stored_scores_do_not_become_unclassified_successes(
     #[future(awt)] database: Database,
 ) {
