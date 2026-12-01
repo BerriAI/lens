@@ -548,6 +548,16 @@ impl Workspace {
         request: &wire::PythonRequest,
         file: &mut tokio::fs::File,
     ) -> Result<(), Error> {
+        self.python_input_bounded(request, file, MAX_PYTHON_INPUT)
+            .await
+    }
+
+    pub async fn python_input_bounded(
+        &self,
+        request: &wire::PythonRequest,
+        file: &mut tokio::fs::File,
+        max_input_bytes: usize,
+    ) -> Result<(), Error> {
         if request
             .execution_ids
             .iter()
@@ -555,7 +565,7 @@ impl Workspace {
         {
             return Err(Error::UnknownPythonExecution);
         }
-        let mut remaining = MAX_PYTHON_INPUT;
+        let mut remaining = max_input_bytes.min(MAX_PYTHON_INPUT);
         write_input(file, b"{\"sessions\":[", &mut remaining).await?;
         let mut separator = b"".as_slice();
         let mut missing: BTreeSet<_> = request.span_ids.iter().cloned().collect();

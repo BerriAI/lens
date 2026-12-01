@@ -396,6 +396,7 @@ async fn ingested_trace_is_classified_by_a_chat_model_configured_for_analysis(
                     api_key: lens_analysis::Secret::new("synthetic-key"),
                     input_cost_per_token: Some(0.000001),
                     output_cost_per_token: Some(0.000002),
+                    cache_rates: Default::default(),
                     capacity: lens_inference::ModelCapacity {
                         max_input_tokens: 1_000_000.try_into().ok(),
                         max_output_tokens: 4096.try_into().ok(),

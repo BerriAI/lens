@@ -2,7 +2,10 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readRequest } from "../../../../tests/lens-test-utils";
-import { renderWithProviders, testQueryClient } from "../../../../tests/test-utils";
+import {
+  renderWithProviders,
+  testQueryClient,
+} from "../../../../tests/test-utils";
 import { LensServicesProvider, liveLensServices } from "../data/LensServices";
 import { ReportsView } from "./ReportsView";
 import type { ReportMetrics, ReportRequest } from "./types";
@@ -29,7 +32,7 @@ const metrics: ReportMetrics = {
 const plan = {
   metrics,
   sampled_traces: 3,
-  estimated_cost_usd: 0.01,
+  estimated_cost_usd: null,
   issue: null,
 };
 const request: ReportRequest = {
@@ -79,10 +82,16 @@ function renderReports(searchParams = "tab=reports", readOnly = false) {
 it("opens the template gallery on first use and lets users choose before model setup", async () => {
   network.mockImplementation(async (input, init) => {
     const { path } = await readRequest(input, init);
-    return Response.json(path === "/lens/admin/reports" ? { configured: false, reports: [] } : { signals: [] });
+    return Response.json(
+      path === "/lens/admin/reports"
+        ? { configured: false, reports: [] }
+        : { signals: [] },
+    );
   });
   const { configure } = renderReports();
-  expect(await screen.findByRole("heading", { name: "Generate report" })).toBeVisible();
+  expect(
+    await screen.findByRole("heading", { name: "Generate report" }),
+  ).toBeVisible();
   expect(
     screen.getByRole("button", {
       name: /Cost efficiency.*Run on coding agents/,
@@ -94,19 +103,33 @@ it("opens the template gallery on first use and lets users choose before model s
       name: /Resolution quality.*Run on support agents/,
     }),
   );
-  expect(screen.getByRole("textbox", { name: "What to look for" })).toHaveTextContent("visible outcome");
+  expect(
+    screen.getByRole("textbox", { name: "What to look for" }),
+  ).toHaveTextContent("visible outcome");
   await user.click(screen.getByRole("button", { name: "Set up analysis" }));
   expect(configure).toHaveBeenCalledOnce();
-  expect(screen.getByRole("button", { name: "Generate report" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Generate report" }),
+  ).toBeDisabled();
 });
 
 it("opens completed reports for returning users with a direct route back to templates", async () => {
-  network.mockResolvedValue(Response.json({ configured: true, reports: [summary] }));
+  network.mockResolvedValue(
+    Response.json({ configured: true, reports: [summary] }),
+  );
   const { onUrlUpdate } = renderReports();
-  expect(await screen.findByRole("list", { name: "Completed reports" })).toBeVisible();
-  await userEvent.setup().click(screen.getByRole("button", { name: "Generate report" }));
+  expect(
+    await screen.findByRole("list", { name: "Completed reports" }),
+  ).toBeVisible();
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Generate report" }));
   expect(screen.getByRole("button", { name: /Knowledge gaps/ })).toBeVisible();
-  await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].queryString).toContain("report_view=generate"));
+  await waitFor(() =>
+    expect(onUrlUpdate.mock.lastCall?.[0].queryString).toContain(
+      "report_view=generate",
+    ),
+  );
 });
 
 it("plans the edited question and instructions for explicit agents and restores a failed request", async () => {
@@ -130,54 +153,146 @@ it("plans the edited question and instructions for explicit agents and restores 
         metrics: null,
         error: "The analysis model is unavailable.",
       });
-    return Response.json(path === "/lens/admin/reports" ? { configured: true, reports: [] } : { signals: [] });
+    return Response.json(
+      path === "/lens/admin/reports"
+        ? { configured: true, reports: [] }
+        : { signals: [] },
+    );
   });
   const user = userEvent.setup();
   renderReports();
-  await user.click(await screen.findByRole("button", { name: /Resolution quality/ }));
-  expect(screen.getByRole("button", { name: "Generate report" })).toBeDisabled();
-  fireEvent.change(screen.getByRole("textbox", { name: "Question", exact: true }), {
-    target: { value: request.question },
-  });
+  await user.click(
+    await screen.findByRole("button", { name: /Resolution quality/ }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Generate report" }),
+  ).toBeDisabled();
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Question", exact: true }),
+    {
+      target: { value: request.question },
+    },
+  );
   fireEvent.change(screen.getByRole("textbox", { name: "What to look for" }), {
     target: { value: request.instructions },
   });
   await user.click(screen.getByRole("button", { name: "Agents", exact: true }));
-  await user.click(screen.getByRole("checkbox", { name: "Support", exact: true }));
+  await user.click(
+    screen.getByRole("checkbox", { name: "Support", exact: true }),
+  );
   await user.click(screen.getByRole("button", { name: "Agents", exact: true }));
-  expect(await screen.findByText("42 matching traces · 3 sampled for analysis")).toBeVisible();
+  expect(
+    await screen.findByText("42 matching traces · 3 selected for analysis"),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("spinbutton", { name: "Analysis spending limit (USD)" }),
+  ).toHaveValue(10);
+  expect(
+    screen.getByText("Stops at your spending limit of $10.00."),
+  ).toBeVisible();
   expect(planned).toHaveBeenLastCalledWith(
     expect.objectContaining({
       template: "custom",
       question: request.question,
       instructions: request.instructions,
       agents: ["Support"],
+      budget_usd: 10,
     }),
   );
   expect(submitted).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Generate report" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("The analysis model is unavailable.");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The analysis model is unavailable.",
+  );
   expect(submitted).toHaveBeenCalledWith(planned.mock.lastCall?.[0]);
   await user.click(screen.getByRole("button", { name: "Edit and try again" }));
-  expect(screen.getByRole("textbox", { name: "Question", exact: true })).toHaveValue(request.question);
-  expect(screen.getByRole("textbox", { name: "What to look for" })).toHaveValue(request.instructions);
-  expect(screen.getByRole("button", { name: "Agents", exact: true })).toHaveTextContent("Support");
+  expect(
+    screen.getByRole("textbox", { name: "Question", exact: true }),
+  ).toHaveValue(request.question);
+  expect(screen.getByRole("textbox", { name: "What to look for" })).toHaveValue(
+    request.instructions,
+  );
+  expect(
+    screen.getByRole("button", { name: "Agents", exact: true }),
+  ).toHaveTextContent("Support");
 });
 
 it("removing the last agent does not silently expand the scope to every agent", async () => {
   network.mockImplementation(async (input, init) => {
     const { path } = await readRequest(input, init);
     if (path.endsWith("/plan")) return Response.json(plan);
-    return Response.json(path === "/lens/admin/reports" ? { configured: true, reports: [] } : { signals: [] });
+    return Response.json(
+      path === "/lens/admin/reports"
+        ? { configured: true, reports: [] }
+        : { signals: [] },
+    );
   });
   const user = userEvent.setup();
   renderReports();
-  await user.click(await screen.findByRole("button", { name: /Cost efficiency/ }));
+  await user.click(
+    await screen.findByRole("button", { name: /Cost efficiency/ }),
+  );
   await user.click(screen.getByRole("button", { name: "Agents", exact: true }));
-  await user.click(screen.getByRole("checkbox", { name: "Coding", exact: true }));
-  await user.click(screen.getByRole("checkbox", { name: "Coding", exact: true }));
-  expect(screen.getByRole("checkbox", { name: "All agents", exact: true })).not.toBeChecked();
-  expect(screen.getByRole("button", { name: "Generate report" })).toBeDisabled();
+  await user.click(
+    screen.getByRole("checkbox", { name: "Coding", exact: true }),
+  );
+  await user.click(
+    screen.getByRole("checkbox", { name: "Coding", exact: true }),
+  );
+  expect(
+    screen.getByRole("checkbox", { name: "All agents", exact: true }),
+  ).not.toBeChecked();
+  expect(
+    screen.getByRole("button", { name: "Generate report" }),
+  ).toBeDisabled();
+});
+
+it("explains a custom To time later today before planning the report", async () => {
+  const clock = vi.spyOn(Date, "now");
+  const planned = vi.fn();
+  network.mockImplementation(async (input, init) => {
+    const { path, body } = await readRequest(input, init);
+    if (path.endsWith("/plan")) {
+      planned(body);
+      return Response.json(plan);
+    }
+    return Response.json(
+      path === "/lens/admin/reports"
+        ? { configured: true, reports: [] }
+        : { signals: [] },
+    );
+  });
+  try {
+    const user = userEvent.setup();
+    renderReports("tab=reports&report_view=generate&report_template=custom");
+    await user.click(
+      await screen.findByRole("combobox", { name: "Time range" }),
+    );
+    await user.keyboard("{ArrowDown}");
+    await user.click(
+      await screen.findByRole("option", { name: "Custom dates" }),
+    );
+    clock.mockReturnValue(new Date("2026-11-30T12:00").getTime());
+    fireEvent.change(screen.getByLabelText("From"), {
+      target: { value: "2026-11-29T12:00" },
+    });
+    fireEvent.change(screen.getByLabelText("To"), {
+      target: { value: "2026-11-30T13:00" },
+    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Question", exact: true }),
+      { target: { value: request.question } },
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose a To time no later than one minute from now.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Generate report" }),
+    ).toBeDisabled();
+    expect(planned).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("explains viewer permissions and does not preflight a report", async () => {
@@ -185,11 +300,22 @@ it("explains viewer permissions and does not preflight a report", async () => {
   network.mockImplementation(async (input, init) => {
     const { path } = await readRequest(input, init);
     if (path.endsWith("/plan")) planned();
-    return Response.json(path === "/lens/admin/reports" ? { configured: true, reports: [] } : { signals: [] });
+    return Response.json(
+      path === "/lens/admin/reports"
+        ? { configured: true, reports: [] }
+        : { signals: [] },
+    );
   });
-  renderReports("tab=reports&report_view=generate&report_template=custom", true);
-  expect(await screen.findByText("An administrator can generate this report.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Generate report" })).toBeDisabled();
+  renderReports(
+    "tab=reports&report_view=generate&report_template=custom",
+    true,
+  );
+  expect(
+    await screen.findByText("An administrator can generate this report."),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Generate report" }),
+  ).toBeDisabled();
   expect(planned).not.toHaveBeenCalled();
 });
 
@@ -216,13 +342,186 @@ it("shows persisted progress and an ETA when reopening a running report", async 
             request,
             metrics: { traces: 42 },
             sampled_traces: 3,
+            progress: {
+              stage: "Investigating selected traces",
+              model_calls: 1,
+              tool_calls: 0,
+              cost_usd: 0.1,
+              updated_at: new Date().toISOString(),
+            },
           },
     );
   });
   renderReports("tab=reports&report=report-id");
-  expect(await screen.findByRole("region", { name: "Report progress" })).toBeVisible();
-  expect(screen.getByText("Analyze 3 sampled traces and write the report")).toBeVisible();
+  expect(
+    await screen.findByRole("region", { name: "Report progress" }),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      "Analyze excerpts from 3 sampled traces and write the report",
+    ),
+  ).toBeVisible();
   expect(await screen.findByText(/About \d+s remaining/)).toBeVisible();
+  expect(
+    screen.getByText("Estimated analysis spend: $0.10 of $0.25 limit"),
+  ).toBeVisible();
+  expect(
+    screen.queryByText(/until the analysis limit/),
+  ).not.toBeInTheDocument();
+});
+
+it("shows real investigation activity without using old excerpt timings or implying selected traces were reviewed", async () => {
+  network.mockImplementation(async (input, init) => {
+    const { path } = await readRequest(input, init);
+    return Response.json(
+      path === "/lens/admin/reports"
+        ? {
+            configured: true,
+            reports: [{ ...summary, completed_at: "2026-11-30T00:00:22Z" }],
+          }
+        : {
+            ...summary,
+            created_at: new Date(Date.now() - 60_000).toISOString(),
+            analysis_version: 1,
+            status: "running",
+            request: { ...request, budget_usd: 10 },
+            metrics,
+            sampled_traces: 3,
+            progress: {
+              stage: "Checking original evidence",
+              coverage: { selected: 3, screened: 0, investigated: 0 },
+              model_calls: 4,
+              tool_calls: 9,
+              subagents_started: 2,
+              subagents_completed: 1,
+              fetched_bytes: 1_250_000,
+              fetched_sessions: 2,
+              fetched_spans: 80,
+              tasks: [
+                {
+                  id: "report:analysis",
+                  label: request.question,
+                  role: "main",
+                  status: "running",
+                  operations: [],
+                },
+                {
+                  id: "delegate:commands",
+                  label: "Compare failed test commands with successful retries",
+                  role: "subagent",
+                  status: "running",
+                  operations: ["read", "python"],
+                },
+                {
+                  id: "delegate:setup",
+                  label: "Check repeated setup costs and counterexamples",
+                  role: "subagent",
+                  status: "completed",
+                  operations: [],
+                },
+              ],
+              cost_usd: 0.42,
+              cost_is_estimate: true,
+              updated_at: new Date().toISOString(),
+            },
+          },
+    );
+  });
+  renderReports("tab=reports&report=report-id");
+  expect(await screen.findByText("Checking original evidence")).toBeVisible();
+  const main = within(screen.getByRole("list", { name: "Main task" }));
+  expect(main.getByText("Main analysis")).toBeVisible();
+  expect(main.getByText("Waiting for subagent findings")).toBeVisible();
+  const subagents = within(
+    screen.getByRole("list", { name: "Subagent tasks" }),
+  );
+  expect(
+    subagents.getByText("Check repeated setup costs and counterexamples"),
+  ).toBeVisible();
+  expect(subagents.getByText("Completed")).toBeVisible();
+  expect(subagents.getByText("Running")).toBeVisible();
+  expect(
+    screen.getByText("Compare failed test commands with successful retries"),
+  ).toBeVisible();
+  expect(
+    screen.getByText("Reading trace content · Analyzing selected evidence"),
+  ).toBeVisible();
+  expect(
+    screen.getByText("80 original spans opened across 2 traces"),
+  ).toBeVisible();
+  expect(screen.getByText("1.3 MB")).not.toBeVisible();
+  expect(screen.getByText("Model calls")).not.toBeVisible();
+  expect(screen.getByText("Tool calls")).not.toBeVisible();
+  await userEvent.setup().click(screen.getByText("Analysis details"));
+  expect(screen.getByText("Model calls")).toBeVisible();
+  expect(screen.getByText("Reviews returned")).toBeVisible();
+  expect(screen.getByText("1.3 MB")).toBeVisible();
+  expect(screen.getByText("1 of 2")).toBeVisible();
+  expect(
+    screen.getByText("Estimated analysis spend: $0.42 of $10.00 limit"),
+  ).toBeVisible();
+  expect(screen.queryByText("Traces reviewed")).not.toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "About 23 min until the analysis limit at the current pace",
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      "Based on elapsed time and estimated analysis spend so far. The report can finish earlier.",
+    ),
+  ).toBeVisible();
+  expect(
+    screen.queryByText("Estimating time remaining…"),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText(/About \d+s remaining/)).not.toBeInTheDocument();
+});
+
+it("shows final report writing after the main investigation completes without a spend countdown", async () => {
+  network.mockImplementation(async (input, init) => {
+    const { path } = await readRequest(input, init);
+    return Response.json(
+      path === "/lens/admin/reports"
+        ? { configured: true, reports: [] }
+        : {
+            ...summary,
+            created_at: new Date(Date.now() - 60_000).toISOString(),
+            analysis_version: 1,
+            status: "running",
+            request: { ...request, budget_usd: 10 },
+            metrics,
+            sampled_traces: 3,
+            progress: {
+              stage: "Writing report",
+              model_calls: 4,
+              tool_calls: 9,
+              cost_usd: 0.42,
+              cost_is_estimate: false,
+              tasks: [
+                {
+                  id: "report:analysis",
+                  label: request.question,
+                  role: "main",
+                  status: "completed",
+                  operations: [],
+                },
+              ],
+              updated_at: new Date().toISOString(),
+            },
+          },
+    );
+  });
+  renderReports("tab=reports&report=report-id");
+  expect(await screen.findByText("Writing the final report")).toBeVisible();
+  const main = within(screen.getByRole("list", { name: "Main task" }));
+  expect(main.getByText("Writing report")).toBeVisible();
+  expect(main.getByText("Running")).toBeVisible();
+  expect(
+    screen.getByText("Analysis spend: $0.42 of $10.00 limit"),
+  ).toBeVisible();
+  expect(
+    screen.queryByText(/until the analysis limit/),
+  ).not.toBeInTheDocument();
 });
 
 it("renders actionable findings, readable citations, and partial coverage", async () => {
@@ -238,12 +537,16 @@ it("renders actionable findings, readable citations, and partial coverage", asyn
             metrics,
             document: {
               summary: "Route permission failures to a human.",
+              incomplete_reason:
+                "The next model call would exceed the analysis budget. Some selected traces remain unexamined.",
               sections: [
                 {
                   heading: "Escalate denied lookups",
                   observation: "The agent repeated a denied lookup.",
-                  recommendation: "Stop retrying permission errors and open a support handoff.",
-                  verification: "Replay the denied lookup and confirm the handoff includes the request context.",
+                  recommendation:
+                    "Stop retrying permission errors and open a support handoff.",
+                  verification:
+                    "Replay the denied lookup and confirm the handoff includes the request context.",
                   citations: [0],
                 },
               ],
@@ -259,17 +562,78 @@ it("renders actionable findings, readable citations, and partial coverage", asyn
     );
   });
   const { openTrace } = renderReports("tab=reports&report=report-id");
-  expect(await screen.findByText(/Findings are based on excerpts from 3 of 42/)).toBeVisible();
+  expect(
+    await screen.findByText(/Findings are based on excerpts from 3 of 42/),
+  ).toBeVisible();
   const actions = screen.getByRole("region", { name: "Recommended changes" });
-  expect(within(actions).getByText("Stop retrying permission errors and open a support handoff.")).toBeVisible();
-  expect(within(actions).getByRole("link", { name: "Escalate denied lookups" })).toHaveAttribute(
-    "href",
-    "#report-finding-0",
-  );
+  expect(
+    within(
+      screen.getByRole("complementary", { name: "Review limits" }),
+    ).getByText(/Some selected traces remain unexamined/),
+  ).toBeVisible();
+  expect(
+    within(actions).getByText(
+      "Stop retrying permission errors and open a support handoff.",
+    ),
+  ).toBeVisible();
+  expect(
+    within(actions).getByRole("link", { name: "Escalate denied lookups" }),
+  ).toHaveAttribute("href", "#report-finding-0");
   expect(screen.getByText(/Replay the denied lookup/)).toBeVisible();
-  await userEvent.setup().click(screen.getByRole("button", { name: "Resolve an order lookup" }));
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Resolve an order lookup" }));
   expect(openTrace).toHaveBeenCalledWith({
     traceId: "trace-id",
     traceRef: "trace-ref",
   });
+});
+
+it("hides an entirely unclassified workstream table without hiding trace counts or report coverage", async () => {
+  network.mockImplementation(async (input, init) => {
+    const { path } = await readRequest(input, init);
+    return Response.json(
+      path === "/lens/admin/reports"
+        ? { configured: true, reports: [summary] }
+        : {
+            ...summary,
+            template: "cost",
+            analysis_version: 1,
+            request: { ...request, template: "cost" },
+            sampled_traces: 100,
+            metrics: {
+              ...metrics,
+              traces: 100,
+              traces_with_root: 100,
+              workstreams: [
+                {
+                  name: "Unclassified",
+                  traces: 100,
+                  tokens: 1000,
+                  spend: 0.42,
+                },
+              ],
+            },
+            document: {
+              summary: "No supported workflow change was found.",
+              sections: [],
+            },
+            citations: [],
+          },
+    );
+  });
+  renderReports("tab=reports&report=report-id");
+  expect(
+    await screen.findByText(/Full evidence from 100 of 100 matching traces/),
+  ).toBeVisible();
+  const measurements = within(
+    screen.getByRole("region", { name: "Report measurements" }),
+  );
+  expect(measurements.getByText("Matching traces")).toBeVisible();
+  expect(measurements.getByText("100")).toBeVisible();
+  expect(
+    screen.queryByRole("heading", { name: "Where the work and spend go" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(screen.queryByText("Unclassified")).not.toBeInTheDocument();
 });

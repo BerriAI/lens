@@ -6,6 +6,13 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 pub trait JobBackend: Send + Sync {
+    fn query<'a>(
+        &'a self,
+        _execution_ids: &'a [String],
+        _sql: &'a str,
+    ) -> BoxFuture<'a, Result<serde_json::Value, Error>> {
+        Box::pin(async { Err(Error::InvalidRequest) })
+    }
     fn checkpoint<'a>(
         &'a self,
         _key: &'a str,
@@ -33,6 +40,13 @@ pub trait JobBackend: Send + Sync {
         schema: Option<ResponseSchema<'a>>,
     ) -> BoxFuture<'a, Result<wire::ModelResult, Error>>;
     fn progress<'a>(&'a self, progress: &'a wire::Progress) -> BoxFuture<'a, Result<(), Error>>;
+    fn activity_outcome<'a>(
+        &'a self,
+        _id: &'a str,
+        _completed: bool,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async { Ok(()) })
+    }
     fn heartbeat(&self) -> BoxFuture<'_, Result<(), Error>> {
         Box::pin(async move { self.progress(&wire::Progress::default()).await })
     }
@@ -47,6 +61,13 @@ pub struct JobClient {
 }
 
 impl JobClient {
+    pub async fn query(
+        &self,
+        execution_ids: &[String],
+        sql: &str,
+    ) -> Result<serde_json::Value, Error> {
+        self.backend.query(execution_ids, sql).await
+    }
     pub fn local(
         backend: Arc<dyn JobBackend>,
         concurrency: usize,
@@ -87,6 +108,10 @@ impl JobClient {
 
     pub async fn progress(&self, progress: &wire::Progress) -> Result<(), Error> {
         self.backend.progress(progress).await
+    }
+
+    pub async fn activity_outcome(&self, id: &str, completed: bool) -> Result<(), Error> {
+        self.backend.activity_outcome(id, completed).await
     }
 
     pub async fn content(

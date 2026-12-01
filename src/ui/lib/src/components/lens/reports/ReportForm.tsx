@@ -9,7 +9,13 @@ import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
 import { Input } from "../../ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../ui/select";
 import { Textarea } from "../../ui/textarea";
 import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { lensQueries } from "../data/queries";
@@ -26,8 +32,30 @@ const PERIODS = {
 };
 const localTime = (value: string) => {
   const date = new Date(value);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
 };
+
+export function reportTimeRangeError(
+  start: number,
+  end: number,
+  now = Date.now(),
+): string | null {
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    start >= end ||
+    end - start > 30 * 86_400_000
+  ) {
+    return "Choose a time range of up to 30 days.";
+  }
+  if (end > now + 60_000) {
+    return "Choose a To time no later than one minute from now.";
+  }
+  return null;
+}
 
 function Choice({
   label,
@@ -41,7 +69,11 @@ function Choice({
   onChange: (value: string) => void;
 }) {
   return (
-    <Select value={value} items={options} onValueChange={(next: string | null) => next !== null && onChange(next)}>
+    <Select
+      value={value}
+      items={options}
+      onValueChange={(next: string | null) => next !== null && onChange(next)}
+    >
       <SelectTrigger aria-label={label} className="w-full">
         <SelectValue />
       </SelectTrigger>
@@ -84,32 +116,50 @@ export function ReportForm({
   const api = useLensApi();
   const accessToken = useLensAccessToken();
   const signals = useQuery(lensQueries.signalConfig(api));
-  const [question, setQuestion] = useState(initial?.question || preset.question);
-  const [instructions, setInstructions] = useState(initial?.instructions ?? preset.instructions);
-  const [period, setPeriod] = useState(initial ? "custom" : "7");
-  const [end, setEnd] = useState(() => localTime(initial?.end ?? new Date().toISOString()));
-  const [start, setStart] = useState(() =>
-    localTime(initial?.start ?? new Date(Date.now() - 7 * 86_400_000).toISOString()),
+  const [question, setQuestion] = useState(
+    initial?.question || preset.question,
   );
-  const [selected, setSelected] = useState(initial?.agents ?? (initialAgent ? [initialAgent] : []));
+  const [instructions, setInstructions] = useState(
+    initial?.instructions ?? preset.instructions,
+  );
+  const [period, setPeriod] = useState(initial ? "custom" : "7");
+  const [end, setEnd] = useState(() =>
+    localTime(initial?.end ?? new Date().toISOString()),
+  );
+  const [start, setStart] = useState(() =>
+    localTime(
+      initial?.start ?? new Date(Date.now() - 7 * 86_400_000).toISOString(),
+    ),
+  );
+  const [selected, setSelected] = useState(
+    initial?.agents ?? (initialAgent ? [initialAgent] : []),
+  );
   const [allAgents, setAllAgents] = useState(
-    initial ? initial.agents.length === 0 : !initialAgent && preset.audience === "Any agent",
+    initial
+      ? initial.agents.length === 0
+      : !initialAgent && preset.audience === "Any agent",
   );
   const [signal, setSignal] = useState(initial?.signal_id ?? "");
   const [filters, setFilters] = useState(initial?.filters ?? []);
-  const [budget, setBudget] = useState(String(initial?.budget_usd ?? 0.25));
+  const [budget, setBudget] = useState(String(initial?.budget_usd ?? 10));
   const endMs = new Date(end).getTime();
-  const startMs = period === "custom" ? new Date(start).getTime() : endMs - Number(period) * 86_400_000;
-  const validDates =
-    Number.isFinite(startMs) && Number.isFinite(endMs) && startMs < endMs && endMs - startMs <= 30 * 86_400_000;
+  const startMs =
+    period === "custom"
+      ? new Date(start).getTime()
+      : endMs - Number(period) * 86_400_000;
+  const dateError = reportTimeRangeError(startMs, endMs);
   const validBudget = Number(budget) >= 0.000001 && Number(budget) <= 10;
-  const completeFilters = filters.every(({ key, value }) => Boolean(key.trim()) === Boolean(value.trim()));
+  const completeFilters = filters.every(
+    ({ key, value }) => Boolean(key.trim()) === Boolean(value.trim()),
+  );
   const validText =
     Boolean(question.trim()) &&
     new TextEncoder().encode(question.trim()).length <= 2000 &&
     new TextEncoder().encode(instructions).length <= 8000;
-  const validScope = allAgents || (selected.length > 0 && selected.length <= 25);
-  const valid = validDates && validBudget && completeFilters && validText && validScope;
+  const validScope =
+    allAgents || (selected.length > 0 && selected.length <= 25);
+  const valid =
+    !dateError && validBudget && completeFilters && validText && validScope;
   const request = useMemo<ReportRequest | null>(
     () =>
       valid
@@ -130,7 +180,19 @@ export function ReportForm({
             budget_usd: Number(budget),
           }
         : null,
-    [valid, preset.template, question, instructions, startMs, endMs, allAgents, selected, filters, signal, budget],
+    [
+      valid,
+      preset.template,
+      question,
+      instructions,
+      startMs,
+      endMs,
+      allAgents,
+      selected,
+      filters,
+      signal,
+      budget,
+    ],
   );
   const [settled, setSettled] = useState<ReportRequest | null>(null);
   useEffect(() => {
@@ -147,10 +209,12 @@ export function ReportForm({
         body: settled,
         signal: abort,
       });
-      if (!result.data) throw new Error("The report scope could not be checked. Try again.");
+      if (!result.data)
+        throw new Error("The report scope could not be checked. Try again.");
       return result.data;
     },
-    enabled: Boolean(settled) && current && configured && !demo && !readOnly && active,
+    enabled:
+      Boolean(settled) && current && configured && !demo && !readOnly && active,
     retry: false,
     staleTime: 30_000,
   });
@@ -167,7 +231,9 @@ export function ReportForm({
   const availableAgents = [...new Set([...agents, ...selected])];
   const signalOptions = {
     "": "All traces",
-    ...Object.fromEntries(configuredSignals(signals.data).map(({ id, name }) => [id, name])),
+    ...Object.fromEntries(
+      configuredSignals(signals.data).map(({ id, name }) => [id, name]),
+    ),
   };
   return (
     <form
@@ -204,7 +270,12 @@ export function ReportForm({
             <Popover>
               <PopoverTrigger
                 aria-label="Agents"
-                render={<Button variant="outline" className="w-full justify-between font-normal" />}
+                render={
+                  <Button
+                    variant="outline"
+                    className="w-full justify-between font-normal"
+                  />
+                }
               >
                 <span className="truncate">
                   {allAgents
@@ -236,7 +307,9 @@ export function ReportForm({
                         onCheckedChange={(checked) => {
                           setAllAgents(false);
                           setSelected((prior) =>
-                            checked ? [...prior, agent] : prior.filter((entry) => entry !== agent),
+                            checked
+                              ? [...prior, agent]
+                              : prior.filter((entry) => entry !== agent),
                           );
                         }}
                       />
@@ -249,18 +322,31 @@ export function ReportForm({
           </div>
           <div className="space-y-2">
             <p className="text-sm font-medium">Time range</p>
-            <Choice label="Time range" value={period} options={PERIODS} onChange={setPeriod} />
+            <Choice
+              label="Time range"
+              value={period}
+              options={PERIODS}
+              onChange={setPeriod}
+            />
           </div>
         </div>
         {period === "custom" && (
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="grid gap-2 text-sm">
               From
-              <Input type="datetime-local" value={start} onChange={(event) => setStart(event.target.value)} />
+              <Input
+                type="datetime-local"
+                value={start}
+                onChange={(event) => setStart(event.target.value)}
+              />
             </label>
             <label className="grid gap-2 text-sm">
               To
-              <Input type="datetime-local" value={end} onChange={(event) => setEnd(event.target.value)} />
+              <Input
+                type="datetime-local"
+                value={end}
+                onChange={(event) => setEnd(event.target.value)}
+              />
             </label>
           </div>
         )}
@@ -271,25 +357,25 @@ export function ReportForm({
           <div className="space-y-4 pt-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <p className="text-sm font-medium">Only traces matching a signal</p>
-                <Choice label="Saved signal" value={signal} options={signalOptions} onChange={setSignal} />
-              </div>
-              <label className="grid gap-2 text-sm font-medium">
-                Analysis spending limit (USD)
-                <Input
-                  type="number"
-                  min="0.000001"
-                  max="10"
-                  step="any"
-                  value={budget}
-                  onChange={(event) => setBudget(event.target.value)}
+                <p className="text-sm font-medium">
+                  Only traces matching a signal
+                </p>
+                <Choice
+                  label="Saved signal"
+                  value={signal}
+                  options={signalOptions}
+                  onChange={setSignal}
                 />
-              </label>
+              </div>
             </div>
             {signals.isError && (
               <p role="alert" className="text-sm">
                 Saved signals could not be loaded.{" "}
-                <Button type="button" variant="link" onClick={() => void signals.refetch()}>
+                <Button
+                  type="button"
+                  variant="link"
+                  onClick={() => void signals.refetch()}
+                >
                   Retry
                 </Button>
               </p>
@@ -303,7 +389,11 @@ export function ReportForm({
                   value={filter.key}
                   onChange={(event) =>
                     setFilters((prior) =>
-                      prior.map((entry, i) => (i === index ? { ...entry, key: event.target.value } : entry)),
+                      prior.map((entry, i) =>
+                        i === index
+                          ? { ...entry, key: event.target.value }
+                          : entry,
+                      ),
                     )
                   }
                 />
@@ -314,7 +404,11 @@ export function ReportForm({
                   value={filter.value}
                   onChange={(event) =>
                     setFilters((prior) =>
-                      prior.map((entry, i) => (i === index ? { ...entry, value: event.target.value } : entry)),
+                      prior.map((entry, i) =>
+                        i === index
+                          ? { ...entry, value: event.target.value }
+                          : entry,
+                      ),
                     )
                   }
                 />
@@ -323,7 +417,9 @@ export function ReportForm({
                   variant="ghost"
                   size="icon"
                   aria-label={`Remove filter ${index + 1}`}
-                  onClick={() => setFilters((prior) => prior.filter((_, i) => i !== index))}
+                  onClick={() =>
+                    setFilters((prior) => prior.filter((_, i) => i !== index))
+                  }
                 >
                   <X aria-hidden />
                 </Button>
@@ -334,16 +430,32 @@ export function ReportForm({
               variant="outline"
               size="sm"
               disabled={filters.length >= 10}
-              onClick={() => setFilters((prior) => [...prior, { key: "", value: "" }])}
+              onClick={() =>
+                setFilters((prior) => [...prior, { key: "", value: "" }])
+              }
             >
               <Plus aria-hidden />
               Add metadata filter
             </Button>
           </div>
         </details>
+        <label className="grid max-w-xs gap-2 text-sm font-medium">
+          Analysis spending limit (USD)
+          <Input
+            type="number"
+            min="0.000001"
+            max="10"
+            step="any"
+            value={budget}
+            onChange={(event) => setBudget(event.target.value)}
+          />
+        </label>
       </fieldset>
       <div className="space-y-3">
-        <div aria-live="polite" className="space-y-1 text-sm text-muted-foreground">
+        <div
+          aria-live="polite"
+          className="space-y-1 text-sm text-muted-foreground"
+        >
           {readOnly ? (
             <p>An administrator can generate this report.</p>
           ) : !validScope ? (
@@ -352,12 +464,16 @@ export function ReportForm({
                 ? "Select up to 25 agents, or choose All agents."
                 : `Select the ${preset.audience.toLowerCase()} you want to review, or choose All agents.`}
             </p>
-          ) : !validDates ? (
-            <p role="alert">Choose a time range of up to 30 days.</p>
+          ) : dateError ? (
+            <p role="alert">{dateError}</p>
           ) : !validBudget ? (
-            <p role="alert">Choose a spending limit between $0.000001 and $10.</p>
+            <p role="alert">
+              Choose a spending limit between $0.000001 and $10.
+            </p>
           ) : !completeFilters ? (
-            <p role="alert">Enter both a key and a value for each metadata filter.</p>
+            <p role="alert">
+              Enter both a key and a value for each metadata filter.
+            </p>
           ) : !validText ? (
             <p>
               {question.trim()
@@ -371,12 +487,16 @@ export function ReportForm({
           ) : !current || plan.isFetching ? (
             <p className="flex items-center gap-2">
               <Loader2 aria-hidden className="size-4 animate-spin" />
-              Checking matching traces and analysis cost…
+              Checking matching traces…
             </p>
           ) : plan.isError ? (
             <p role="alert">
               {plan.error.message}{" "}
-              <Button type="button" variant="link" onClick={() => void plan.refetch()}>
+              <Button
+                type="button"
+                variant="link"
+                onClick={() => void plan.refetch()}
+              >
                 Retry
               </Button>
             </p>
@@ -386,13 +506,13 @@ export function ReportForm({
             <>
               <p>
                 {plan.data.metrics.traces.toLocaleString()} matching traces ·{" "}
-                {plan.data.sampled_traces.toLocaleString()} sampled for analysis
+                {plan.data.sampled_traces.toLocaleString()} selected for
+                analysis
               </p>
               <p>
                 {plan.data.estimated_cost_usd === null
-                  ? "Analysis cost unavailable"
-                  : `Estimated analysis cost ${money(plan.data.estimated_cost_usd)}`}{" "}
-                · Limit {money(Number(budget))}
+                  ? `Stops at your spending limit of ${money(Number(budget))}.`
+                  : `Estimated analysis cost ${money(plan.data.estimated_cost_usd)} · Limit ${money(Number(budget))}`}
               </p>
             </>
           ) : null}
@@ -408,7 +528,8 @@ export function ReportForm({
         </Button>
         {ready && (
           <p className="text-xs text-muted-foreground">
-            Selected trace excerpts are sent to your configured analysis model.
+            The analysis agent can read full selected traces and delegate parts
+            of the review.
           </p>
         )}
       </div>

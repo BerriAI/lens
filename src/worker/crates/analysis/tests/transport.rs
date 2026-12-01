@@ -489,7 +489,7 @@ async fn malformed_provider_replies_fail(
 
 #[rstest]
 #[case::missing_usage(false)]
-#[case::custom_free(true)]
+#[case::custom_pricing(true)]
 #[tokio::test]
 async fn empty_content_and_missing_usage_use_correct_fallback(
     catalog: Arc<Catalog>,
@@ -513,10 +513,8 @@ async fn empty_content_and_missing_usage_use_correct_fallback(
     let prepared = client.prepare("analysis", &request).await.unwrap();
     let result = client.complete(&prepared).await.unwrap();
     assert_eq!(result.result.content, "");
-    assert_eq!(
-        result.result.cost,
-        if custom { 0.0 } else { prepared.estimate }
-    );
+    assert_eq!(result.result.cost, prepared.estimate);
+    assert!(result.cost_is_estimate);
     assert_eq!(result.usage.model.as_deref(), Some("fixture"));
     assert_eq!(result.usage.usage.unwrap().prompt_tokens, Some(0));
     assert_eq!(
@@ -829,6 +827,7 @@ async fn custom_rates_use_reported_total_usage(catalog: Arc<Catalog>, request: M
         .await
         .unwrap();
     assert_eq!(result.result.cost, 14.0);
+    assert!(result.cost_is_estimate);
 }
 
 #[rstest]
@@ -2036,4 +2035,189 @@ async fn gateway_deployment_is_charged_cache_rates_only_when_its_price_matches_t
         "{}",
         result.result.cost
     );
+}
+
+#[rstest]
+#[case::known_rates(Some(0.002), Some(0.12), 11.26, false)]
+#[case::unknown_read(None, Some(0.12), 14.2, true)]
+#[case::unknown_write(Some(0.002), None, 11.06, true)]
+#[case::unknown_both(None, None, 14.0, true)]
+#[case::explicit_free_cache(Some(0.0), Some(0.0), 10.0, false)]
+#[tokio::test]
+async fn gateway_cache_rates_price_unknown_models_without_guessing_discounts(
+    request: ModelRequest,
+    #[case] read: Option<f64>,
+    #[case] write: Option<f64>,
+    #[case] expected: f64,
+    #[case] estimated: bool,
+) {
+    let server = MockServer::start().await;
+    let mut reply = completion();
+    reply["usage"]["prompt_tokens_details"]["cache_write_tokens"] = json!(10);
+    respond(&server, "/chat/completions", 200, reply).await;
+    let catalog =
+        Arc::new(Catalog::parse(br#"{"other":{"mode":"chat"}}"#, Default::default()).unwrap());
+    let models = client(
+        catalog,
+        Deployment {
+            input_cost_per_token: Some(0.1),
+            output_cost_per_token: Some(0.2),
+            cache_rates: lens_analysis::CacheRates {
+                cache_read_input_token_cost: read,
+                cache_creation_input_token_cost: write,
+                ..Default::default()
+            },
+            capacity: ModelCapacity {
+                max_input_tokens: 10_000.try_into().ok(),
+                max_output_tokens: 400.try_into().ok(),
+            },
+            ..deployment(&server, Provider::OpenAiCompatible)
+        },
+    );
+    let prepared = models.prepare("analysis", &request).await.unwrap();
+    let result = models.complete(&prepared).await.unwrap();
+    assert!(
+        (result.result.cost - expected).abs() < 1e-10,
+        "{}",
+        result.result.cost
+    );
+    assert_eq!(result.cost_is_estimate, estimated);
+    assert!(prepared.estimate >= result.result.cost);
+}
+
+#[rstest]
+#[case::creation_name("cache_creation_tokens")]
+#[case::write_alias("cache_write_tokens")]
+#[tokio::test]
+async fn cache_write_alias_is_counted_once(
+    catalog: Arc<Catalog>,
+    request: ModelRequest,
+    #[case] field: &str,
+) {
+    let server = MockServer::start().await;
+    let mut reply = completion();
+    reply["usage"]["prompt_tokens_details"] = json!({"cached_tokens": 30, field: 10});
+    respond(&server, "/chat/completions", 200, reply).await;
+    let models = client(catalog, deployment(&server, Provider::OpenAiCompatible));
+    let result = models
+        .complete(&models.prepare("analysis", &request).await.unwrap())
+        .await
+        .unwrap();
+    assert!((result.result.cost - 1.33).abs() < 1e-10);
+    assert!(!result.cost_is_estimate);
+}
+
+#[rstest]
+#[tokio::test]
+async fn known_cache_write_premium_is_reserved_even_without_cache_markers(request: ModelRequest) {
+    let server = MockServer::start().await;
+    let catalog =
+        Arc::new(Catalog::parse(br#"{"other":{"mode":"chat"}}"#, Default::default()).unwrap());
+    let configured = Deployment {
+        input_cost_per_token: Some(0.01),
+        output_cost_per_token: Some(0.02),
+        cache_rates: lens_analysis::CacheRates {
+            cache_creation_input_token_cost: Some(0.03),
+            ..Default::default()
+        },
+        capacity: ModelCapacity {
+            max_output_tokens: 400.try_into().ok(),
+            ..Default::default()
+        },
+        ..deployment(&server, Provider::OpenAiCompatible)
+    };
+    let mut single = request;
+    single.messages.truncate(1);
+    let premium = client(catalog.clone(), configured.clone())
+        .prepare("analysis", &single)
+        .await
+        .unwrap();
+    let plain = client(
+        catalog,
+        Deployment {
+            cache_rates: Default::default(),
+            ..configured
+        },
+    )
+    .prepare("analysis", &single)
+    .await
+    .unwrap();
+    assert!(premium.estimate > plain.estimate);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[rstest]
+#[case::reported_charge((json!(0.17), true), json!("priority"), (Some(0.17), false))]
+#[case::free_charge((json!(0.0), true), json!("priority"), (Some(0.0), false))]
+#[case::charge_without_counts((json!(0.17), false), json!("priority"), (Some(0.17), false))]
+#[case::negative_charge((json!(-1.0), true), json!("default"), (None, false))]
+#[case::string_charge((json!("0.17"), true), json!("default"), (None, false))]
+#[case::object_charge((json!({"amount":0.17}), true), json!("priority"), (None, true))]
+#[case::unpriced_priority((json!(null), true), json!("priority"), (None, true))]
+#[case::unpriced_unknown((json!(null), true), json!("unrecognized"), (None, true))]
+#[case::default_tier((json!(null), true), json!("default"), (None, false))]
+#[case::standard_tier((json!(null), true), json!("standard"), (None, false))]
+#[case::absent_tier((json!(null), true), json!(null), (None, false))]
+#[case::absent_usage((json!(null), false), json!(null), (None, true))]
+#[case::invalid_charge_without_counts((json!(-1.0), false), json!(null), (None, true))]
+#[tokio::test]
+async fn returned_charge_and_tier_control_cost_certainty(
+    catalog: Arc<Catalog>,
+    request: ModelRequest,
+    #[values(Provider::OpenAiCompatible, Provider::Anthropic)] provider: Provider,
+    #[values(false, true)] streamed: bool,
+    #[case] reported: (Value, bool),
+    #[case] tier: Value,
+    #[case] expected: (Option<f64>, bool),
+) {
+    let (reported_cost, counts_reported) = reported;
+    let (expected_charge, estimated) = expected;
+    let server = MockServer::start().await;
+    let (endpoint, mut reply, calculated_cost) = match provider {
+        Provider::Anthropic => ("/messages", anthropic_completion(), 1.36),
+        _ => ("/chat/completions", completion(), 1.33),
+    };
+    if !counts_reported {
+        reply["usage"] = json!(null);
+    }
+    if !reported_cost.is_null() {
+        reply["usage"]["cost"] = reported_cost.clone();
+    }
+    let template = if streamed {
+        let events = match provider {
+            Provider::Anthropic => vec![
+                json!({"type":"message_start","message":{"model":"reported","usage":reply["usage"]}}),
+                json!({"type":"content_block_start","content_block":{"type":"text","text":"{}"}}),
+                json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":reply["usage"]["output_tokens"],"cost":reported_cost,"service_tier":tier}}),
+            ],
+            _ => vec![
+                json!({"model":"reported","service_tier":tier,"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}),
+                json!({"choices":[],"usage":reply["usage"]}),
+            ],
+        };
+        event_stream(&events)
+    } else {
+        match provider {
+            Provider::Anthropic if !tier.is_null() => reply["usage"]["service_tier"] = tier,
+            Provider::Anthropic => {}
+            _ => reply["service_tier"] = tier,
+        }
+        ResponseTemplate::new(200).set_body_json(reply)
+    };
+    Mock::given(method("POST"))
+        .and(path(endpoint))
+        .respond_with(template)
+        .expect(1)
+        .mount(&server)
+        .await;
+    let models = client(catalog, deployment(&server, provider));
+    let prepared = models.prepare("analysis", &request).await.unwrap();
+    let result = models.complete(&prepared).await.unwrap();
+    let expected = expected_charge.unwrap_or(if counts_reported {
+        calculated_cost
+    } else {
+        prepared.estimate
+    });
+    assert!((result.result.cost - expected).abs() < 1e-10);
+    assert_eq!(result.cost_is_estimate, estimated);
 }

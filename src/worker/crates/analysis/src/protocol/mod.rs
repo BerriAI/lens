@@ -13,6 +13,18 @@ pub(crate) struct Completion {
     pub(crate) finish_reason: Option<String>,
     pub(crate) refusal: Option<String>,
     pub(crate) usage: litellm_cost::Usage,
+    pub(crate) usage_reported: bool,
+    pub(crate) reported_cost: Option<f64>,
+    pub(crate) service_tier: Option<String>,
+}
+
+fn reported_cost<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<f64>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(value
+        .as_f64()
+        .filter(|cost| cost.is_finite() && *cost >= 0.0))
 }
 
 pub(crate) enum Outcome<'a> {

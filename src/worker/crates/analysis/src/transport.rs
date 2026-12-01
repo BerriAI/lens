@@ -1,7 +1,7 @@
 use crate::{Deployment, Error, PrepareOptions, Provider, TransportLimits, catalog, protocol};
 use lens_contract::worker::{ModelMessage, ModelRequest, ModelResult};
 use lens_inference::{DeploymentEstimate, Usage, UsageEnvelope};
-use litellm_cost::{PromptConvention, Request, ServiceTier, ThresholdPolicy};
+use litellm_cost::{PromptConvention, Rate, Request, ServiceTier, ThresholdPolicy};
 use litellm_model_catalog::Catalog;
 use litellm_token_counter::CountableRequest;
 use serde::Serialize;
@@ -56,7 +56,6 @@ struct PreparedRequest {
     body: Value,
     fallbacks: Vec<Fallback>,
     quick: Option<Value>,
-    custom_charge: bool,
 }
 
 struct Fallback {
@@ -74,6 +73,7 @@ struct Reply {
 pub struct AnalysisCompletion {
     pub result: ModelResult,
     pub usage: UsageEnvelope,
+    pub cost_is_estimate: bool,
 }
 
 impl AnalysisModels {
@@ -232,7 +232,12 @@ impl AnalysisModels {
             .ok_or(lens_inference::Error::ModelUnavailable)?;
         let output_ceiling = ceilings.into_iter().min().unwrap_or(output);
         let boundaries = lens_inference::cache_injection_points(body);
-        let estimate = lens_inference::quote(&estimates, !boundaries.is_empty())?;
+        let cacheable = !boundaries.is_empty()
+            || group
+                .deployments
+                .iter()
+                .any(|deployment| deployment.prices.cache_creation_input_token_cost > 0.0);
+        let estimate = lens_inference::quote(&estimates, cacheable)?;
         let selected = group.next.fetch_add(1, Ordering::Relaxed) % candidates.len();
         let deployment = candidates[selected].0.clone();
         let provider = deployment.config.provider;
@@ -283,12 +288,6 @@ impl AnalysisModels {
         let quick = (!reduced)
             .then(|| protocol::low_reasoning(provider, &body))
             .flatten();
-        let custom_charge = group.deployments.len() == 1
-            && deployment
-                .config
-                .input_cost_per_token
-                .zip(deployment.config.output_cost_per_token)
-                .is_some();
         Ok(PreparedAnalysis {
             estimate,
             context_exceeded: false,
@@ -299,7 +298,6 @@ impl AnalysisModels {
                 body,
                 fallbacks,
                 quick,
-                custom_charge,
             }),
         })
     }
@@ -478,22 +476,36 @@ impl AnalysisModels {
             protocol::Outcome::Cut => return Err(interrupted(&headers, &[])),
         };
         let usage = normalized_usage(completion.usage)?;
-        let actual = deployment
-            .pricing
-            .calculate(&Request {
-                usage: completion.usage,
-                service_tier: ServiceTier::Standard,
-                threshold_policy: ThresholdPolicy::Exclusive,
-                region_multiplier: None,
-                billed_at_utc_minute: None,
-            })
-            .map_err(Error::Cost)?
-            .total();
-        let custom = request.custom_charge.then_some(&deployment.prices);
-        let cost = if custom.is_some() && deployment.cache_priced {
-            actual
+        let (cost, cost_is_estimate) = if let Some(cost) = completion.reported_cost {
+            (cost, false)
+        } else if !completion.usage_reported {
+            (estimate, true)
         } else {
-            lens_inference::completion_charge(custom, usage, actual, estimate)
+            let cost = deployment
+                .pricing
+                .calculate(&Request {
+                    usage: completion.usage,
+                    service_tier: ServiceTier::Standard,
+                    threshold_policy: ThresholdPolicy::Exclusive,
+                    region_multiplier: None,
+                    billed_at_utc_minute: None,
+                })
+                .map_err(Error::Cost)?
+                .total();
+            let rates = deployment.rates;
+            let missing = |rate| !matches!(rate, Rate::Value(_));
+            let cache = completion.usage;
+            let estimated = !matches!(
+                completion.service_tier.as_deref(),
+                None | Some("default" | "standard")
+            ) || (cache.cache_read_tokens > 0 && missing(rates.cache_read))
+                || (cache
+                    .cache_write_5m_tokens
+                    .unwrap_or(cache.cache_write_tokens)
+                    > 0
+                    && missing(rates.cache_write))
+                || (cache.cache_write_1h_tokens.unwrap_or(0) > 0 && missing(rates.cache_write_1h));
+            (cost, estimated)
         };
         Ok(AnalysisCompletion {
             result: ModelResult {
@@ -508,6 +520,7 @@ impl AnalysisModels {
                 model: Some(completion.model),
                 usage: Some(usage),
             },
+            cost_is_estimate,
         })
     }
 }
@@ -574,5 +587,6 @@ fn context_completion() -> AnalysisCompletion {
             refusal: None,
         },
         usage: UsageEnvelope::default(),
+        cost_is_estimate: false,
     }
 }

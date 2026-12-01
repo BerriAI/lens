@@ -56,6 +56,54 @@ export interface ReportSummary {
   status: "running" | "completed" | "failed";
   created_at: string;
   completed_at?: string | null;
+  analysis_version?: number;
+}
+
+export interface ReportCoverage {
+  eligible: number;
+  selected: number;
+  screened: number;
+  investigated: number;
+  candidates: number;
+  partial: number;
+  unassessable: number;
+  inconclusive: number;
+  failed_tasks: number;
+  grouping_batches: number;
+  grouped_batches: number;
+  reused: number;
+  reusable: number;
+}
+
+export interface ReportAnalysisProgress {
+  stage: string;
+  coverage: ReportCoverage;
+  model_calls: number;
+  tool_calls: number;
+  subagents_started?: number;
+  subagents_completed?: number;
+  content_requests?: number;
+  fetched_sessions?: number;
+  fetched_spans?: number;
+  fetched_bytes?: number;
+  tasks?: ReportTask[];
+  active_tasks?: {
+    id: string;
+    label: string;
+    operations: string[];
+  }[];
+  cost_usd: number;
+  cost_is_estimate?: boolean;
+  updated_at: string;
+}
+
+export interface ReportTask {
+  id: string;
+  label: string;
+  role: "main" | "subagent";
+  status: "running" | "completed" | "stopped";
+  operations: string[];
+  started_at?: string;
 }
 
 export interface ReportListing {
@@ -70,6 +118,7 @@ export interface Report extends ReportSummary {
   citations: { trace_id: string; trace_ref: string; name: string }[];
   document: {
     summary: string;
+    incomplete_reason?: string | null;
     sections: {
       heading: string;
       observation: string;
@@ -79,4 +128,5 @@ export interface Report extends ReportSummary {
     }[];
   } | null;
   error: string | null;
+  progress?: ReportAnalysisProgress | null;
 }

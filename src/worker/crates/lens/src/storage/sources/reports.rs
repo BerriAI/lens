@@ -1,6 +1,9 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap};
 
-use lens_contract::{investigations::Scope, worker::Sample};
+use lens_contract::{
+    investigations::Scope,
+    worker::{Execution, ExecutionSource, Sample},
+};
 use litellm_storage_clickhouse::Query;
 use litellm_traces_clickhouse::query::lens::{LensSample, LensSampleParams, LensSampleRow};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -113,6 +116,41 @@ fn integer<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> 
 }
 
 impl SourceReader {
+    pub(crate) async fn report_query(
+        &self,
+        scope: &Scope,
+        executions: &[Execution],
+        sql: &str,
+    ) -> Result<serde_json::Value, Error> {
+        self.0.require_storage()?;
+        if executions.is_empty()
+            || executions
+                .iter()
+                .any(|execution| execution.source != ExecutionSource::Traces)
+        {
+            return Err(Error::InvalidRequest);
+        }
+        let storage = &self.0.storage;
+        let _permit = storage.query_readers.acquire()?;
+        let references = executions
+            .iter()
+            .map(|execution| execution.trace_ref.clone())
+            .collect::<Vec<_>>();
+        let connection = storage
+            .query_readers
+            .connection_for_traces(&storage.client, scope, &references, &storage.query_secret)
+            .await?;
+        let body = litellm_storage_clickhouse::execute_read_with_limits(
+            &storage.client,
+            &connection,
+            sql,
+            &BTreeMap::new(),
+            litellm_traces_clickhouse::REPORT_QUERY_LIMITS,
+        )
+        .await?;
+        serde_json::from_str(&body).map_err(|_| Error::Unavailable)
+    }
+
     pub(crate) async fn report_data(
         &self,
         scope: &Scope,

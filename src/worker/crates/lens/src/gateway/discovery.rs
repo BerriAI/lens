@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, num::NonZeroU64};
+use std::{collections::BTreeSet, num::NonZeroU64, time::Duration};
 
 use lens_inference::{ModelCapacity, OutputLimits};
 use serde::Deserialize;
@@ -19,8 +19,29 @@ struct Model {
     mode: Option<String>,
     input_cost_per_token: Option<f64>,
     output_cost_per_token: Option<f64>,
+    #[serde(flatten)]
+    cache_rates: lens_analysis::CacheRates,
     max_input_tokens: Option<f64>,
     max_output_tokens: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct ModelPrices {
+    data: Vec<ModelPrice>,
+}
+
+#[derive(Deserialize)]
+struct ModelPrice {
+    model_name: String,
+    model_info: PriceInfo,
+}
+
+#[derive(Deserialize)]
+struct PriceInfo {
+    input_cost_per_token: Option<f64>,
+    output_cost_per_token: Option<f64>,
+    #[serde(flatten)]
+    cache_rates: lens_analysis::CacheRates,
 }
 
 pub(super) struct Discovered {
@@ -60,6 +81,30 @@ pub(super) async fn fetch(
         bytes.extend_from_slice(&chunk);
     }
     let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| GatewayError::Response)?;
+    let prices = if catalog
+        .data
+        .iter()
+        .any(|model| model.mode.as_deref() == Some("chat"))
+    {
+        client
+            .get(format!(
+                "{}/model/info",
+                connection.base.as_str().trim_end_matches('/')
+            ))
+            .bearer_auth(&connection.key)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()
+    } else {
+        None
+    };
+    let prices = match prices {
+        Some(response) if response.status().is_success() => {
+            response.json::<ModelPrices>().await.ok()
+        }
+        _ => None,
+    };
     let bundled = lens_analysis::bundled_catalog().map_err(|_| GatewayError::Models)?;
     let mut aliases: BTreeSet<_> = analysis
         .iter()
@@ -72,7 +117,7 @@ pub(super) async fn fetch(
         embedding: Vec::new(),
         unavailable: 0,
     };
-    for model in catalog.data {
+    for mut model in catalog.data {
         if model.model_group.trim().is_empty() || !aliases.insert(model.model_group.clone()) {
             continue;
         }
@@ -99,6 +144,21 @@ pub(super) async fn fetch(
                 }
             }
             Some("chat") => {
+                if let Some(prices) = &prices {
+                    let discovered = cache_rates(&model, &prices.data);
+                    model.cache_rates.cache_read_input_token_cost = model
+                        .cache_rates
+                        .cache_read_input_token_cost
+                        .or(discovered.cache_read_input_token_cost);
+                    model.cache_rates.cache_creation_input_token_cost = model
+                        .cache_rates
+                        .cache_creation_input_token_cost
+                        .or(discovered.cache_creation_input_token_cost);
+                    model.cache_rates.cache_creation_input_token_cost_above_1hr = model
+                        .cache_rates
+                        .cache_creation_input_token_cost_above_1hr
+                        .or(discovered.cache_creation_input_token_cost_above_1hr);
+                }
                 let Some(deployment) = analysis_deployment(model, connection) else {
                     discovered.unavailable += 1;
                     continue;
@@ -120,6 +180,24 @@ pub(super) async fn fetch(
         }
     }
     Ok(discovered)
+}
+
+fn cache_rates(model: &Model, prices: &[ModelPrice]) -> lens_analysis::CacheRates {
+    let candidates: Vec<_> = prices
+        .iter()
+        .filter(|price| price.model_name == model.model_group)
+        .collect();
+    let Some(first) = candidates.first() else {
+        return Default::default();
+    };
+    if candidates.iter().any(|price| {
+        price.model_info.input_cost_per_token != model.input_cost_per_token
+            || price.model_info.output_cost_per_token != model.output_cost_per_token
+            || price.model_info.cache_rates != first.model_info.cache_rates
+    }) {
+        return Default::default();
+    }
+    first.model_info.cache_rates
 }
 
 fn analysis_deployment(
@@ -147,6 +225,7 @@ fn analysis_deployment(
         api_key: lens_analysis::Secret::new(connection.key.clone()),
         input_cost_per_token: Some(input),
         output_cost_per_token: Some(output),
+        cache_rates: model.cache_rates,
         capacity: ModelCapacity {
             max_input_tokens: input_capacity,
             max_output_tokens: Some(output_capacity),
@@ -217,6 +296,7 @@ mod tests {
             mode: Some("chat".into()),
             input_cost_per_token: Some(0.0),
             output_cost_per_token: Some(0.0),
+            cache_rates: Default::default(),
             max_input_tokens: Some(200_000.0),
             max_output_tokens: Some(capacity as f64),
         };
@@ -234,5 +314,79 @@ mod tests {
             deployment.output_limits.max_output_tokens.unwrap().get(),
             requested
         );
+    }
+
+    #[rstest]
+    fn discovered_cache_rates_are_preserved() {
+        let model: Model = serde_json::from_value(json!({
+            "model_group": "analysis", "mode": "chat", "input_cost_per_token": 0.2,
+            "output_cost_per_token": 0.3, "cache_read_input_token_cost": 0.01,
+            "cache_creation_input_token_cost": 0.25, "max_output_tokens": 400
+        }))
+        .unwrap();
+        let deployment = analysis_deployment(
+            model,
+            &GatewayConfig::new("https://gateway.example", "fixture-key".into()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            deployment.cache_rates.cache_read_input_token_cost,
+            Some(0.01)
+        );
+        assert_eq!(
+            deployment.cache_rates.cache_creation_input_token_cost,
+            Some(0.25)
+        );
+        assert_eq!(deployment.input_cost_per_token, Some(0.2));
+    }
+
+    #[rstest]
+    #[case::matching(Some(0.2), 0.01, Some(0.01))]
+    #[case::different_base(Some(0.4), 0.01, None)]
+    #[case::missing_base(None, 0.01, None)]
+    #[case::ambiguous_cache(Some(0.2), 0.02, None)]
+    fn cache_discovery_requires_matching_prices_from_every_deployment(
+        #[case] input: Option<f64>,
+        #[case] read: f64,
+        #[case] expected: Option<f64>,
+    ) {
+        let model: Model = serde_json::from_value(json!({"model_group":"analysis","input_cost_per_token":0.2,"output_cost_per_token":0.3})).unwrap();
+        let prices = serde_json::from_value::<super::ModelPrices>(json!({"data":[
+            {"model_name":"analysis","model_info":{"input_cost_per_token":0.2,"output_cost_per_token":0.3,"cache_read_input_token_cost":0.01}},
+            {"model_name":"analysis","model_info":{"input_cost_per_token":input,"output_cost_per_token":0.3,"cache_read_input_token_cost":read}}
+        ]})).unwrap();
+        assert_eq!(
+            super::cache_rates(&model, &prices.data).cache_read_input_token_cost,
+            expected
+        );
+    }
+
+    #[rstest]
+    #[case::advertised(200, Some(0.01))]
+    #[case::unavailable(403, None)]
+    #[tokio::test]
+    async fn model_info_enriches_unknown_models_without_blocking_discovery(
+        #[case] status: u16,
+        #[case] expected: Option<f64>,
+    ) {
+        let gateway = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/model_group/info"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[{"model_group":"unknown-analysis","mode":"chat","input_cost_per_token":0.2,"output_cost_per_token":0.3,"max_input_tokens":10000,"max_output_tokens":400}]})))
+            .mount(&gateway).await;
+        Mock::given(method("GET")).and(path("/model/info"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({"data":[{"model_name":"unknown-analysis","model_info":{"input_cost_per_token":0.2,"output_cost_per_token":0.3,"cache_read_input_token_cost":0.01,"cache_creation_input_token_cost":0.25}}]})))
+            .mount(&gateway).await;
+        let connection = GatewayConfig::new(&gateway.uri(), "fixture-key".into()).unwrap();
+        let discovered = super::fetch(&reqwest::Client::new(), &connection, &[], &[])
+            .await
+            .unwrap();
+        assert_eq!(discovered.analysis.len(), 1);
+        assert_eq!(
+            discovered.analysis[0]
+                .cache_rates
+                .cache_read_input_token_cost,
+            expected
+        );
+        assert_eq!(discovered.analysis[0].input_cost_per_token, Some(0.2));
     }
 }

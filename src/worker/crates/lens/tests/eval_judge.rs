@@ -548,6 +548,7 @@ async fn standalone_judge_uses_configured_models_and_only_marks_the_explicit_gat
             api_key: Secret::new("test-judge-key"),
             input_cost_per_token: None,
             output_cost_per_token: None,
+            cache_rates: Default::default(),
             capacity: Default::default(),
             output_limits: Default::default(),
         }],

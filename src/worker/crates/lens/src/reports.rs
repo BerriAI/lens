@@ -1,4 +1,5 @@
 mod analysis;
+mod backend;
 
 use std::{sync::Arc, time::Duration};
 
@@ -20,13 +21,14 @@ use lens_contract::{
 use litellm_storage_clickhouse::state::{Change, ClickHouseState, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::{SampleRequest, SourceReader, gateway::Models, storage::ReportMetrics};
 use analysis::{Citation, Document, Prepared, SAMPLE_SIZE};
+use backend::ReportProgress;
 
-const TIMEOUT: Duration = Duration::from_secs(180);
+const TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const PREFIX: &str = "report/";
 
 #[derive(Debug, thiserror::Error)]
@@ -162,6 +164,8 @@ struct Summary {
     created_at: DateTime<Utc>,
     #[serde(default)]
     completed_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    analysis_version: u8,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -174,12 +178,19 @@ struct Report {
     citations: Vec<Citation>,
     document: Option<Document>,
     error: Option<String>,
+    #[serde(default)]
+    progress: Option<ReportProgress>,
 }
 
 impl Report {
     fn mark_interrupted(mut self, now: DateTime<Utc>) -> Self {
+        let last_activity = self
+            .progress
+            .as_ref()
+            .map_or(self.summary.created_at, |progress| progress.updated_at);
         if self.summary.status == Status::Running
-            && now - self.summary.created_at > TimeDelta::seconds(TIMEOUT.as_secs() as i64 + 30)
+            && (now - self.summary.created_at > TimeDelta::seconds(TIMEOUT.as_secs() as i64 + 30)
+                || now - last_activity > TimeDelta::minutes(15))
         {
             self.summary.status = Status::Failed;
             self.error = Some("The report did not finish. Run it again.".into());
@@ -201,7 +212,38 @@ struct App<R> {
     source: SourceReader,
     store: ClickHouseState,
     models: Models,
-    slots: Arc<Semaphore>,
+    slots: ReportSlots,
+    model_slots: Arc<Semaphore>,
+}
+
+struct ReportSlots {
+    planning: Arc<Semaphore>,
+    running: Arc<Semaphore>,
+}
+
+impl Default for ReportSlots {
+    fn default() -> Self {
+        Self {
+            planning: Arc::new(Semaphore::new(2)),
+            running: Arc::new(Semaphore::new(2)),
+        }
+    }
+}
+
+impl ReportSlots {
+    fn plan(&self) -> Result<OwnedSemaphorePermit, Error> {
+        self.planning
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::Busy)
+    }
+
+    fn run(&self) -> Result<OwnedSemaphorePermit, Error> {
+        self.running
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::Busy)
+    }
 }
 
 pub(crate) fn router<R: SessionRepository + 'static>(
@@ -224,7 +266,8 @@ pub(crate) fn router<R: SessionRepository + 'static>(
             source,
             store,
             models,
-            slots: Arc::new(Semaphore::new(2)),
+            slots: ReportSlots::default(),
+            model_slots: Arc::new(Semaphore::new(16)),
         }))
 }
 
@@ -296,11 +339,7 @@ async fn plan<R: SessionRepository>(
 ) -> Result<Json<Plan>, Error> {
     authorize(&app, &headers, Method::POST).await?;
     request.validate(Utc::now())?;
-    let _slot = app
-        .slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| Error::Busy)?;
+    let _slot = app.slots.plan()?;
     let (plan, _) = prepare(&app, &request).await;
     Ok(Json(plan))
 }
@@ -313,11 +352,7 @@ async fn create<R: SessionRepository + 'static>(
     authorize(&app, &headers, Method::POST).await?;
     let now = Utc::now();
     request.validate(now)?;
-    let slot = app
-        .slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| Error::Busy)?;
+    let slot = app.slots.run()?;
     let id = Uuid::new_v4();
     let summary = Summary {
         id: id.to_string(),
@@ -326,6 +361,7 @@ async fn create<R: SessionRepository + 'static>(
         status: Status::Running,
         created_at: now,
         completed_at: None,
+        analysis_version: 1,
     };
     let mut report = Report {
         summary: summary.clone(),
@@ -335,6 +371,7 @@ async fn create<R: SessionRepository + 'static>(
         citations: Vec::new(),
         document: None,
         error: None,
+        progress: None,
     };
     let key = format!("{PREFIX}{id}");
     app.store
@@ -365,10 +402,16 @@ async fn save<R: SessionRepository>(app: &App<R>, report: &Report) -> Result<(),
         .store
         .read(&format!("{PREFIX}{}", report.summary.id))
         .await?;
+    let mut value = serde_json::to_value(report)?;
+    if report.progress.is_none()
+        && let Some(progress) = snapshot.value.get("progress")
+    {
+        value["progress"] = progress.clone();
+    }
     app.store
         .commit(vec![Change {
             previous: snapshot,
-            value: serde_json::to_value(report)?,
+            value,
         }])
         .await?;
     Ok(())
@@ -383,15 +426,22 @@ async fn execute<R: SessionRepository>(app: &App<R>, report: &mut Report) {
             if save(app, report).await.is_err() {
                 tracing::warn!(id = %report.summary.id, "Could not save report progress");
             }
-            analysis::complete(prepared).await
+            analysis::complete(
+                prepared,
+                app.store.clone(),
+                format!("{PREFIX}{}", report.summary.id),
+                app.model_slots.clone(),
+            )
+            .await
         }
         None => Err(plan.issue.unwrap_or("Could not prepare the report.")),
     };
     match result {
-        Ok((document, citations)) => {
+        Ok((document, citations, progress)) => {
             report.summary.status = Status::Completed;
             report.document = Some(document);
             report.citations = citations;
+            report.progress = Some(progress);
         }
         Err(reason) => {
             report.summary.status = Status::Failed;
@@ -470,7 +520,6 @@ async fn prepare<R: SessionRepository>(
     .await
     {
         Ok(prepared) => {
-            plan.estimated_cost_usd = Some(prepared.estimate());
             plan.sampled_traces = prepared.citations.len();
             if prepared.estimate() <= request.budget_usd {
                 return (plan, Some(prepared));
@@ -487,7 +536,25 @@ async fn prepare<R: SessionRepository>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
+
+    #[fixture]
+    fn slots() -> ReportSlots {
+        ReportSlots::default()
+    }
+
+    #[rstest]
+    fn active_plans_do_not_consume_report_capacity(slots: ReportSlots) {
+        let plans = [slots.plan().unwrap(), slots.plan().unwrap()];
+        assert!(matches!(slots.plan(), Err(Error::Busy)));
+        let reports = [slots.run().unwrap(), slots.run().unwrap()];
+        assert!(matches!(slots.run(), Err(Error::Busy)));
+        drop(plans);
+        assert!(slots.plan().is_ok());
+        assert!(matches!(slots.run(), Err(Error::Busy)));
+        drop(reports);
+        assert!(slots.run().is_ok());
+    }
 
     #[rstest]
     #[case::editable_template("cost", "Which coding task should we change?", None, true)]

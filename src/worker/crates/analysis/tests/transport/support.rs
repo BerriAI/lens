@@ -43,6 +43,7 @@ pub fn deployment(server: &MockServer, provider: Provider) -> Deployment {
         api_key: Secret::new("fixture-key"),
         input_cost_per_token: None,
         output_cost_per_token: None,
+        cache_rates: Default::default(),
         capacity: ModelCapacity::default(),
         output_limits: OutputLimits::default(),
     }

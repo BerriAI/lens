@@ -68,9 +68,20 @@ impl Tracker {
     }
 
     pub async fn finish(&self) -> Result<Vec<wire::ToolCount>, Error> {
+        self.finish_with_outcome(true).await
+    }
+
+    pub async fn stop(&self) -> Result<Vec<wire::ToolCount>, Error> {
+        self.finish_with_outcome(false).await
+    }
+
+    async fn finish_with_outcome(&self, completed: bool) -> Result<Vec<wire::ToolCount>, Error> {
         let mut activity = self.activity.lock().await;
         activity.finished = true;
         activity.operations.clear();
+        self.client
+            .activity_outcome(&activity.id, completed)
+            .await?;
         self.publish(&activity).await?;
         Ok(activity.tool_calls.clone())
     }
