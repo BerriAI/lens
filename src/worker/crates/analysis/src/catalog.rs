@@ -1,4 +1,4 @@
-use crate::{Deployment, Error, Provider, tokens};
+use crate::{CacheRates, Deployment, Error, Provider, tokens};
 use lens_inference::{ModelCapacity, Prices, deployment_prices, output_tokens};
 use litellm_cost::{Pricing, PricingPlan, Rate, Rates, ThresholdRates};
 use litellm_model_catalog::{Catalog, Mode, ModelEntry, Provenance};
@@ -58,7 +58,7 @@ pub(crate) struct ResolvedDeployment {
     pub(crate) pricing: PricingPlan,
     pub(crate) counter: Arc<TokenCounter>,
     pub(crate) cache_marks: CacheMarks,
-    pub(crate) cache_priced: bool,
+    pub(crate) rates: Rates,
     pub(crate) legacy_accounting: bool,
     pub(crate) plain_requests: AtomicBool,
     pub(crate) unmarked_requests: AtomicBool,
@@ -95,7 +95,7 @@ pub(crate) fn resolve(config: Deployment, catalog: &Catalog) -> Result<ResolvedD
     let catalog_prices = entry.and_then(|entry| {
         serde_json::from_value::<Prices>(serde_json::Value::Object(entry.fields().clone())).ok()
     });
-    let prices = deployment_prices(
+    let mut prices = deployment_prices(
         &config.model,
         config.input_cost_per_token,
         config.output_cost_per_token,
@@ -137,9 +137,14 @@ pub(crate) fn resolve(config: Deployment, catalog: &Catalog) -> Result<ResolvedD
     let custom = config
         .input_cost_per_token
         .zip(config.output_cost_per_token);
-    let cache_priced =
-        custom.is_some() && standard_rates(entry, custom).cache_read != Rate::Missing;
-    let pricing = pricing(entry, custom)?;
+    let rates = standard_rates(entry, custom, config.cache_rates);
+    for rate in [rates.cache_read, rates.cache_write, rates.cache_write_1h] {
+        if let Rate::Value(value) = rate {
+            prices.cache_creation_input_token_cost =
+                prices.cache_creation_input_token_cost.max(value);
+        }
+    }
+    let pricing = pricing(entry, custom, config.cache_rates)?;
     let counter = Arc::new(tokens::counter(
         &config.model,
         direct.map(|matched| matched.entry),
@@ -172,7 +177,7 @@ pub(crate) fn resolve(config: Deployment, catalog: &Catalog) -> Result<ResolvedD
         pricing,
         counter,
         cache_marks,
-        cache_priced,
+        rates,
         legacy_accounting,
         plain_requests: AtomicBool::new(false),
         unmarked_requests: AtomicBool::new(false),
@@ -214,9 +219,13 @@ fn endpoint(provider: Provider, configured: Option<&Url>) -> Result<Url, Error> 
     Ok(endpoint)
 }
 
-fn standard_rates(entry: Option<&ModelEntry>, custom: Option<(f64, f64)>) -> Rates {
+fn standard_rates(
+    entry: Option<&ModelEntry>,
+    custom: Option<(f64, f64)>,
+    overrides: CacheRates,
+) -> Rates {
     let catalog = rates(entry, "");
-    match custom {
+    let mut rates = match custom {
         Some((input, output)) => {
             let cache = if catalog.input == Rate::Value(input) {
                 catalog
@@ -230,11 +239,25 @@ fn standard_rates(entry: Option<&ModelEntry>, custom: Option<(f64, f64)>) -> Rat
             }
         }
         None => catalog,
+    };
+    if let Some(value) = overrides.cache_read_input_token_cost {
+        rates.cache_read = Rate::Value(value);
     }
+    if let Some(value) = overrides.cache_creation_input_token_cost {
+        rates.cache_write = Rate::Value(value);
+    }
+    if let Some(value) = overrides.cache_creation_input_token_cost_above_1hr {
+        rates.cache_write_1h = Rate::Value(value);
+    }
+    rates
 }
 
-fn pricing(entry: Option<&ModelEntry>, custom: Option<(f64, f64)>) -> Result<PricingPlan, Error> {
-    let base = standard_rates(entry, custom);
+fn pricing(
+    entry: Option<&ModelEntry>,
+    custom: Option<(f64, f64)>,
+    overrides: CacheRates,
+) -> Result<PricingPlan, Error> {
+    let base = standard_rates(entry, custom, overrides);
     let thresholds: Vec<_> = if custom.is_some() {
         Vec::new()
     } else {
@@ -325,7 +348,12 @@ mod tests {
     #[case::higher_empty_threshold_does_not_override(600_000, 18000.5)]
     fn cost_tiers_apply_with_base_fallbacks(#[case] input: u64, #[case] expected: f64) {
         let catalog=Catalog::parse(br#"{"fixture":{"input_cost_per_token":0.01,"output_cost_per_token":0.02,"input_cost_per_token_above_200k_tokens":0.03,"output_cost_per_token_above_200k_tokens":0.05}}"#,Default::default()).unwrap();
-        let plan = pricing(Some(catalog.lookup("fixture").unwrap().entry), None).unwrap();
+        let plan = pricing(
+            Some(catalog.lookup("fixture").unwrap().entry),
+            None,
+            CacheRates::default(),
+        )
+        .unwrap();
         let actual = plan
             .calculate(&litellm_cost::Request {
                 usage: litellm_cost::Usage {

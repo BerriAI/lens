@@ -19,11 +19,13 @@ use crate::Error;
 
 const MAX_ATTEMPTS: u8 = 6;
 
+#[derive(Clone)]
 pub struct SlackConfig {
     webhook: Url,
     public_url: Url,
     scope: Scope,
-    agent: String,
+    agent: Option<String>,
+    activated_at: Option<DateTime<Utc>>,
 }
 
 impl SlackConfig {
@@ -68,14 +70,30 @@ impl SlackConfig {
         }
         Ok(Some(Self {
             webhook,
-            public_url,
+            public_url: public_url
+                .join("/ui/")
+                .map_err(|_| Error::Configuration("LENS_PUBLIC_URL"))?,
             scope: Scope {
                 team_id: team.unwrap_or_default(),
                 all_teams,
                 ..Scope::default()
             },
-            agent,
+            agent: Some(agent),
+            activated_at: None,
         }))
+    }
+
+    pub(crate) fn workspace(webhook: Url, public_url: Url, activated_at: DateTime<Utc>) -> Self {
+        Self {
+            webhook,
+            public_url,
+            scope: Scope {
+                all_teams: true,
+                ..Scope::default()
+            },
+            agent: None,
+            activated_at: Some(activated_at),
+        }
     }
 
     fn identity(&self) -> String {
@@ -83,7 +101,10 @@ impl SlackConfig {
             "slack-findings/{:x}",
             Sha256::digest(format!(
                 "{}\0{}\0{}\0{}",
-                self.webhook, self.scope.team_id, self.scope.all_teams, self.agent
+                self.webhook,
+                self.scope.team_id,
+                self.scope.all_teams,
+                self.agent.as_deref().unwrap_or("*")
             ))
         )
     }
@@ -176,14 +197,14 @@ impl Notifications {
         }
     }
 
-    async fn tick(&self, now: DateTime<Utc>) -> Result<(), Error> {
+    pub(crate) async fn tick(&self, now: DateTime<Utc>) -> Result<(), Error> {
         let identity = self.config.identity();
         let activation = self
             .repository
             .0
             .read(&format!("{identity}/activation"))
             .await?;
-        if activation.value.is_null() {
+        if activation.value.is_null() && self.config.activated_at.is_none() {
             self.repository
                 .0
                 .commit(vec![Change {
@@ -196,7 +217,10 @@ impl Notifications {
             );
             return Ok(());
         }
-        let activated: DateTime<Utc> = serde_json::from_value(activation.value)?;
+        let activated: DateTime<Utc> = match self.config.activated_at {
+            Some(value) => value,
+            None => serde_json::from_value(activation.value)?,
+        };
         let cooldown = self
             .repository
             .0
@@ -209,15 +233,28 @@ impl Notifications {
         }
         let lenses = self.repository.lenses(&self.config.scope).await?;
         let mut attempted = 0;
-        for lens in lenses
-            .iter()
-            .filter(|lens| lens.settings.agent_name == self.config.agent)
-        {
+        for lens in lenses.iter().filter(|lens| {
+            self.config
+                .agent
+                .as_ref()
+                .is_none_or(|agent| &lens.settings.agent_name == agent)
+        }) {
             for finding in lens
                 .findings
                 .iter()
                 .filter(|finding| eligible(finding, activated))
             {
+                if let Some(activated_at) = self.config.activated_at {
+                    let current =
+                        litellm_storage_clickhouse::signal_alerts::settings(&self.repository.0)
+                            .await?;
+                    if !current
+                        .findings
+                        .is_some_and(|value| value.enabled && value.activated_at == activated_at)
+                    {
+                        return Ok(());
+                    }
+                }
                 let key = format!(
                     "{identity}/finding/{:x}",
                     Sha256::digest(format!("{}\0{}", lens.id, finding.id))
@@ -306,13 +343,10 @@ fn eligible(finding: &Finding, activated: DateTime<Utc>) -> bool {
 }
 
 fn message(config: &SlackConfig, lens: &Lens, finding: &Finding) -> Value {
-    let mut link = config
-        .public_url
-        .join("/ui/")
-        .expect("validated absolute URL");
+    let mut link = config.public_url.clone();
     link.query_pairs_mut()
         .append_pair("tab", "findings")
-        .append_pair("agent", &config.agent)
+        .append_pair("agent", &lens.settings.agent_name)
         .append_pair("issue", &format!("{}:{}", lens.id, finding.id));
     let sessions = finding
         .evidence
@@ -328,7 +362,7 @@ fn message(config: &SlackConfig, lens: &Lens, finding: &Finding) -> Value {
         "blocks": [
             {"type":"header","text":{"type":"plain_text","text":"Lens improvement candidate"}},
             {"type":"section","text":{"type":"plain_text","text":title}},
-            {"type":"section","text":{"type":"plain_text","text":format!("Agent: {}\nSupporting sampled runs: {sessions}\nThis finding has not been validated by a paired eval. No quality or speed improvement has been established.", config.agent.chars().take(200).collect::<String>())}},
+            {"type":"section","text":{"type":"plain_text","text":format!("Agent: {}\nSupporting sampled runs: {sessions}\nThis finding has not been validated by a paired eval. No quality or speed improvement has been established.", lens.settings.agent_name.chars().take(200).collect::<String>())}},
             {"type":"actions","elements":[{"type":"button","text":{"type":"plain_text","text":"Review evidence in Lens"},"url":link.as_str()}]}
         ]
     })

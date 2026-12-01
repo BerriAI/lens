@@ -2,6 +2,7 @@ use crate::{Error, activity::Tracker, completions::Completions, control::JobClie
 use futures_util::{StreamExt, stream};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{Mutex, PoisonError};
 
 async fn merge(
     client: &JobClient,
@@ -223,6 +224,50 @@ struct Finding {
     saved: Option<wire::Finding>,
 }
 
+fn repair(
+    rejected: Option<wire::FindingGroups>,
+    findings: &BTreeMap<String, Finding>,
+) -> wire::FindingGroups {
+    let alone = |reference: &String| wire::FindingGroup {
+        members: vec![reference.clone()],
+        representative: reference.clone(),
+    };
+    let mut placed = BTreeSet::new();
+    let mut groups = Vec::new();
+    for group in rejected.into_iter().flat_map(|response| response.groups) {
+        let members: Vec<_> = group
+            .members
+            .into_iter()
+            .filter(|id| findings.contains_key(id) && placed.insert(id.clone()))
+            .collect();
+        let kinds: BTreeSet<_> = members.iter().map(|id| findings[id].draft.kind).collect();
+        let feedback: BTreeSet<_> = members
+            .iter()
+            .filter_map(|id| findings[id].saved.as_ref())
+            .map(|s| (s.status, &s.reason))
+            .collect();
+        if kinds.len() > 1 || feedback.len() > 1 {
+            groups.extend(members.iter().map(alone));
+        } else if let Some(first) = members.first() {
+            groups.push(wire::FindingGroup {
+                representative: if members.contains(&group.representative) {
+                    group.representative
+                } else {
+                    first.clone()
+                },
+                members,
+            });
+        }
+    }
+    groups.extend(
+        findings
+            .keys()
+            .filter(|id| !placed.contains(*id))
+            .map(alone),
+    );
+    wire::FindingGroups { groups }
+}
+
 pub async fn consolidate(
     client: &JobClient,
     drafts: Vec<wire::FindingDraft>,
@@ -261,7 +306,9 @@ pub async fn consolidate(
             "findings": findings.iter().map(|(reference, f)| json!({"reference": reference, "title": f.draft.title, "description": f.draft.description, "brief": f.draft.brief, "kind": f.draft.kind, "checks": std::iter::once(&f.draft.check_id).chain(&f.draft.check_ids).collect::<BTreeSet<_>>(), "suggestion": f.draft.suggestion, "feedback": f.saved.as_ref().map(|s| json!({"status": s.status, "reason": s.reason})) })).collect::<Vec<_>>(),
         }),
     )?;
-    let (response, _) = model::structured::<wire::FindingGroups>(client, request, "FindingGroups", |response| {
+    let rejected = Mutex::new(None);
+    let response = match model::structured::<wire::FindingGroups>(client, request, "FindingGroups", |response| {
+        *rejected.lock().unwrap_or_else(PoisonError::into_inner) = Some(response.clone());
         let members: Vec<_> = response.groups.iter().flat_map(|g| &g.members).collect();
         if members.len() != findings.len() || members.iter().copied().collect::<BTreeSet<_>>() != findings.keys().collect() { return Some("Partition every input reference exactly once without inventing or omitting references".into()); }
         for group in &response.groups {
@@ -270,7 +317,11 @@ pub async fn consolidate(
             if group.members.iter().filter_map(|id| findings[id].saved.as_ref()).map(|s| (s.status, &s.reason)).collect::<BTreeSet<_>>().len() > 1 { return Some("Keep saved findings with conflicting user feedback separate".into()); }
         }
         None
-    }).await?;
+    }).await {
+        Ok((response, _)) => response,
+        Err(Error::ModelValidation { .. }) => repair(rejected.into_inner().unwrap_or_else(PoisonError::into_inner), &findings),
+        Err(error) => return Err(error),
+    };
     let mut merged = Vec::new();
     for group in response.groups {
         let incoming: Vec<_> = group

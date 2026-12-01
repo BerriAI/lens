@@ -121,6 +121,8 @@ pub enum Error {
     EvalJudgeResponse,
     #[error("The eval judge could not match the trial to its recorded evidence")]
     EvalJudgeEvidence,
+    #[error("The report reached its analysis budget. Raise the budget or narrow the scope.")]
+    ReportBudgetExceeded,
     #[error(transparent)]
     Investigation(#[from] lens_investigations::Error),
     #[error(transparent)]
@@ -202,7 +204,9 @@ pub enum Error {
         "The investigation repeated the same tool request without making progress. Start a new investigation or use a different analysis model."
     )]
     ToolNoProgress,
-    #[error("Python input exceeds 256 MiB. Select fewer executions or spans.")]
+    #[error(
+        "Python input exceeds its size limit. Use query for aggregates and select fewer spans."
+    )]
     PythonInputTooLarge,
     #[error("Unknown span IDs in Python request")]
     UnknownPythonSpan,
@@ -240,7 +244,10 @@ impl Error {
     pub fn is_control_failure(&self) -> bool {
         matches!(
             self,
-            Self::Control { .. } | Self::Request(_) | Self::JobOwnershipLost
+            Self::Control { .. }
+                | Self::Request(_)
+                | Self::JobOwnershipLost
+                | Self::ReportBudgetExceeded
         )
     }
     pub fn retryable(&self) -> bool {

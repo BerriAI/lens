@@ -36,6 +36,17 @@ impl Model {
                 ("id", true, FieldKind::Signals(Kind::Id)),
                 ("name", true, FieldKind::String(1, None)),
                 ("question", true, FieldKind::String(3, None)),
+                (
+                    "model",
+                    false,
+                    FieldKind::Optional(&FieldKind::String(0, None)),
+                ),
+                (
+                    "threshold",
+                    false,
+                    FieldKind::Optional(&FieldKind::Signals(Kind::Threshold)),
+                ),
+                ("enabled", false, FieldKind::Boolean),
             ],
         }
     }

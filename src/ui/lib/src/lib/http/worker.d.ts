@@ -35,6 +35,17 @@ export type InvestigatorState =
   "starting" | "running" | "scheduled" | "stalled" | "failed" | "daily_limit" | "unavailable";
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "McpOutcome".
+ */
+export type McpOutcome =
+  "success" | "tool_error" | "invalid_request" | "unauthorized" | "forbidden" | "expired" | "revoked";
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "McpAuthentication".
+ */
+export type McpAuthentication = "gateway" | "token";
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "OptimizationJudge".
  */
 export type OptimizationJudge = "feedback" | "llm";
@@ -57,7 +68,8 @@ export type OptimizationStatus = "running" | "paused" | "completed";
  * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "ProfileSource".
  */
-export type ProfileSource = "recorded" | "enhanced" | "pending" | "unknown" | "unconfigured" | "unclassified";
+export type ProfileSource =
+  "recorded" | "enhanced" | "pending" | "failed" | "unknown" | "unconfigured" | "unclassified";
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "TraceSignalStatus".
@@ -229,6 +241,32 @@ export interface Execution {
 export interface MetadataFilter {
   key: string;
   value: string;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "CategoryUpdate".
+ */
+export interface CategoryUpdate {
+  agent: string;
+  revision: number;
+  tasks: TaskDefinition[];
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "TaskDefinition".
+ */
+export interface TaskDefinition {
+  description: string;
+  example_trace_ids: string[];
+  exclusion_criteria: string;
+  inclusion_criteria: string;
+  name: string;
+  /**
+   * Deprecated: discovery no longer generates requirements, so new categories leave it empty.
+   */
+  required_capabilities: Capability[];
+  task_id: string;
+  [k: string]: unknown;
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
@@ -804,6 +842,103 @@ export interface MatrixCell {
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "McpActivity".
+ */
+export interface McpActivity {
+  calls: McpCall[];
+  next_cursor?: string | null;
+  usage: McpUsage[];
+  usage_truncated: boolean;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "McpCall".
+ */
+export interface McpCall {
+  at_ms: number;
+  client: string;
+  connection_id: string;
+  connection_name: string;
+  id: string;
+  latency_ms: number;
+  method: string;
+  outcome: McpOutcome;
+  owner_id: string;
+  owner_name: string;
+  tool?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "McpUsage".
+ */
+export interface McpUsage {
+  calls: number;
+  client: string;
+  connection_id: string;
+  connection_name: string;
+  errors: number;
+  last_success_ms?: number | null;
+  last_used_ms: number;
+  owner_id: string;
+  owner_name: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "McpConnection".
+ */
+export interface McpConnection {
+  authentication: McpAuthentication;
+  client: string;
+  created_at: string;
+  expires_at: string;
+  id: string;
+  name: string;
+  owner_id: string;
+  owner_name: string;
+  revoked_at?: string | null;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "McpConnectionCreated".
+ */
+export interface McpConnectionCreated {
+  connection: McpConnection;
+  token?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "McpCreateRequest".
+ */
+export interface McpCreateRequest {
+  client: string;
+  expires_in_days?: number;
+  name: string;
+  owner_label?: string | null;
+  request_id: string;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "McpOverview".
+ */
+export interface McpOverview {
+  activity: McpActivity;
+  authentication: McpAuthentication;
+  can_create: boolean;
+  can_manage_all: boolean;
+  connections: McpConnection[];
+  from_ms: number;
+  gateway_url?: string | null;
+  retention_days: number;
+  scope: string;
+  to_ms: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "ModelCapabilities".
  */
 export interface ModelCapabilities {
@@ -929,6 +1064,14 @@ export interface OptimizationRun {
   [k: string]: unknown;
 }
 /**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfileAutomation".
+ */
+export interface ProfileAutomation {
+  start_ms: number;
+  [k: string]: unknown;
+}
+/**
  * How much of the window the figures rest on. When `truncated` is set, `runs_listed` is a
  * lower bound and the request, cost and latency figures cover only `runs_resolved` runs.
  *
@@ -952,23 +1095,6 @@ export interface ProfileDetail {
   profile: ProfileSummary;
   runs: ProfileRunRef[];
   window: ProfileWindow;
-  [k: string]: unknown;
-}
-/**
- * This interface was referenced by `LensWorker`'s JSON-Schema
- * via the `definition` "TaskDefinition".
- */
-export interface TaskDefinition {
-  description: string;
-  example_trace_ids: string[];
-  exclusion_criteria: string;
-  inclusion_criteria: string;
-  name: string;
-  /**
-   * Deprecated: discovery no longer generates requirements, so new categories leave it empty.
-   */
-  required_capabilities: Capability[];
-  task_id: string;
   [k: string]: unknown;
 }
 /**
@@ -1016,6 +1142,36 @@ export interface ProfileWindow {
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfileProjection".
+ */
+export interface ProfileProjection {
+  anchors: ProjectionAnchor[];
+  model: string;
+  skipped?: ProfileRunKey[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProjectionAnchor".
+ */
+export interface ProjectionAnchor {
+  vector: number[];
+  x: number;
+  y: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfileRunKey".
+ */
+export interface ProfileRunKey {
+  api_key_hash: string;
+  team_id: string;
+  trace_id: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "ProfileRef".
  */
 export interface ProfileRef {
@@ -1034,6 +1190,7 @@ export interface ProfileRef {
  */
 export interface ProfileSettings {
   agent: string;
+  automation?: ProfileAutomation | null;
   enabled: boolean;
   models: DiscoveryModelChoice;
   revision: number;
@@ -1060,6 +1217,17 @@ export interface ProfileSettingsView {
   options: DiscoveryModelOptions;
   settings: ProfileSettings;
   [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfileStartRequest".
+ */
+export interface ProfileStartRequest {
+  agent: string;
+  models: DiscoveryModelChoice;
+  reclassify?: boolean;
+  revision: number;
+  start_ms: number;
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
@@ -1098,6 +1266,7 @@ export interface ProfilesMatrix {
  */
 export interface ProfilesOverview {
   coverage: ProfileCoverage;
+  pending_runs?: number;
   points: MapPoint[];
   profiles: ProfileSummary[];
   totals: ProfileTotals;
@@ -1189,6 +1358,7 @@ export interface SignalAlertDelivery {
  */
 export interface SignalAlertRequest {
   enabled: boolean;
+  findings_enabled?: boolean | null;
   revision: number;
   signal_ids: string[];
   webhook_url?: string | null;
@@ -1207,6 +1377,8 @@ export interface SignalAlertTest {
 export interface SignalAlertView {
   connected: boolean;
   enabled: boolean;
+  findings_enabled: boolean;
+  findings_managed_by_environment: boolean;
   last_delivery?: SignalAlertDelivery | null;
   revision: number;
   signal_ids: string[];
@@ -1286,6 +1458,8 @@ export interface Taxonomy {
   job?: DiscoveryJob | null;
   models: TaxonomyModels;
   points: DiscoveryPoint[];
+  progress?: string | null;
+  projection?: ProfileProjection | null;
   /**
    * Changes on every write, so a stale browser edit is rejected.
    */

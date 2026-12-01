@@ -41,8 +41,7 @@ export function ProfileMap({ overview, ...props }: MapProps & { overview: Profil
       <div role="status" className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
         <p className="font-medium text-foreground">No similarity positions in this range</p>
         <p className="mx-auto mt-1 max-w-md">
-          Runs sampled when categories were discovered are placed by how similar their requests are. The breakdown
-          covers every run.
+          Positions appear as Lens processes your runs. The breakdown includes every run, including those still waiting.
         </p>
       </div>
     );
@@ -182,8 +181,8 @@ function PlottedMap({ data, colors, selected, onOpenDetails }: MapProps & { data
         </div>
         <figcaption className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>
-            {formatCount(data.placed)} of {formatCount(data.total)} runs on the map. The map shows runs from the
-            discovery sample, grouped by their current profile; the breakdown counts every run.
+            {formatCount(data.placed)} of {formatCount(data.total)} runs on the map. Similar requests appear nearby. Positions stay fixed as
+            categories change. The map retains up to 5,000 recent mapped runs.
           </span>
           {current !== null && currentOnMap && (
             <span className="flex gap-2">

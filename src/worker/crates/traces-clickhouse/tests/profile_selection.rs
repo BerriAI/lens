@@ -2,8 +2,9 @@ use litellm_storage_clickhouse::fetch;
 use litellm_traces_clickhouse::{
     Config, InsertTable, insert_rows,
     profiles::{
-        AssignmentOutcome, BucketingCandidate, BucketingParams, TaskAssignment, assignment_start,
-        bucketing_candidates, discovery_eligible, discovery_samples, record_assignment,
+        AssignmentOutcome, BucketingCandidate, BucketingParams, MappedRuns, TaskAssignment,
+        assignment_start, bucketing_candidates, discovery_eligible, discovery_samples,
+        mapping_candidates, record_assignment,
     },
     query::profiles::{ProfileRuns, ProfileRunsParams},
 };
@@ -232,23 +233,60 @@ async fn classification_skips_runs_its_version_settled_while_rediscovery_still_s
         &BucketingParams::windows("assistant", &[whole_hour()], 500),
     )
     .await?;
+    let retained = fetch::<ProfileRuns>(
+        &fixture.database.client,
+        config.storage().reader(),
+        &ProfileRunsParams {
+            all_teams: true,
+            user_id: String::new(),
+            team_ids: Vec::new(),
+            agent: "assistant".into(),
+            start_ms: whole_hour().0,
+            end_ms: whole_hour().1,
+            taxonomy_id: "tax".into(),
+            taxonomy_version: 2,
+            window_starts: vec![whole_hour().0],
+            window_ends: vec![whole_hour().1],
+            limit: 100,
+        },
+    )
+    .await?;
+    let waiting = retained
+        .iter()
+        .find(|row| row.team_id == "team" && row.trace_id == "third")
+        .expect("assigned run");
+    assert_eq!(waiting.profile_id, "task:notes");
+    assert!(waiting.classification_pending);
 
     assert_eq!(
         traces(&before),
         vec![
-            "other/first",
-            "team/third",
-            "team/silent",
+            "team/first",
             "team/second",
-            "team/first"
+            "team/silent",
+            "team/third",
+            "other/first"
         ]
     );
     assert_eq!(
         traces(&settled),
-        vec!["other/first", "team/silent", "team/second", "team/first"]
+        vec!["team/first", "team/second", "team/silent", "other/first"]
     );
     assert_eq!(traces(&next_version), traces(&before));
     assert_eq!(rediscovery, 4);
+    let missing_points = mapping_candidates(
+        &fixture.database.client,
+        &config,
+        &BucketingParams::windows("assistant", &[whole_hour()], 20),
+        MappedRuns {
+            team_ids: vec!["other".into(), "team".into()],
+            api_key_hashes: vec!["key".into(), "different-key".into()],
+            trace_ids: vec!["first".into(), "third".into()],
+        },
+        3,
+    )
+    .await?;
+    assert_eq!(traces(&missing_points), vec!["team/third", "team/second"]);
     Ok(())
 }
 

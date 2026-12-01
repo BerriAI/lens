@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, MessagesSquare, UserRound } from "lucide-react";
+import { ArrowUpRight, KeyRound, MessagesSquare, UserRound } from "lucide-react";
 
 import githubLogo from "../../../../../public/assets/logos/github.svg";
 import jiraLogo from "../../../../../public/assets/logos/jira.svg";
@@ -61,6 +61,18 @@ export function RunUser({ user }: { user: string }) {
     <span className={chip} title={user} data-testid="run-user">
       <UserRound aria-hidden className="size-3 shrink-0 text-muted-foreground" />
       <span className="truncate">{user}</span>
+    </span>
+  );
+}
+
+/** The LiteLLM key a run was sent with, by its alias when it has one. */
+export function RunKey({ alias, hash }: { alias: string; hash: string }) {
+  const label = alias || hash.slice(0, 12);
+  if (!label) return null;
+  return (
+    <span className={chip} title={alias ? `Key alias: ${alias}` : `Key: ${hash}`} data-testid="run-key">
+      <KeyRound aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      <span className="truncate">{label}</span>
     </span>
   );
 }

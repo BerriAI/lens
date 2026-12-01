@@ -8,7 +8,7 @@ import {
   type TableOptions,
 } from "@tanstack/react-table";
 import { createContext, useContext, type ReactNode } from "react";
-import { ChevronRight, Pencil, Play } from "lucide-react";
+import { ChevronRight, CircleStop, Pencil, Play, Trash2 } from "lucide-react";
 
 import { useMediaQuery } from "usehooks-ts";
 import { useNow } from "../../../hooks/useNow";
@@ -19,7 +19,7 @@ import { cn } from "../../../lib/cva.config";
 import { agoLabel, scopeLabel } from "../model/format";
 
 import { findingKey, openFindings, scheduleLabel } from "../model/inbox";
-import { lensStatus } from "../model/status";
+import { hasActiveJob, lensStatus } from "../model/status";
 import { SearchBox } from "../../shared/search/SearchBox";
 import { itemValues } from "../../shared/search/valueSource";
 import { type Finding, type Lens } from "../model/types";
@@ -35,7 +35,11 @@ const INVESTIGATION_HEIGHT = 36;
 /** One row of the list: an investigation, or an open finding shown under the investigation that owns it. */
 export type InvestigationRow =
   | { readonly kind: "investigation"; readonly lens: Lens }
-  | { readonly kind: "finding"; readonly lens: Lens; readonly finding: Finding };
+  | {
+      readonly kind: "finding";
+      readonly lens: Lens;
+      readonly finding: Finding;
+    };
 
 export const investigationRowKey = (row: InvestigationRow): string =>
   row.kind === "investigation" ? `investigation:${row.lens.id}` : `finding:${findingKey(row.lens, row.finding)}`;
@@ -44,9 +48,12 @@ interface ListContextValue {
   readonly now: number;
   readonly connected: boolean;
   readonly readOnly: boolean;
+  readonly busy: boolean;
   readonly demo: boolean;
   readonly onEdit: (id: string) => void;
   readonly onRunNow: (id: string) => void;
+  readonly onCancelRun: (lens: Lens) => void;
+  readonly onDelete: (lens: Lens) => void;
 }
 
 const ListContext = createContext<ListContextValue | null>(null);
@@ -59,27 +66,28 @@ function useList(): ListContextValue {
 
 type Cell = CellContext<InvestigationRow, unknown>;
 
-const ROW_LABEL = { investigation: "Investigation details", finding: "Finding details" } as const;
+const ROW_LABEL = {
+  investigation: "Investigation details",
+  finding: "Finding details",
+} as const;
 
 function NameCell({ row: { original: item } }: Cell) {
   return (
     <span className="flex min-w-0 flex-col">
-      <span className="truncate font-mono text-xs font-medium text-foreground">{item.lens.settings.name}</span>
+      <span className="truncate text-sm font-medium text-foreground">{item.lens.settings.name}</span>
       <span className="truncate text-xs text-muted-foreground md:hidden">{scopeLabel(item.lens.settings)}</span>
     </span>
   );
 }
 
 function AgentCell({ row: { original: item } }: Cell) {
-  return (
-    <span className="block truncate font-mono text-[11px] text-muted-foreground">{scopeLabel(item.lens.settings)}</span>
-  );
+  return <span className="block truncate text-xs text-muted-foreground">{scopeLabel(item.lens.settings)}</span>;
 }
 
 function ScheduleCell({ row: { original: item } }: Cell) {
   const { now } = useList();
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[10px] text-muted-foreground">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
       <span
         aria-hidden="true"
         className={cn("size-1.5 rounded-full", item.lens.settings.enabled ? "bg-info" : "bg-muted-foreground/40")}
@@ -94,7 +102,7 @@ function StatusCell({ row: { original: item } }: Cell) {
   const latest = item.lens.jobs[0];
   return (
     <span
-      className="flex items-center gap-1.5 truncate font-mono text-[10px]"
+      className="flex items-center gap-1.5 truncate text-xs"
       title={latest ? formatActivityTimestamp(latest.created_at) : undefined}
     >
       <span className={cn(latest?.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
@@ -112,7 +120,7 @@ function FindingCount({ row: { original: item } }: Cell) {
   return (
     <span
       title={`${count} open ${count === 1 ? "finding" : "findings"}`}
-      className="inline-flex min-w-5 justify-center rounded border border-violet-200 bg-violet-50 px-1.5 font-mono text-xs text-violet-700 tabular-nums dark:border-violet-400/30 dark:bg-violet-400/10 dark:text-violet-300"
+      className="inline-flex min-w-5 justify-center rounded border border-border bg-muted px-1.5 text-sm text-foreground tabular-nums"
     >
       {count}
     </span>
@@ -120,25 +128,27 @@ function FindingCount({ row: { original: item } }: Cell) {
 }
 
 function ActionsCell({ row: { original: item } }: Cell) {
-  const { readOnly, demo, onEdit, onRunNow } = useList();
+  const { readOnly, busy, demo, onEdit, onRunNow, onCancelRun, onDelete } = useList();
   if (item.kind === "finding")
     return <ChevronRight aria-hidden="true" className="mr-2 ml-auto size-3.5 text-muted-foreground/60" />;
   if (readOnly && !demo) return null;
   const { id, settings } = item.lens;
+  const active = hasActiveJob(item.lens.jobs);
   return (
     <span className="flex items-center justify-end gap-0.5">
       <button
         type="button"
-        aria-label={`Run ${settings.name} now`}
-        title={demo ? "Turn off Demo data to run an investigation" : "Run now"}
-        disabled={readOnly}
+        aria-label={active ? `Stop run for ${settings.name}` : `Run ${settings.name} now`}
+        title={demo ? "Turn off Demo data to manage runs" : active ? "Stop run" : "Run now"}
+        disabled={readOnly || (active && busy)}
         onClick={(event) => {
           event.stopPropagation();
-          onRunNow(id);
+          if (active) onCancelRun(item.lens);
+          else onRunNow(id);
         }}
         className={ACTION}
       >
-        <Play className="size-3.5" />
+        {active ? <CircleStop className="size-3.5" /> : <Play className="size-3.5" />}
       </button>
       <button
         type="button"
@@ -153,6 +163,19 @@ function ActionsCell({ row: { original: item } }: Cell) {
       >
         <Pencil className="size-3.5" />
       </button>
+      <button
+        type="button"
+        aria-label={`Delete ${settings.name}`}
+        title={demo ? "Turn off Demo data to delete an investigation" : "Delete"}
+        disabled={readOnly}
+        onClick={(event) => {
+          event.stopPropagation();
+          onDelete(item.lens);
+        }}
+        className={cn(ACTION, "hover:text-destructive")}
+      >
+        <Trash2 aria-hidden="true" className="size-3.5" />
+      </button>
     </span>
   );
 }
@@ -162,10 +185,16 @@ const COLUMNS: ColumnDef<InvestigationRow>[] = [
   { id: "agent", size: 160, header: "Agent", cell: AgentCell },
   { id: "schedule", size: 180, header: "Schedule", cell: ScheduleCell },
   { id: "status", size: 200, header: "Last run", cell: StatusCell },
-  { id: "findings", size: 64, header: "Open", cell: FindingCount, meta: { numeric: true } },
+  {
+    id: "findings",
+    size: 64,
+    header: "Open",
+    cell: FindingCount,
+    meta: { numeric: true },
+  },
   {
     id: "actions",
-    size: 76,
+    size: 104,
     header: "Actions",
     cell: ActionsCell,
     meta: { headerClassName: "sr-only", className: "pl-0 pr-3" },
@@ -176,10 +205,13 @@ export interface InvestigationListProps {
   readonly lenses: readonly Lens[];
   readonly connected: boolean;
   readonly readOnly?: boolean;
+  readonly busy: boolean;
   readonly selected: InvestigationRow | null;
   readonly onSelect: (row: InvestigationRow | null) => void;
   readonly onEdit: (id: string) => void;
   readonly onRunNow: (id: string) => void;
+  readonly onCancelRun: (lens: Lens) => void;
+  readonly onDelete: (lens: Lens) => void;
   readonly actions?: ReactNode;
   /** Body of the side panel for the selected row. */
   readonly children: (row: InvestigationRow) => ReactNode;
@@ -189,10 +221,13 @@ export function InvestigationList({
   lenses,
   connected,
   readOnly = false,
+  busy,
   selected,
   onSelect,
   onEdit,
   onRunNow,
+  onCancelRun,
+  onDelete,
   actions,
   children,
 }: InvestigationListProps) {
@@ -202,10 +237,15 @@ export function InvestigationList({
   const desktop = useMediaQuery("(min-width: 768px)");
   const shown = filterInvestigations([...lenses], search);
   const tableOptions: TableOptions<InvestigationRow> = {
-    data: shown.map((lens): InvestigationRow => ({ kind: "investigation", lens })),
+    data: shown.map((lens): InvestigationRow => ({
+      kind: "investigation",
+      lens,
+    })),
     columns: COLUMNS,
     defaultColumn: { size: undefined },
-    state: { columnVisibility: { agent: desktop, schedule: desktop, status: desktop } },
+    state: {
+      columnVisibility: { agent: desktop, schedule: desktop, status: desktop },
+    },
     getRowId: investigationRowKey,
     autoResetAll: false,
     getCoreRowModel: getCoreRowModel(),
@@ -224,6 +264,7 @@ export function InvestigationList({
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
         <LensPageHeader
+          page="investigations"
           title="Investigations"
           description="Focused checks that turn agent runs into your next fix."
           actions={actions}
@@ -237,11 +278,23 @@ export function InvestigationList({
             onValueChange={setSearch}
             label="Search investigations"
           >
-            <SearchBox.Input className="rounded-md font-mono text-xs" placeholder="Search investigations" />
+            <SearchBox.Input className="rounded-md text-sm" placeholder="Search investigations" />
             <SearchBox.Suggestions />
           </SearchBox.Root>
         </div>
-        <ListContext.Provider value={{ now, connected, readOnly, demo, onEdit, onRunNow }}>
+        <ListContext.Provider
+          value={{
+            now,
+            connected,
+            readOnly,
+            busy,
+            demo,
+            onEdit,
+            onRunNow,
+            onCancelRun,
+            onDelete,
+          }}
+        >
           <InspectorTable.Root table={table}>
             <InspectorTable.Grid aria-label="Investigations" className="lens-table text-xs md:min-w-[860px]">
               <InspectorTable.Header />
@@ -254,19 +307,19 @@ export function InvestigationList({
                     aria-label={
                       row.original.kind === "finding" ? row.original.finding.title : row.original.lens.settings.name
                     }
-                    className="group h-12 hover:bg-trace-row-hover md:h-9"
+                    className="group h-11 hover:bg-trace-row-hover"
                   />
                 )}
               </InspectorTable.Body>
             </InspectorTable.Grid>
             {!shown.length && (
-              <div className="lens-empty-state py-16 text-center font-mono text-xs text-muted-foreground">
+              <div className="lens-empty-state py-16 text-center text-sm text-muted-foreground">
                 No investigations match your search.
               </div>
             )}
           </InspectorTable.Root>
         </ListContext.Provider>
-        <footer className="flex h-9 shrink-0 items-center border-t bg-muted/30 px-3 font-mono text-[10px] text-muted-foreground">
+        <footer className="flex h-9 shrink-0 items-center border-t bg-muted/30 px-3 text-xs text-muted-foreground">
           {shown.length} {shown.length === 1 ? "investigation" : "investigations"} ·{" "}
           {shown.filter((lens) => lens.settings.enabled).length} watching
         </footer>

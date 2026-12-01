@@ -1,4 +1,4 @@
-import type { Finding, Sample } from "./types";
+import type { Finding, FindingHistory, Lens, Sample } from "./types";
 
 type Execution = Sample["executions"][number];
 
@@ -63,10 +63,80 @@ export function hasImportedEvidence(finding: FindingIdentity): boolean {
 export function findingTraceFrequency(
   finding: FindingIdentity & Pick<Finding, "occurrences">,
   executions: readonly Execution[],
-  hasUnscopedEvidence = hasImportedEvidence(finding),
 ): Frequency {
-  if (hasUnscopedEvidence) return { affected: new Set(finding.occurrences).size, total: null, days: [] };
+  if (hasImportedEvidence(finding)) return { affected: new Set(finding.occurrences).size, total: null, days: [] };
   return findingFrequency(finding.occurrences, executions);
+}
+
+export interface FindingSource {
+  readonly lensId: string;
+  readonly finding: FindingIdentity & Pick<Finding, "occurrences">;
+}
+
+const tally = (rows: readonly { day: string; traces: number }[]) =>
+  rows.reduce((days, { day, traces }) => days.set(day, (days.get(day) ?? 0) + traces), new Map<string, number>());
+
+const sum = (counts: Iterable<number>) => [...counts].reduce((total, count) => total + count, 0);
+
+/**
+ * Affected over investigated across every completed run of each investigation a finding came from. Sources in
+ * several investigations add up, so a consolidated finding is measured against everything investigated for it.
+ */
+export function findingHistoryFrequency(
+  sources: readonly FindingSource[],
+  histories: ReadonlyMap<string, FindingHistory>,
+): Frequency {
+  const cited = new Set(sources.flatMap(({ finding }) => finding.occurrences)).size;
+  const unscoped = { affected: cited, total: null, days: [] };
+  const lensIds = [...new Set(sources.map(({ lensId }) => lensId))];
+  const known = lensIds.flatMap((id) => histories.get(id) ?? []);
+  if (known.length < lensIds.length || sources.some(({ finding }) => hasImportedEvidence(finding))) return unscoped;
+  const investigated = tally(known.flatMap((history) => history.investigated));
+  const affected = tally(
+    lensIds.flatMap((lensId) => {
+      const ids = new Set(sources.filter((source) => source.lensId === lensId).map(({ finding }) => finding.id));
+      return (histories.get(lensId)?.affected ?? []).filter((row) => row.finding_ids.some((id) => ids.has(id)));
+    }),
+  );
+  const total = sum(investigated.values());
+  if (!total || (cited > 0 && !affected.size)) return unscoped;
+  const stamps = [...investigated.keys()].map((day) => Date.parse(day)).filter(Number.isFinite);
+  const days = stamps.length ? dayRange(Math.min(...stamps), Math.max(...stamps)) : [];
+  return {
+    affected: sum(affected.values()),
+    total,
+    days: days.map((day) => {
+      const hit = affected.get(day) ?? 0;
+      return { day, affected: hit, unaffected: (investigated.get(day) ?? 0) - hit };
+    }),
+  };
+}
+
+export function recordedHistory(lens: Pick<Lens, "jobs" | "findings">): FindingHistory {
+  const day = (start: string) => (Number.isFinite(Date.parse(start)) ? dayKey(Date.parse(start)) : "");
+  const sampled = new Map(
+    lens.jobs
+      .filter((job) => job.status === "completed")
+      .flatMap((job) => job.sample?.executions ?? [])
+      .map((run) => [run.id, day(run.start_time)] as const),
+  );
+  const rows = (days: readonly string[]) =>
+    [...tally(days.map((day) => ({ day, traces: 1 })))]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([day, traces]) => ({ day, traces }));
+  const citing = [...sampled].flatMap(([id, day]) => {
+    const ids = lens.findings.filter((finding) => finding.occurrences.includes(id)).map((finding) => finding.id);
+    return ids.length ? [{ ids: ids.sort(), day }] : [];
+  });
+  return {
+    investigated: rows([...sampled.values()]),
+    affected: [...new Set(citing.map(({ ids }) => ids.join("\0")))].sort().flatMap((key) =>
+      rows(citing.filter(({ ids }) => ids.join("\0") === key).map(({ day }) => day)).map((row) => ({
+        finding_ids: key.split("\0"),
+        ...row,
+      })),
+    ),
+  };
 }
 
 export function percentLabel(affected: number, total: number | null): string | null {

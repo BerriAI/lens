@@ -26,9 +26,29 @@ function RoutedRunView(props: Omit<ComponentProps<typeof RunView>, "selection">)
   return <RunView {...props} selection={selection} />;
 }
 
-const root = { ...research.spans[0], span_id: "root", parent_span_id: null, type: "agent", duration_ms: 900 };
-const llm = { ...root, span_id: "llm", name: "chat", type: "llm", parent_span_id: "root", start_offset_ms: 10 };
-const tool = { ...root, span_id: "tool", name: "read_file", type: "tool", parent_span_id: "root", start_offset_ms: 50 };
+const root = {
+  ...research.spans[0],
+  span_id: "root",
+  parent_span_id: null,
+  type: "agent",
+  duration_ms: 900,
+};
+const llm = {
+  ...root,
+  span_id: "llm",
+  name: "chat",
+  type: "llm",
+  parent_span_id: "root",
+  start_offset_ms: 10,
+};
+const tool = {
+  ...root,
+  span_id: "tool",
+  name: "read_file",
+  type: "tool",
+  parent_span_id: "root",
+  start_offset_ms: 50,
+};
 const trace = { ...research, spans: [root, llm, tool] } as Trace;
 const details: Record<string, SpanDetail> = {
   root: {
@@ -41,11 +61,20 @@ const details: Record<string, SpanDetail> = {
     span_id: "llm",
     input: '[{"role":"user","content":"Read the release notes"}]',
     output: JSON.stringify([
-      { role: "assistant", content: "Checking the changelog", tool_calls: [{ name: "read_file", args: {} }] },
+      {
+        role: "assistant",
+        content: "Checking the changelog",
+        tool_calls: [{ name: "read_file", args: {} }],
+      },
     ]),
     attributes: {},
   },
-  tool: { span_id: "tool", input: '{"path":"CHANGELOG.md"}', output: "All checks passed", attributes: {} },
+  tool: {
+    span_id: "tool",
+    input: '{"path":"CHANGELOG.md"}',
+    output: "All checks passed",
+    attributes: {},
+  },
 };
 
 describe("TraceThread", () => {
@@ -67,7 +96,10 @@ describe("TraceThread", () => {
 
     expect(await within(thread).findByText("Read the release notes")).toBeVisible();
     expect(await within(thread).findByText("The release is ready")).toBeVisible();
-    const worked = within(thread).getByRole("button", { name: /^Worked/, expanded: false });
+    const worked = within(thread).getByRole("button", {
+      name: /^Worked/,
+      expanded: false,
+    });
     expect(within(worked).getByLabelText("1 model calls")).toBeVisible();
     expect(within(worked).getByLabelText("1 tool calls")).toBeVisible();
     expect(within(thread).queryByText("Checking the changelog")).not.toBeInTheDocument();
@@ -96,20 +128,22 @@ describe("TraceThread", () => {
     expect(within(thread).queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("offers only Steps and Thread, and an old conversation link opens on Steps", async () => {
-    window.history.replaceState(null, "", "/?view=conversation");
-    renderWithProviders(
-      <RoutedRunView traceId={trace.summary.trace_id} accessToken="test" onBack={vi.fn()} embedded />,
-    );
-    const views = await screen.findByRole("tablist", { name: "Trace view" });
-    expect(
-      within(views)
-        .getAllByRole("tab")
-        .map((tab) => tab.textContent),
-    ).toEqual(["Steps", "Thread"]);
-    expect(within(views).getByRole("tab", { name: "Steps" })).toHaveAttribute("aria-selected", "true");
-    window.history.replaceState(null, "", "/");
-  });
+  it.each(["", "?view=conversation"])(
+    "opens Thread first by default and for an old conversation link (%s)",
+    async (searchParams) => {
+      renderWithProviders(
+        <RoutedRunView traceId={trace.summary.trace_id} accessToken="test" onBack={vi.fn()} embedded />,
+        { searchParams },
+      );
+      const views = await screen.findByRole("tablist", { name: "Trace view" });
+      expect(
+        within(views)
+          .getAllByRole("tab")
+          .map((tab) => tab.textContent),
+      ).toEqual(["Thread", "Steps"]);
+      expect(within(views).getByRole("tab", { name: "Thread" })).toHaveAttribute("aria-selected", "true");
+    },
+  );
 
   it.each([false, true])("refreshes the reply in place and keeps it if the refresh fails (%s)", async (failed) => {
     const user = userEvent.setup();
@@ -117,12 +151,17 @@ describe("TraceThread", () => {
       <RoutedRunView traceId={trace.summary.trace_id} accessToken="test" onBack={vi.fn()} embedded />,
     );
     await user.click(await screen.findByRole("tab", { name: "Thread" }));
-    const thread = await screen.findByRole("region", { name: "Trace thread" });
+    const thread = await screen.findByRole("region", {
+      name: "Trace thread",
+    });
     expect(await within(thread).findByText("The release is ready")).toBeVisible();
     vi.mocked(agentTraceSpanCall).mockImplementation(async (_token, _trace, id) => {
       if (failed) throw new Error("content refresh failed");
       return id === "root"
-        ? { ...details.root, output: '[{"role":"assistant","content":"Updated answer"}]' }
+        ? {
+            ...details.root,
+            output: '[{"role":"assistant","content":"Updated answer"}]',
+          }
         : details[id];
     });
     await user.click(screen.getByRole("button", { name: "Refresh run" }));
@@ -137,7 +176,11 @@ describe("TraceThread", () => {
 
   it("keeps the whole thread on screen when a refresh of the run fails", async () => {
     const user = userEvent.setup();
-    const first = { ...trace, spans: [root, llm], next_cursor: "next-page" } as Trace;
+    const first = {
+      ...trace,
+      spans: [root, llm],
+      next_cursor: "next-page",
+    } as Trace;
     const second = { ...trace, spans: [tool], next_cursor: null } as Trace;
     vi.mocked(agentTraceCall).mockImplementation(async (_token, _trace, _ref, cursor) => (cursor ? second : first));
     renderWithProviders(
@@ -157,15 +200,29 @@ describe("TraceThread", () => {
   it("shows a failed shell command's output inside the Worked bar and in the step details", async () => {
     const user = userEvent.setup();
     const command = "npm test -- checkout";
-    const terminal = { ...tool, name: "terminal", status: "error", error: null };
-    vi.mocked(agentTraceCall).mockResolvedValue({ ...trace, spans: [root, llm, terminal] } as Trace);
+    const terminal = {
+      ...tool,
+      name: "terminal",
+      status: "error",
+      error: null,
+    };
+    vi.mocked(agentTraceCall).mockResolvedValue({
+      ...trace,
+      spans: [root, llm, terminal],
+    } as Trace);
     vi.mocked(agentTraceSpanCall).mockImplementation(async (_token, _trace, id) =>
       id === "tool"
         ? {
             span_id: "tool",
             input: JSON.stringify({ command }),
-            output: JSON.stringify({ output: "FAIL checkout.test.ts", exit_code: 1 }),
-            input_ui: { kind: "fields", fields: [{ key: "command", value: command }] },
+            output: JSON.stringify({
+              output: "FAIL checkout.test.ts",
+              exit_code: 1,
+            }),
+            input_ui: {
+              kind: "fields",
+              fields: [{ key: "command", value: command }],
+            },
             output_ui: {
               kind: "fields",
               fields: [
@@ -182,10 +239,16 @@ describe("TraceThread", () => {
     );
     await user.click(await screen.findByRole("tab", { name: "Thread" }));
     const thread = await screen.findByRole("region", { name: "Trace thread" });
-    const worked = await within(thread).findByRole("button", { name: /^Worked/ });
+    const worked = await within(thread).findByRole("button", {
+      name: /^Worked/,
+    });
     expect(within(worked).getByLabelText("A step failed")).toBeVisible();
     await user.click(worked);
-    expect(await within(thread).findByText(/FAIL checkout.test.ts/, { selector: "pre" })).toBeVisible();
+    expect(
+      await within(thread).findByText(/FAIL checkout.test.ts/, {
+        selector: "pre",
+      }),
+    ).toBeVisible();
     expect(within(thread).getByText("exit_code")).toBeVisible();
     await user.click(within(thread).getByRole("button", { name: "Inspect step terminal" }));
     const pane = screen.getByRole("complementary", { name: "Span details" });
@@ -194,8 +257,15 @@ describe("TraceThread", () => {
 
   it("shows an agent failure once even when the run never replied", async () => {
     const user = userEvent.setup();
-    const failedRoot = { ...root, status: "error", error: "Agent exceeded its execution limit" };
-    vi.mocked(agentTraceCall).mockResolvedValue({ ...trace, spans: [failedRoot, llm, tool] } as Trace);
+    const failedRoot = {
+      ...root,
+      status: "error",
+      error: "Agent exceeded its execution limit",
+    };
+    vi.mocked(agentTraceCall).mockResolvedValue({
+      ...trace,
+      spans: [failedRoot, llm, tool],
+    } as Trace);
     vi.mocked(agentTraceSpanCall).mockImplementation(async (_token, _trace, id) =>
       id === "root" ? { ...details.root, output: "" } : details[id],
     );
@@ -212,7 +282,10 @@ describe("TraceThread", () => {
 
   it("warns when a Claude Code trace recorded no assistant replies", async () => {
     const user = userEvent.setup();
-    vi.mocked(agentTraceCall).mockResolvedValue({ ...trace, spans: [root] } as Trace);
+    vi.mocked(agentTraceCall).mockResolvedValue({
+      ...trace,
+      spans: [root],
+    } as Trace);
     vi.mocked(agentTraceSpanCall).mockResolvedValue({
       ...details.root,
       output: "",
@@ -238,10 +311,25 @@ describe("TraceThread", () => {
       status: "error",
       error: "Investigation timed out",
     };
-    const childTool = { ...tool, span_id: "child-tool", parent_span_id: "child", start_offset_ms: 22, duration_ms: 2 };
-    vi.mocked(agentTraceCall).mockResolvedValue({ ...trace, spans: [root, llm, child, childTool] } as Trace);
+    const childTool = {
+      ...tool,
+      span_id: "child-tool",
+      parent_span_id: "child",
+      start_offset_ms: 22,
+      duration_ms: 2,
+    };
+    vi.mocked(agentTraceCall).mockResolvedValue({
+      ...trace,
+      spans: [root, llm, child, childTool],
+    } as Trace);
     vi.mocked(agentTraceSpanCall).mockImplementation(async (_token, _trace, id) => {
-      if (id === "child") return { ...details.root, span_id: id, input: "Investigate failed checks", output: "" };
+      if (id === "child")
+        return {
+          ...details.root,
+          span_id: id,
+          input: "Investigate failed checks",
+          output: "",
+        };
       if (id === "child-tool") return { ...details.tool, span_id: id };
       return details[id];
     });
@@ -251,7 +339,11 @@ describe("TraceThread", () => {
     await user.click(await screen.findByRole("tab", { name: "Thread" }));
     const thread = await screen.findByRole("region", { name: "Trace thread" });
     await user.click(await within(thread).findByRole("button", { name: /^Worked/ }));
-    await user.click(within(thread).getByText("Subagent: Investigate release", { exact: true }));
+    await user.click(
+      within(thread).getByText("Subagent: Investigate release", {
+        exact: true,
+      }),
+    );
     expect(within(thread).getByText("Investigate failed checks")).toBeVisible();
     expect(within(thread).getAllByText("Investigation timed out")).toHaveLength(1);
   });

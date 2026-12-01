@@ -96,6 +96,16 @@ pub struct RunSource {
 
 #[macro_rules_attribute::apply(crate::response_type)]
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct TraceOwner {
+    pub user_id: String,
+    pub user_email: String,
+    pub key_alias: String,
+    pub api_key_hash: String,
+    pub team_id: String,
+}
+
+#[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct TraceSummary {
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
     pub resolution_limited: bool,
@@ -104,6 +114,9 @@ pub struct TraceSummary {
     pub trace_ref: String,
     pub name: String,
     pub service: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
+    pub owner: Option<TraceOwner>,
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
     pub agent_names: Vec<String>,
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
@@ -136,6 +149,23 @@ pub struct TraceSummary {
 }
 
 #[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PromptCacheUsage {
+    pub input_tokens: u64,
+    pub read_tokens: u64,
+    pub write_tokens: u64,
+}
+
+#[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TracePromptCache {
+    pub trace: Option<PromptCacheUsage>,
+    pub session: Option<PromptCacheUsage>,
+    pub has_session: bool,
+    pub grouped_session: bool,
+}
+
+#[macro_rules_attribute::apply(crate::response_type)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trace {
     /// Read-cache metadata from gateway resolution; display estimates must not clear it.
@@ -144,6 +174,9 @@ pub struct Trace {
     pub summary: TraceSummary,
     pub agents: Vec<AgentNode>,
     pub spans: Vec<Span>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
+    pub prompt_cache: Option<TracePromptCache>,
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
     pub next_cursor: Option<String>,
 }
@@ -183,6 +216,15 @@ pub struct SpanDetail {
     pub output_ui: UiContent,
     pub input: String,
     pub output: String,
+    pub attributes: BTreeMap<String, String>,
+    pub events: Vec<SpanEvent>,
+}
+
+#[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Debug, PartialEq)]
+pub struct SpanEvent {
+    pub name: String,
+    pub timestamp_ns: String,
     pub attributes: BTreeMap<String, String>,
 }
 

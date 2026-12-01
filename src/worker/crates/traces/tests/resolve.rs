@@ -30,6 +30,8 @@ fn row(span_id: &str, parent: &str, name: &str, kind: &str, agent: &str) -> Trac
         model: String::new(),
         input_tokens: 0,
         output_tokens: 0,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
         litellm_request_id: String::new(),
         call_keys: Vec::new(),
         call_evidence: None,
@@ -41,6 +43,8 @@ fn row(span_id: &str, parent: &str, name: &str, kind: &str, agent: &str) -> Trac
         team_id: "team".into(),
         api_key_hash: "key".into(),
         user_id: String::new(),
+        key_alias: String::new(),
+        user_email: String::new(),
     }
 }
 
@@ -76,6 +80,36 @@ fn spend(request_id: &str, response_id: &str, cost: f64) -> SpendByResponseIdsRo
         spend: Some(cost),
         start_ms: T0 / MS,
     }
+}
+
+#[rstest]
+#[case::reported(Some(60), Some(20), Some((100, 60, 20)))]
+#[case::zero_hits(Some(0), None, Some((100, 0, 0)))]
+#[case::unknown(None, None, None)]
+#[case::impossible(Some(85), Some(20), None)]
+fn session_prompt_cache_counts_only_reported_usage(
+    #[case] read: Option<u32>,
+    #[case] write: Option<u32>,
+    #[case] expected: Option<(u64, u64, u64)>,
+) {
+    let rows = [
+        TraceSpansRow {
+            original_trace_id: "transport-one".into(),
+            cache_read_tokens: read,
+            cache_write_tokens: write,
+            ..llm("llm-one", "", "agent", "one")
+        },
+        llm("llm-two", "", "agent", "two"),
+    ];
+    let trace = resolve_trace("session", "reference", &rows, &[]).unwrap();
+    let cache = trace.prompt_cache.unwrap();
+    assert!(cache.grouped_session);
+    assert_eq!(
+        cache
+            .trace
+            .map(|usage| (usage.input_tokens, usage.read_tokens, usage.write_tokens)),
+        expected
+    );
 }
 
 /// root agent -> llm, task tool -> researcher subagent (N times) -> llm + search tool + middleware.
@@ -902,6 +936,28 @@ fn ambiguous_response_id_keeps_cost_unknown() {
 }
 
 #[rstest]
+#[case::attributed("owner", "owner", "dev@example.com")]
+#[case::unattributed("", "", "")]
+#[case::different_users("owner", "other", "")]
+fn resolved_owner_email_requires_a_shared_nonempty_user_id(
+    #[case] first_user: &str,
+    #[case] second_user: &str,
+    #[case] expected_email: &str,
+) {
+    let first = TraceSpansRow {
+        user_id: first_user.into(),
+        user_email: "dev@example.com".into(),
+        ..llm("first", "", "agent", "")
+    };
+    let second = TraceSpansRow {
+        user_id: second_user.into(),
+        ..llm("second", "first", "agent", "")
+    };
+    let trace = resolve_trace("trace", "ref", &[first, second], &[]).unwrap();
+    assert_eq!(trace.summary.owner.unwrap().user_email, expected_email);
+}
+
+#[rstest]
 fn listed_summary_keeps_rollup_counts_with_unknown_cost() {
     let summary = listed_summary(&ListTracesRow {
         trace_id: "t1".into(),
@@ -909,6 +965,8 @@ fn listed_summary_keeps_rollup_counts_with_unknown_cost() {
         team_id: "team".into(),
         api_key_hash: "key".into(),
         user_id: "owner".into(),
+        key_alias: "claude-work".into(),
+        user_email: "dev@example.com".into(),
         name: "deep_research_agent".into(),
         service: "agent-demo".into(),
         input_preview: "hi".into(),
@@ -928,6 +986,12 @@ fn listed_summary_keeps_rollup_counts_with_unknown_cost() {
         error_count: 1,
         request_ids: Vec::new(),
     });
+    let owner = summary.owner.as_ref().unwrap();
+    assert_eq!(owner.key_alias, "claude-work");
+    assert_eq!(owner.user_email, "dev@example.com");
+    assert_eq!(owner.api_key_hash, "key");
+    assert_eq!(owner.user_id, "owner");
+    assert_eq!(owner.team_id, "team");
     assert_eq!(summary.spend, None);
     assert_eq!(summary.status, SpanStatus::Ok);
     assert_eq!(
@@ -1191,19 +1255,14 @@ fn a_recorded_reply_wins_over_a_reply_on_the_turn() {
 }
 
 #[rstest]
-#[case::no_agent_telemetry("langchain", "claude_code.assistant_response")]
-#[case::other_record("claude-code", "claude_code.tool_result")]
-fn traces_without_turn_replies_keep_their_input_and_have_no_output(
-    #[case] framework: &str,
-    #[case] name: &str,
-) {
+fn claude_code_turns_without_a_reply_ignore_side_call_text() {
     let rows = [
         TraceSpansRow {
-            framework: framework.into(),
+            framework: "claude-code".into(),
             ..row("root", "", "planner", "agent", "planner")
         },
         TraceSpansRow {
-            name: name.into(),
+            name: "claude_code.tool_result".into(),
             ..reply("child", "root", "not a turn reply", 5)
         },
         side_call("call", "root", "model prompt", 10),
@@ -1211,6 +1270,54 @@ fn traces_without_turn_replies_keep_their_input_and_have_no_output(
     let summary = resolve_trace("trace", "ref", &rows, &[]).unwrap().summary;
     assert_eq!(summary.input_preview, "input of planner");
     assert_eq!(summary.output_preview, "");
+}
+
+fn model_reply(span_id: &str, text: &str, start_ms: i64) -> TraceSpansRow {
+    at(
+        TraceSpansRow {
+            reply_preview: text.into(),
+            ..llm(span_id, "root", "planner", span_id)
+        },
+        start_ms,
+        1,
+    )
+}
+
+#[rstest]
+#[case::latest_call(&[("call-1", "first answer", 10), ("call-2", "final answer", 20)], "final answer")]
+#[case::export_order_is_ignored(&[("call-2", "final answer", 20), ("call-1", "first answer", 10)], "final answer")]
+#[case::last_call_only_requested_a_tool(&[("call-1", "first answer", 10), ("call-2", "", 20)], "first answer")]
+#[case::no_call_replied(&[("call-1", "", 10)], "")]
+fn traces_without_an_agent_reply_show_the_last_model_reply(
+    #[case] calls: &[(&str, &str, i64)],
+    #[case] expected: &str,
+) {
+    let rows: Vec<TraceSpansRow> = std::iter::once(TraceSpansRow {
+        framework: "langchain".into(),
+        ..row("root", "", "planner", "agent", "planner")
+    })
+    .chain(
+        calls
+            .iter()
+            .map(|(span_id, text, start_ms)| model_reply(span_id, text, *start_ms)),
+    )
+    .collect();
+    let summary = resolve_trace("trace", "ref", &rows, &[]).unwrap().summary;
+    assert_eq!(summary.output_preview, expected);
+}
+
+#[rstest]
+fn a_reply_on_the_agent_span_wins_over_a_later_model_reply() {
+    let rows = [
+        TraceSpansRow {
+            framework: "langchain".into(),
+            reply_preview: "agent answer".into(),
+            ..row("root", "", "planner", "agent", "planner")
+        },
+        model_reply("call-1", "model answer", 10),
+    ];
+    let summary = resolve_trace("trace", "ref", &rows, &[]).unwrap().summary;
+    assert_eq!(summary.output_preview, "agent answer");
 }
 
 #[rstest]

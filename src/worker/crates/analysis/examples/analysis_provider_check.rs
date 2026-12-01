@@ -27,6 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         api_key: Secret::new(env::var("LENS_PROVIDER_API_KEY")?),
         input_cost_per_token: None,
         output_cost_per_token: None,
+        cache_rates: Default::default(),
         capacity: ModelCapacity::default(),
         output_limits: OutputLimits {
             max_tokens: NonZeroU64::new(512),

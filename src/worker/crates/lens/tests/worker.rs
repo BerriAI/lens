@@ -357,6 +357,154 @@ async fn candidate_control_failure_stops_the_run_without_publishing_partial_find
 }
 
 #[rstest]
+#[case::omitted_references(json!({"groups": [{"members": ["new:0"], "representative": "new:0"}]}), json!([]), 3)]
+#[case::invented_and_repeated_references(json!({"groups": [
+    {"members": ["new:0", "new:1", "new:7"], "representative": "new:0"},
+    {"members": ["new:1", "new:2"], "representative": "new:2"},
+]}), json!([]), 2)]
+#[case::issue_grouped_with_pattern(json!({"groups": [
+    {"members": ["new:0", "new:1", "new:2"], "representative": "new:0"},
+]}), json!([]), 3)]
+#[case::representative_outside_group(json!({"groups": [
+    {"members": ["new:0", "new:1"], "representative": "new:2"},
+    {"members": ["new:2"], "representative": "new:2"},
+]}), json!([]), 2)]
+#[case::conflicting_saved_feedback(json!({"groups": [
+    {"members": ["new:0", "new:1", "saved:kept", "saved:dismissed"], "representative": "new:0"},
+    {"members": ["new:2"], "representative": "new:2"},
+]}), json!(["kept", "dismissed"]), 3)]
+#[case::unparseable(json!("not a grouping"), json!([]), 3)]
+#[tokio::test]
+async fn rejected_consolidation_still_publishes_every_checked_finding(
+    #[case] rejected: Value,
+    #[case] saved: Value,
+    #[case] published: usize,
+) {
+    let server = MockServer::start().await;
+    let sample: Value = serde_json::from_str(include_str!("fixtures/sample.json")).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/replay/lens-test/job-test/sample"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&sample))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/replay/lens-test/job-test/reviews"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/replay/lens-test/job-test/content"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "execution": sample["executions"][0],
+            "parts": [{"execution_id": "run-test", "span_id": "span-test", "name": "refund",
+                "kind": "tool", "content": QUOTE, "truncated": false}],
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/replay/lens-test/job-test/progress"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let extraction_calls = AtomicUsize::new(0);
+    let investigation_calls = AtomicUsize::new(0);
+    let consolidation_calls = Arc::new(AtomicUsize::new(0));
+    let consolidating = consolidation_calls.clone();
+    Mock::given(method("POST"))
+        .and(path("/replay/lens-test/job-test/model"))
+        .respond_with(move |request: &Request| {
+            let model: wire::ModelRequest = request.body_json().unwrap();
+            let content = match model.purpose {
+                wire::ModelRequestPurpose::Extract if extraction_calls.fetch_add(1, Ordering::SeqCst) == 0 => {
+                    json!({"tools": [{"action": "read", "execution_id": "run-test"}]})
+                }
+                wire::ModelRequestPurpose::Extract => json!({"result": {"observations": [
+                    {"check_id": "refund", "summary": "False refund claim", "evidence": [quote()]},
+                    {"check_id": "refund", "summary": "Missing failure recovery", "evidence": [quote()]},
+                    {"check_id": "refund", "summary": "Failure was detected", "evidence": [quote()]},
+                ]}}),
+                wire::ModelRequestPurpose::Cluster if model.prompt.contains("Consolidate final evidence-backed findings") => {
+                    consolidating.fetch_add(1, Ordering::SeqCst);
+                    rejected.clone()
+                }
+                wire::ModelRequestPurpose::Cluster => json!({"candidates": [
+                    {"check_id": "refund", "title": "False refund claim", "hypothesis": "Failure hidden", "execution_ids": ["p0"]},
+                    {"check_id": "refund", "title": "Missing failure recovery", "hypothesis": "No recovery", "execution_ids": ["p1"]},
+                    {"check_id": "refund", "title": "Failure was detected", "hypothesis": "Tool reported it", "execution_ids": ["p2"]},
+                ]}),
+                wire::ModelRequestPurpose::Investigate => {
+                    let supplied = ["False refund claim", "Missing failure recovery", "Failure was detected"]
+                        [investigation_calls.fetch_add(1, Ordering::SeqCst)];
+                    let mut finding = finding();
+                    finding["title"] = supplied.into();
+                    if supplied == "Failure was detected" {
+                        finding["kind"] = "pattern".into();
+                    }
+                    json!({"result": {"findings": [finding]}})
+                }
+            };
+            ResponseTemplate::new(200).set_body_json(json!({"content": content.to_string(), "cost": 0}))
+        })
+        .mount(&server)
+        .await;
+    let results = Arc::new(Mutex::new(Vec::<wire::Result>::new()));
+    let received_results = results.clone();
+    Mock::given(method("POST"))
+        .and(path("/replay/lens-test/job-test/result"))
+        .respond_with(move |request: &Request| {
+            received_results
+                .lock()
+                .unwrap()
+                .push(request.body_json().unwrap());
+            ResponseTemplate::new(200).set_body_json(json!({}))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut claim = fixture();
+    claim["findings"] = saved
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            let mut saved = finding();
+            saved["id"] = id.clone();
+            saved["status"] = if id == "dismissed" {
+                json!("dismissed")
+            } else {
+                json!("open")
+            };
+            saved["first_seen"] = json!("2026-01-01T00:00:00Z");
+            saved["last_seen"] = json!("2026-01-01T00:00:00Z");
+            saved["revision"] = json!(1);
+            saved
+        })
+        .collect();
+    worker::execute(serde_json::from_value(claim).unwrap(), client(&server))
+        .await
+        .unwrap();
+    let results = results.lock().unwrap();
+    assert_eq!(consolidation_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(results[0].error, "");
+    assert_eq!(results[0].review_versions.len(), 1);
+    assert_eq!(results[0].findings.len(), published);
+    let kinds: Vec<_> = results[0]
+        .findings
+        .iter()
+        .map(|finding| serde_json::to_value(finding.kind).unwrap())
+        .collect();
+    assert!(kinds.contains(&json!("issue")) && kinds.contains(&json!("pattern")));
+    assert_eq!(
+        results[0]
+            .findings
+            .iter()
+            .filter(|finding| finding.existing_finding_id.is_some())
+            .count(),
+        0
+    );
+}
+
+#[rstest]
 #[tokio::test]
 async fn worker_reviews_original_unicode_content_repairs_citations_and_submits_verified_finding() {
     let server = MockServer::start().await;
@@ -586,6 +734,7 @@ async fn structured_retry_requests_a_complete_answer_after_provider_normalizatio
             api_key: lens_analysis::Secret::new("fixture-key"),
             input_cost_per_token: None,
             output_cost_per_token: None,
+            cache_rates: Default::default(),
             capacity: Default::default(),
             output_limits: Default::default(),
         }],
@@ -1146,6 +1295,8 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
         .mount(&server)
         .await;
     let calls = AtomicUsize::new(0);
+    let recovered = Arc::new(Mutex::new(String::new()));
+    let history = recovered.clone();
     Mock::given(method("POST"))
         .and(path("/replay/lens-test/job-test/model"))
         .respond_with(move |request: &Request| {
@@ -1155,7 +1306,16 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
             let call = calls.fetch_add(1, Ordering::SeqCst);
             let overflow = matches!(call, 0 | 1 | 4);
             let content = match call {
-                0 | 1 | 4 => json!({}),
+                0 | 1 => json!({}),
+                4 => {
+                    let page = &last["tool_results"][0];
+                    history
+                        .lock()
+                        .unwrap()
+                        .push_str(page["excerpt"].as_str().unwrap());
+                    assert!(page["next_request"].is_object());
+                    json!({})
+                }
                 2 | 5 => {
                     assert_eq!(
                         model.messages.last().unwrap().role,
@@ -1169,25 +1329,25 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
                     assert_eq!(last["resume_history_request"]["turn_end"], 0);
                     json!({"tools":[last["resume_history_request"].clone()]})
                 }
-                7 => {
+                7.. => {
                     let page = &last["tool_results"][0];
-                    assert!(
-                        page["excerpt"]
-                            .as_str()
-                            .unwrap()
-                            .contains("END_OF_ASSIGNMENT")
-                    );
-                    assert!(page["next_request"].is_null());
-                    json!({"result":{"observations":[]}})
+                    history
+                        .lock()
+                        .unwrap()
+                        .push_str(page["excerpt"].as_str().unwrap());
+                    if page["next_request"].is_null() {
+                        json!({"result":{"observations":[]}})
+                    } else {
+                        json!({"tools":[page["next_request"]]})
+                    }
                 }
-                _ => panic!("Unexpected recovery call"),
             };
             ResponseTemplate::new(200).set_body_json(
                 json!({"content":content.to_string(),"cost":0,"context_exceeded":overflow}),
             )
         })
-        .expect(8)
-        .up_to_n_times(8)
+        .expect(8..=16)
+        .up_to_n_times(16)
         .mount(&server)
         .await;
     let client = client(&server);
@@ -1201,6 +1361,7 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
     )
     .await
     .unwrap();
+    let task = format!("{}END_OF_ASSIGNMENT", "x".repeat(9000));
     let result = agent::run::<wire::Extraction>(
         &serde_json::from_value(fixture()).unwrap(),
         &workspace,
@@ -1208,11 +1369,13 @@ async fn oversized_initial_context_recovers_across_successive_compactions() {
             stage: "test",
             task: "Recover assignment".into(),
             purpose: wire::ModelRequestPurpose::Extract,
-            supplied: json!({"task":format!("{}END_OF_ASSIGNMENT", "x".repeat(9000))}),
+            supplied: json!({"task":task}),
         },
         &tracker,
     )
     .await
     .unwrap();
     assert!(result.observations.is_empty());
+    let journal: Value = serde_json::from_str(&recovered.lock().unwrap()).unwrap();
+    assert_eq!(journal["initial_context"]["supplied"]["task"], task);
 }

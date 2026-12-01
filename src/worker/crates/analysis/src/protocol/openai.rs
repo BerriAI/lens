@@ -3,7 +3,7 @@ use crate::{
     Error, Provider,
     catalog::{CacheMarks, ResolvedDeployment},
 };
-use lens_contract::worker::ModelMessage;
+use lens_contract::worker::{ModelMessage, ModelMessageRole};
 use litellm_cost::{PromptConvention, Usage};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,17 +21,30 @@ pub(super) fn request(
         CacheMarks::Native => Some(("prompt_cache_breakpoint", json!({"mode":"explicit"}))),
         CacheMarks::Forwarded => Some(("cache_control", json!({"type":"ephemeral"}))),
     };
-    let messages: Vec<_> = messages
+    let parts: Vec<_> = messages
         .iter()
         .enumerate()
-        .map(|(index, message)| {
+        .map(|(index, message)| Part {
+            role: message.role,
+            text: message.content.clone(),
+            marked: boundaries.contains(&index),
+        })
+        .collect();
+    let parts = if deployment.config.provider == Provider::OpenAiCompatible {
+        single_leading_system(parts)
+    } else {
+        parts
+    };
+    let messages: Vec<_> = parts
+        .into_iter()
+        .map(|part| {
             let content = match &mark {
-                Some((name, value)) if boundaries.contains(&index) => {
-                    json!([{"type":"text","text":message.content,*name:value}])
+                Some((name, value)) if part.marked => {
+                    json!([{"type":"text","text":part.text,*name:value}])
                 }
-                _ => json!(message.content),
+                _ => json!(part.text),
             };
-            json!({"role":message.role,"content":content})
+            json!({"role":part.role,"content":content})
         })
         .collect();
     let limit = if deployment.config.provider == Provider::OpenAi {
@@ -52,9 +65,45 @@ pub(super) fn request(
     Ok(body)
 }
 
+struct Part {
+    role: ModelMessageRole,
+    text: String,
+    marked: bool,
+}
+
+fn single_leading_system(parts: Vec<Part>) -> Vec<Part> {
+    let leading = parts
+        .iter()
+        .take_while(|part| part.role == ModelMessageRole::System)
+        .count();
+    let mut parts = parts.into_iter();
+    let opening: Vec<_> = parts.by_ref().take(leading).collect();
+    let system = (!opening.is_empty()).then(|| Part {
+        role: ModelMessageRole::System,
+        marked: opening.iter().any(|part| part.marked),
+        text: opening
+            .into_iter()
+            .map(|part| part.text)
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    });
+    system
+        .into_iter()
+        .chain(parts.map(|part| Part {
+            role: if part.role == ModelMessageRole::System {
+                ModelMessageRole::User
+            } else {
+                part.role
+            },
+            ..part
+        }))
+        .collect()
+}
+
 #[derive(Deserialize)]
 struct Response {
     model: Option<String>,
+    service_tier: Option<String>,
     choices: Vec<Choice>,
     usage: Option<ResponseUsage>,
 }
@@ -71,6 +120,8 @@ struct Message {
 }
 #[derive(Default, Deserialize)]
 struct ResponseUsage {
+    #[serde(default, deserialize_with = "super::reported_cost")]
+    cost: Option<f64>,
     prompt_tokens: Option<u64>,
     completion_tokens: Option<u64>,
     prompt_tokens_details: Option<PromptDetails>,
@@ -79,11 +130,13 @@ struct ResponseUsage {
 struct PromptDetails {
     cached_tokens: Option<u64>,
     cache_creation_tokens: Option<u64>,
+    cache_write_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct Chunk {
     model: Option<String>,
+    service_tier: Option<String>,
     #[serde(default)]
     choices: Vec<ChunkChoice>,
     usage: Option<ResponseUsage>,
@@ -110,6 +163,7 @@ pub(super) fn response(model: &str, body: &[u8]) -> Result<Completion, Error> {
         choice.message.refusal,
         choice.finish_reason,
         response.usage,
+        response.service_tier,
     ))
 }
 
@@ -119,6 +173,7 @@ pub(super) fn stream<'a>(model: &str, body: &'a [u8]) -> Result<Outcome<'a>, Err
     let mut refusal = String::new();
     let mut finish_reason = None;
     let mut usage = None;
+    let mut service_tier = None;
     let mut events = super::events(body).peekable();
     while let Some(event) = events.next() {
         let Some(chunk) = super::event::<Chunk>(event, events.peek().is_none())? else {
@@ -129,6 +184,7 @@ pub(super) fn stream<'a>(model: &str, body: &'a [u8]) -> Result<Outcome<'a>, Err
         }
         reported = reported.or(chunk.model);
         usage = chunk.usage.or(usage);
+        service_tier = chunk.service_tier.or(service_tier);
         if let Some(choice) = chunk.choices.into_iter().next() {
             if let Some(delta) = choice.delta {
                 content.push_str(delta.content.as_deref().unwrap_or_default());
@@ -147,6 +203,7 @@ pub(super) fn stream<'a>(model: &str, body: &'a [u8]) -> Result<Outcome<'a>, Err
         (!refusal.is_empty()).then_some(refusal),
         finish_reason,
         usage,
+        service_tier,
     )))
 }
 
@@ -157,8 +214,10 @@ fn completion(
     refusal: Option<String>,
     finish_reason: Option<String>,
     usage: Option<ResponseUsage>,
+    service_tier: Option<String>,
 ) -> Completion {
     let usage = usage.unwrap_or_default();
+    let usage_reported = usage.prompt_tokens.is_some() && usage.completion_tokens.is_some();
     let details = usage.prompt_tokens_details.unwrap_or_default();
     let refusal = refusal.filter(|reason| !reason.trim().is_empty());
     Completion {
@@ -172,11 +231,17 @@ fn completion(
             finish_reason
         },
         refusal,
+        usage_reported,
+        reported_cost: usage.cost,
+        service_tier,
         usage: Usage {
             prompt_tokens: usage.prompt_tokens.unwrap_or(0),
             completion_tokens: usage.completion_tokens.unwrap_or(0),
             cache_read_tokens: details.cached_tokens.unwrap_or(0),
-            cache_write_tokens: details.cache_creation_tokens.unwrap_or(0),
+            cache_write_tokens: details
+                .cache_creation_tokens
+                .or(details.cache_write_tokens)
+                .unwrap_or(0),
             cache_write_5m_tokens: None,
             cache_write_1h_tokens: None,
             prompt_convention: PromptConvention::IncludesCache,

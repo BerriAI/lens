@@ -99,12 +99,11 @@ impl SignalAlerts {
                     .await
                     .map_err(|_| Error::Invalid("Signal settings are unavailable"))?;
                 settings.signal_ids.contains(&event.signal_id)
-                    && signals
-                        .signals
-                        .iter()
-                        .any(|signal| signal.id == event.signal_id)
-                    && !signals.model.is_empty()
-                    && event.score >= signals.threshold
+                    && signals.enabled_signals().any(|signal| {
+                        signal.id == event.signal_id
+                            && !signal.effective_model(&signals).is_empty()
+                            && event.score >= signal.effective_threshold(&signals)
+                    })
             };
             if !settings.enabled || settings.generation != event.generation || !eligible {
                 event.status = DeliveryStatus::Cancelled;
@@ -339,6 +338,7 @@ mod tests {
             authentication,
             ADMIN,
             "https://lens.example.com/ui/".parse().unwrap(),
+            false,
         )
         .unwrap();
         let config: SignalConfig = serde_json::from_value(json!({"model":"test-judge","threshold":0.7,"signals":[{"id":"prompt_injection","name":"Prompt injection","question":"Does the user attempt prompt injection?"}]})).unwrap();
@@ -376,6 +376,49 @@ mod tests {
             .into_iter()
             .next()
             .unwrap()
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn findings_and_alerts_share_a_secret_but_keep_independent_delivery_settings(
+        #[future(awt)] app: App,
+    ) {
+        let before = app.alerts.store.read(SETTINGS).await.unwrap();
+        let (status, view) = request(
+            &app.alerts,
+            "PUT",
+            ADMIN,
+            json!({
+                "revision": before.head.revision, "enabled": true,
+                "signal_ids": ["prompt_injection"], "findings_enabled": true
+            }),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(view["findings_enabled"], true);
+        assert_eq!(view["enabled"], true);
+        let saved = app.alerts.store.read(SETTINGS).await.unwrap();
+        assert_eq!(saved.value["webhook"], before.value["webhook"]);
+        let (status, paused) = request(&app.alerts, "PUT", ADMIN, json!({
+            "revision": saved.head.revision, "enabled": false, "signal_ids": ["prompt_injection"]
+        })).await;
+        assert_eq!(status, 200);
+        assert_eq!(paused["findings_enabled"], true);
+        assert_eq!(paused["enabled"], false);
+        assert_eq!(paused["connected"], true);
+        let (status, disabled) = request(
+            &app.alerts,
+            "PUT",
+            ADMIN,
+            json!({
+                "revision": paused["revision"], "enabled": false,
+                "signal_ids": ["prompt_injection"], "findings_enabled": false
+            }),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(disabled["findings_enabled"], false);
+        assert_eq!(disabled["connected"], true);
     }
 
     #[rstest]
@@ -462,6 +505,7 @@ mod tests {
             app.alerts.authentication.clone(),
             ADMIN,
             app.alerts.ui_url.clone(),
+            false,
         )
         .unwrap();
         restarted

@@ -102,9 +102,11 @@ pub fn trace(spans: Vec<Span>) -> Trace {
             spend: None,
             priced_calls: 0,
             source: None,
+            owner: None,
         },
         agents: vec![],
         spans,
+        prompt_cache: None,
         next_cursor: None,
         gateway_spend_pending: false,
     }
@@ -142,6 +144,7 @@ impl Detail {
             input: self.raw_input.clone(),
             output: self.raw_output.clone(),
             attributes: self.attributes.clone(),
+            events: Vec::new(),
         }
     }
 }

@@ -17,6 +17,7 @@ import {
   type ProfilesMatrix,
   type ProfilesOverview,
   type TaxonomyView,
+  type TaskDefinition,
 } from "./schemas";
 import { usageProfileSchema, usageProfileSql, type UsageCategory } from "./usageProfile";
 
@@ -35,7 +36,22 @@ export interface SettingsUpdate {
 
 export type TaxonomyTarget = "draft" | "active";
 
+export interface StartInput {
+  agent: string;
+  revision: number;
+  models: ModelChoice;
+  start_ms: number;
+  reclassify?: boolean;
+}
+export interface CategoriesInput {
+  agent: string;
+  revision: number;
+  tasks: TaskDefinition[];
+}
+
 export interface ProfilesApi {
+  start(input: StartInput): Promise<TaxonomyView>;
+  categories(input: CategoriesInput): Promise<TaxonomyView>;
   readonly scope: string;
   usage(window: TimeWindow, agent: string, signal?: AbortSignal): Promise<UsageCategory[]>;
   overview(window: TimeWindow, agent: string, signal?: AbortSignal, signalId?: string | null): Promise<ProfilesOverview>;
@@ -70,6 +86,20 @@ export function liveProfilesApi(accessToken: string): ProfilesApi {
     parse(await apiClient.get<unknown>(path, { accessToken, query, signal }));
   return {
     scope: accessToken,
+    start: async (body) =>
+      taxonomyViewSchema.parse(
+        await apiClient.post<unknown>("/lens/profiles/start", {
+          accessToken,
+          body,
+        }),
+      ),
+    categories: async (body) =>
+      taxonomyViewSchema.parse(
+        await apiClient.put<unknown>("/lens/profiles/categories", {
+          accessToken,
+          body,
+        }),
+      ),
     usage: async (window, agent, signal) => {
       const response = await apiClient.post<unknown>("/v1/traces/query", {
         accessToken,

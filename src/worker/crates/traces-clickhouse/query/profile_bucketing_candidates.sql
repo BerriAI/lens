@@ -7,5 +7,5 @@ INNER JOIN runs ON spans.TeamId = runs.TeamId AND spans.ApiKeyHash = runs.ApiKey
                AND spans.TraceId = runs.TraceId
 LEFT JOIN failed ON spans.TeamId = failed.TeamId AND spans.ApiKeyHash = failed.ApiKeyHash
                 AND spans.TraceId = failed.TraceId
-ORDER BY start_ms DESC, trace_id
+ORDER BY if({taxonomy_version:UInt32} > 0, start_ms, -start_ms), trace_id
 LIMIT {limit:UInt32}

@@ -14,6 +14,7 @@ pub struct Turn {
 pub struct Journal {
     directory: tempfile::TempDir,
     pub turns: Vec<usize>,
+    pub entry_kinds: Vec<&'static str>,
 }
 
 struct Excerpt {
@@ -72,17 +73,37 @@ impl Journal {
         Ok(Self {
             directory,
             turns: Vec::new(),
+            entry_kinds: Vec::new(),
         })
     }
 
     pub async fn push(&mut self, turn: &Turn) -> Result<(), Error> {
-        let encoded = serde_json::to_string(turn)?;
+        self.record(&serde_json::to_value(turn)?).await
+    }
+
+    pub async fn record(&mut self, entry: &Value) -> Result<(), Error> {
+        let encoded = serde_json::to_string(entry)?;
         tokio::fs::write(
             self.directory.path().join(self.turns.len().to_string()),
             encoded.as_bytes(),
         )
         .await?;
         self.turns.push(encoded.chars().count());
+        self.entry_kinds
+            .push(if entry.get("model_request").is_some() {
+                "model_request"
+            } else if entry.get("model_response").is_some() {
+                "model_response"
+            } else if entry["tool_results"]
+                .as_array()
+                .is_some_and(|results| !results.is_empty())
+            {
+                "tool_results"
+            } else if entry.get("agent_error").is_some() || entry.get("model_error").is_some() {
+                "error"
+            } else {
+                "checkpoint_or_validation"
+            });
         Ok(())
     }
 

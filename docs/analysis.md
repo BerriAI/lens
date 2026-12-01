@@ -69,7 +69,7 @@ Once an analysis model is connected, Lens creates an automatic analysis configur
 
 Open **Findings** to see received trace counts, waiting or running status, the last result, and the next scheduled time. Select **Settings** beside an agent to choose its model, edit what to look for, change its frequency or monthly budget, or pause analysis. Select **Run now** beside Settings to start an analysis immediately with the saved settings, including when automatic analysis is paused. The button is unavailable while a run is queued or running, or when its analysis connection or saved model is unavailable
 
-Defaults are one analysis every 60 minutes, up to 10 traces per run, and a $10 monthly budget per agent. After the first run, the existing scheduler reviews new activity in the saved lookback window. The interval begins after a run finishes. Existing agent configurations, including paused configurations, are preserved; a configuration covering all agents also prevents automatic duplicates
+Defaults are one analysis every 24 hours, up to 10 traces per run, and a $10 monthly budget per agent. After the first run, the existing scheduler reviews new activity in the saved lookback window. The interval begins after a run finishes. Existing agent configurations, including paused configurations, are preserved; a configuration covering all agents also prevents automatic duplicates
 
 New automatic analyses use the first explicit `LENS_ANALYSIS_MODELS` deployment when configured, otherwise the first available discovered analysis model. Gateway discovery does not replace an agent's saved model selection
 
@@ -77,7 +77,9 @@ Open a finding and follow an evidence citation to the original trace. Existing a
 
 To receive new improvement candidates in Slack, configure the optional [Slack findings integration](slack.md)
 
-Lens marks the stable start of each prompt and the latest turns for prompt caching, so the repeated context in a long investigation is billed at the provider's cached rate. This applies to Anthropic models called directly and to Anthropic models served by a gateway under their standard names, such as `anthropic/claude-haiku-4-5`. OpenAI models cache automatically. For a gateway model, Lens charges cached tokens at the catalog's cache rates when the gateway reports the catalog's input price, and at the full input price otherwise
+Lens marks the stable start of each prompt and the latest turns for prompt caching. This applies to Anthropic models called directly and to Anthropic models served by a gateway under their standard names, such as `anthropic/claude-haiku-4-5`. OpenAI models cache automatically
+
+Lens uses the charge returned by the provider or gateway when available. Otherwise, it calculates analysis cost from the returned token counts, including cache reads and writes. Gateway discovery uses cache prices from `/model/info` when the base prices match and the deployments agree. If a cache price is unavailable, Lens uses the full input rate for those tokens. Missing usage uses the reserved estimate. Reports label these fallbacks **Estimated analysis spend**, as well as calculations for an unsupported service tier. Budget reservations include known cache-write premiums and do not assume future cache hits
 
 Lens asks providers that accept a JSON schema to enforce the response format, and reads each response as a stream so a load balancer in front of the provider sees data arriving while the model writes. A provider that rejects that request is asked again with a buffered JSON mode request, which keeps the cache markers. A gateway that rejects the cache markers is asked again without them and keeps the schema and the stream. When a gateway times out before a response starts, which happens when a reasoning model thinks for longer than the gateway waits, Lens asks again with `reasoning_effort` set to `low`. Lens keeps whichever form worked for that deployment until it restarts or the gateway model list is refreshed. Every quote in a finding is checked against the recorded span. A quote that differs from the recording only in whitespace, escaping, emphasis markers or an ellipsis is saved as the recorded text. A quote that cannot be found is returned to the model with the nearest recorded passage, and a result that still cannot be verified is discarded while the verified results are kept
 
@@ -97,6 +99,8 @@ LENS_ANALYSIS_MODELS='[{"name":"analysis","model":"my-analysis-model","provider"
 ```
 
 The example prices and token limits are placeholders. Replace them with your deployment's actual prices and supported limits. For known catalog models, omit those overrides to use Lens's bundled model metadata. The base URL ends at the API prefix, such as `/v1`, not `/chat/completions`. It is the model endpoint, separate from Lens's `/v1/traces` ingestion endpoint
+
+Optional price fields in each deployment are `cache_read_input_token_cost`, `cache_creation_input_token_cost`, and `cache_creation_input_token_cost_above_1hr`, all in USD per token. Use the endpoint's published rates; explicit zero means free, while an omitted rate stays unknown unless matching catalog metadata supplies it. These fields preserve your configured input and output prices
 
 ## Resolve setup problems
 

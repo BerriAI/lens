@@ -70,6 +70,126 @@ async fn classifier_sends_recorded_steps_questions_and_logging_tags(
 }
 
 #[rstest]
+#[case::with_fallback("signals", json!({"a":0.9,"b":0.2,"c":0.6}))]
+#[case::only_overrides("", json!({"b":0.2,"c":0.6}))]
+#[tokio::test]
+async fn classifier_batches_questions_by_effective_model(
+    reader: Reader,
+    completion: Completion,
+    scope: Scope,
+    execution: Execution,
+    #[case] default: &str,
+    #[case] expected: Value,
+) {
+    let config: SignalConfig =
+        serde_json::from_value(json!({"model":default,"threshold":0.5,"signals":[
+            {"id":"a","name":"A","question":"Question A?"},
+            {"id":"b","name":"B","question":"Question B?","model":"other"},
+            {"id":"c","name":"C","question":"Question C?","model":"other"}
+        ]}))
+        .unwrap();
+    let completion = Completion {
+        response: json!({"answers":{
+            "a":{"type":"noul","noul":0.9},"b":{"type":"noul","noul":0.2},"c":{"type":"noul","noul":0.6}
+        }}),
+        ..completion
+    };
+    let result = classify(&reader, &completion, &scope, &execution, &config).await;
+    assert_eq!(result.status, SignalAttemptStatus::Classified);
+    assert_eq!(json!(result.scores), expected);
+    assert_eq!(*reader.content_calls.lock().unwrap(), vec![""]);
+    let calls = completion.calls.lock().unwrap();
+    assert_eq!(calls.len(), if default.is_empty() { 1 } else { 2 });
+    assert_eq!(calls[0].model, "other");
+    assert!(calls[0].questions.contains_key("b"));
+    assert!(calls[0].questions.contains_key("c"));
+    assert!(!calls[0].questions.contains_key("a"));
+    if !default.is_empty() {
+        assert_eq!(calls[1].model, default);
+        assert!(calls[1].questions.contains_key("a"));
+        assert!(!calls[1].questions.contains_key("b"));
+        assert!(!calls[1].questions.contains_key("c"));
+    }
+}
+
+struct MixedProviderFailure(u16);
+
+impl Decisions for MixedProviderFailure {
+    async fn complete(&self, request: &DecisionRequest) -> Result<Value, DecisionsError> {
+        if request.model == "broken" {
+            if self.0 == 200 {
+                return Ok(json!({"answers":{}}));
+            }
+            return Refusal(self.0).complete(request).await;
+        }
+        Ok(json!({"answers":{"a":{"type":"noul","noul":0.9}}}))
+    }
+}
+
+#[rstest]
+#[case::permanent_failure(400, false)]
+#[case::transient_failure(429, true)]
+#[case::incomplete_response(200, true)]
+#[tokio::test]
+async fn model_failure_does_not_hide_other_models_scores_or_flags(
+    reader: Reader,
+    scope: Scope,
+    execution: Execution,
+    #[case] status: u16,
+    #[case] retryable: bool,
+) {
+    use chrono::TimeDelta;
+    use lens_contract::{
+        feedback::TraceIdentity,
+        signals::{StoredTraceSignal, TraceSignalStatus},
+    };
+    use lens_signals::{candidate, claimable, config_key, trace_signals};
+
+    let config: SignalConfig =
+        serde_json::from_value(json!({"model":"healthy","threshold":0.5,"signals":[
+            {"id":"a","name":"A","question":"Question A?"},
+            {"id":"b","name":"B","question":"Question B?","model":"broken"}
+        ]}))
+        .unwrap();
+    let result = classify(
+        &reader,
+        &MixedProviderFailure(status),
+        &scope,
+        &execution,
+        &config,
+    )
+    .await;
+    assert_eq!(result.scores, BTreeMap::from([("a".into(), 0.9)]));
+    let identity = TraceIdentity {
+        trace_id: execution.trace_id.clone(),
+        trace_ref: execution.trace_ref.clone(),
+    };
+    let stored = StoredTraceSignal {
+        trace_id: identity.trace_id.clone(),
+        trace_ref: identity.trace_ref.clone(),
+        config_key: config_key(&config),
+        span_count: execution.span_count,
+        claimed_until: None,
+        classified_at: Some(now()),
+        data: serde_json::to_value(&result).unwrap(),
+    };
+    let public = trace_signals(&identity, Some(&stored), &config).unwrap();
+    assert_eq!(public.status, TraceSignalStatus::Classified);
+    assert!(public.partial);
+    assert_eq!(public.flags.len(), 1);
+    assert_eq!(public.flags[0].signal_id, "a");
+    let later = now() + TimeDelta::minutes(31);
+    assert_eq!(
+        candidate(&execution, Some(&stored), &stored.config_key, later),
+        retryable
+    );
+    assert_eq!(
+        claimable(&execution, Some(&stored), &stored.config_key, later),
+        retryable
+    );
+}
+
+#[rstest]
 #[case::small(1)]
 #[case::last_direct_choice(251)]
 #[case::first_grouped_choice(252)]
@@ -836,4 +956,34 @@ async fn irreducible_context_refusals_stop_without_provider_cooldown(
     assert_eq!(result.status, SignalAttemptStatus::Failed);
     assert!(result.failure.is_none());
     assert_eq!(completion.calls.lock().unwrap().len(), 2);
+}
+
+#[rstest]
+#[case::default_model(None)]
+#[case::override_model(Some("disabled-model"))]
+#[tokio::test]
+async fn classifier_only_asks_for_enabled_signals(
+    reader: Reader,
+    completion: Completion,
+    mut config: SignalConfig,
+    scope: Scope,
+    execution: Execution,
+    #[case] disabled_model: Option<&str>,
+) {
+    config.signals[0].enabled = false;
+    config.signals[0].model = disabled_model.map(str::to_owned);
+    let result = classify(&reader, &completion, &scope, &execution, &config).await;
+
+    assert_eq!(result.status, SignalAttemptStatus::Classified);
+    assert_eq!(result.scores, BTreeMap::from([("b".into(), 0.2)]));
+    let calls = completion.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0]
+            .questions
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["__evidence_0", "b"]
+    );
 }

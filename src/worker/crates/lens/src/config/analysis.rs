@@ -25,6 +25,8 @@ struct Model {
     input_cost_per_token: Option<f64>,
     #[serde(default)]
     output_cost_per_token: Option<f64>,
+    #[serde(flatten)]
+    cache_rates: lens_analysis::CacheRates,
     #[serde(default)]
     capacity: ModelCapacity,
     #[serde(default)]
@@ -76,6 +78,7 @@ pub(super) fn read(read: &impl Fn(&str) -> Option<String>) -> Result<Vec<Deploym
                 api_key: Secret::new(credential),
                 input_cost_per_token: model.input_cost_per_token,
                 output_cost_per_token: model.output_cost_per_token,
+                cache_rates: model.cache_rates,
                 capacity: model.capacity,
                 output_limits: model.output_limits,
             })
@@ -120,5 +123,30 @@ mod tests {
         assert_eq!(models[0].name, "analysis");
         assert_eq!(models[0].provider, lens_analysis::Provider::Anthropic);
         assert!(!format!("{:?}", models[0]).contains("private-provider-credential"));
+    }
+
+    #[rstest]
+    fn explicit_cache_rates_survive_configuration_loading() {
+        let models = read(&|name| match name {
+            "LENS_ANALYSIS_MODELS" => Some(r#"[{"name":"analysis","model":"example","provider":"openai_compatible","api_key_env":"TEST_PROVIDER_KEY","input_cost_per_token":0.2,"output_cost_per_token":0.3,"cache_read_input_token_cost":0.01,"cache_creation_input_token_cost":0.25,"cache_creation_input_token_cost_above_1hr":0.4}]"#.into()),
+            "TEST_PROVIDER_KEY" => Some("fixture-credential".into()),
+            _ => None,
+        }).unwrap();
+        assert_eq!(models[0].input_cost_per_token, Some(0.2));
+        assert_eq!(models[0].output_cost_per_token, Some(0.3));
+        assert_eq!(
+            models[0].cache_rates.cache_read_input_token_cost,
+            Some(0.01)
+        );
+        assert_eq!(
+            models[0].cache_rates.cache_creation_input_token_cost,
+            Some(0.25)
+        );
+        assert_eq!(
+            models[0]
+                .cache_rates
+                .cache_creation_input_token_cost_above_1hr,
+            Some(0.4)
+        );
     }
 }

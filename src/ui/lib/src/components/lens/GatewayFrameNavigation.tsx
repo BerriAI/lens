@@ -1,31 +1,30 @@
 "use client";
 
 import { useEffect, useEffectEvent } from "react";
-import {
-  GATEWAY_FRAME_CHANNEL,
-  onGatewayFrameCommand,
-  type GatewayFrameCommand,
-} from "../../host/gatewayFrame";
+import { GATEWAY_FRAME_CHANNEL, onGatewayFrameCommand, type GatewayFrameCommand } from "../../host/gatewayFrame";
 import type { LensAgents } from "./agents/AgentScoped";
 import { ALL_AGENTS_LABEL } from "./agents/AgentPicker";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
-import { NAVIGATION_ITEMS } from "./LensTabs";
+import { visibleNavigationItems } from "./LensTabs";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
 import { LENS_TABS, type LensTab } from "./route";
 import { ALL_AGENTS } from "./traces/routing";
 
 interface GatewayFrameNavigationProps {
+  readonly counts?: Partial<Record<LensTab, number>>;
   readonly activeTab: LensTab;
   readonly agents: LensAgents;
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
   readonly canViewAlerts: boolean;
+  readonly canViewInvestigations: boolean;
   readonly onNavigate: (tab: LensTab) => void;
 }
 
 export function GatewayFrameNavigation({
   activeTab,
+  counts = {},
   agents,
   activity,
   workers,
@@ -33,15 +32,13 @@ export function GatewayFrameNavigation({
   onNavigate,
 }: GatewayFrameNavigationProps) {
   const connected = useWorkerConnected(workers);
-  const tabs = NAVIGATION_ITEMS.filter(
-    ({ value }) => value !== "alerts" || canViewAlerts,
-  ).map(({ value, label }) => ({
+  const tabs = visibleNavigationItems(canViewAlerts).map(({ value, label, group }) => ({
     value,
     label,
-    status:
-      value === "findings" && activity !== "idle"
-        ? `Analysis is ${activity}`
-        : undefined,
+    group,
+    badge: counts[value] ? (counts[value]! > 9 ? "9+" : String(counts[value])) : undefined,
+    badgeLabel: counts[value] ? `${counts[value]} ${value === "findings" ? "unread findings" : ""}` : undefined,
+    status: value === "findings" && activity !== "idle" ? `Analysis is ${activity}` : undefined,
   }));
   const visibleTabs = workers
     ? [
@@ -49,6 +46,7 @@ export function GatewayFrameNavigation({
         {
           value: "settings" as const,
           label: LENS_TABS.settings,
+          group: "Workspace",
           status: connected ? undefined : "Configure analysis",
         },
       ]
@@ -79,10 +77,7 @@ export function GatewayFrameNavigation({
     if (command.type === "tab") {
       const tab = visibleTabs.find(({ value }) => value === command.value);
       if (tab) onNavigate(tab.value);
-    } else if (
-      command.type === "agent" &&
-      agentOptions.some(({ value }) => value === command.value)
-    ) {
+    } else if (command.type === "agent" && agentOptions.some(({ value }) => value === command.value)) {
       agents.select(command.value);
     }
   });

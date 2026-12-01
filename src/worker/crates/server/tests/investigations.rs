@@ -2,13 +2,14 @@ mod identity;
 #[path = "sessions/support.rs"]
 pub mod support;
 
+use chrono::{Duration, Utc};
 use lens_contract::{
     auth::{Identity, Role},
     execution::ExecutionId,
-    investigations::{FindingSource, Lens, Scope, Worker},
-    worker::{Evidence, EvidenceRole, Job, LensSettings},
+    investigations::{BudgetReservation, FindingFrequency, FindingSource, Lens, Scope, Worker},
+    worker::{Evidence, EvidenceRole, Job, JobStatus, LensSettings},
 };
-use lens_investigations::{LensRepository, RepositoryError};
+use lens_investigations::{LensRepository, RepositoryError, ScheduleRepository};
 use lens_server::investigations::{InvestigationAccess, InvestigationAccessError};
 use litellm_storage_clickhouse::investigations::Investigations;
 use rstest::{fixture, rstest};
@@ -221,7 +222,11 @@ async fn recorded_python_investigations_replay_over_http_and_clickhouse(
 #[case::admin(Role::ProxyAdmin,"GET","/lens",json!(null),200)]
 #[case::viewer_read(Role::ProxyAdminViewer,"GET","/lens/parity-lens",json!(null),200)]
 #[case::viewer_write(Role::ProxyAdminViewer,"POST","/lens/admin/parity-lens/cancel",json!(null),403)]
+#[case::viewer_delete(Role::ProxyAdminViewer,"DELETE","/lens/admin/parity-lens",json!(null),403)]
 #[case::internal_read(Role::InternalUser,"GET","/lens/admin/parity-lens/runs/job",json!(null),403)]
+#[case::viewer_frequency(Role::ProxyAdminViewer,"GET","/lens/admin/parity-lens/frequency",json!(null),200)]
+#[case::internal_frequency(Role::InternalUser,"GET","/lens/admin/parity-lens/frequency",json!(null),403)]
+#[case::missing_frequency(Role::ProxyAdmin,"GET","/lens/admin/absent/frequency",json!(null),404)]
 #[case::internal_write(Role::InternalUser,"PATCH","/lens/admin/parity-lens/findings/finding",json!({"status":"resolved"}),403)]
 #[case::extra_scope(Role::ProxyAdmin,"POST","/lens",json!({"name":"x","model":"analysis","context":"expected","scope":{"team_id":"other"}}),422)]
 #[tokio::test]
@@ -234,6 +239,10 @@ async fn authenticated_roles_and_body_scope_cannot_bypass_authorization(
     #[case] body: Value,
     #[case] status: u16,
 ) {
+    Investigations(database.store.clone())
+        .initialize()
+        .await
+        .unwrap();
     Investigations(database.store.clone())
         .create(&seed)
         .await
@@ -254,8 +263,12 @@ async fn authenticated_roles_and_body_scope_cannot_bypass_authorization(
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), status);
+    let got = response.status();
     let body: Value = response.json().await.unwrap();
+    assert_eq!(got, status, "{body}");
+    if path.ends_with("/frequency") && status == 200 {
+        assert_eq!(body, json!({"investigated": [], "affected": []}));
+    }
     if status == 403 {
         assert_eq!(
             body["detail"],
@@ -464,6 +477,128 @@ async fn create_run_cancel_and_restart_preserve_frozen_settings_and_public_defau
     assert_eq!(response.json::<Value>().await.unwrap(), cancelled);
 }
 
+#[rstest]
+#[case::scheduled(false)]
+#[case::running(true)]
+#[tokio::test]
+async fn deleting_an_investigation_removes_it_from_the_schedule_and_keeps_spend(
+    #[future(awt)] database: Database,
+    mut seed: Lens,
+    #[case] running: bool,
+) {
+    let now = Utc::now();
+    let next_due = now + Duration::hours(1);
+    seed.settings.enabled = true;
+    seed.next_run_at = next_due;
+    seed.spent = 2.5;
+    seed.jobs[0].status = if running {
+        JobStatus::Running
+    } else {
+        JobStatus::Completed
+    };
+    seed.jobs[0].cost = seed.spent;
+    seed.jobs[0].lease_until = running.then_some(next_due);
+    seed.reservations = running
+        .then(|| BudgetReservation {
+            id: "in-flight".into(),
+            job_id: seed.jobs[0].id.clone(),
+            amount: 0.5,
+            month: seed.budget_month.clone(),
+            expires_at: Some(next_due),
+        })
+        .into_iter()
+        .collect();
+    let scope = Scope {
+        all_teams: true,
+        ..Scope::default()
+    };
+    let repository = Investigations(database.store.clone());
+    repository.initialize().await.unwrap();
+    repository.create(&seed).await.unwrap();
+    assert!(repository.next_due(&scope, &now).await.unwrap().is_some());
+    assert_eq!(
+        repository
+            .due(&scope, &next_due, 20, None)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let server = serve(&database, true, true).await;
+    let endpoint = server
+        .url
+        .join(&format!("/lens/admin/{}", seed.id))
+        .unwrap();
+
+    let deleted = server
+        .client
+        .delete(endpoint.clone())
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), 204);
+    let listing: Value = server
+        .client
+        .get(server.url.join("/lens").unwrap())
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listing["lenses"], json!([]));
+    assert!(repository.get(&seed.id).await.unwrap().is_none());
+    assert_eq!(
+        server
+            .client
+            .delete(endpoint)
+            .bearer_auth(ADMIN)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert!(matches!(
+        repository.replace(&seed, &seed).await,
+        Err(RepositoryError::Conflict)
+    ));
+
+    let retained = repository
+        .update_idempotent(&seed.id, |lens| Ok::<_, RepositoryError>(lens.clone()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.spent, seed.spent);
+    assert_eq!(json!(retained.reservations), json!(seed.reservations));
+    let job = repository
+        .job(&seed.id, &seed.jobs[0].id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.cost, seed.jobs[0].cost);
+    assert_eq!(
+        job.status,
+        if running {
+            JobStatus::Cancelled
+        } else {
+            JobStatus::Completed
+        }
+    );
+    assert!(repository.next_due(&scope, &now).await.unwrap().is_none());
+    assert!(
+        repository
+            .due(&scope, &next_due, 20, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
 struct ConcurrentUpdate {
     inner: Investigations,
     conflicting: AtomicBool,
@@ -478,6 +613,9 @@ impl LensRepository for ConcurrentUpdate {
     async fn create(&self, lens: &Lens) -> Result<Lens, RepositoryError> {
         self.inner.create(lens).await
     }
+    async fn delete(&self, id: &str, scope: &Scope) -> Result<bool, RepositoryError> {
+        self.inner.delete(id, scope).await
+    }
     async fn replace(&self, expected: &Lens, candidate: &Lens) -> Result<Lens, RepositoryError> {
         if self.conflicting.swap(false, Ordering::SeqCst) {
             let concurrent = Lens {
@@ -491,6 +629,9 @@ impl LensRepository for ConcurrentUpdate {
     }
     async fn jobs(&self, id: &str, offset: u64) -> Result<Vec<Job>, RepositoryError> {
         self.inner.jobs(id, offset).await
+    }
+    async fn frequency(&self, id: &str) -> Result<FindingFrequency, RepositoryError> {
+        self.inner.frequency(id).await
     }
     async fn job(&self, id: &str, job: &str) -> Result<Option<Job>, RepositoryError> {
         self.inner.job(id, job).await
@@ -652,6 +793,9 @@ impl LensRepository for ContendedRepository {
     async fn create(&self, lens: &Lens) -> Result<Lens, RepositoryError> {
         Ok(lens.clone())
     }
+    async fn delete(&self, _: &str, _: &Scope) -> Result<bool, RepositoryError> {
+        Err(RepositoryError::Conflict)
+    }
     async fn replace(&self, _: &Lens, candidate: &Lens) -> Result<Lens, RepositoryError> {
         if self.attempts.fetch_add(1, Ordering::SeqCst) < self.failures {
             Err(RepositoryError::Conflict)
@@ -661,6 +805,9 @@ impl LensRepository for ContendedRepository {
     }
     async fn jobs(&self, _: &str, _: u64) -> Result<Vec<Job>, RepositoryError> {
         Ok(self.lens.jobs.clone())
+    }
+    async fn frequency(&self, _: &str) -> Result<FindingFrequency, RepositoryError> {
+        Ok(FindingFrequency::default())
     }
     async fn job(&self, _: &str, id: &str) -> Result<Option<Job>, RepositoryError> {
         Ok(self.lens.jobs.iter().find(|job| job.id == id).cloned())

@@ -4,6 +4,52 @@
  */
 
 export interface paths {
+    "/lens/admin/reports": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/reports/types").ReportListing } } } };
+        post: {
+            requestBody: { content: { "application/json": import("../../components/lens/reports/types").ReportRequest } };
+            responses: { 202: { content: { "application/json": import("../../components/lens/reports/types").ReportSummary } } };
+        };
+    };
+    "/lens/admin/reports/plan": {
+        post: {
+            requestBody: { content: { "application/json": import("../../components/lens/reports/types").ReportRequest } };
+            responses: { 200: { content: { "application/json": import("../../components/lens/reports/types").ReportPlan } } };
+        };
+    };
+    "/lens/admin/reports/{id}": {
+        get: {
+            parameters: { path: { id: string } };
+            responses: { 200: { content: { "application/json": import("../../components/lens/reports/types").Report } } };
+        };
+    };
+    "/lens/profiles/start": {
+        post: {
+            requestBody: { content: { "application/json": import("./worker").ProfileStartRequest } };
+            responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
+        };
+    };
+    "/lens/profiles/categories": {
+        put: {
+            requestBody: { content: { "application/json": import("./worker").CategoryUpdate } };
+            responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
+        };
+    };
+    "/lens/admin/signals/alerts": {
+        get: {
+            responses: { 200: { content: { "application/json": import("./worker").SignalAlertView } } };
+        };
+        put: {
+            requestBody: { content: { "application/json": import("./worker").SignalAlertRequest } };
+            responses: { 200: { content: { "application/json": import("./worker").SignalAlertView } } };
+        };
+    };
+    "/lens/admin/signals/alerts/test": {
+        post: {
+            requestBody: { content: { "application/json": import("./worker").SignalAlertTest } };
+            responses: { 200: { content: { "application/json": { delivered: boolean } } } };
+        };
+    };
     "/lens/admin/gateway/connect": {
         post: {
             requestBody: {
@@ -9520,7 +9566,8 @@ export interface paths {
         /** Update Lens */
         put: operations["update_lens_lens__lens_id__put"];
         post?: never;
-        delete?: never;
+        /** Delete Lens */
+        delete: operations["delete_lens_lens_admin__lens_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9589,6 +9636,23 @@ export interface paths {
         put?: never;
         /** Run Lens */
         post: operations["run_lens_lens__lens_id__runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/lens/admin/{lens_id}/frequency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Finding Frequency */
+        get: operations["read_frequency_lens__lens_id__frequency_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -32911,6 +32975,20 @@ export interface components {
             lens_id: string;
         };
         /** FindingUpdate */
+        /** FindingFrequency */
+        FindingFrequency: {
+            /** Investigated */
+            investigated: {
+                day: string;
+                traces: number;
+            }[];
+            /** Affected */
+            affected: {
+                finding_ids: string[];
+                day: string;
+                traces: number;
+            }[];
+        };
         FindingUpdate: {
             /**
              * Reason
@@ -46094,12 +46172,17 @@ export interface components {
         };
         /** Signal */
         Signal: {
+            enabled?: boolean;
             /** Id */
             id: string;
+            /** Model */
+            model?: string | null;
             /** Name */
             name: string;
             /** Question */
             question: string;
+            /** Threshold */
+            threshold?: number | null;
         };
         /** SignalConfig */
         SignalConfig: {
@@ -46259,6 +46342,8 @@ export interface components {
             attributes: {
                 [key: string]: string;
             };
+            /** Events */
+            events: components["schemas"]["SpanEvent"][];
             /** Input */
             input: string;
             /** Input Ui */
@@ -46269,6 +46354,17 @@ export interface components {
             output_ui: components["schemas"]["UIMessages"] | components["schemas"]["UIFields"] | components["schemas"]["UIText"];
             /** Span Id */
             span_id: string;
+        };
+        /** SpanEvent */
+        SpanEvent: {
+            /** Attributes */
+            attributes: {
+                [key: string]: string;
+            };
+            /** Name */
+            name: string;
+            /** Timestamp Ns */
+            timestamp_ns: string;
         };
         /** SpanErrorPage */
         SpanErrorPage: {
@@ -48161,9 +48257,21 @@ export interface components {
             agents: components["schemas"]["AgentNode"][];
             /** Next Cursor */
             next_cursor?: string | null;
+            prompt_cache?: components["schemas"]["TracePromptCache"] | null;
             /** Spans */
             spans: components["schemas"]["Span"][];
             summary: components["schemas"]["TraceSummary"];
+        };
+        TracePromptCache: {
+            trace: components["schemas"]["PromptCacheUsage"] | null;
+            session: components["schemas"]["PromptCacheUsage"] | null;
+            has_session: boolean;
+            grouped_session: boolean;
+        };
+        PromptCacheUsage: {
+            input_tokens: number;
+            read_tokens: number;
+            write_tokens: number;
         };
         /**
          * TraceAgent
@@ -48495,6 +48603,7 @@ export interface components {
         };
         /** TraceSummary */
         TraceSummary: {
+            owner?: import("./traces").TraceOwner | null;
             /** Agent Count */
             agent_count: number;
             /** Agent Invocations */
@@ -64735,6 +64844,25 @@ export interface operations {
             };
         };
     };
+    delete_lens_lens_admin__lens_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lens_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     cancel_lens_lens__lens_id__cancel_post: {
         parameters: {
             query?: never;
@@ -64901,6 +65029,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_frequency_lens__lens_id__frequency_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lens_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingFrequency"];
                 };
             };
         };

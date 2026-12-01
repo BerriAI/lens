@@ -41,14 +41,15 @@ pub use query::ReadQuery;
 pub use query_access::QueryScope;
 pub use request::LogListRequest;
 pub use resolve::{
-    LedgerRequest, MatchedRequest, ModelCall, SpendLookup, iso_time, listed_summary, model_calls,
-    resolve_trace,
+    LedgerRequest, MatchedRequest, ModelCall, SpendLookup, iso_time, listed_owner, listed_summary,
+    model_calls, resolve_trace,
 };
 pub use response::{OtelLogPage, OtelLogRecord, OtelLogSummary};
 pub use shared::{Shared, SharedIdentity};
 pub use tenant::Tenant;
 pub use ui::{ChatRole, UiContent, UiField, UiMessage, UiToolCall, to_ui_content};
 pub use view::{
-    AgentNode, RunSource, RunSourceType, Span, SpanDetail, SpanErrorPage, SpanStatus, SpendMatch,
-    Trace, TraceConversationPage, TraceConversationTurn, TracePage, TraceSummary,
+    AgentNode, PromptCacheUsage, RunSource, RunSourceType, Span, SpanDetail, SpanErrorPage,
+    SpanEvent, SpanStatus, SpendMatch, Trace, TraceConversationPage, TraceConversationTurn,
+    TracePage, TracePromptCache, TraceSummary,
 };

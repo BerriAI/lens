@@ -213,6 +213,7 @@ async fn reviewed() -> Reviewed {
         api_key_hash: KEY.into(),
         org_id: String::new(),
         user_id: USER.into(),
+        ..Default::default()
     };
     let writer = isolated.config.storage().writer();
     let database = isolated.config.storage().database();
@@ -238,6 +239,8 @@ async fn reviewed() -> Reviewed {
     .expect("ledger");
     let id = taxonomy_id(&every_team(), AGENT).expect("id");
     let active = Taxonomy {
+        projection: None,
+        progress: None,
         taxonomy_id: id.clone(),
         agent: AGENT.into(),
         version: 1,

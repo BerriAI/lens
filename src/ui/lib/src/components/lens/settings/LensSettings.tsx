@@ -10,8 +10,12 @@ import { STANDALONE_DOCS_URL, useLensHost } from "../../../host/LensHost";
 import { DeploymentAnalysis } from "./worker/DeploymentAnalysis";
 import { LensPageHeader } from "../ui/LensPageHeader";
 import { GatewayConnection } from "./GatewayConnection";
+import { McpConnection } from "./McpConnection";
 import { TracingKeysDialog } from "../onboarding/tracing/TracingKeysDialog";
 import { useTracesLive } from "../traces/api";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
+import { useSettingsRoute } from "../route";
+import { SlackIntegration } from "./SlackIntegration";
 
 const TRACING_DOCS = "https://docs.litellm.ai/docs/proxy/lens";
 
@@ -33,7 +37,7 @@ function TracingSection({
       icon={<Activity aria-hidden="true" className="size-4" />}
       description="Where your agents send runs so Lens can read them."
     >
-      <SettingsCard className="flex flex-wrap items-center justify-between gap-3">
+      <SettingsCard className="space-y-4">
         <div className="flex items-center gap-3 text-sm">
           <span
             role="status"
@@ -43,7 +47,12 @@ function TracingSection({
             {enabled ? "Tracing enabled" : "Tracing is not enabled"}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+          {onConnectProject && (
+            <Button size="sm" onClick={onConnectProject}>
+              Connect agent
+            </Button>
+          )}
           {live && (
             <Button
               variant="outline"
@@ -67,14 +76,6 @@ function TracingSection({
             Docs
             <ArrowUpRight aria-hidden="true" className="size-3" />
           </a>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onConnectProject}
-            disabled={!onConnectProject}
-          >
-            Connect project
-          </Button>
         </div>
       </SettingsCard>
       {live && (
@@ -97,6 +98,7 @@ export function LensSettings({
   onSetup?: () => void;
   onOpenAlerts?: () => void;
 }) {
+  const route = useSettingsRoute();
   return (
     <div aria-label="Settings" role="region" className="flex w-full flex-col">
       <LensPageHeader
@@ -104,29 +106,56 @@ export function LensSettings({
         title="Settings"
         description="Manage connections and automatic analysis"
       />
-      <div className="lens-page-body w-full max-w-6xl divide-y divide-border">
-        <TracingSection
-          enabled={list.tracing_enabled}
-          onConnectProject={onConnectProject}
-          onSetup={onSetup}
-        />
-        <GatewayConnection />
-        {onOpenAlerts && (
-          <SettingsSection heading="Signals" description="Signal questions and Slack delivery are configured in Alerts.">
-            <Button variant="outline" size="sm" onClick={onOpenAlerts}>Open Alerts</Button>
-          </SettingsSection>
-        )}
-        <SettingsSection
-          heading="Analysis"
-          icon={<Cpu aria-hidden="true" className="size-4" />}
-          description="Lens analyzes traces and surfaces issues in Findings."
+      <Tabs
+        value={route.section}
+        onValueChange={(value) =>
+          route.select(value as "analysis" | "tracing" | "integrations")
+        }
+        className="min-w-0 gap-0"
+      >
+        <div className="shrink-0 overflow-x-auto border-b px-[var(--lens-page-gutter)]">
+          <TabsList variant="line" aria-label="Settings sections">
+            <TabsTrigger value="analysis">Models &amp; analysis</TabsTrigger>
+            <TabsTrigger value="tracing">Tracing</TabsTrigger>
+            <TabsTrigger value="integrations">Integrations</TabsTrigger>
+          </TabsList>
+        </div>
+        <TabsContent
+          value="tracing"
+          keepMounted
+          className="lens-page-body max-w-5xl"
         >
-          <DeploymentAnalysis
-            workers={list.workers}
-            readyAction={workerReadyAction}
+          <TracingSection
+            enabled={list.tracing_enabled}
+            onConnectProject={onConnectProject}
+            onSetup={onSetup}
           />
-        </SettingsSection>
-      </div>
+        </TabsContent>
+        <TabsContent
+          value="integrations"
+          className="lens-page-body max-w-5xl divide-y divide-border"
+        >
+          <SlackIntegration onOpenAlerts={onOpenAlerts} />
+          <McpConnection />
+        </TabsContent>
+        <TabsContent
+          value="analysis"
+          keepMounted
+          className="lens-page-body max-w-5xl divide-y divide-border"
+        >
+          <GatewayConnection />
+          <SettingsSection
+            heading="Analysis"
+            icon={<Cpu aria-hidden="true" className="size-4" />}
+            description="Lens analyzes traces and surfaces issues in Findings."
+          >
+            <DeploymentAnalysis
+              workers={list.workers}
+              readyAction={workerReadyAction}
+            />
+          </SettingsSection>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

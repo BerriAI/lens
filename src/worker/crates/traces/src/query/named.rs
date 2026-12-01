@@ -44,6 +44,10 @@ pub struct ListTracesRow {
     pub team_id: String,
     pub api_key_hash: String,
     pub user_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key_alias: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user_email: String,
     pub name: String,
     pub service: String,
     pub input_preview: String,
@@ -157,6 +161,10 @@ pub struct TraceSpansRow {
     pub model: String,
     pub input_tokens: u32,
     pub output_tokens: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u32>,
     pub litellm_request_id: String,
     #[serde(default)]
     pub call_keys: Vec<crate::CallKey>,
@@ -179,6 +187,10 @@ pub struct TraceSpansRow {
     pub team_id: String,
     pub api_key_hash: String,
     pub user_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key_alias: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user_email: String,
 }
 
 impl TraceSpansRow {
@@ -216,6 +228,12 @@ pub struct SpanDetailRow {
     pub input: String,
     pub output: String,
     pub attributes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub event_timestamps_ns: Vec<String>,
+    #[serde(default)]
+    pub event_names: Vec<String>,
+    #[serde(default)]
+    pub event_attributes: Vec<BTreeMap<String, String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

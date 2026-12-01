@@ -4,11 +4,11 @@ This chart installs the complete Lens API, UI and investigation runtime with Cli
 
 For optional help from your coding agent, use [Set it up for me](../../docs/setup-with-agent.md). Include that this deployment uses Helm; there are separate prompts for an existing gateway and external ClickHouse
 
-Install the public Lens 0.5.0 chart. It pulls the release image by digest without a source checkout or build. Your cluster needs a default StorageClass, or set `clickhouse.storageClassName` explicitly. On EKS, install the [EBS CSI driver add-on](https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html) and configure a StorageClass first
+Install the public Lens 0.8.0 chart. It pulls the release image by digest without a source checkout or build. Your cluster needs a default StorageClass, or set `clickhouse.storageClassName` explicitly. On EKS, install the [EBS CSI driver add-on](https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html) and configure a StorageClass first
 
 ```sh
 helm upgrade --install lens oci://ghcr.io/berriai/charts/lens \
-  --version 0.5.0 --namespace lens --create-namespace --wait --timeout 10m
+  --version 0.8.0 --namespace lens --create-namespace --wait --timeout 10m
 kubectl --namespace lens port-forward service/lens 4318:4318
 ```
 
@@ -20,11 +20,13 @@ The bundled ClickHouse deployment includes an ingress NetworkPolicy that permits
 
 ## Use existing ClickHouse
 
-Skip this section when using the bundled database. Supported external storage is one ClickHouse server reached through a stable HTTP(S) endpoint. Several Lens replicas can share that endpoint and database. Every request must reach the same ClickHouse server; a load balancer that distributes requests across ClickHouse nodes, a distributed table deployment, and automatic failover to another ClickHouse server are unsupported
+Skip this section when using the bundled database. Supported external storage is a ClickHouse Cloud service or one self-managed ClickHouse server, reached through a stable HTTP(S) endpoint. For ClickHouse Cloud, follow [Managed ClickHouse](https://docs.litellm.ai/docs/proxy/lens/deployment/managed-clickhouse); the rest of this section describes a server you operate. Several Lens replicas can share that endpoint and database. Every request must reach the same ClickHouse server; a load balancer that distributes requests across ClickHouse nodes, a distributed table deployment, and automatic failover to another ClickHouse server are unsupported
 
 Lens stores record payloads and indexes in local `ReplacingMergeTree` tables. Keeper coordinates publication of their current revisions; sharing Keeper across ClickHouse nodes does not replicate those payloads. This boundary applies to standalone Lens and Lens connected to a LiteLLM gateway
 
 Create a Kubernetes Secret containing the authenticated ClickHouse URL and set `clickhouseSecret.name` and `clickhouseSecret.key`. This suppresses the bundled ClickHouse resources. The server must support KeeperMap and have Keeper configured, including `keeper_map_path_prefix`; the bundled [Keeper configuration](../../deploy/clickhouse/keeper.xml) is the single-server example. Use `clickhouseDatabase` for a database dedicated to Lens. The database credential must allow Lens to create its database, tables and materialized views, read and insert rows, and alter tables for publication and cleanup. A dedicated user with `ALL ON <lens_database>.*` was qualified against ClickHouse 26.9.6.6
+
+ClickHouse Cloud needs no Keeper configuration. Lens 0.8.0 was qualified on a ClickHouse Cloud service running ClickHouse 26.6 with three replicas, where its tables use the Shared engines and KeeperMap is available. Cloud rejects `GRANT ALL ON <lens_database>.*`, so grant a dedicated user `CURRENT GRANTS ON <lens_database>.*` instead
 
 Startup initializes the schema and writes initial application state before opening the HTTP listener. Missing Keeper configuration or insufficient database permissions causes startup to fail. Check `kubectl --namespace lens logs deployment/lens` and the ClickHouse server logs, correct the configuration or grants, then repeat the installation check. Startup does not detect whether an endpoint distributes requests across servers; the operator must establish the topology above
 

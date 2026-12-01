@@ -131,13 +131,16 @@ describe("signal evidence navigation", () => {
     localStorage.clear();
   });
 
-  it("opens an ordinary flagged row on the first signal with evidence and highlights its exact excerpt", async () => {
+  it("opens a flagged row in Thread and shows the exact excerpt when its signal is selected", async () => {
     const flags = [{ ...flag, signal_id: "legacy", name: "Legacy detection", evidence: undefined }, flag];
     const api = fixtureApi(flags);
     const onUrlUpdate = vi.fn();
     renderWithProviders(<Harness api={api} flags={flags} />, { onUrlUpdate });
 
     await userEvent.click(screen.getByTestId("agent-trace-row"));
+    expect(await screen.findByRole("tab", { name: "Thread", selected: true })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Signal evidence" })).not.toBeInTheDocument();
+    await userEvent.click(headerSignal());
 
     const evidence = await screen.findByRole("region", { name: "Signal evidence" });
     expect(within(evidence).getByRole("heading")).toHaveTextContent(flag.name);
@@ -166,6 +169,7 @@ describe("signal evidence navigation", () => {
     api.signals.mockReturnValue(pending.promise);
     renderWithProviders(<Harness api={api} />);
     await userEvent.click(screen.getByTestId("agent-trace-row"));
+    await userEvent.click(await screen.findByRole("tab", { name: "Steps" }));
     await screen.findByRole("complementary", { name: "Span details" });
     await userEvent.click(screen.getByRole("treeitem", { name: /Nested agent/ }));
 
@@ -182,6 +186,7 @@ describe("signal evidence navigation", () => {
     api.signals.mockReturnValue(pending.promise);
     renderWithProviders(<Harness api={api} />);
     await userEvent.click(screen.getByTestId("agent-trace-row"));
+    await userEvent.click(await screen.findByRole("tab", { name: "Steps" }));
     await screen.findByRole("complementary", { name: "Span details" });
     if (input === "pointer") await userEvent.click(screen.getByRole("button", { name: "Close details" }));
     else fireEvent.keyDown(document.body, { key: "Escape" });
@@ -194,19 +199,21 @@ describe("signal evidence navigation", () => {
     expect(screen.queryByRole("region", { name: "Signal evidence" })).not.toBeInTheDocument();
   });
 
-  it("keeps dismissed evidence closed after refetch and initializes it again when the run is reopened", async () => {
+  it("keeps dismissed evidence closed after refetch and restores it when its signal is reopened", async () => {
     const api = fixtureApi();
     renderWithProviders(<Harness api={api} />);
-    await userEvent.click(screen.getByTestId("agent-trace-row"));
+    await userEvent.click(tableSignal());
+    await screen.findByRole("mark");
     const evidence = await screen.findByRole("region", { name: "Signal evidence" });
     await userEvent.click(within(evidence).getByRole("button", { name: "Dismiss signal evidence" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Signal evidence" })).not.toBeInTheDocument());
 
     await act(() => testQueryClient.invalidateQueries({ queryKey: ["traceSignals"] }));
 
     expect(screen.queryByRole("region", { name: "Signal evidence" })).not.toBeInTheDocument();
     expect(screen.getByRole("treeitem", { selected: true })).toHaveAttribute("data-row-id", step.span_id);
     await userEvent.click(screen.getByRole("button", { name: "Back to runs" }));
-    await userEvent.click(screen.getByTestId("agent-trace-row"));
+    await userEvent.click(tableSignal());
     expect((await screen.findByRole("mark")).textContent).toBe(flag.evidence?.quote);
   });
 
@@ -217,17 +224,22 @@ describe("signal evidence navigation", () => {
     api.signals.mockImplementation(async (traces) => traces.map((identity) => ({ ...result([flag]), ...identity })));
     const onUrlUpdate = vi.fn();
     renderWithProviders(<Harness api={api} runs={[trace, next]} />, { onUrlUpdate });
-    await userEvent.click(screen.getAllByTestId("agent-trace-row")[0]);
+    await userEvent.click(
+      within(screen.getAllByTestId("agent-trace-row")[0]).getByRole("button", { name: "View Tool failure evidence" }),
+    );
+    await screen.findByRole("mark");
     const evidence = await screen.findByRole("region", { name: "Signal evidence" });
     await userEvent.click(within(evidence).getByRole("button", { name: "Dismiss signal evidence" }));
-    expect(screen.queryByRole("mark")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("mark")).not.toBeInTheDocument());
 
-    await userEvent.click(screen.getAllByTestId("agent-trace-row")[1]);
+    await userEvent.click(
+      within(screen.getAllByTestId("agent-trace-row")[1]).getByRole("button", { name: "View Tool failure evidence" }),
+    );
 
     expect((await screen.findByRole("mark")).textContent).toBe(flag.evidence?.quote);
     await waitFor(() => expect(lastUrl(onUrlUpdate).get("trace")).toBe(next.summary.trace_id));
     expect(lastUrl(onUrlUpdate).get("signal")).toBe(flag.signal_id);
-    expect(screen.getByRole("treeitem", { selected: true })).toHaveAttribute("data-row-id", step.span_id);
+    await waitFor(() => expect(screen.getByRole("treeitem", { selected: true })).toHaveAttribute("data-row-id", step.span_id));
   });
 
   it("opens a table signal on its step and highlights the exact retained excerpt without putting text in the URL", async () => {
@@ -321,6 +333,8 @@ describe("signal evidence navigation", () => {
     expect(screen.queryByRole("mark")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Back to runs" }));
     await userEvent.click(screen.getByTestId("agent-trace-row"));
+    expect(await screen.findByRole("tab", { name: "Thread", selected: true })).toBeVisible();
+    await userEvent.click(headerSignal());
     expect(await screen.findByRole("region", { name: "Signal evidence" })).toHaveTextContent(message);
     expect(screen.queryByRole("mark")).not.toBeInTheDocument();
   });

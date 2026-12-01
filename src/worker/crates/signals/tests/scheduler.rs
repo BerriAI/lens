@@ -1,6 +1,6 @@
 mod support;
 use chrono::{DateTime, TimeDelta, Utc};
-use lens_contract::signals::{SignalAttemptStatus, StoredTraceSignal};
+use lens_contract::signals::{SignalAttempt, SignalAttemptStatus, SignalConfig, StoredTraceSignal};
 use lens_signals::{BACKLOG_SWEEP, LIVE_SWEEP, SignalSweep, config_key, run_signal_tick};
 use rstest::rstest;
 use serde_json::json;
@@ -9,6 +9,64 @@ use std::{
     sync::atomic::{AtomicI64, Ordering},
 };
 use support::*;
+
+#[rstest]
+#[tokio::test]
+async fn retry_only_queries_the_previously_failed_retryable_group(
+    reader: Reader,
+    repository: Repository,
+    completion: Completion,
+    now: DateTime<Utc>,
+) {
+    let config: SignalConfig =
+        serde_json::from_value(json!({"model":"healthy","threshold":0.5,"signals":[
+            {"id":"a","name":"A","question":"Question A?"},
+            {"id":"b","name":"B","question":"Question B?","model":"retryable"},
+            {"id":"c","name":"C","question":"Question C?","model":"permanent"}
+        ]}))
+        .unwrap();
+    let previous: SignalAttempt = serde_json::from_value(json!({
+        "status":"classified","model":"","scores":{"a":0.9},
+        "model_failures":{
+            "retryable":{"error":"unavailable","failure":{"kind":"transient"}},
+            "permanent":{"error":"bad request","failure":{"kind":"permanent"}}
+        }
+    }))
+    .unwrap();
+    let repository = Repository {
+        config,
+        previous: Some(previous),
+        ..repository
+    };
+    let completion = Completion {
+        response: json!({"answers":{"b":{"type":"noul","noul":0.7}}}),
+        ..completion
+    };
+    run_signal_tick(
+        &reader,
+        Some(&repository),
+        Some(&completion),
+        &|| now,
+        true,
+        "",
+        LIVE_SWEEP,
+    )
+    .await
+    .unwrap();
+    let calls = completion.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].model, "retryable");
+    let stores = repository.stores.lock().unwrap();
+    let result = &stores[0].attempt;
+    assert_eq!(
+        result.scores,
+        BTreeMap::from([("a".into(), 0.9), ("b".into(), 0.7)])
+    );
+    assert_eq!(
+        result.model_failures.keys().collect::<Vec<_>>(),
+        vec!["permanent"]
+    );
+}
 
 struct Capture(std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>);
 impl litellm_tracing::Sink for Capture {

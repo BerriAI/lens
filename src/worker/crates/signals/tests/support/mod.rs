@@ -204,6 +204,7 @@ pub struct Store {
 pub struct Repository {
     pub config: SignalConfig,
     pub rows: Vec<StoredTraceSignal>,
+    pub previous: Option<SignalAttempt>,
     pub config_reads: AtomicUsize,
     pub identities: Mutex<Vec<Vec<TraceIdentity>>>,
     pub claims: Mutex<Vec<Claim>>,
@@ -220,6 +221,7 @@ pub fn repository() -> Repository {
     Repository {
         config: config(),
         rows: vec![],
+        previous: None,
         config_reads: AtomicUsize::new(0),
         identities: Mutex::default(),
         claims: Mutex::default(),
@@ -264,13 +266,13 @@ impl SignalRepository for Repository {
     ) -> Result<Vec<StoredTraceSignal>, RepositoryError> {
         panic!("scheduler must not list recent results")
     }
-    async fn claim(
+    async fn claim_with_result(
         &self,
         execution: &Execution,
         config: &SignalConfig,
         lease: DateTime<Utc>,
         now: DateTime<Utc>,
-    ) -> Result<bool, RepositoryError> {
+    ) -> Result<Option<lens_signals::SignalClaim>, RepositoryError> {
         self.claims.lock().unwrap().push(Claim {
             execution: execution.clone(),
             config: config.clone(),
@@ -283,7 +285,9 @@ impl SignalRepository for Repository {
         if self.cooldown {
             return Err(RepositoryError::Cooldown);
         }
-        Ok(self.allow_claim)
+        Ok(self.allow_claim.then(|| lens_signals::SignalClaim {
+            previous: self.previous.clone(),
+        }))
     }
     async fn store(
         &self,

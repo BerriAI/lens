@@ -79,7 +79,7 @@ struct Response {
     content: Vec<Block>,
     stop_reason: Option<String>,
     stop_details: Option<StopDetails>,
-    usage: ResponseUsage,
+    usage: Option<ResponseUsage>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -96,10 +96,13 @@ enum Block {
     #[serde(other)]
     Unsupported,
 }
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct ResponseUsage {
-    input_tokens: u64,
-    output_tokens: u64,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    #[serde(default, deserialize_with = "super::reported_cost")]
+    cost: Option<f64>,
+    service_tier: Option<String>,
     cache_read_input_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
     cache_creation: Option<CacheCreation>,
@@ -133,7 +136,7 @@ enum Event {
 #[derive(Deserialize)]
 struct Opening {
     model: String,
-    usage: ResponseUsage,
+    usage: Option<ResponseUsage>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -155,7 +158,10 @@ struct StopDetails {
 }
 #[derive(Deserialize)]
 struct FinalUsage {
-    output_tokens: u64,
+    output_tokens: Option<u64>,
+    #[serde(default, deserialize_with = "super::reported_cost")]
+    cost: Option<f64>,
+    service_tier: Option<String>,
 }
 
 fn text(block: Block) -> Result<String, Error> {
@@ -185,7 +191,7 @@ pub(super) fn response(body: &[u8]) -> Result<Completion, Error> {
         content,
         response.stop_reason,
         response.stop_details,
-        response.usage,
+        response.usage.unwrap_or_default(),
     ))
 }
 
@@ -194,6 +200,8 @@ pub(super) fn stream(body: &[u8]) -> Result<Outcome<'_>, Error> {
     let mut content = String::new();
     let mut closing = None;
     let mut output_tokens = None;
+    let mut reported_cost = None;
+    let mut service_tier = None;
     let mut events = super::events(body).peekable();
     while let Some(event) = events.next() {
         let Some(parsed) = super::event::<Event>(event, events.peek().is_none())? else {
@@ -207,7 +215,11 @@ pub(super) fn stream(body: &[u8]) -> Result<Outcome<'_>, Error> {
             } => content.push_str(&text),
             Event::MessageDelta { delta, usage } => {
                 closing = Some(delta);
-                output_tokens = usage.map(|usage| usage.output_tokens).or(output_tokens);
+                if let Some(usage) = usage {
+                    output_tokens = usage.output_tokens.or(output_tokens);
+                    reported_cost = usage.cost.or(reported_cost);
+                    service_tier = usage.service_tier.or(service_tier);
+                }
             }
             Event::Error {} => return Ok(Outcome::Failed(event)),
             Event::ContentBlockDelta { .. } | Event::Other => {}
@@ -216,9 +228,12 @@ pub(super) fn stream(body: &[u8]) -> Result<Outcome<'_>, Error> {
     let (Some(opening), Some(closing)) = (opening, closing) else {
         return Ok(Outcome::Cut);
     };
+    let initial_usage = opening.usage.unwrap_or_default();
     let usage = ResponseUsage {
-        output_tokens: output_tokens.unwrap_or(opening.usage.output_tokens),
-        ..opening.usage
+        output_tokens: output_tokens.or(initial_usage.output_tokens),
+        cost: reported_cost.or(initial_usage.cost),
+        service_tier: service_tier.or(initial_usage.service_tier),
+        ..initial_usage
     };
     Ok(Outcome::Complete(completion(
         opening.model,
@@ -238,6 +253,9 @@ fn completion(
 ) -> Completion {
     Completion {
         model,
+        usage_reported: usage.input_tokens.is_some() && usage.output_tokens.is_some(),
+        reported_cost: usage.cost,
+        service_tier: usage.service_tier,
         content: (!content.is_empty()).then_some(content),
         refusal: stop_details
             .filter(|_| stop_reason.as_deref() == Some("refusal"))
@@ -245,8 +263,8 @@ fn completion(
             .filter(|reason| !reason.trim().is_empty()),
         finish_reason: stop_reason.map(|reason| finish_reason_for(&reason).to_owned()),
         usage: Usage {
-            prompt_tokens: usage.input_tokens,
-            completion_tokens: usage.output_tokens,
+            prompt_tokens: usage.input_tokens.unwrap_or(0),
+            completion_tokens: usage.output_tokens.unwrap_or(0),
             cache_read_tokens: usage.cache_read_input_tokens.unwrap_or(0),
             cache_write_tokens: usage.cache_creation_input_tokens.unwrap_or(0),
             cache_write_5m_tokens: usage

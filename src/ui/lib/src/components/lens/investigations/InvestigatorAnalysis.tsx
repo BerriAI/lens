@@ -12,8 +12,7 @@ const labels: Record<InvestigatorStatus["state"], string> = {
   unavailable: "Investigator status unavailable",
 };
 
-export function InvestigatorAnalysis({ investigator }: { investigator: InvestigatorStatus }) {
-  const now = useNow(15_000);
+export function investigatorSummary(investigator: InvestigatorStatus, now: number) {
   const overdue =
     investigator.state === "scheduled" &&
     investigator.next_run_at &&
@@ -21,6 +20,18 @@ export function InvestigatorAnalysis({ investigator }: { investigator: Investiga
   const state = overdue ? "stalled" : investigator.state;
   const running = state === "running";
   const problem = state === "stalled" || state === "failed" || state === "unavailable";
+  return {
+    state,
+    running,
+    problem,
+    label: labels[state],
+    detail: overdue ? "Investigator check is overdue. The worker has not confirmed progress." : investigator.detail,
+  };
+}
+
+export function InvestigatorAnalysis({ investigator }: { investigator: InvestigatorStatus }) {
+  const now = useNow(15_000);
+  const { state, running, problem, label, detail } = investigatorSummary(investigator, now);
   return (
     <section
       aria-label="Automatic findings"
@@ -33,15 +44,10 @@ export function InvestigatorAnalysis({ investigator }: { investigator: Investiga
           ) : (
             <Activity aria-hidden className="size-3.5" />
           )}
-          {labels[state]}
+          {label}
         </p>
-        <p
-          role={problem ? "alert" : undefined}
-          className={problem ? "text-destructive" : "text-muted-foreground"}
-        >
-          {overdue
-            ? "Investigator check is overdue. The worker has not confirmed progress."
-            : investigator.detail}
+        <p role={problem ? "alert" : undefined} className={problem ? "text-destructive" : "text-muted-foreground"}>
+          {detail}
         </p>
       </div>
       <div className="space-y-1 text-muted-foreground">

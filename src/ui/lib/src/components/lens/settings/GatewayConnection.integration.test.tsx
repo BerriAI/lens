@@ -93,7 +93,7 @@ describe("Gateway connection", () => {
     expect(await screen.findByText("Connected to LiteLLM")).toBeVisible();
     expect(
       await screen.findByText(
-        "Pick one of the models configured for Lens below.",
+        "This model answers your signal questions about each trace.",
       ),
     ).toBeVisible();
     await user.click(
@@ -141,9 +141,11 @@ describe("Gateway connection", () => {
       await screen.findByRole("option", { name: /gateway-chat/ }),
     ).toBeVisible();
     await user.click(screen.getByRole("option", { name: /gateway-jev/ }));
-    await user.click(screen.getByRole("button", { name: "Save signals" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(await screen.findByText("Saved")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Flag traces" })).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Evaluation model" })).not.toBeInTheDocument();
     expect(gateway.put).toHaveBeenCalledWith(
       "/lens/admin/signals",
       expect.objectContaining({
@@ -192,6 +194,7 @@ describe("Gateway connection", () => {
       />,
     );
     expect(await screen.findByText("Connected to LiteLLM")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Model settings" }));
     const model = screen.getByRole("combobox", { name: "Evaluation model" });
     const threshold = screen.getByRole("spinbutton", {
       name: "Match threshold",
@@ -272,8 +275,8 @@ describe("Gateway connection", () => {
     await user.click(
       await screen.findByRole("option", { name: /gateway-jev/ }),
     );
-    expect(screen.getByRole("button", { name: "Save signals" })).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Save signals" }));
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByText("Saved")).toBeVisible();
     expect(gateway.put).toHaveBeenCalledWith(
       "/lens/admin/signals",

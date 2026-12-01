@@ -839,6 +839,7 @@ it("lists investigations without edit or run controls for read-only viewers", as
   renderWithProviders(<InvestigationsView readOnly />);
   const row = await screen.findByRole("row", { name: lens.settings.name });
   expect(within(row).queryByRole("button", { name: /now/ })).not.toBeInTheDocument();
+  expect(within(row).queryByRole("button", { name: `Delete ${lens.settings.name}` })).not.toBeInTheDocument();
   await user.click(row);
   expect(await screen.findByRole("heading", { level: 2, name: lens.settings.name })).toBeVisible();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -1078,6 +1079,27 @@ it("stops the running job from the run report's primary action", async () => {
   const user = userEvent.setup();
   renderWithProviders(<InvestigationsView />);
   await user.click(await screen.findByRole("button", { name: "Stop run" }));
+  await waitFor(() => expect(proxy.post).toHaveBeenCalledWith("/lens/admin/lens/cancel", expect.anything()));
+});
+
+it.each(["row", "menu"] as const)("stops the active job from the %s action", async (action) => {
+  testQueryClient.clear();
+  const running = { ...lens.jobs[0], id: "live", status: "running" as const, stage: "Reading executions" };
+  proxy.get.mockImplementation(async (path) => {
+    if (path === "/lens") return { lenses: [{ ...lens, jobs: [running] }], workers: [], tracing_enabled: true };
+    if (path.endsWith("/reviews")) return { reviews: [], reviewed: 0 };
+    if (path.endsWith("/runs")) return [running];
+    return { data: [] };
+  });
+  const user = userEvent.setup();
+  renderWithProviders(<InvestigationsView />, { searchParams: action === "menu" ? "?lens=lens" : "" });
+  if (action === "menu") {
+    await user.click(await screen.findByRole("button", { name: "Investigation actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Stop run" }));
+  } else {
+    await user.click(await screen.findByRole("button", { name: `Stop run for ${lens.settings.name}` }));
+    expect(screen.queryByRole("region", { name: "Run report" })).not.toBeInTheDocument();
+  }
   await waitFor(() => expect(proxy.post).toHaveBeenCalledWith("/lens/admin/lens/cancel", expect.anything()));
 });
 

@@ -1,6 +1,8 @@
 use std::{collections::BTreeMap, future::Future};
 
-use lens_contract::profiles::{DiscoveryPoint, TaskDefinition, TaxonomyModels};
+use lens_contract::profiles::{
+    DiscoveryPoint, ProfileProjection, ProjectionAnchor, TaskDefinition, TaxonomyModels,
+};
 use lens_profiles::clustering::Layout;
 use serde::Deserialize;
 
@@ -16,7 +18,7 @@ const FALLBACK_CHARACTERS: usize = 300;
 
 const DISTILL_PROMPT: &str = "Each numbered item is a request someone sent to an AI agent.
 For every item write one short sentence, at most 15 words, saying what kind of work it asks for.
-Leave out product, company, person, repository, file and other proper names.
+Keep the task and meaningful domain distinctions. Omit identifying names and incidental details.
 
 Reply with only a JSON object {\"intents\": [...]} holding one string per item, in the same order.
 
@@ -92,7 +94,7 @@ struct Intents {
 
 /// One-line intents, after LLooM's distillation step, so domain vocabulary does not drive the
 /// clusters. A batch whose reply does not parse keeps its own excerpts instead.
-async fn distill(
+pub(super) async fn distill(
     language: &impl Language,
     model: &str,
     texts: &[String],
@@ -210,7 +212,7 @@ fn definition(reply: &str, task_id: String, members: &[&Sample]) -> TaskDefiniti
     }
 }
 
-async fn embed(
+pub(super) async fn embed(
     embeddings: &impl Embeddings,
     model: &str,
     texts: &[String],
@@ -228,21 +230,50 @@ async fn embed(
 
 /// Distill, embed, cluster, then name each of the largest groups. Paid stages run in order and a
 /// provider failure stops the run, which the caller records on the taxonomy.
+#[derive(Debug, PartialEq)]
+pub struct Discovered {
+    pub tasks: Vec<TaskDefinition>,
+    pub points: Vec<DiscoveryPoint>,
+    pub projection: ProfileProjection,
+}
+
 pub async fn discover(
     language: &impl Language,
     embeddings: &impl Embeddings,
     models: &TaxonomyModels,
     samples: &[Sample],
     task_id: impl FnMut() -> String,
-) -> Result<(Vec<TaskDefinition>, Vec<DiscoveryPoint>), DiscoveryError> {
+) -> Result<Discovered, DiscoveryError> {
     let texts: Vec<String> = samples.iter().map(|sample| sample.text.clone()).collect();
     let intents = distill(language, &models.distill, &texts).await?;
     let vectors = embed(embeddings, &models.embedding, &intents).await?;
-    let layout = tokio::task::spawn_blocking(move || lens_profiles::clustering::cluster(&vectors))
-        .await
-        .map_err(|_| DiscoveryError::Clustering)?
-        .map_err(|_| DiscoveryError::Clustering)?;
-    name_groups(language, models, samples, &layout, task_id).await
+    let clustered = vectors.clone();
+    let layout =
+        tokio::task::spawn_blocking(move || lens_profiles::clustering::cluster(&clustered))
+            .await
+            .map_err(|_| DiscoveryError::Clustering)?
+            .map_err(|_| DiscoveryError::Clustering)?;
+    let (tasks, points) = name_groups(language, models, samples, &layout, task_id).await?;
+    let stride = vectors.len().div_ceil(64).max(1);
+    let anchors = vectors
+        .into_iter()
+        .zip(&points)
+        .step_by(stride)
+        .map(|(vector, point)| ProjectionAnchor {
+            vector,
+            x: point.x,
+            y: point.y,
+        })
+        .collect();
+    Ok(Discovered {
+        tasks,
+        points,
+        projection: ProfileProjection {
+            model: models.embedding.clone(),
+            anchors,
+            skipped: Vec::new(),
+        },
+    })
 }
 
 async fn name_groups(
@@ -317,7 +348,7 @@ pub async fn discover_within(
     models: &TaxonomyModels,
     samples: &[Sample],
     task_id: impl FnMut() -> String,
-) -> Result<(Vec<TaskDefinition>, Vec<DiscoveryPoint>), DiscoveryError> {
+) -> Result<Discovered, DiscoveryError> {
     tokio::time::timeout(
         budget,
         discover(language, embeddings, models, samples, task_id),
@@ -528,11 +559,12 @@ mod tests {
         };
         let mut ids = ["task-a", "task-b"].into_iter();
 
-        let (tasks, points) = discover(&language, &embeddings, &models, &samples, || {
-            ids.next().unwrap_or("extra").into()
-        })
-        .await
-        .expect("discovery");
+        let Discovered { tasks, points, .. } =
+            discover(&language, &embeddings, &models, &samples, || {
+                ids.next().unwrap_or("extra").into()
+            })
+            .await
+            .expect("discovery");
 
         let names: std::collections::BTreeSet<&str> =
             tasks.iter().map(|task| task.name.as_str()).collect();

@@ -2,6 +2,7 @@ mod bucketing;
 mod calls;
 mod discovery;
 mod gateway;
+mod projection;
 mod worker;
 
 use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
@@ -260,6 +261,7 @@ impl ProfileStore for ProfilesApi {
                 category: row.category,
                 input_preview: row.input_preview,
                 agent_count: row.agent_count,
+                classification_pending: row.classification_pending,
             })
             .collect())
     }
@@ -294,7 +296,9 @@ impl ProfileStore for ProfilesApi {
             .await
             .map_err(|_| ProfileStoreError::Unavailable)?;
         if !lens_signals::enabled(&config)
-            || !config.signals.iter().any(|signal| signal.id == signal_id)
+            || !config
+                .enabled_signals()
+                .any(|signal| signal.id == signal_id)
         {
             return Ok(None);
         }
@@ -468,6 +472,7 @@ mod tests {
         let target = &config.signals[0].id;
         let other = &config.signals[1].id;
         let run = |team: &str, key: &str, profile: &str| Run {
+            classification_pending: false,
             team_id: team.into(),
             api_key_hash: key.into(),
             trace_id: "duplicated-trace-id".into(),

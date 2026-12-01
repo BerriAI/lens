@@ -37,7 +37,7 @@ describe("RunSearch", () => {
     await user.keyboard("agent:res");
     await user.click(screen.getByRole("button", { name: "Copy as curl" }));
     const command = await navigator.clipboard.readText();
-    expect(command).toContain('/v1/traces/query"');
+    expect(command).toContain(`'${window.location.origin}/v1/traces/query'`);
     expect(command).toContain("fromUnixTimestamp64Milli(1700000000000)");
     expect(command).toContain("fromUnixTimestamp64Milli(1700003600000)");
     expect(command).toContain("arrayExists(x -> x ILIKE 'res', agents)");

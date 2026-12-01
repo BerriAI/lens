@@ -20,6 +20,7 @@ fn now() -> DateTime<Utc> {
 
 fn settings(enabled: bool) -> ProfileSettings {
     ProfileSettings {
+        automation: None,
         agent: "agent".into(),
         enabled,
         models: DiscoveryModelChoice {
@@ -34,6 +35,8 @@ fn settings(enabled: bool) -> ProfileSettings {
 
 fn taxonomy(status: TaxonomyStatus, windows: Vec<ClassificationWindow>) -> Taxonomy {
     Taxonomy {
+        projection: None,
+        progress: None,
         taxonomy_id: "tax".into(),
         agent: "agent".into(),
         version: 1,

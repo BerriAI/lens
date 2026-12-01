@@ -1,11 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use lens_contract::profiles::{DiscoveryPoint, MapPoint, Taxonomy, TaxonomyStatus};
+use lens_contract::profiles::{DiscoveryPoint, MapPoint, Taxonomy};
 
 use super::aggregate::Run;
 
-/// Positions discovery computed for its sample. An active layout keeps only runs still in the
-/// task they were discovered in; a completed draft groups sampled runs by their current profile.
 pub fn points(runs: &[Run], taxonomy: Option<&Taxonomy>) -> Vec<MapPoint> {
     let Some(taxonomy) = taxonomy else {
         return Vec::new();
@@ -33,12 +31,7 @@ pub fn points(runs: &[Run], taxonomy: Option<&Taxonomy>) -> Vec<MapPoint> {
                 run.trace_id.as_str(),
             );
             let point = sampled.get(&identity)?;
-            let current = taxonomy.status == TaxonomyStatus::Draft
-                || run
-                    .profile_id
-                    .strip_prefix("task:")
-                    .is_some_and(|task_id| point.task_id.as_deref() == Some(task_id));
-            (current && placed.insert(identity)).then(|| MapPoint {
+            placed.insert(identity).then(|| MapPoint {
                 trace_id: run.trace_id.clone(),
                 profile_id: run.profile_id.clone(),
                 x: point.x,
@@ -51,11 +44,12 @@ pub fn points(runs: &[Run], taxonomy: Option<&Taxonomy>) -> Vec<MapPoint> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lens_contract::profiles::TaxonomyModels;
+    use lens_contract::profiles::{TaxonomyModels, TaxonomyStatus};
     use rstest::rstest;
 
     fn run(team_id: &str, trace_id: &str, profile_id: &str) -> Run {
         Run {
+            classification_pending: false,
             team_id: team_id.into(),
             api_key_hash: "key".into(),
             trace_id: trace_id.into(),
@@ -70,6 +64,8 @@ mod tests {
 
     fn taxonomy() -> Taxonomy {
         Taxonomy {
+            projection: None,
+            progress: None,
             taxonomy_id: "tax".into(),
             agent: "agent".into(),
             version: 1,
@@ -96,8 +92,8 @@ mod tests {
 
     #[rstest]
     #[case::sampled_and_still_in_its_task(run("team", "sampled", "task:a"), Some((10.0, 20.0)))]
-    #[case::reassigned_to_another_task(run("team", "sampled", "task:b"), None)]
-    #[case::recorded_category(run("team", "sampled", "recorded:Coding"), None)]
+    #[case::reassigned_to_another_task(run("team", "sampled", "task:b"), Some((10.0, 20.0)))]
+    #[case::recorded_category(run("team", "sampled", "recorded:Coding"), Some((10.0, 20.0)))]
     #[case::not_in_the_sample(run("team", "later", "task:a"), None)]
     #[case::same_trace_in_another_team(run("other", "sampled", "task:a"), None)]
     fn only_runs_placed_by_discovery_get_a_position(

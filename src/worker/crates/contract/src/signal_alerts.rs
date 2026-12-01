@@ -10,6 +10,8 @@ pub struct SignalAlertRequest {
     pub signal_ids: Vec<String>,
     #[serde(default)]
     pub webhook_url: Option<String>,
+    #[serde(default)]
+    pub findings_enabled: Option<bool>,
 }
 
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
@@ -25,6 +27,8 @@ pub struct SignalAlertView {
     pub enabled: bool,
     pub signal_ids: Vec<String>,
     pub connected: bool,
+    pub findings_enabled: bool,
+    pub findings_managed_by_environment: bool,
     pub last_delivery: Option<SignalAlertDelivery>,
 }
 

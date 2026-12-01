@@ -4,6 +4,32 @@ import { createLensDemoData } from "./fixtures";
 import { evidenceTarget } from "../../model/findings";
 
 describe("Lens demo data", () => {
+  it("opens seeded eval runs after a reload with the same case results", async () => {
+    const initial = createLensDemo().lens.evalRuns;
+    const runs = await initial.list({ eval: "support-quality" });
+    const reloaded = createLensDemo().lens.evalRuns;
+    expect((await reloaded.get(runs[0].id)).eval).toBe(runs[0].eval);
+    expect(await reloaded.cases(runs[0].id)).toEqual(await initial.cases(runs[0].id));
+  });
+
+  it("links demo alerts to the same captured evidence shown in traces", async () => {
+    const services = createLensDemo();
+    const overview = await services.lens.signalOverview();
+    expect(overview.matches.length).toBeGreaterThan(0);
+    for (const match of overview.matches) {
+      const traceSignals = await services.traces.signals([
+        { trace_id: match.trace_id, trace_ref: match.trace_ref ?? "" },
+      ]);
+      expect(traceSignals[0].flags).toEqual(match.flags);
+      const trace = await services.traces.trace(match.trace_id);
+      for (const flag of match.flags ?? []) {
+        expect(trace.spans.some((span) => span.span_id === flag.evidence?.span_id)).toBe(true);
+        const detail = await services.traces.span(match.trace_id, flag.evidence!.span_id);
+        expect(detail.output).toContain(flag.evidence!.quote);
+      }
+    }
+  });
+
   it("shows the original order request before its follow-up without including later turns", async () => {
     const api = createLensDemo().traces;
     const history = await api.conversation("00000000000000000000000000000001");
@@ -15,6 +41,23 @@ describe("Lens demo data", () => {
     expect(original.summary.source).toEqual(followup.summary.source);
     expect((await api.conversation(original.summary.trace_id)).turns).toEqual([]);
     expect(history.next_cursor).toBeNull();
+  });
+
+  it("hides a disabled demo signal from alerts and traces without removing its configuration", async () => {
+    const { lens, traces } = createLensDemo();
+    const config = await lens.signalConfig();
+    const [match] = (await lens.signalOverview()).matches;
+    const id = match.flags?.[0]?.signal_id;
+    await lens.saveSignalConfig({
+      ...config,
+      signals: config.signals.map((signal) => (signal.id === id ? { ...signal, enabled: false } : signal)),
+    });
+
+    expect((await lens.signalConfig()).signals.find((signal) => signal.id === id)?.enabled).toBe(false);
+    expect((await lens.signalOverview()).matches).not.toContainEqual(match);
+    expect(await traces.signals([{ trace_id: match.trace_id, trace_ref: match.trace_ref ?? "" }])).toEqual([
+      expect.objectContaining({ status: "unclassified", flags: [] }),
+    ]);
   });
 
   it("links every finding to the quoted original step and assessed run", () => {
@@ -71,7 +114,10 @@ describe("Lens demo data", () => {
     const now = Date.now();
     const services = createLensDemo(now);
     const all = await services.traces.list({ startMs: 0, endMs: now }, { agent: "", includeInternal: true });
-    const recent = await services.traces.list({ startMs: now - 3600_000, endMs: now }, { agent: "", includeInternal: true });
+    const recent = await services.traces.list(
+      { startMs: now - 3600_000, endMs: now },
+      { agent: "", includeInternal: true },
+    );
     expect(recent.data.length).toBeGreaterThan(0);
     expect(recent.data.length).toBeLessThan(all.data.length);
     expect(recent.data.every((trace) => Date.parse(trace.start_time) >= now - 3600_000)).toBe(true);

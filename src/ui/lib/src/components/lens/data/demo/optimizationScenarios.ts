@@ -44,7 +44,9 @@ export const optimizationScenarios: Scenario[] = Array.from({ length: 48 }, (_, 
   ];
   return {
     agent: "support_agent",
-    taskCategory: "Workflows",
+    taskCategory: ["Returns", "Order tracking", "Refunds", "Address changes", "Replacements", "Cancellations"][
+      index % examples.length
+    ],
     ...examples[index % examples.length],
   };
 });

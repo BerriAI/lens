@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readRequest, stubGateway } from "../../../../../../tests/lens-test-utils";
 import { renderWithProviders, testQueryClient } from "../../../../../../tests/test-utils";
+import { LensHostProvider } from "../../../../../host/LensHost";
 import research from "../../__fixtures__/research_trace.json";
 import { liveTracesApi, TracesApiContext } from "../../api";
 import { useLocalRunSelection, useOpenTraceRouting } from "../../routing";
@@ -31,16 +32,36 @@ const followup = {
   output: "raw output",
   input_ui: {
     kind: "messages",
-    messages: [{ role: "user", content: "Fix that package check", name: null, tool_calls: null }],
+    messages: [
+      {
+        role: "user",
+        content: "Fix that package check",
+        name: null,
+        tool_calls: null,
+      },
+    ],
   },
   output_ui: {
     kind: "messages",
-    messages: [{ role: "assistant", content: "The fix is ready to review", name: null, tool_calls: null }],
+    messages: [
+      {
+        role: "assistant",
+        content: "The fix is ready to review",
+        name: null,
+        tool_calls: null,
+      },
+    ],
   },
 } satisfies TraceConversationPage["turns"][number];
 const empty: TraceConversationPage = { turns: [], next_cursor: null };
-const firstPage: TraceConversationPage = { turns: [original], next_cursor: "next-context-page" };
-const lastPage: TraceConversationPage = { turns: [followup], next_cursor: null };
+const firstPage: TraceConversationPage = {
+  turns: [original],
+  next_cursor: "next-context-page",
+};
+const lastPage: TraceConversationPage = {
+  turns: [followup],
+  next_cursor: null,
+};
 const current: Trace = {
   ...(research as Trace),
   summary: {
@@ -50,7 +71,14 @@ const current: Trace = {
     name: "Release verification",
     span_count: 1,
   },
-  spans: [{ ...research.spans[0], span_id: "3333333333333333", parent_span_id: null, type: "agent" }],
+  spans: [
+    {
+      ...research.spans[0],
+      span_id: "3333333333333333",
+      parent_span_id: null,
+      type: "agent",
+    },
+  ],
   next_cursor: null,
 };
 const currentDetail: SpanDetail = {
@@ -123,7 +151,7 @@ describe("Full conversation", () => {
     const user = userEvent.setup();
     const { gateway, history } = serve();
     history.mockReturnValue({ turns: [original], next_cursor: null });
-    renderWithProviders(<RoutedRun />);
+    renderWithProviders(<RoutedRun />, { searchParams: "?view=steps" });
 
     expect(await screen.findByRole("tree", { name: "Spans in time order" })).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "View full conversation" }));
@@ -135,7 +163,11 @@ describe("Full conversation", () => {
     expect(thread).toHaveTextContent(
       /Find the failing release check.*The package check failed.*Verify the updated release.*The updated release passes/,
     );
-    expect(within(thread).queryByRole("heading", { name: "Earlier in this conversation" })).not.toBeInTheDocument();
+    expect(
+      within(thread).queryByRole("heading", {
+        name: "Earlier in this conversation",
+      }),
+    ).not.toBeInTheDocument();
     expect(within(thread).queryByRole("heading", { name: "Current run" })).not.toBeInTheDocument();
     expect(gateway.get).toHaveBeenCalledWith(`/lens/traces/${currentId}/conversation`, {
       query: { trace_ref: currentRef },
@@ -169,7 +201,11 @@ describe("Full conversation", () => {
     expect(thread).toHaveTextContent(
       /Find the failing release check.*The package check failed.*Fix that package check.*The fix is ready to review.*Verify the updated release/,
     );
-    expect(within(thread).queryByRole("heading", { name: "Earlier in this conversation" })).not.toBeInTheDocument();
+    expect(
+      within(thread).queryByRole("heading", {
+        name: "Earlier in this conversation",
+      }),
+    ).not.toBeInTheDocument();
     expect(within(thread).queryByRole("heading", { name: "Current run" })).not.toBeInTheDocument();
     expect(history.mock.calls.map(([cursor]) => cursor)).toEqual([undefined, "next-context-page", "next-context-page"]);
     expect(within(thread).queryByRole("alert")).not.toBeInTheDocument();
@@ -182,7 +218,7 @@ describe("Full conversation", () => {
     history.mockImplementation(() => {
       throw new Error("Conversation unavailable");
     });
-    renderWithProviders(<RoutedRun />);
+    renderWithProviders(<RoutedRun />, { searchParams: "?view=steps" });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load conversation history");
     expect(screen.getByRole("tree", { name: "Spans in time order" })).toBeVisible();
@@ -218,13 +254,22 @@ describe("Full conversation", () => {
         }),
       );
       renderWithProviders(<RoutedRun />, { searchParams: "?view=thread" });
-      const thread = await screen.findByRole("region", { name: "Trace thread" });
-      await user.click(await within(thread).findByRole("button", { name: "Load more messages" }));
+      const thread = await screen.findByRole("region", {
+        name: "Trace thread",
+      });
+      await user.click(
+        await within(thread).findByRole("button", {
+          name: "Load more messages",
+        }),
+      );
       expect(await within(thread).findByRole("alert")).toHaveTextContent("This run is still available");
       expect(within(thread).getByText(original.input)).toBeVisible();
       expect(await within(thread).findByText(currentDetail.output)).toBeVisible();
 
-      history.mockReturnValue({ turns: [original, followup], next_cursor: null });
+      history.mockReturnValue({
+        turns: [original, followup],
+        next_cursor: null,
+      });
       await user.click(within(thread).getByRole("button", { name: "Retry conversation" }));
 
       expect(await within(thread).findByText("The fix is ready to review")).toBeVisible();
@@ -234,6 +279,26 @@ describe("Full conversation", () => {
       expect(history.mock.calls.map(([cursor]) => cursor)).toEqual([undefined, undefined]);
     },
   );
+
+  it("keeps Inspect run inside the gateway frame", async () => {
+    const { history } = serve();
+    history.mockReturnValue({ turns: [original], next_cursor: null });
+    renderWithProviders(
+      <LensHostProvider host={{ gatewayFrameNavigation: true }}>
+        <RoutedRun />
+      </LensHostProvider>,
+      { searchParams: "?view=thread" },
+    );
+    const thread = await screen.findByRole("region", { name: "Trace thread" });
+    const link = await within(thread).findByRole("link", {
+      name: "Inspect run",
+    });
+    expect(link).toHaveAttribute("target", "_self");
+    expect(link).toHaveAttribute(
+      "href",
+      `?tab=traces&trace=${original.trace_id}&trace_ref=${original.trace_ref}&view=thread`,
+    );
+  });
 
   it.each([false, true])(
     "links to the exact earlier run in another tab while leaving an embedded run open (demo=%s)",
@@ -252,8 +317,12 @@ describe("Full conversation", () => {
         },
       );
       await user.click(await screen.findByRole("tab", { name: "Thread" }));
-      const thread = await screen.findByRole("region", { name: "Trace thread" });
-      const link = await within(thread).findByRole("link", { name: "Inspect run" });
+      const thread = await screen.findByRole("region", {
+        name: "Trace thread",
+      });
+      const link = await within(thread).findByRole("link", {
+        name: "Inspect run",
+      });
       const href = link.getAttribute("href");
       expect(href).toBeTruthy();
       expect(Object.fromEntries(new URL(href!, "http://localhost/ui/lens").searchParams)).toEqual({

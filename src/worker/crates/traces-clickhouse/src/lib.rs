@@ -42,7 +42,7 @@ pub use log_row::log_rows;
 pub use logs::{get_log, list_logs};
 pub use query::evals;
 pub use query::{QueryHelp, execute_read, query_help, query_sql};
-pub use query_access::QueryReaders;
+pub use query_access::{QueryReaders, REPORT_QUERY_LIMITS};
 pub use reads::ClickHouseTraces;
 pub use receipt::trace_received;
 pub use schema::{

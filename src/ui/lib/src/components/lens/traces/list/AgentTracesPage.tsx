@@ -4,6 +4,7 @@ import { useRelativeRange } from "../../../shared/timeRange/useRelativeRange";
 
 import { AgentTracesSection } from "./AgentTracesSection";
 import { useTracesLive } from "../api";
+import { LensPageHeader } from "../../ui/LensPageHeader";
 
 export default function AgentTracesPage({
   accessToken,
@@ -25,6 +26,11 @@ export default function AgentTracesPage({
   const time = useRelativeRange(useTracesLive());
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <LensPageHeader
+        page="traces"
+        title="Traces"
+        description="A trace records one agent run, including its prompts, replies, tool calls, cost and timing. Open a run to read the thread or inspect each step."
+      />
       <AgentTracesSection
         accessToken={accessToken}
         isActive={isActive}

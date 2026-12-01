@@ -5,7 +5,7 @@ import {
   caseInput,
   caseOutput,
   caseReplyText,
-  changedCount,
+  changedEdits,
   toolCallCount,
   withEdits,
 } from "./caseView";
@@ -35,8 +35,8 @@ const makeCase = (
   ...overrides,
 });
 
-describe("withEdits / changedCount", () => {
-  it("applies only the edited fields and counts a case once however many of its fields changed", () => {
+describe("withEdits / changedEdits", () => {
+  it("applies only the edited fields and keeps only the fields that differ", () => {
     const cases = [
       makeCase("a", { expected: "old" }),
       makeCase("b"),
@@ -58,13 +58,17 @@ describe("withEdits / changedCount", () => {
       ["b", "", true],
       ["c", "", true],
     ]);
-    expect(changedCount(cases, edits)).toBe(1);
+    expect(changedEdits(cases, edits)).toEqual({
+      a: { expected: "new", included: false },
+    });
   });
 
-  it("does not count an edit that matches the saved value", () => {
+  it("keeps a cleared answer without treating an unchanged checkbox as an edit", () => {
     expect(
-      changedCount([makeCase("a")], { a: { included: true, expected: "" } }),
-    ).toBe(0);
+      changedEdits([makeCase("a", { expected: "saved" })], {
+        a: { included: true, expected: "" },
+      }),
+    ).toEqual({ a: { expected: "" } });
   });
 });
 

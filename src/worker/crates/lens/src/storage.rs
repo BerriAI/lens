@@ -13,6 +13,7 @@ mod feedback;
 pub use feedback::FeedbackApi;
 mod activity;
 mod sources;
+pub(crate) use sources::ReportMetrics;
 pub use sources::{SampleRequest, SourceReader};
 
 pub struct Storage {

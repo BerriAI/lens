@@ -1,22 +1,31 @@
 "use client";
 
-import { parseAsBoolean, parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
+import {
+  parseAsBoolean,
+  parseAsInteger,
+  parseAsNumberLiteral,
+  parseAsString,
+  parseAsStringLiteral,
+  useQueryStates,
+} from "nuqs";
 import { useCallback } from "react";
 import { OPEN_TRACE_PARSERS, RUN_FILTER_PARSERS } from "./traces/routing";
 import { TIME_RANGE_PARSERS } from "../shared/timeRange/routing";
 import { isRangeHours } from "../shared/timeRange/timeRange";
 
 export const LENS_TABS = {
-  home: "Home",
+  home: "Connect agent",
   agents: "Agents",
   traces: "Traces",
   alerts: "Alerts",
   profiles: "Profiles",
+  reports: "Reports",
   findings: "Findings",
   investigations: "Investigations",
   datasets: "Datasets",
   evals: "Evals",
   optimizations: "Model optimizations",
+  connectors: "Connectors",
   settings: "Settings",
 } as const;
 export type LensTab = keyof typeof LENS_TABS;
@@ -36,10 +45,46 @@ const LENS_PARSERS = {
 };
 
 const ISSUE_PARSERS = { issue: parseAsString };
+const REPORT_PARSERS = {
+  report: parseAsString,
+  report_view: parseAsStringLiteral(["generate"]),
+  report_template: parseAsString,
+};
+
+export function useReportRoute() {
+  const [{ report, report_view, report_template }, setParams] = useQueryStates(REPORT_PARSERS, { history: "push" });
+  return {
+    report,
+    generating: report_view === "generate",
+    template: report_template,
+    choose: (id: string) =>
+      void setParams({
+        report: null,
+        report_view: "generate",
+        report_template: id,
+      }),
+    generate: () =>
+      void setParams({
+        report: null,
+        report_view: "generate",
+        report_template: null,
+      }),
+    select: (id: string | null) => void setParams({ report: id, report_view: null, report_template: null }),
+  };
+}
 
 const INBOX_PARSERS = {
   inbox_agent: parseAsString.withDefault("all"),
   priority: parseAsStringLiteral(["all", "high", "medium", "low"]).withDefault("all"),
+};
+
+const FINDINGS_VIEW_PARSERS = {
+  findings_view: parseAsStringLiteral(["investigations"]),
+};
+const INVESTIGATION_HISTORY_PARSERS = { investigation_history: parseAsString };
+const SETTINGS_PARSERS = {
+  settings_section: parseAsStringLiteral(["analysis", "tracing", "integrations"]).withDefault("analysis"),
+  slack_settings: parseAsStringLiteral(["connection", "findings"]),
 };
 
 const ALERT_PARSERS = {
@@ -70,13 +115,31 @@ const OPTIMIZATION_PARSERS = {
   optimization_search: parseAsString.withDefault(""),
 };
 
+export const CONNECTOR_SECTIONS = ["setup", "usage", "access", "tools"] as const;
+export type ConnectorSection = (typeof CONNECTOR_SECTIONS)[number];
+const CONNECTOR_PARSERS = {
+  connector: parseAsStringLiteral(["mcp"]),
+  mcp_section: parseAsStringLiteral(CONNECTOR_SECTIONS).withDefault("setup"),
+  mcp_connection: parseAsString,
+  mcp_hours: parseAsNumberLiteral([24, 168, 720] as const).withDefault(168),
+  mcp_cursor: parseAsString,
+  mcp_to: parseAsInteger,
+};
+
 const LEGACY_PARSERS = { dataset_tab: parseAsString };
-const GITHUB_PARSERS = { github_agent: parseAsString, github_authorization: parseAsString };
+const GITHUB_PARSERS = {
+  github_agent: parseAsString,
+  github_authorization: parseAsString,
+};
 
 const LIST_PARSERS = { search: parseAsString.withDefault("") };
 export const PROFILE_VIEWS = ["breakdown", "similarity"] as const;
 export type ProfileView = (typeof PROFILE_VIEWS)[number];
-const PROFILE_PARSERS = { profile: parseAsString, profile_signal: parseAsString, profile_view: parseAsStringLiteral(PROFILE_VIEWS).withDefault("breakdown") };
+const PROFILE_PARSERS = {
+  profile: parseAsString,
+  profile_signal: parseAsString,
+  profile_view: parseAsStringLiteral(PROFILE_VIEWS).withDefault("breakdown"),
+};
 const AGENT_LIST_PARSERS = { agent_search: parseAsString.withDefault("") };
 const CONNECT_PROJECT_PARSERS = {
   connect_agent: parseAsString,
@@ -101,7 +164,10 @@ const RESULT_PARSERS = {
 };
 
 /** A dialog opened from a list row names its investigation in `target`; inside a detail view it acts on `lens`. */
-const DIALOG_PARSERS = { dialog: parseAsStringLiteral(LENS_DIALOGS), target: parseAsString };
+const DIALOG_PARSERS = {
+  dialog: parseAsStringLiteral(LENS_DIALOGS),
+  target: parseAsString,
+};
 const PROFILE_ROUTE_PARSERS = {
   ...PROFILE_PARSERS,
   agent: RUN_FILTER_PARSERS.agent,
@@ -116,11 +182,15 @@ const SESSION_PARSERS = {
   ...OPEN_TRACE_PARSERS,
   ...RUN_FILTER_PARSERS,
   ...ISSUE_PARSERS,
+  ...REPORT_PARSERS,
   ...LIST_PARSERS,
   ...PROFILE_PARSERS,
   ...AGENT_LIST_PARSERS,
   ...CONNECT_PROJECT_PARSERS,
   ...INBOX_PARSERS,
+  ...FINDINGS_VIEW_PARSERS,
+  ...INVESTIGATION_HISTORY_PARSERS,
+  ...SETTINGS_PARSERS,
   ...ALERT_PARSERS,
   ...RESULT_PARSERS,
   ...DIALOG_PARSERS,
@@ -129,6 +199,7 @@ const SESSION_PARSERS = {
   ...OPTIMIZATION_PARSERS,
   ...LEGACY_PARSERS,
   ...GITHUB_PARSERS,
+  ...CONNECTOR_PARSERS,
 };
 const nulls = <K extends string>(keys: readonly K[]) =>
   Object.fromEntries(keys.map((key) => [key, null])) as Record<K, null>;
@@ -144,6 +215,8 @@ const CLEARED_AGENT_VIEW = {
   ...nulls(Object.keys(LEGACY_PARSERS)),
   ...nulls(Object.keys(DIALOG_PARSERS)),
   ...nulls(Object.keys(INBOX_PARSERS)),
+  ...nulls(Object.keys(FINDINGS_VIEW_PARSERS)),
+  ...nulls(Object.keys(INVESTIGATION_HISTORY_PARSERS)),
   ...nulls(Object.keys(GITHUB_PARSERS)),
   lens: null,
   issue: null,
@@ -161,16 +234,21 @@ export interface LensRoute {
   readonly demo: boolean;
   readonly settingUp: boolean;
   setTab(tab: LensTab): void;
-  openAgent(agent: string): void;
+  openAgent(agent: string, page?: LensTab): void;
   setLensId(lensId: string | null): void;
   setDemo(demo: boolean): void;
   setSetup(settingUp: boolean): void;
 }
 
+const preserveInvestigationTab = (tab: LensTab | null, lens: string | null) =>
+  tab === null && lens ? { tab: "investigations" as const } : {};
+
 /** Lens navigation lives in the URL, sample session included, so any view is a shareable link. */
 export function useLensRoute(): LensRoute {
-  const [{ tab, lens, demo, setup, trace, agent, issue, dataset, eval: evaluation, eval_run }, setParams] =
-    useQueryStates(SESSION_PARSERS, { history: "push" });
+  const [
+    { tab, lens, demo, setup, issue, report, report_view, dataset, eval: evaluation, eval_run, findings_view },
+    setParams,
+  ] = useQueryStates(SESSION_PARSERS, { history: "push" });
   const defaultTab: LensTab = lens
     ? "investigations"
     : issue
@@ -179,17 +257,23 @@ export function useLensRoute(): LensRoute {
         ? "evals"
         : dataset
           ? "datasets"
-          : trace || agent || demo
-            ? "traces"
-            : "home";
-  const setTab = useCallback((next: LensTab) => void setParams({ tab: next }), [setParams]);
+          : report || report_view
+            ? "reports"
+            : "traces";
+  const setTab = useCallback((next: LensTab) => void setParams({ tab: next, findings_view: null }), [setParams]);
   const openAgent = useCallback(
-    (agent: string) => void setParams({ ...CLEARED_AGENT_VIEW, agent, tab: "traces" }),
+    (agent: string, page: LensTab = "traces") => void setParams({ ...CLEARED_AGENT_VIEW, agent, tab: page }),
     [setParams],
   );
   const setLensId = useCallback(
-    (next: string | null) => void setParams({ ...CLEARED_RESULTS, lens: next, issue: null }),
-    [setParams],
+    (next: string | null) =>
+      void setParams({
+        ...CLEARED_RESULTS,
+        ...preserveInvestigationTab(tab, lens),
+        lens: next,
+        issue: null,
+      }),
+    [lens, setParams, tab],
   );
   const setDemo = useCallback(
     (next: boolean) => void setParams(next ? { ...CLEARED_SESSION, demo: true } : CLEARED_SESSION),
@@ -197,7 +281,7 @@ export function useLensRoute(): LensRoute {
   );
   const setSetup = useCallback((next: boolean) => void setParams({ setup: next ? "lens" : null }), [setParams]);
   return {
-    tab,
+    tab: findings_view === "investigations" && (tab === "findings" || tab === null) ? "investigations" : tab,
     defaultTab,
     lensId: lens,
     demo,
@@ -215,12 +299,52 @@ export function useAgentSearchRoute(): [string, (search: string) => void] {
   return [agent_search, useCallback((next: string) => void setParams({ agent_search: next }), [setParams])];
 }
 
+export function useSettingsRoute() {
+  const [{ settings_section, slack_settings }, setParams] = useQueryStates(SETTINGS_PARSERS, { history: "push" });
+  return {
+    section: settings_section,
+    slack: slack_settings,
+    select: (section: "analysis" | "tracing" | "integrations") =>
+      void setParams({ settings_section: section, slack_settings: null }),
+    configureSlack: (section: "connection" | "findings" | null) => void setParams({ slack_settings: section }),
+  };
+}
+
+export function useInvestigationHistoryRoute() {
+  const [{ investigation_history }, setParams] = useQueryStates(
+    {
+      ...INVESTIGATION_HISTORY_PARSERS,
+      ...RESULT_PARSERS,
+      ...ISSUE_PARSERS,
+      tab: LENS_PARSERS.tab,
+      lens: LENS_PARSERS.lens,
+    },
+    { history: "push" },
+  );
+  return {
+    lensId: investigation_history,
+    open: (lensId: string | null) => void setParams({ investigation_history: lensId }),
+    openRun: (lensId: string, runId: string) =>
+      void setParams({
+        ...CLEARED_RESULTS,
+        investigation_history: null,
+        tab: "findings",
+        lens: lensId,
+        run: runId,
+        issue: null,
+      }),
+  };
+}
+
 export function useGitHubRoute() {
   const [{ github_agent, github_authorization }, setParams] = useQueryStates(GITHUB_PARSERS);
   return {
     agent: github_agent,
     authorizationId: github_authorization,
-    open: useCallback((agent: string) => void setParams({ github_agent: agent, github_authorization: null }), [setParams]),
+    open: useCallback(
+      (agent: string) => void setParams({ github_agent: agent, github_authorization: null }),
+      [setParams],
+    ),
     close: useCallback(() => void setParams({ github_agent: null, github_authorization: null }), [setParams]),
     complete: useCallback(() => void setParams({ github_authorization: null }), [setParams]),
   };
@@ -267,18 +391,28 @@ export function useProjectSetupRoute() {
 
 const ISSUE_ROUTE_PARSERS = {
   ...ISSUE_PARSERS,
+  tab: LENS_PARSERS.tab,
   lens: LENS_PARSERS.lens,
   ...RESULT_PARSERS,
 };
 
 /** A peeked finding takes the panel over from any open investigation and starts from its summary. */
 export function useIssueRoute() {
-  const [{ issue }, setParams] = useQueryStates(ISSUE_ROUTE_PARSERS);
+  const [{ issue, lens, tab }, setParams] = useQueryStates(ISSUE_ROUTE_PARSERS);
   return {
     issueKey: issue,
     setIssueKey: useCallback(
-      (next: string | null) => void setParams({ ...CLEARED_RESULTS, lens: null, issue: next }, { history: "push" }),
-      [setParams],
+      (next: string | null) =>
+        void setParams(
+          {
+            ...CLEARED_RESULTS,
+            ...preserveInvestigationTab(tab, lens),
+            lens: null,
+            issue: next,
+          },
+          { history: "push" },
+        ),
+      [lens, setParams, tab],
     ),
   };
 }
@@ -289,7 +423,9 @@ export function useListSearchRoute(): [string, (search: string) => void] {
 }
 
 export function useDialogRoute() {
-  const [{ dialog, target }, setParams] = useQueryStates(DIALOG_PARSERS, { history: "push" });
+  const [{ dialog, target }, setParams] = useQueryStates(DIALOG_PARSERS, {
+    history: "push",
+  });
   const openDialog = useCallback(
     (next: LensDialog, targetId: string | null = null) => void setParams({ dialog: next, target: targetId }),
     [setParams],
@@ -299,7 +435,9 @@ export function useDialogRoute() {
 }
 
 export function useProfileRoute() {
-  const [{ profile, profile_signal, profile_view, agent, hours }, setParams] = useQueryStates(PROFILE_ROUTE_PARSERS, { history: "push" });
+  const [{ profile, profile_signal, profile_view, agent, hours }, setParams] = useQueryStates(PROFILE_ROUTE_PARSERS, {
+    history: "push",
+  });
   return {
     profile,
     signalId: profile_signal,
@@ -308,7 +446,8 @@ export function useProfileRoute() {
     agent,
     hours,
     selectProfile: (next: string | null) => void setParams({ profile: next }),
-    setView: (next: ProfileView) => void setParams({ profile_view: next === "breakdown" ? null : next }, { history: "replace" }),
+    setView: (next: ProfileView) =>
+      void setParams({ profile_view: next === "breakdown" ? null : next }, { history: "replace" }),
     investigate: (next: string | null, selectedAgent: string, lookbackHours: number, signalId: string | null = null) =>
       void setParams({
         profile: next,
@@ -332,7 +471,11 @@ export interface EvidenceRef {
   readonly span: string;
 }
 
-const NO_RESULT_OPEN = { finding: null, evidence: null, evidence_span: null } as const;
+const NO_RESULT_OPEN = {
+  finding: null,
+  evidence: null,
+  evidence_span: null,
+} as const;
 
 export function useRunRoute() {
   const [{ run }, setParams] = useQueryStates(RESULT_PARSERS);
@@ -409,11 +552,17 @@ export function useAlertsRoute() {
     signal: alert_signal,
     search: alert_search,
     hour: alert_hour,
-    setSettings: (settings: "signals" | "rules" | "slack" | null) => void setParams({ alert_settings: settings }, { history: "push" }),
+    setSettings: (settings: "signals" | "rules" | "slack" | null) =>
+      void setParams({ alert_settings: settings }, { history: "push" }),
     setSignal: (signal: string) => void setParams({ alert_signal: signal }),
     setSearch: (search: string) => void setParams({ alert_search: search }),
     setHour: (hour: number | null) => void setParams({ alert_hour: hour }),
-    clearFilters: () => void setParams({ alert_signal: null, alert_search: null, alert_hour: null }),
+    clearFilters: () =>
+      void setParams({
+        alert_signal: null,
+        alert_search: null,
+        alert_hour: null,
+      }),
   };
 }
 
@@ -431,15 +580,32 @@ export function useDatasetRoute() {
     [setParams],
   );
   const setCaseId = useCallback((next: string | null) => void setParams({ case: next }), [setParams]);
-  return { datasetId: dataset, revision, caseId, openDataset, setRevision, setCaseId };
+  return {
+    datasetId: dataset,
+    revision,
+    caseId,
+    openDataset,
+    setRevision,
+    setCaseId,
+  };
 }
 
-const EVAL_ROUTE_PARSERS = { tab: LENS_PARSERS.tab, agent: RUN_FILTER_PARSERS.agent, ...EVAL_PARSERS };
+const EVAL_ROUTE_PARSERS = {
+  tab: LENS_PARSERS.tab,
+  agent: RUN_FILTER_PARSERS.agent,
+  ...EVAL_PARSERS,
+};
 
 export function useEvalRunRoute() {
   const [{ eval: evalName, eval_run, eval_case }, setParams] = useQueryStates(EVAL_ROUTE_PARSERS, { history: "push" });
   const openEval = useCallback(
-    (next: string | null) => void setParams({ tab: "evals", eval: next, eval_run: null, eval_case: null }),
+    (next: string | null) =>
+      void setParams({
+        tab: "evals",
+        eval: next,
+        eval_run: null,
+        eval_case: null,
+      }),
     [setParams],
   );
   const openRun = useCallback(
@@ -449,13 +615,31 @@ export function useEvalRunRoute() {
   const openCase = useCallback((next: string | null) => void setParams({ eval_case: next }), [setParams]);
   const openAgentRun = useCallback(
     (agent: string, name: string, runId: string) =>
-      void setParams({ tab: "evals", agent, eval: name, eval_run: runId, eval_case: null }),
+      void setParams({
+        tab: "evals",
+        agent,
+        eval: name,
+        eval_run: runId,
+        eval_case: null,
+      }),
     [setParams],
   );
-  return { evalName, runId: eval_run, caseId: eval_case, openEval, openRun, openCase, openAgentRun };
+  return {
+    evalName,
+    runId: eval_run,
+    caseId: eval_case,
+    openEval,
+    openRun,
+    openCase,
+    openAgentRun,
+  };
 }
 
-const SOURCE_TRACE_PARSERS = { tab: LENS_PARSERS.tab, agent: RUN_FILTER_PARSERS.agent, ...OPEN_TRACE_PARSERS };
+const SOURCE_TRACE_PARSERS = {
+  tab: LENS_PARSERS.tab,
+  agent: RUN_FILTER_PARSERS.agent,
+  ...OPEN_TRACE_PARSERS,
+};
 
 export function useOptimizationRoute() {
   const [state, set] = useQueryStates({ ...OPTIMIZATION_PARSERS, tab: LENS_PARSERS.tab }, { history: "push" });
@@ -500,10 +684,17 @@ export interface SourceTrace {
   readonly spanId: string;
 }
 
-const FRESH_TRACE_VIEW = { view: null, span_tab: null, steps_q: null, errors: null } as const;
+const FRESH_TRACE_VIEW = {
+  view: null,
+  span_tab: null,
+  steps_q: null,
+  errors: null,
+} as const;
 
 export function useOpenSourceTrace() {
-  const [, setParams] = useQueryStates(SOURCE_TRACE_PARSERS, { history: "push" });
+  const [, setParams] = useQueryStates(SOURCE_TRACE_PARSERS, {
+    history: "push",
+  });
   return useCallback(
     (source: SourceTrace) => {
       const opened = {
@@ -518,4 +709,35 @@ export function useOpenSourceTrace() {
     },
     [setParams],
   );
+}
+
+export function useConnectorRoute() {
+  const [state, set] = useQueryStates(CONNECTOR_PARSERS, { history: "push" });
+  const first = { mcp_cursor: null, mcp_to: null };
+  return {
+    detail: state.connector === "mcp",
+    section: state.mcp_section,
+    connection: state.mcp_connection,
+    hours: state.mcp_hours,
+    cursor: state.mcp_cursor,
+    toMs: state.mcp_to,
+    open: () => void set({ connector: "mcp" }),
+    close: () => void set({ connector: null }),
+    sectionTo: (section: ConnectorSection) => void set({ mcp_section: section, ...first }),
+    setup: (id: string | null) =>
+      void set({
+        connector: "mcp",
+        mcp_section: "setup",
+        mcp_connection: id,
+        ...first,
+      }),
+    activity: (id: string | null) => void set({ mcp_section: "usage", mcp_connection: id, ...first }),
+    window: (hours: number) =>
+      void set({
+        mcp_hours: hours === 24 || hours === 720 ? hours : 168,
+        ...first,
+      }),
+    next: (cursor: string | null, toMs: number) => void set({ mcp_cursor: cursor, mcp_to: toMs }),
+    first: () => void set(first),
+  };
 }

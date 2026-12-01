@@ -22,6 +22,14 @@ pub struct Settings {
     pub webhook: Value,
     pub generation: String,
     pub activated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub findings: Option<FindingsSettings>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct FindingsSettings {
+    pub enabled: bool,
+    pub activated_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -135,11 +143,14 @@ pub async fn enqueue(
         return Ok(Vec::new());
     }
     let mut changes = Vec::new();
-    for signal in &config.signals {
+    for signal in config
+        .enabled_signals()
+        .filter(|signal| !signal.effective_model(config).is_empty())
+    {
         let Some(score) = attempt
             .scores
             .get(&signal.id)
-            .filter(|score| **score >= config.threshold)
+            .filter(|score| **score >= signal.effective_threshold(config))
         else {
             continue;
         };

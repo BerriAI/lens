@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChartNoAxesColumn, CircleAlert, List, RefreshCw, Sparkles } from "lucide-react";
 import { Button } from "../../ui/button";
@@ -12,47 +12,22 @@ import { timeWindow } from "../../shared/timeRange/timeRange";
 import { useRelativeRange } from "../../shared/timeRange/useRelativeRange";
 import { useZoomRouting } from "../../shared/timeRange/routing";
 import type { LensAgents } from "../agents/AgentScoped";
+import { AgentPicker } from "../agents/AgentPicker";
+import { ALL_AGENTS } from "../traces/routing";
 import { useLensApi, useProfilesApi } from "../data/LensServices";
 import { lensQueries } from "../data/queries";
+import { configuredSignals } from "../model/signals";
 import { useTracesLive } from "../traces/api";
 import { LensPageHeader } from "../ui/LensPageHeader";
 import { PROFILE_VIEWS, useLensRoute, useProfileRoute } from "../route";
 import { ProfileDetailSheet } from "./ProfileDetailSheet";
 import { ProfileHeatmap } from "./ProfileHeatmap";
-import { settingsKey } from "./CategoryLifecycle";
-import { DiscoverySettingsSheet } from "./DiscoverySettingsSheet";
+import { ContinuousProfiles } from "./ContinuousProfiles";
 import { ProfileSignalFilter } from "./ProfileSignalFilter";
 import { ProfileBreakdown } from "./ProfileBreakdown";
 import { ProfileMap } from "./ProfileMap";
 import { formatCount, formatUsd, profileColors, selectedProfileId } from "./profilesData";
 import type { ProfilesOverview } from "./schemas";
-
-function ClassificationSetup({ agent, canWrite, onConfigure }: { agent: string; canWrite: boolean; onConfigure: () => void }) {
-  const api = useProfilesApi();
-  const settings = useQuery({
-    queryKey: settingsKey(api.scope, agent),
-    queryFn: ({ signal }) => api.settings(agent, signal),
-    enabled: canWrite,
-  });
-  const description = !canWrite
-    ? "Runs are grouped into tasks once a proxy admin sets up a decision model under Task discovery."
-    : settings.data?.options.classification.length === 0
-      ? "Add a decision model to your LiteLLM gateway, then discover categories under Task discovery to start grouping runs."
-      : "Discover categories under Task discovery and start classifying to group these runs by task.";
-  return (
-    <div role="status" className="lens-panel flex flex-wrap items-center justify-between gap-3 p-4">
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-sm font-medium">Task classification is not configured</p>
-        <p className="text-sm text-muted-foreground">{description}</p>
-      </div>
-      {canWrite && (
-        <Button variant="outline" size="sm" onClick={onConfigure}>
-          <Sparkles className="size-3.5" aria-hidden="true" /> Set up task discovery
-        </Button>
-      )}
-    </div>
-  );
-}
 
 function Totals({ overview, agent, live }: { overview: ProfilesOverview; agent: string; live: boolean }) {
   const { totals, coverage, unfiltered_runs } = overview;
@@ -60,9 +35,12 @@ function Totals({ overview, agent, live }: { overview: ProfilesOverview; agent: 
     {
       label: unfiltered_runs === undefined ? "Runs" : "Matching runs",
       value: formatCount(totals.runs),
-      note: unfiltered_runs !== undefined
-        ? `of ${formatCount(unfiltered_runs)}${coverage.truncated ? " listed" : ""} runs`
-        : coverage.truncated ? `at least, first ${formatCount(coverage.runs_listed)} listed` : "each run counted once",
+      note:
+        unfiltered_runs !== undefined
+          ? `of ${formatCount(unfiltered_runs)}${coverage.truncated ? " listed" : ""} runs`
+          : coverage.truncated
+            ? `at least, first ${formatCount(coverage.runs_listed)} listed`
+            : "each run counted once",
     },
     {
       label: `Requests by ${agent}`,
@@ -88,7 +66,9 @@ function Totals({ overview, agent, live }: { overview: ProfilesOverview; agent: 
       </dl>
       <p className="text-xs text-muted-foreground">
         {!live && "Demo data. "}
-        {unfiltered_runs !== undefined && coverage.truncated && `Signal filtering covers the first ${formatCount(unfiltered_runs)} runs. Narrow the time range for complete results. `}
+        {unfiltered_runs !== undefined &&
+          coverage.truncated &&
+          `Signal filtering covers the first ${formatCount(unfiltered_runs)} runs. Narrow the time range for complete results. `}
         {coverage.runs_resolved < coverage.runs_listed &&
           `Request, cost and latency figures cover ${formatCount(coverage.runs_resolved)} of ${formatCount(coverage.runs_listed)} listed runs. Narrow the time range for complete figures. `}
         {totals.other_agent_requests + totals.shared_requests > 0 &&
@@ -114,6 +94,13 @@ export function ProfilesView({
   const queryClient = useQueryClient();
   const [refreshAt, setRefreshAt] = useState(Date.now);
   const [zoom, setZoom] = useZoomRouting();
+  useEffect(() => {
+    if (zoom) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") setRefreshAt(Date.now());
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [zoom]);
   const profile = useProfileRoute();
   const agent = agents.agent ?? "";
   const route = useLensRoute();
@@ -124,20 +111,27 @@ export function ProfilesView({
   );
   const window = zoom ?? relativeWindow;
   const showSignalFilter = canViewSignals && live && !!agent;
-  const signalConfig = useQuery({ ...lensQueries.signalConfig(lensApi), enabled: showSignalFilter });
-  const signals = signalConfig.data?.model ? signalConfig.data.signals : [];
+  const signalConfig = useQuery({
+    ...lensQueries.signalConfig(lensApi),
+    enabled: showSignalFilter,
+  });
+  const signals = configuredSignals(signalConfig.data);
   const signalId = showSignalFilter ? profile.signalId : null;
   const overview = useQuery({
     queryKey: ["lens", "profile-overview", api.scope, window, agent, signalId],
     queryFn: ({ signal }) => api.overview(window, agent, signal, signalId),
     enabled: !!agent,
-    staleTime: 30_000,
+    staleTime: 5000,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[4] === agent && previousQuery?.queryKey[5] === signalId ? previous : undefined,
   });
   const matrix = useQuery({
     queryKey: ["lens", "profile-matrix", api.scope, window, agent, signalId],
     queryFn: ({ signal }) => api.matrix(window, agent, signal, signalId),
     enabled: !!agent,
-    staleTime: 30_000,
+    staleTime: 5000,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[4] === agent && previousQuery?.queryKey[5] === signalId ? previous : undefined,
   });
   const taxonomy = useQuery({
     queryKey: ["lens", "profile-taxonomy", api.scope, agent],
@@ -145,8 +139,8 @@ export function ProfilesView({
     enabled: !!agent,
   });
   const [configuring, setConfiguring] = useState(false);
-  const shown = overview.error ? undefined : overview.data;
-  const heatmap = matrix.error ? undefined : matrix.data;
+  const shown = overview.data;
+  const heatmap = matrix.data;
   const profiles = shown?.profiles ?? [];
   const colors = useMemo(() => profileColors(profiles), [profiles]);
   const selected = selectedProfileId(profiles, profile.profile);
@@ -187,7 +181,9 @@ export function ProfilesView({
                   ? void Promise.all([
                       overview.refetch(),
                       matrix.refetch(),
-                      queryClient.invalidateQueries({ queryKey: ["lens", "profile-detail", api.scope, window, agent] }),
+                      queryClient.invalidateQueries({
+                        queryKey: ["lens", "profile-detail", api.scope, window, agent],
+                      }),
                     ])
                   : setRefreshAt(Date.now())
               }
@@ -197,7 +193,7 @@ export function ProfilesView({
           </>
         }
       />
-      <div className="lens-page-body flex flex-col gap-6">
+      <div className="lens-page-body flex flex-col gap-4">
         {showSignalFilter && (
           <ProfileSignalFilter
             signals={signals}
@@ -208,17 +204,42 @@ export function ProfilesView({
             onChange={profile.selectSignal}
           />
         )}
+        {!!agent && (
+          <ContinuousProfiles
+            key={agent}
+            agent={agent}
+            window={window}
+            overview={shown}
+            configuring={configuring}
+            onConfiguring={setConfiguring}
+          />
+        )}
         {shown && (shown.totals.runs > 0 || signalId) && <Totals overview={shown} agent={agent} live={live} />}
         {((!!agent && overview.isPending) || agents.list.isLoading) && (
-          <LoadingState title="Loading usage profiles…" description="Fetching profiles for the selected agent and time range." />
+          <LoadingState
+            title="Loading usage profiles…"
+            description="Fetching profiles for the selected agent and time range."
+          />
         )}
         {!agent && !agents.list.isLoading && (
           <StateMessage
             role="status"
             icon={<ChartNoAxesColumn className="size-5" />}
-            title="Select an agent to explore its tasks"
-            description="Choose an agent from the navigation to see its task breakdown."
-          />
+            title={agents.list.agents.length ? "Select an agent to explore its tasks" : "Connect an agent to discover its tasks"}
+            description="Profiles group similar runs so you can compare task volume, cost, and speed. Select an agent, choose your models, and Lens handles the categories automatically."
+          >
+            {agents.list.agents.length ? (
+              <AgentPicker
+                label="Choose an agent for profiles"
+                allowAll={false}
+                agent={ALL_AGENTS}
+                agents={agents.list.agents}
+                onSelect={(next) => agents.select(next, "profiles")}
+              />
+            ) : (
+              <Button onClick={() => route.setTab("home")}>Connect agent</Button>
+            )}
+          </StateMessage>
         )}
         {overview.error && (
           <StateMessage
@@ -227,19 +248,31 @@ export function ProfilesView({
             icon={<CircleAlert className="size-5" />}
             title="Could not load usage profiles"
             description={overview.error.message}
-          />
+          >
+            <Button size="sm" variant="outline" onClick={() => void overview.refetch()}>
+              Try again
+            </Button>
+          </StateMessage>
         )}
         {shown && shown.totals.runs === 0 && (
           <StateMessage
             role="status"
             icon={<ChartNoAxesColumn className="size-5" />}
-            title={signalId ? (shown.coverage.truncated ? "No matching runs in the listed results" : "No runs match this filter") : "No runs in this time range"}
-            description={signalId ? "Try another signal or clear the filter." : "Choose another agent or a wider time range to see its task breakdown."}
+            title={
+              signalId
+                ? shown.coverage.truncated
+                  ? "No matching runs in the listed results"
+                  : "No runs match this filter"
+                : "No runs in this time range"
+            }
+            description={
+              signalId
+                ? "Try another signal or clear the filter."
+                : "Choose another agent or a wider time range to see its task breakdown."
+            }
           />
         )}
-        {shown && profiles.some((summary) => summary.source === "unconfigured") && (
-          <ClassificationSetup agent={agent} canWrite={taxonomy.data?.can_write ?? false} onConfigure={() => setConfiguring(true)} />
-        )}
+
         {shown && shown.totals.runs > 0 && (
           <>
             <Tabs
@@ -266,31 +299,48 @@ export function ProfilesView({
                 />
               </TabsContent>
               <TabsContent value="similarity">
-                <ProfileMap overview={shown} colors={colors} selected={selected} onOpenDetails={profile.selectProfile} />
+                <ProfileMap
+                  overview={shown}
+                  colors={colors}
+                  selected={selected}
+                  onOpenDetails={profile.selectProfile}
+                />
               </TabsContent>
             </Tabs>
             <section aria-label="Profiles by model deployment" className="lens-panel flex flex-col gap-3 p-4">
               <h3 className="lens-section-label">Profiles by model deployment</h3>
-              {matrix.error && <p role="alert" className="text-xs text-destructive">{matrix.error.message}</p>}
+              {matrix.error && (
+                <p role="alert" className="text-xs text-destructive">
+                  {matrix.error.message}
+                </p>
+              )}
               {matrix.isPending && <p className="text-xs text-muted-foreground">Loading model figures…</p>}
-              {heatmap && <ProfileHeatmap matrix={heatmap} colors={colors} selected={selected} onSelect={profile.selectProfile} />}
+              {heatmap && (
+                <ProfileHeatmap matrix={heatmap} colors={colors} selected={selected} onSelect={profile.selectProfile} />
+              )}
             </section>
             {signalId && canInvestigate && (
               <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                 <p className="text-xs text-muted-foreground">
-                  {zoom ? "Choose a relative time range to investigate these runs." : "Counts, shares and spend reflect matching runs"}
+                  {zoom
+                    ? "Choose a relative time range to investigate these runs."
+                    : "Counts, shares and spend reflect matching runs"}
                 </p>
-                <Button size="sm" disabled={!!zoom} onClick={() => profile.investigate(null, agent, time.range.hours, signalId)}>
-                  {shown.coverage.truncated ? "Investigate matching runs" : `Investigate ${formatCount(shown.totals.runs)} runs`}
+                <Button
+                  size="sm"
+                  disabled={!!zoom}
+                  onClick={() => profile.investigate(null, agent, time.range.hours, signalId)}
+                >
+                  {shown.coverage.truncated
+                    ? "Investigate matching runs"
+                    : `Investigate ${formatCount(shown.totals.runs)} runs`}
                 </Button>
               </div>
             )}
           </>
         )}
       </div>
-      {!!agent && (
-        <DiscoverySettingsSheet agent={agent} window={window} open={configuring} onOpenChange={setConfiguring} />
-      )}
+
       <ProfileDetailSheet
         agent={agent}
         window={window}

@@ -35,16 +35,7 @@ export function AgentsView({
     <section aria-label="Agents directory" className="flex min-h-0 flex-1 flex-col">
       <LensPageHeader
         page="agents"
-        title={
-          <>
-            Agents
-            {!isLoading && !error && (
-              <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
-                {all.length.toLocaleString()}
-              </span>
-            )}
-          </>
-        }
+        title="Agents"
         description="Choose an agent to explore its traces and activity"
         actions={
           <>
@@ -52,7 +43,7 @@ export function AgentsView({
             {onConnectProject && (
               <Button size="sm" onClick={onConnectProject}>
                 <Plus aria-hidden className="size-4" />
-                Connect project
+                Connect agent
               </Button>
             )}
           </>
@@ -74,6 +65,11 @@ export function AgentsView({
           />
         </div>
 
+        {!isLoading && !error && (
+          <p className="text-xs text-muted-foreground">
+            {shown.length} of {all.length} agents
+          </p>
+        )}
         {isLoading && (
           <p role="status" className="py-16 text-center text-sm text-muted-foreground">
             Loading agents…
@@ -85,20 +81,26 @@ export function AgentsView({
           </p>
         )}
         {!isLoading && !error && all.length === 0 && (
-          <div className="lens-empty-state flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center">
+          <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
             <span className="flex size-10 items-center justify-center rounded-lg border bg-muted/40">
               <Bot aria-hidden className="size-5 text-muted-foreground" />
             </span>
             <div className="space-y-1">
-              <h3 className="text-sm font-medium">No agents yet</h3>
+              <h3 className="text-sm font-medium">No recent agents</h3>
               <p className="max-w-sm text-sm text-muted-foreground">
-                Agents appear here when Lens receives their traces
+                Connect an agent and run a task. You can inspect its prompts, replies, and tool calls here when its
+                first trace arrives. This list shows agents active in the last {AGENT_WINDOW_DAYS} days
               </p>
             </div>
+            {onConnectProject && (
+              <Button size="sm" onClick={onConnectProject}>
+                Connect your first agent
+              </Button>
+            )}
           </div>
         )}
         {!isLoading && !error && all.length > 0 && (
-          <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="lens-panel overflow-hidden">
             <Table aria-label="Agents">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
@@ -122,21 +124,23 @@ export function AgentsView({
                   });
                   return (
                     <TableRow key={agent.name}>
-                      <TableCell className="px-4 py-3">
+                      <TableCell className="px-4 py-1.5">
                         <Button
                           variant="ghost"
                           aria-label={`Open ${agent.name}`}
                           onClick={() => onOpenAgent(agent.name)}
-                          className="group -ml-2 h-auto max-w-full justify-start gap-3 px-2 py-1.5 text-left"
+                          className="group -ml-2 h-auto max-w-full justify-start gap-2 px-2 py-1.5 text-left"
                         >
-                          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/30 text-muted-foreground">
+                          <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
                             <AgentMark agent={agent} />
                           </span>
                           <span className="flex min-w-0 flex-col gap-0.5">
-                            <span className="max-w-64 truncate text-sm font-medium">{agent.name}</span>
-                            <span className="text-xs font-normal text-muted-foreground">
-                              {framework?.label ?? "Agent"}
+                            <span className="max-w-64 truncate text-sm font-medium" title={agent.name}>
+                              {agent.name}
                             </span>
+                            {framework && (
+                              <span className="text-xs font-normal text-muted-foreground">{framework.label}</span>
+                            )}
                           </span>
                           <ArrowRight
                             aria-hidden

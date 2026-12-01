@@ -310,8 +310,7 @@ function LoadedRun({
       />
       {signalState?.status === "ready" && signalState.signals.partial && (
         <p className="px-4 py-2 text-xs text-muted-foreground">
-          Signals checked part of this trace because the full run exceeded the
-          model context.
+          Some signal checks could not be completed
         </p>
       )}
       <FeedbackPanel summary={trace.summary} accessToken={accessToken} />

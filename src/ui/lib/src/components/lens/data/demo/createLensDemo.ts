@@ -12,8 +12,9 @@ import { createOptimizationStore } from "./demoOptimizations";
 import { catalog } from "../../optimizations/model";
 import type { DemoStorage } from "./storage";
 import { demoEvalsApi } from "./demoEvals";
-import { DEFAULT_SIGNAL_THRESHOLD } from "../../model/signals";
-import type { SignalConfig } from "../../model/types";
+import { recordedHistory } from "../../model/frequency";
+import { DEFAULT_SIGNAL_THRESHOLD, enabledSignals } from "../../model/signals";
+import type { SignalConfig, SignalAlertView, SignalOverview } from "../../model/types";
 import { demoProfilesApi } from "./demoProfiles";
 
 const notInDemo = (): Promise<never> =>
@@ -24,20 +25,73 @@ const notInDemo = (): Promise<never> =>
   );
 const found = <T>(value: T | undefined): Promise<T> => (value === undefined ? notInDemo() : Promise.resolve(value));
 
+const DEMO_SIGNALS = [
+  {
+    id: "unresolved_lookup",
+    name: "Unresolved lookup",
+    question: "Does the agent leave a failed lookup without an answer or a handoff?",
+  },
+  {
+    id: "unsupported_claim",
+    name: "Unsupported claim",
+    question: "Does the final answer claim a measured result that the retrieved evidence does not support?",
+  },
+];
+
+function demoSignals(data: LensDemoData, config: SignalConfig): SignalOverview["matches"] {
+  const enabled = new Set(enabledSignals(config).map((signal) => signal.id));
+  return data.runs.flatMap(({ trace, details }) => {
+    const responseId = trace.spans.find((span) => span.type === "llm")?.span_id;
+    const response = details.find((span) => span.span_id === responseId);
+    const signal = response?.output.includes("I will check that for you.")
+      ? DEMO_SIGNALS[0]
+      : response?.output.includes("40% faster")
+        ? DEMO_SIGNALS[1]
+        : null;
+    if (!signal || !response || !enabled.has(signal.id)) return [];
+    return [
+      {
+        trace_id: trace.summary.trace_id,
+        trace_ref: trace.summary.trace_ref ?? "",
+        status: "classified" as const,
+        classified_at: trace.summary.start_time,
+        model: "gpt-6-luna",
+        flags: [
+          {
+            signal_id: signal.id,
+            name: signal.name,
+            score: 0.98,
+            evidence: { span_id: response.span_id, quote: response.output },
+          },
+        ],
+      },
+    ];
+  });
+}
+
 function demoLensApi(data: LensDemoData, storage?: DemoStorage): LensApi {
   const jobs = (lensId: string) => data.lenses.find((lens) => lens.id === lensId)?.jobs;
   const datasets = demoDatasetsApi(data, () => new Date(), storage);
   let signalConfig: SignalConfig = {
     model: "gpt-6-luna",
     threshold: DEFAULT_SIGNAL_THRESHOLD,
-    signals: [],
+    signals: DEMO_SIGNALS,
+  };
+  let slack: SignalAlertView = {
+    revision: 0,
+    enabled: false,
+    connected: true,
+    signal_ids: [],
+    findings_enabled: true,
+    findings_managed_by_environment: false,
+    last_delivery: null,
   };
   const gateway = () => ({
     configured: true,
     connected: true,
     api_base: null,
-    analysis_models: 10,
-    evaluation_models: 10,
+    analysis_models: catalog.length,
+    evaluation_models: 0,
     error: null,
     last_refreshed: new Date().toISOString(),
   });
@@ -61,6 +115,7 @@ function demoLensApi(data: LensDemoData, storage?: DemoStorage): LensApi {
     }),
     activity: async () => ({ traces: true, requests: false }),
     runs: (lensId, offset) => found(jobs(lensId)?.slice(offset)),
+    findingHistory: (lensId) => found(data.lenses.find((lens) => lens.id === lensId)).then(recordedHistory),
     run: (lensId, jobId) => found(jobs(lensId)?.find((job) => job.id === jobId)),
     reviews: async (lensId, jobId, after) => {
       const job = await found(jobs(lensId)?.find((item) => item.id === jobId));
@@ -104,6 +159,9 @@ function demoLensApi(data: LensDemoData, storage?: DemoStorage): LensApi {
       data.lenses = [...data.lenses.filter((lens) => lens.id !== saved.id), saved];
       return saved;
     },
+    deleteLens: async () => {
+      throw new Error("Turn off Demo data to delete an investigation");
+    },
     startRun: async (id) => {
       const lens = await found(data.lenses.find((lens) => lens.id === id));
       lens.jobs = [
@@ -117,22 +175,43 @@ function demoLensApi(data: LensDemoData, storage?: DemoStorage): LensApi {
       ];
     },
     watchAll: async () => ({ watching: [], skipped: [] }),
-    signalAlerts: async () => ({ revision: 0, enabled: false, connected: false, signal_ids: [], last_delivery: null }),
-    saveSignalAlerts: async () => { throw new Error("Connect a Lens deployment to save alert settings"); },
-    testSignalAlerts: async () => { throw new Error("Demo mode cannot send Slack messages"); },
+    signalAlerts: async () => slack,
+    saveSignalAlerts: async (request) => {
+      slack = {
+        ...slack,
+        revision: slack.revision + 1,
+        enabled: request.enabled,
+        signal_ids: request.signal_ids,
+        findings_enabled: request.findings_enabled ?? slack.findings_enabled,
+      };
+      return slack;
+    },
+    testSignalAlerts: async () => {
+      throw new Error("Demo mode cannot send Slack messages");
+    },
     signalConfig: async () => signalConfig,
     alertRules: async () => ({ revision: 0, rules: [] }),
-    saveAlertRules: async () => { throw new Error("Connect a Lens deployment to save alert rules"); },
-    alertRuleOverview: async () => ({ since: new Date(Date.now() - 86_400_000).toISOString(), limit: 500, truncated: false, matches: [] }),
-    signalOverview: async () => ({
+    saveAlertRules: async () => {
+      throw new Error("Connect a Lens deployment to save alert rules");
+    },
+    alertRuleOverview: async () => ({
       since: new Date(Date.now() - 86_400_000).toISOString(),
       limit: 500,
       truncated: false,
-      evaluated: 0,
-      failed: 0,
-      partial: 0,
       matches: [],
     }),
+    signalOverview: async () => {
+      const matches = demoSignals(data, signalConfig);
+      return {
+        since: new Date(Date.now() - 86_400_000).toISOString(),
+        limit: 500,
+        truncated: false,
+        evaluated: matches.length,
+        failed: 0,
+        partial: 0,
+        matches,
+      };
+    },
     saveSignalConfig: async (config) => {
       signalConfig = config;
       return config;
@@ -154,7 +233,7 @@ function demoLensApi(data: LensDemoData, storage?: DemoStorage): LensApi {
 const DEMO_FEEDBACK = [
   {
     score: 3,
-    comment: "It edited the wrong file and I had to ask twice.",
+    comment: "It kept checking my order but never gave me an answer.",
     author: "customer-1042",
   },
   { score: 9, comment: "Exactly what I asked for.", author: "customer-2210" },
@@ -182,7 +261,7 @@ const summariesIn = (data: LensDemoData, startMs: number, endMs: number) =>
     .map((item) => item.trace.summary)
     .filter((trace) => Date.parse(trace.start_time) >= startMs && Date.parse(trace.start_time) <= endMs);
 
-function demoTracesApi(data: LensDemoData): TracesApi {
+function demoTracesApi(data: LensDemoData, lens: Pick<LensApi, "signalConfig">): TracesApi {
   const run = (traceId: string) => data.runs.find(({ trace }) => trace.summary.trace_id === traceId);
   const feedback = demoFeedback(data.runs);
   const feedbackFor = (traceId: string) => feedback.filter((entry) => entry.trace_id === traceId);
@@ -237,14 +316,19 @@ function demoTracesApi(data: LensDemoData): TracesApi {
           finding_count: assessed.length ? findings.size : null,
         };
       }),
-    signals: async (traces) =>
-      traces.map((trace) => ({
-        ...trace,
-        status: "unclassified" as const,
-        flags: [],
-        model: "",
-        classified_at: null,
-      })),
+    signals: async (traces) => {
+      const matches = demoSignals(data, await lens.signalConfig());
+      return traces.map(
+        (trace) =>
+          matches.find((match) => match.trace_id === trace.trace_id) ?? {
+            ...trace,
+            status: "unclassified" as const,
+            flags: [],
+            model: "",
+            classified_at: null,
+          },
+      );
+    },
     feedbackSummary: async (traces) =>
       traces.map((trace) => {
         const scores = feedbackFor(trace.trace_id).map((entry) => entry.score);
@@ -314,22 +398,19 @@ export function createLensDemo(now = Date.now(), storage?: DemoStorage): LensSer
     accessToken: "lens-demo",
     lens,
     optimizations: createOptimizationStore(data, lens.datasets, storage, now),
-    traces: demoTracesApi(data),
+    traces: demoTracesApi(data, lens),
     profiles: demoProfilesApi(data, async ({ startMs, endMs }, agent) => {
-        const counts = new Map<string, number>();
-        for (const run of data.runs) {
-          const trace = run.trace.summary;
-          const at = Date.parse(trace.start_time);
-          if (at < startMs || at >= endMs || (agent && !traceAgentNames(trace).includes(agent))) continue;
-          const category =
-            run.details.map((detail) => usageCategory(detail.attributes)).find(Boolean) ?? "Unclassified";
-          counts.set(category, (counts.get(category) ?? 0) + 1);
-        }
-        return [...counts]
-          .map(([category, runs]) => ({ category, runs }))
-          .sort(
-            (a, b) => b.runs - a.runs || a.category.localeCompare(b.category),
-          );
+      const counts = new Map<string, number>();
+      for (const run of data.runs) {
+        const trace = run.trace.summary;
+        const at = Date.parse(trace.start_time);
+        if (at < startMs || at >= endMs || (agent && !traceAgentNames(trace).includes(agent))) continue;
+        const category = run.details.map((detail) => usageCategory(detail.attributes)).find(Boolean) ?? "Unclassified";
+        counts.set(category, (counts.get(category) ?? 0) + 1);
+      }
+      return [...counts]
+        .map(([category, runs]) => ({ category, runs }))
+        .sort((a, b) => b.runs - a.runs || a.category.localeCompare(b.category));
     }),
   };
 }

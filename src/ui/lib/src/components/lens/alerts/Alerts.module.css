@@ -4,7 +4,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 16px;
   container-type: inline-size;
 }
 .dashboard > * {
@@ -23,11 +23,11 @@
   display: grid;
   grid-template-columns: 1fr 1fr 1.4fr;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--lens-panel-radius, 8px);
   overflow: hidden;
 }
 .metrics > div {
-  padding: 20px 24px;
+  padding: 14px 16px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -41,7 +41,7 @@
   color: var(--muted-foreground);
 }
 .metrics dd {
-  font-size: 35px;
+  font-size: 28px;
   font-weight: 550;
   letter-spacing: -1.2px;
   line-height: 1.15;
@@ -51,24 +51,24 @@
   font-size: 21px;
   line-height: 1.4;
   letter-spacing: -0.5px;
-  min-height: 40px;
+  min-height: 32px;
   display: flex;
   align-items: center;
   overflow-wrap: anywhere;
 }
 .metrics small {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 .chartGrid {
   display: grid;
   grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
-  gap: 20px;
+  gap: 16px;
 }
 .panel {
   border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 20px;
+  border-radius: var(--lens-panel-radius, 8px);
+  padding: 16px;
   min-width: 0;
   background: var(--card);
 }
@@ -77,14 +77,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 .sectionHeading h2 {
-  font-size: 13px;
-  font-weight: 550;
+  font-size: 14px;
+  font-weight: 500;
 }
 .sectionHeading > span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 .chart {
@@ -146,7 +146,7 @@
   flex-wrap: wrap;
   gap: 8px 15px;
   margin-top: 17px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 .legend > span {
@@ -185,7 +185,7 @@
   display: flex;
   gap: 6px;
   align-items: center;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 .ranking strong {
@@ -273,7 +273,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 .alertText code {
@@ -300,7 +300,7 @@
 }
 .alertMeta > span {
   color: var(--foreground);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .alert > svg {
@@ -321,7 +321,7 @@
   align-items: center;
   gap: 12px;
   padding-top: 14px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 .footer button {
@@ -333,7 +333,7 @@
     gap: 16px;
   }
   .metrics > div {
-    padding: 17px;
+    padding: 12px;
   }
   .metrics dd {
     font-size: 29px;
@@ -342,7 +342,7 @@
     font-size: 18px;
   }
   .panel {
-    padding: 17px;
+    padding: 12px;
   }
 }
 @container (max-width: 430px) {

@@ -5,14 +5,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useLensRoute } from "../route";
 import { LensHostProvider } from "../../../host/LensHost";
-import { useRunFilterRouting } from "../traces/routing";
+import { ALL_AGENTS, useRunFilterRouting } from "../traces/routing";
 import { useAgentSelection } from "./useAgentSelection";
 
 beforeEach(() => window.localStorage.clear());
 
 describe("agent navigation", () => {
-  it("should apply the remembered agent filter on the embedded default Traces view", async () => {
-    window.localStorage.setItem("litellm.lens.agent", "research_agent");
+  it.each([
+    [null, ALL_AGENTS, null],
+    ["research_agent", "research_agent", "research_agent"],
+  ])("should scope the embedded Traces landing view with saved agent %s", async (savedAgent, urlAgent, agent) => {
+    if (savedAgent) window.localStorage.setItem("litellm.lens.agent", savedAgent);
     const onUrlUpdate = vi.fn();
     const wrapper = ({ children }: PropsWithChildren) => (
       <LensHostProvider host={{ surface: "embedded" }}>
@@ -28,10 +31,11 @@ describe("agent navigation", () => {
     act(() => rerender({ available: ["support_agent", "research_agent"] }));
 
     await waitFor(() => expect(onUrlUpdate).toHaveBeenCalledOnce());
-    expect(result.current.agent).toBe("research_agent");
+    expect(result.current.agent).toBe(agent);
+    expect(result.current.all).toBe(urlAgent === ALL_AGENTS);
     expect(Object.fromEntries(onUrlUpdate.mock.lastCall![0].searchParams)).toEqual({
       page: "lens",
-      agent: "research_agent",
+      agent: urlAgent,
     });
     expect(onUrlUpdate.mock.lastCall![0].options.history).toBe("replace");
   });
@@ -62,7 +66,7 @@ describe("agent navigation", () => {
   });
 
   it.each([
-    ["", "home"],
+    ["", "traces"],
     ["?trace=existing-trace", "traces"],
     ["?agent=moyai", "traces"],
     ["?lens=investigation", "investigations"],

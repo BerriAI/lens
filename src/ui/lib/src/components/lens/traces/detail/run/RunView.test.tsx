@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../../../../lib/http/client";
 
 import {
-  renderWithProviders,
+  renderWithProviders as renderProviders,
   testQueryClient,
 } from "../../../../../../tests/test-utils";
 import researchTrace from "../../__fixtures__/research_trace.json";
@@ -87,6 +87,9 @@ function RoutedRunView(
   );
 }
 
+const renderWithProviders: typeof renderProviders = (ui, options) =>
+  renderProviders(ui, { searchParams: "?view=steps", ...options });
+
 const renderRun = (trace: Trace) => {
   vi.mocked(agentTraceCall).mockResolvedValue(trace);
   return renderWithProviders(
@@ -121,7 +124,9 @@ describe("RunView", () => {
 
     const time = within(
       await screen.findByTestId("span-hover-card", {}, { timeout: 2000 }),
-    ).getByRole("region", { name: "Time" });
+    ).getByRole("region", {
+      name: "Time",
+    });
     expect(time).toHaveTextContent(
       `Start${absoluteTime(traceStartMs, root.start_offset_ms)}`,
     );

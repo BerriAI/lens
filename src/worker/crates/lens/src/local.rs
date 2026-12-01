@@ -631,6 +631,7 @@ mod fixtures {
             api_key: Secret::new("private-fixture-provider-key"),
             input_cost_per_token: Some(0.000001),
             output_cost_per_token: Some(0.000002),
+            cache_rates: Default::default(),
             capacity: ModelCapacity {
                 max_input_tokens: Some(1_000_000.try_into().unwrap()),
                 max_output_tokens: Some(4096.try_into().unwrap()),

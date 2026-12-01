@@ -7,7 +7,8 @@ use crate::{
     normalize::ObservationType,
     query::named::{ListTracesRow, SpendByResponseIdsRow as SpendRow, TraceSpansRow},
     view::{
-        AgentNode, RunSource, RunSourceType, Span, SpanStatus, SpendMatch, Trace, TraceSummary,
+        AgentNode, PromptCacheUsage, RunSource, RunSourceType, Span, SpanStatus, SpendMatch, Trace,
+        TraceOwner, TracePromptCache, TraceSummary,
     },
 };
 
@@ -161,6 +162,37 @@ fn sorted_unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
         .collect()
 }
 
+fn prompt_cache(resolution: &Resolution<'_>) -> Option<TracePromptCache> {
+    let mut usage = PromptCacheUsage::default();
+    for call in &resolution.model_calls {
+        let row = resolution.row(*call);
+        if row.cache_read_tokens.is_none() && row.cache_write_tokens.is_none() {
+            continue;
+        }
+        let read = row.cache_read_tokens.unwrap_or_default();
+        let write = row.cache_write_tokens.unwrap_or_default();
+        if row.input_tokens == 0 || u64::from(read) + u64::from(write) > u64::from(row.input_tokens)
+        {
+            continue;
+        }
+        usage.input_tokens += u64::from(row.input_tokens);
+        usage.read_tokens += u64::from(read);
+        usage.write_tokens += u64::from(write);
+    }
+    let grouped_session = resolution
+        .graph
+        .rows
+        .iter()
+        .any(|row| !row.original_trace_id.is_empty());
+    let trace = (usage.input_tokens > 0).then_some(usage);
+    (grouped_session || trace.is_some()).then_some(TracePromptCache {
+        trace,
+        session: None,
+        has_session: grouped_session,
+        grouped_session,
+    })
+}
+
 pub fn resolve_trace(
     trace_id: &str,
     trace_ref: &str,
@@ -237,6 +269,19 @@ pub fn resolve_trace(
                 })
                 .max_by_key(|(index, row)| (row.start_ns, *index))
         })
+        .or_else(|| {
+            // Claude Code sessions make side calls whose text is not the session's reply.
+            turns
+                .is_empty()
+                .then(|| {
+                    calls
+                        .iter()
+                        .map(|call| (*call, &rows[*call]))
+                        .filter(|(_, row)| !row.reply_preview.is_empty())
+                        .max_by_key(|(index, row)| (row.start_ns, *index))
+                })
+                .flatten()
+        })
         .map(|(_, row)| row.reply_preview.clone())
         .unwrap_or_default();
     let summary = TraceSummary {
@@ -245,6 +290,7 @@ pub fn resolve_trace(
         trace_ref: trace_ref.to_owned(),
         name: spans[root].name.clone(),
         service: first.service.clone(),
+        owner: resolved_owner(rows),
         agent_names: agents
             .iter()
             .map(|agent| agent.name.clone())
@@ -294,8 +340,68 @@ pub fn resolve_trace(
         summary,
         agents,
         spans,
+        prompt_cache: prompt_cache(&resolution),
         next_cursor: None,
     })
+}
+
+fn trace_owner(
+    user_id: &str,
+    user_email: &str,
+    key_alias: &str,
+    api_key_hash: &str,
+    team_id: &str,
+) -> Option<TraceOwner> {
+    (!user_id.is_empty()
+        || !user_email.is_empty()
+        || !key_alias.is_empty()
+        || !api_key_hash.is_empty()
+        || !team_id.is_empty())
+    .then(|| TraceOwner {
+        user_id: user_id.to_owned(),
+        user_email: user_email.to_owned(),
+        key_alias: key_alias.to_owned(),
+        api_key_hash: api_key_hash.to_owned(),
+        team_id: team_id.to_owned(),
+    })
+}
+
+fn resolved_owner(rows: &[TraceSpansRow]) -> Option<TraceOwner> {
+    let first = rows.first()?;
+    let same_key = |row: &TraceSpansRow| {
+        row.api_key_hash == first.api_key_hash && row.team_id == first.team_id
+    };
+    if !rows.iter().all(same_key) {
+        return None;
+    }
+    let same_user = rows.iter().all(|row| row.user_id == first.user_id);
+    let key_alias = rows
+        .iter()
+        .filter(|row| !row.key_alias.is_empty())
+        .max_by_key(|row| (row.start_ns, row.key_alias.as_str()))
+        .map_or("", |row| row.key_alias.as_str());
+    let user_email = rows
+        .iter()
+        .filter(|row| same_user && !first.user_id.is_empty() && !row.user_email.is_empty())
+        .max_by_key(|row| (row.start_ns, row.user_email.as_str()))
+        .map_or("", |row| row.user_email.as_str());
+    trace_owner(
+        if same_user { &first.user_id } else { "" },
+        user_email,
+        key_alias,
+        &first.api_key_hash,
+        &first.team_id,
+    )
+}
+
+pub fn listed_owner(row: &ListTracesRow) -> Option<TraceOwner> {
+    trace_owner(
+        &row.user_id,
+        &row.user_email,
+        &row.key_alias,
+        &row.api_key_hash,
+        &row.team_id,
+    )
 }
 
 pub fn listed_summary(row: &ListTracesRow) -> TraceSummary {
@@ -305,6 +411,7 @@ pub fn listed_summary(row: &ListTracesRow) -> TraceSummary {
         trace_ref: row.trace_ref.clone(),
         name: row.name.clone(),
         service: row.service.clone(),
+        owner: listed_owner(row),
         agent_names: row.agent_names.clone(),
         frameworks: row.frameworks.clone(),
         input_preview: row.input_preview.clone(),

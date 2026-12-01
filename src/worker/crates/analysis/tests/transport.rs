@@ -92,19 +92,83 @@ async fn chat_request_and_usage_preserve_contract(
     assert_eq!(body["response_format"], json!({"type":"json_object"}));
     assert_eq!(body[limit], 400);
     assert_eq!(body["messages"][0]["role"], "system");
+    let marked = |text: &str| json!([{"type":"text","text":text,"prompt_cache_breakpoint":{"mode":"explicit"}}]);
+    let conversation = body["messages"].as_array().unwrap();
+    let turns: Vec<_> = conversation[conversation.len() - 3..]
+        .iter()
+        .map(|message| message["content"].clone())
+        .collect();
     assert_eq!(
-        body["messages"][1]["content"],
-        json!([{"type":"text","text":"Return JSON","prompt_cache_breakpoint":{"mode":"explicit"}}])
+        turns,
+        [marked("Evidence A"), json!("{}"), marked("Evidence B")]
     );
+    let task = &conversation[conversation.len() - 4]["content"][0];
+    assert!(task["text"].as_str().unwrap().ends_with("Return JSON"));
+    assert_eq!(task["prompt_cache_breakpoint"], json!({"mode":"explicit"}));
+}
+
+#[rstest]
+#[case::openai(Provider::OpenAi, &["system", "system", "user", "assistant", "user", "system"], false)]
+#[case::compatible(Provider::OpenAiCompatible, &["system", "user", "assistant", "user", "user"], true)]
+#[tokio::test]
+async fn compatible_endpoint_gets_one_system_message_and_an_unchanged_prefix_on_repair(
+    catalog: Arc<Catalog>,
+    mut request: ModelRequest,
+    #[case] provider: Provider,
+    #[case] roles: &[&str],
+    #[case] joined: bool,
+) {
+    let server = MockServer::start().await;
+    respond_times(&server, "/chat/completions", 200, completion(), 2).await;
+    let client = client(catalog, deployment(&server, provider));
+    let policy = lens_inference::request_messages(&request).unwrap()[0]
+        .content
+        .clone();
+    client
+        .complete(&client.prepare("analysis", &request).await.unwrap())
+        .await
+        .unwrap();
+    request.messages.push(lens_contract::worker::ModelMessage {
+        role: lens_contract::worker::ModelMessageRole::System,
+        content: "Correct the result".into(),
+    });
+    client
+        .complete(&client.prepare("analysis", &request).await.unwrap())
+        .await
+        .unwrap();
+    let bodies: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| request.body_json().unwrap())
+        .collect();
+    let text = |content: &Value| {
+        content
+            .as_str()
+            .or_else(|| content[0]["text"].as_str())
+            .unwrap()
+            .to_owned()
+    };
+    let first: Vec<_> = bodies[0]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| (message["role"].clone(), text(&message["content"])))
+        .collect();
+    let repair: Vec<_> = bodies[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| (message["role"].clone(), text(&message["content"])))
+        .collect();
     assert_eq!(
-        body["messages"][2]["content"],
-        json!([{"type":"text","text":"Evidence A","prompt_cache_breakpoint":{"mode":"explicit"}}])
+        repair.iter().map(|(role, _)| role).collect::<Vec<_>>(),
+        roles
     );
-    assert_eq!(body["messages"][3]["content"], "{}");
-    assert_eq!(
-        body["messages"][4]["content"],
-        json!([{"type":"text","text":"Evidence B","prompt_cache_breakpoint":{"mode":"explicit"}}])
-    );
+    assert_eq!(repair[..first.len()], first[..]);
+    assert_eq!(repair.last().unwrap().1, "Correct the result");
+    assert_eq!(first[0].1 == format!("{policy}\n\nReturn JSON"), joined);
 }
 
 #[rstest]
@@ -425,7 +489,7 @@ async fn malformed_provider_replies_fail(
 
 #[rstest]
 #[case::missing_usage(false)]
-#[case::custom_free(true)]
+#[case::custom_pricing(true)]
 #[tokio::test]
 async fn empty_content_and_missing_usage_use_correct_fallback(
     catalog: Arc<Catalog>,
@@ -449,10 +513,8 @@ async fn empty_content_and_missing_usage_use_correct_fallback(
     let prepared = client.prepare("analysis", &request).await.unwrap();
     let result = client.complete(&prepared).await.unwrap();
     assert_eq!(result.result.content, "");
-    assert_eq!(
-        result.result.cost,
-        if custom { 0.0 } else { prepared.estimate }
-    );
+    assert_eq!(result.result.cost, prepared.estimate);
+    assert!(result.cost_is_estimate);
     assert_eq!(result.usage.model.as_deref(), Some("fixture"));
     assert_eq!(result.usage.usage.unwrap().prompt_tokens, Some(0));
     assert_eq!(
@@ -765,6 +827,7 @@ async fn custom_rates_use_reported_total_usage(catalog: Arc<Catalog>, request: M
         .await
         .unwrap();
     assert_eq!(result.result.cost, 14.0);
+    assert!(result.cost_is_estimate);
 }
 
 #[rstest]
@@ -1866,7 +1929,12 @@ async fn anthropic_model_behind_a_gateway_gets_cache_markers_in_chat_format(
     let body: Value = server.received_requests().await.unwrap()[0]
         .body_json()
         .unwrap();
-    let marked: Vec<Option<Value>> = [1, 2, 4]
+    let first = if provider == Provider::OpenAiCompatible {
+        0
+    } else {
+        1
+    };
+    let marked: Vec<Option<Value>> = [first, first + 1, first + 3]
         .map(|index| {
             body["messages"][index]["content"][0]
                 .get("cache_control")
@@ -1874,7 +1942,7 @@ async fn anthropic_model_behind_a_gateway_gets_cache_markers_in_chat_format(
         })
         .to_vec();
     assert_eq!(marked, vec![marker; 3]);
-    assert!(body["messages"][3]["content"].is_string());
+    assert!(body["messages"][first + 2]["content"].is_string());
 }
 
 #[rstest]
@@ -1967,4 +2035,204 @@ async fn gateway_deployment_is_charged_cache_rates_only_when_its_price_matches_t
         "{}",
         result.result.cost
     );
+}
+
+#[rstest]
+#[case::known_rates(Some(0.002), Some(0.12), 11.26, false)]
+#[case::unknown_read(None, Some(0.12), 14.2, true)]
+#[case::unknown_write(Some(0.002), None, 11.06, true)]
+#[case::unknown_both(None, None, 14.0, true)]
+#[case::explicit_free_cache(Some(0.0), Some(0.0), 10.0, false)]
+#[tokio::test]
+async fn gateway_cache_rates_price_unknown_models_without_guessing_discounts(
+    request: ModelRequest,
+    #[case] read: Option<f64>,
+    #[case] write: Option<f64>,
+    #[case] expected: f64,
+    #[case] estimated: bool,
+) {
+    let server = MockServer::start().await;
+    let mut reply = completion();
+    reply["usage"]["prompt_tokens_details"]["cache_write_tokens"] = json!(10);
+    respond(&server, "/chat/completions", 200, reply).await;
+    let catalog =
+        Arc::new(Catalog::parse(br#"{"other":{"mode":"chat"}}"#, Default::default()).unwrap());
+    let models = client(
+        catalog,
+        Deployment {
+            input_cost_per_token: Some(0.1),
+            output_cost_per_token: Some(0.2),
+            cache_rates: lens_analysis::CacheRates {
+                cache_read_input_token_cost: read,
+                cache_creation_input_token_cost: write,
+                ..Default::default()
+            },
+            capacity: ModelCapacity {
+                max_input_tokens: 10_000.try_into().ok(),
+                max_output_tokens: 400.try_into().ok(),
+            },
+            ..deployment(&server, Provider::OpenAiCompatible)
+        },
+    );
+    let prepared = models.prepare("analysis", &request).await.unwrap();
+    let result = models.complete(&prepared).await.unwrap();
+    assert!(
+        (result.result.cost - expected).abs() < 1e-10,
+        "{}",
+        result.result.cost
+    );
+    assert_eq!(result.cost_is_estimate, estimated);
+    assert!(prepared.estimate >= result.result.cost);
+}
+
+#[rstest]
+#[case::creation_name("cache_creation_tokens")]
+#[case::write_alias("cache_write_tokens")]
+#[tokio::test]
+async fn cache_write_alias_is_counted_once(
+    catalog: Arc<Catalog>,
+    request: ModelRequest,
+    #[case] field: &str,
+) {
+    let server = MockServer::start().await;
+    let mut reply = completion();
+    reply["usage"]["prompt_tokens_details"] = json!({"cached_tokens": 30, field: 10});
+    respond(&server, "/chat/completions", 200, reply).await;
+    let models = client(catalog, deployment(&server, Provider::OpenAiCompatible));
+    let result = models
+        .complete(&models.prepare("analysis", &request).await.unwrap())
+        .await
+        .unwrap();
+    assert!((result.result.cost - 1.33).abs() < 1e-10);
+    assert!(!result.cost_is_estimate);
+}
+
+#[rstest]
+#[case::discounted_read_only(json!({"cache_read_input_token_cost": 0.001}), 1.0)]
+#[case::discounted_write_only(json!({"cache_creation_input_token_cost": 0.003}), 1.0)]
+#[case::discounted_cache(json!({"cache_read_input_token_cost": 0.001, "cache_creation_input_token_cost": 0.003, "cache_creation_input_token_cost_above_1hr": 0.004}), 1.0)]
+#[case::free_cache(json!({"cache_read_input_token_cost": 0.0, "cache_creation_input_token_cost": 0.0}), 1.0)]
+#[case::read_premium(json!({"cache_read_input_token_cost": 0.03}), 3.0)]
+#[case::write_premium(json!({"cache_creation_input_token_cost": 0.03}), 3.0)]
+#[case::hour_write_premium(json!({"cache_creation_input_token_cost_above_1hr": 0.04}), 4.0)]
+#[tokio::test]
+async fn cache_reservation_keeps_the_uncached_input_floor(
+    mut request: ModelRequest,
+    #[case] cache_rates: Value,
+    #[case] input_multiplier: f64,
+    #[values(false, true)] cache_markers: bool,
+) {
+    let server = MockServer::start().await;
+    let catalog =
+        Arc::new(Catalog::parse(br#"{"other":{"mode":"chat"}}"#, Default::default()).unwrap());
+    let configured = Deployment {
+        input_cost_per_token: Some(0.01),
+        output_cost_per_token: Some(0.0),
+        cache_rates: serde_json::from_value(cache_rates).unwrap(),
+        capacity: ModelCapacity {
+            max_output_tokens: 400.try_into().ok(),
+            ..Default::default()
+        },
+        ..deployment(&server, Provider::OpenAiCompatible)
+    };
+    if !cache_markers {
+        request.messages.clear();
+    }
+    assert_eq!(
+        !lens_inference::cache_injection_points(&request).is_empty(),
+        cache_markers
+    );
+    let cached = client(catalog.clone(), configured.clone())
+        .prepare("analysis", &request)
+        .await
+        .unwrap();
+    let plain = client(
+        catalog,
+        Deployment {
+            cache_rates: Default::default(),
+            ..configured
+        },
+    )
+    .prepare("analysis", &request)
+    .await
+    .unwrap();
+    assert!(plain.estimate > 0.0);
+    assert!((cached.estimate - plain.estimate * input_multiplier).abs() < 1e-10);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[rstest]
+#[case::reported_charge((json!(0.17), true), json!("priority"), (Some(0.17), false))]
+#[case::free_charge((json!(0.0), true), json!("priority"), (Some(0.0), false))]
+#[case::charge_without_counts((json!(0.17), false), json!("priority"), (Some(0.17), false))]
+#[case::negative_charge((json!(-1.0), true), json!("default"), (None, false))]
+#[case::string_charge((json!("0.17"), true), json!("default"), (None, false))]
+#[case::object_charge((json!({"amount":0.17}), true), json!("priority"), (None, true))]
+#[case::unpriced_priority((json!(null), true), json!("priority"), (None, true))]
+#[case::unpriced_unknown((json!(null), true), json!("unrecognized"), (None, true))]
+#[case::default_tier((json!(null), true), json!("default"), (None, false))]
+#[case::standard_tier((json!(null), true), json!("standard"), (None, false))]
+#[case::absent_tier((json!(null), true), json!(null), (None, false))]
+#[case::absent_usage((json!(null), false), json!(null), (None, true))]
+#[case::invalid_charge_without_counts((json!(-1.0), false), json!(null), (None, true))]
+#[tokio::test]
+async fn returned_charge_and_tier_control_cost_certainty(
+    catalog: Arc<Catalog>,
+    request: ModelRequest,
+    #[values(Provider::OpenAiCompatible, Provider::Anthropic)] provider: Provider,
+    #[values(false, true)] streamed: bool,
+    #[case] reported: (Value, bool),
+    #[case] tier: Value,
+    #[case] expected: (Option<f64>, bool),
+) {
+    let (reported_cost, counts_reported) = reported;
+    let (expected_charge, estimated) = expected;
+    let server = MockServer::start().await;
+    let (endpoint, mut reply, calculated_cost) = match provider {
+        Provider::Anthropic => ("/messages", anthropic_completion(), 1.36),
+        _ => ("/chat/completions", completion(), 1.33),
+    };
+    if !counts_reported {
+        reply["usage"] = json!(null);
+    }
+    if !reported_cost.is_null() {
+        reply["usage"]["cost"] = reported_cost.clone();
+    }
+    let template = if streamed {
+        let events = match provider {
+            Provider::Anthropic => vec![
+                json!({"type":"message_start","message":{"model":"reported","usage":reply["usage"]}}),
+                json!({"type":"content_block_start","content_block":{"type":"text","text":"{}"}}),
+                json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":reply["usage"]["output_tokens"],"cost":reported_cost,"service_tier":tier}}),
+            ],
+            _ => vec![
+                json!({"model":"reported","service_tier":tier,"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}),
+                json!({"choices":[],"usage":reply["usage"]}),
+            ],
+        };
+        event_stream(&events)
+    } else {
+        match provider {
+            Provider::Anthropic if !tier.is_null() => reply["usage"]["service_tier"] = tier,
+            Provider::Anthropic => {}
+            _ => reply["service_tier"] = tier,
+        }
+        ResponseTemplate::new(200).set_body_json(reply)
+    };
+    Mock::given(method("POST"))
+        .and(path(endpoint))
+        .respond_with(template)
+        .expect(1)
+        .mount(&server)
+        .await;
+    let models = client(catalog, deployment(&server, provider));
+    let prepared = models.prepare("analysis", &request).await.unwrap();
+    let result = models.complete(&prepared).await.unwrap();
+    let expected = expected_charge.unwrap_or(if counts_reported {
+        calculated_cost
+    } else {
+        prepared.estimate
+    });
+    assert!((result.result.cost - expected).abs() < 1e-10);
+    assert_eq!(result.cost_is_estimate, estimated);
 }

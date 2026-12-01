@@ -4,6 +4,9 @@ use serde_json::{Map, Value, json};
 
 pub fn worker_contract() -> Value {
     let mut generator = SchemaSettings::draft07().into_generator();
+    let _ = generator.subschema_for::<crate::mcp::McpOverview>();
+    let _ = generator.subschema_for::<crate::mcp::McpCreateRequest>();
+    let _ = generator.subschema_for::<crate::mcp::McpConnectionCreated>();
     let _ = generator.subschema_for::<crate::alert_rules::AlertRuleConfig>();
     let _ = generator.subschema_for::<crate::alert_rules::AlertRuleOverview>();
     let _ = generator.subschema_for::<crate::optimizations::OptimizationRun>();
@@ -65,6 +68,8 @@ pub fn worker_contract() -> Value {
     let _ = generator.subschema_for::<profiles::ProfileDetail>();
     let _ = generator.subschema_for::<profiles::TaxonomyView>();
     let _ = generator.subschema_for::<profiles::DiscoveryRequest>();
+    let _ = generator.subschema_for::<profiles::ProfileStartRequest>();
+    let _ = generator.subschema_for::<profiles::CategoryUpdate>();
     let _ = generator.subschema_for::<profiles::TaskEdit>();
     let _ = generator.subschema_for::<profiles::TaxonomyRevisionRequest>();
     let _ = generator.subschema_for::<profiles::ActivationRequest>();

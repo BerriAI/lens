@@ -1,9 +1,10 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { Button } from "../../ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../ui/dialog";
 import { cn } from "../../../lib/cva.config";
 
 import { useInvalidateLenses } from "../data/mutations";
@@ -34,6 +35,7 @@ import { WatchAllBanner } from "./WatchAllBanner";
 
 export interface InvestigationsViewProps {
   readonly readOnly?: boolean;
+  readonly detailOnly?: boolean;
 }
 
 const assertNever = (value: never): never => {
@@ -57,11 +59,13 @@ function Banners({ error, activityReady, flush, refresh }: BannersProps) {
   );
 }
 
-export function InvestigationsView({ readOnly = false }: InvestigationsViewProps) {
+export function InvestigationsView({ readOnly = false, detailOnly = false }: InvestigationsViewProps) {
   const api = useLensApi();
   const invalidateLenses = useInvalidateLenses();
   const actions = useInvestigationActions();
-  const { dialog, target, openDialog, closeDialog } = useDialogRoute();
+  const [deleting, setDeleting] = useState<Lens | null>(null);
+  const { dialog: requestedDialog, target, openDialog, closeDialog } = useDialogRoute();
+  const dialog = readOnly ? null : requestedDialog;
   const { issueKey, setIssueKey } = useIssueRoute();
   const { lensId, setLensId, setTab } = useLensRoute();
   const list = useQuery(lensQueries.list(api));
@@ -78,7 +82,7 @@ export function InvestigationsView({ readOnly = false }: InvestigationsViewProps
     onOpenLens: setLensId,
   };
   const lens = lenses.find((candidate) => candidate.id === lensId);
-  const peeked = issueKey ? findFinding(lenses, issueKey) ?? null : null;
+  const peeked = issueKey ? (findFinding(lenses, issueKey) ?? null) : null;
   const selectedRow = (open: Lens | undefined): InvestigationRow | null => {
     if (peeked) return { kind: "finding", ...peeked };
     return open ? { kind: "investigation", lens: open } : null;
@@ -101,13 +105,48 @@ export function InvestigationsView({ readOnly = false }: InvestigationsViewProps
   const saveSetup = async (setup: SetupScreen, settings: Settings) => {
     if (setup.mode !== "edit" && !status.ready)
       throw new Error("Wait for recorded activity and a connected worker before starting an investigation");
-    const saved = await actions.save({ id: setup.mode === "edit" ? setup.lens.id : undefined, settings });
+    const saved = await actions.save({
+      id: setup.mode === "edit" ? setup.lens.id : undefined,
+      settings,
+    });
     closeDialog();
     if (!target) setLensId(saved.id);
   };
-  const bannerError = screen.kind === "failed" ? undefined : actions.error ?? list.error;
+  const closeDelete = () => {
+    actions.reset();
+    setDeleting(null);
+  };
+  const deleteInvestigation = async (target: Lens) => {
+    if (!(await actions.deleteLens(target))) return;
+    if (lensId === target.id || peeked?.lens.id === target.id) setLensId(null);
+    closeDelete();
+  };
+  const bannerError = screen.kind === "failed" ? undefined : ((deleting ? null : actions.error) ?? list.error);
   const browsing = screen.kind === "list";
   const showReadiness = browsing && !readOnly && !status.loading && !status.ready;
+
+  const detail = (selectedLens: Lens) => (
+    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <InvestigationDetail
+        lens={selectedLens}
+        readOnly={readOnly}
+        ready={status.ready}
+        busy={actions.busy}
+        connected={connected}
+        queue={queue}
+        onEdit={() => openDialog("edit")}
+        onDuplicate={() => openDialog("duplicate")}
+        onPause={() => void actions.pause(selectedLens)}
+        onEnableMonitoring={() => openDialog("monitoring")}
+        onCancelRun={() => void actions.cancelRun(selectedLens)}
+        onRunNow={() => openDialog("run_now")}
+        onConnectWorker={() => setTab("settings")}
+        onReviewFinding={(owned, reviewStatus, reason) =>
+          void actions.review(owned.lens, owned.finding, reviewStatus, reason)
+        }
+      />
+    </div>
+  );
 
   const content = (current: Screen): ReactNode => {
     switch (current.kind) {
@@ -127,15 +166,22 @@ export function InvestigationsView({ readOnly = false }: InvestigationsViewProps
           />
         );
       case "list":
+        if (detailOnly && current.lens) return detail(current.lens);
         return (
           <InvestigationList
             lenses={current.lenses}
             connected={connected}
             readOnly={readOnly}
+            busy={actions.busy}
             selected={selectedRow(current.lens)}
             onSelect={selectRow}
             onEdit={(id) => openDialog("edit", id)}
             onRunNow={(id) => openDialog("run_now", id)}
+            onCancelRun={(selected) => void actions.cancelRun(selected)}
+            onDelete={(selected) => {
+              actions.reset();
+              setDeleting(selected);
+            }}
             actions={
               !readOnly && (
                 <>
@@ -156,26 +202,7 @@ export function InvestigationsView({ readOnly = false }: InvestigationsViewProps
                   onReview={(owned, reviewStatus, reason) => void reviewPeeked(owned, reviewStatus, reason)}
                 />
               ) : (
-                <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                  <InvestigationDetail
-                    lens={row.lens}
-                    readOnly={readOnly}
-                    ready={status.ready}
-                    busy={actions.busy}
-                    connected={connected}
-                    queue={queue}
-                    onEdit={() => openDialog("edit")}
-                    onDuplicate={() => openDialog("duplicate")}
-                    onPause={() => void actions.pause(row.lens)}
-                    onEnableMonitoring={() => openDialog("monitoring")}
-                    onCancelRun={() => void actions.cancelRun(row.lens)}
-                    onRunNow={() => openDialog("run_now")}
-                    onConnectWorker={() => setTab("settings")}
-                    onReviewFinding={(owned, reviewStatus, reason) =>
-                      void actions.review(owned.lens, owned.finding, reviewStatus, reason)
-                    }
-                  />
-                </div>
+                detail(row.lens)
               )
             }
           </InvestigationList>
@@ -207,6 +234,33 @@ export function InvestigationsView({ readOnly = false }: InvestigationsViewProps
         refresh={refresh}
       />
       {content(screen)}
+      {!readOnly && deleting && (
+        <Dialog open onOpenChange={(open) => !open && !actions.busy && closeDelete()}>
+          <DialogContent showCloseButton={false}>
+            <DialogHeader>
+              <DialogTitle>Delete investigation?</DialogTitle>
+              <DialogDescription>
+                “{deleting.settings.name}” will be removed and its runs will stop. Past spend records will be kept.
+                {deleting.id.startsWith("auto-agent-") &&
+                  " Lens won’t recreate it. Pause automatic analysis instead if you might want to resume it."}
+              </DialogDescription>
+            </DialogHeader>
+            {actions.error && (
+              <p role="alert" className="text-sm text-destructive">
+                {actions.error.message}
+              </p>
+            )}
+            <DialogFooter>
+              <Button variant="outline" disabled={actions.busy} onClick={closeDelete}>
+                Cancel
+              </Button>
+              <Button variant="destructive" disabled={actions.busy} onClick={() => void deleteInvestigation(deleting)}>
+                {actions.busy ? "Deleting…" : "Delete investigation"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {dialog === "run_now" && dialogLens && (
         <RunNowDialog
           lens={dialogLens}

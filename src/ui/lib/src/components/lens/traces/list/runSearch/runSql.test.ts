@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { configureLensHttp } from "../../../../../lib/http/configure";
 import { parseQuery } from "../../../../shared/search/language";
 import { toSearchQuery } from "../../../../shared/search/searchQuery";
 import { RUN_QUERY } from "./runQuery";
@@ -68,18 +69,63 @@ describe("runQuerySql", () => {
   it("falls back to the last day without a range", () => {
     expect(runQuerySql(query(""))).toContain("HAVING min(StartTs) >= now() - INTERVAL 1 DAY\nORDER BY");
   });
+
+  it("uses scoped trace labels and the per-key identity when copying an owner filter", () => {
+    const sql = runQuerySql(query("user:dev@example.com key:1234567890ab team:infra"), RANGE);
+    expect(sql).toContain("FROM otel_traces");
+    expect(sql).toContain("USING (TeamId, ApiKeyHash, TraceId)\nGROUP BY TeamId, ApiKeyHash, TraceId");
+    expect(sql).toContain(
+      [
+        `WHERE Timestamp >= fromUnixTimestamp64Milli(${RANGE.startMs}) AND Timestamp < fromUnixTimestamp64Milli(${RANGE.endMs})`,
+        "    AND (TeamId, ApiKeyHash, TraceId) IN (",
+        "      SELECT TeamId, ApiKeyHash, TraceId",
+        "      FROM agent_traces_by_key",
+        "      GROUP BY TeamId, ApiKeyHash, TraceId",
+        `      HAVING min(StartTs) >= fromUnixTimestamp64Milli(${RANGE.startMs}) AND min(StartTs) < fromUnixTimestamp64Milli(${RANGE.endMs})`,
+      ].join("\n"),
+    );
+    expect(sql).toContain("arrayExists(x -> x ILIKE 'dev@example.com', arrayFilter(x -> x != '', [owner_user, owner_email]))");
+    expect(sql).toContain("arrayExists(x -> x ILIKE '1234567890ab', arrayFilter(x -> x != '', [owner_alias, owner_hash, left(owner_hash, 12)]))");
+    expect(sql).toContain("arrayExists(x -> x ILIKE 'infra', arrayFilter(x -> x != '', [owner_team]))");
+  });
+
+  it("ends the default owner window at query time for both spans and rollups", () => {
+    const sql = runQuerySql(query("key:work"));
+    expect(sql).toContain("WHERE Timestamp >= now() - INTERVAL 1 DAY AND Timestamp < now()");
+    expect(sql).toContain("HAVING min(StartTs) >= now() - INTERVAL 1 DAY AND min(StartTs) < now()");
+  });
 });
 
 describe("traceQueryCommand", () => {
+  afterEach(() => {
+    configureLensHttp({ getBaseUrl: () => "", getAuthToken: () => null });
+    vi.unstubAllGlobals();
+  });
+
   it("posts the SQL as JSON to the trace query endpoint through a quoted heredoc", () => {
     const sql = `SELECT 1 WHERE name ILIKE 'o\\'reilly' AND note = "q"`;
     const [curl, headers, body, terminator] = traceQueryCommand(sql).split("\n");
-    expect(curl).toMatch(/^curl -s ".*\/v1\/traces\/query" \\$/);
+    expect(curl).toMatch(/^curl -s '.*\/v1\/traces\/query' \\$/);
     expect(headers).toBe(
       `  -H "Authorization: Bearer $LITELLM_API_KEY" -H "Content-Type: application/json" -d @- <<'EOF'`,
     );
     expect(JSON.parse(body)).toEqual({ sql });
     expect(terminator).toBe("EOF");
+  });
+
+  it.each([
+    { base: "", prefix: "", target: "https://lens.example:4318/v1/traces/query" },
+    { base: "https://api.example/worker/", prefix: "", target: "https://api.example/worker/v1/traces/query" },
+    { base: "", prefix: "/gateway/lens", target: "https://lens.example:4318/gateway/lens/v1/traces/query" },
+  ])("targets $target", ({ base, prefix, target }) => {
+    vi.stubGlobal("location", new URL("https://lens.example:4318/ui/?tab=traces"));
+    configureLensHttp({
+      getBaseUrl: () => base,
+      getAuthToken: () => null,
+      resolvePath: (path) => `${prefix}${path}`,
+    });
+
+    expect(traceQueryCommand("SELECT 1").split("\n")[0]).toBe(`curl -s '${target}' \\`);
   });
 });
 

@@ -38,6 +38,10 @@ fn key_uses_canonical_unicode_json_without_names_or_threshold() {
 #[case::name("name",json!("Renamed"),true)]
 #[case::question("question",json!("Changed question?"),false)]
 #[case::id("id",json!("changed"),false)]
+#[case::different_model("model",json!("another"),false)]
+#[case::same_model("model",json!("decision"),true)]
+#[case::threshold("threshold",json!(0.9),true)]
+#[case::disabled("enabled",json!(false),false)]
 fn key_tracks_definition_but_not_presentation(
     config: SignalConfig,
     #[case] field: &str,
@@ -96,6 +100,20 @@ fn enabled_requires_model_and_signals(
         }),
         expected
     );
+}
+
+#[rstest]
+fn all_disabled_signals_turn_off_evaluation_and_match_an_empty_config_key(
+    mut config: SignalConfig,
+) {
+    config.signals.truncate(1);
+    config.signals[0].enabled = false;
+    assert!(!enabled(&config));
+    let empty = SignalConfig {
+        signals: vec![],
+        ..config.clone()
+    };
+    assert_eq!(config_key(&config), config_key(&empty));
 }
 
 #[rstest]
@@ -229,6 +247,33 @@ fn projection_sorts_scores_stably_and_uses_current_names(
     )
     .unwrap();
     assert_eq!(raised.flags.len(), 2);
+}
+
+#[rstest]
+fn projection_uses_each_signals_effective_threshold(
+    mut config: SignalConfig,
+    identity: TraceIdentity,
+) {
+    let row = StoredTraceSignal {
+        trace_id: "t".into(),
+        trace_ref: "r".into(),
+        config_key: config_key(&config),
+        span_count: 2,
+        claimed_until: None,
+        classified_at: None,
+        data: json!({"status":"classified","scores":{"a":0.4,"b":0.6,"c":0.6}}),
+    };
+    config.signals[0].threshold = Some(0.4);
+    config.signals[1].threshold = Some(0.7);
+    let result = trace_signals(&identity, Some(&row), &config).unwrap();
+    assert_eq!(
+        result
+            .flags
+            .iter()
+            .map(|flag| flag.signal_id.as_str())
+            .collect::<Vec<_>>(),
+        ["c", "a"]
+    );
 }
 
 #[rstest]

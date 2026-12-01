@@ -204,6 +204,8 @@ fn trace_span(span: DecodedSpan) -> TraceSpansRow {
         model: normalized.model.unwrap_or_default(),
         input_tokens: normalized.input_tokens,
         output_tokens: normalized.output_tokens,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
         litellm_request_id,
         call_keys,
         call_evidence: Some(normalized.calls.kind()),
@@ -215,6 +217,8 @@ fn trace_span(span: DecodedSpan) -> TraceSpansRow {
         team_id: "fixture-team".into(),
         api_key_hash: "fixture-key".into(),
         user_id: "fixture-user".into(),
+        key_alias: String::new(),
+        user_email: String::new(),
     }
 }
 
@@ -293,6 +297,8 @@ fn unrelated_transport(call: &TraceSpansRow) -> TraceSpansRow {
         model: String::new(),
         input_tokens: 0,
         output_tokens: 0,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
         litellm_request_id: String::new(),
         call_keys: vec![CallKey::Transport],
         call_evidence: Some(CallEvidenceKind::Complete),
@@ -304,6 +310,8 @@ fn unrelated_transport(call: &TraceSpansRow) -> TraceSpansRow {
         team_id: call.team_id.clone(),
         api_key_hash: call.api_key_hash.clone(),
         user_id: call.user_id.clone(),
+        key_alias: String::new(),
+        user_email: String::new(),
     }
 }
 

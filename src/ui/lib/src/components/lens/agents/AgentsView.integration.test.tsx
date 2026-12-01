@@ -36,9 +36,7 @@ describe("Agents directory", () => {
     const user = userEvent.setup();
     const onOpenAgent = vi.fn();
     const onConnectGitHub = vi.fn();
-    renderWithProviders(
-      <AgentsView agents={agents} onOpenAgent={onOpenAgent} onConnectGitHub={onConnectGitHub} />,
-    );
+    renderWithProviders(<AgentsView agents={agents} onOpenAgent={onOpenAgent} onConnectGitHub={onConnectGitHub} />);
 
     await user.click(screen.getByRole("button", { name: "Connect GitHub for research_agent" }));
     expect(onConnectGitHub).toHaveBeenCalledExactlyOnceWith("research_agent");
@@ -99,7 +97,7 @@ describe("Agents directory", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent("Loading agents");
-    expect(screen.queryByText("No agents yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("No recent agents")).not.toBeInTheDocument();
 
     first.rerender(
       <AgentsView
@@ -115,7 +113,7 @@ describe("Agents directory", () => {
       />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load agents");
-    expect(screen.queryByText("No agents yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("No recent agents")).not.toBeInTheDocument();
 
     first.rerender(
       <AgentsView
@@ -126,7 +124,7 @@ describe("Agents directory", () => {
         onOpenAgent={onOpenAgent}
       />,
     );
-    expect(screen.getByRole("heading", { name: "No agents yet" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "No recent agents" })).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
