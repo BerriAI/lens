@@ -7,6 +7,7 @@ import {
   Bot,
   ChartNoAxesColumn,
   Database,
+  FileText,
   FlaskConical,
   Plug,
   Settings,
@@ -42,6 +43,7 @@ export const NAVIGATION_ITEMS = [
     icon: ChartNoAxesColumn,
     group: "Monitor",
   },
+  { value: "reports", label: "Reports", icon: FileText, group: "Monitor" },
   { value: "datasets", label: "Datasets", icon: Database, group: "Improve" },
   { value: "evals", label: "Evals", icon: FlaskConical, group: "Improve" },
   {
@@ -54,7 +56,7 @@ export const NAVIGATION_ITEMS = [
 ] as const;
 
 export function visibleNavigationItems(canViewAlerts: boolean) {
-  return NAVIGATION_ITEMS.filter(({ value }) => value !== "alerts" || canViewAlerts);
+  return NAVIGATION_ITEMS.filter(({ value }) => (value !== "alerts" && value !== "reports") || canViewAlerts);
 }
 
 export function LensTabs({

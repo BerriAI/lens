@@ -1,4 +1,4 @@
-use crate::{Error, control::JobClient, wire};
+use crate::{Error, control::JobClient, journal::Journal, wire};
 use lens_analysis::ResponseSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -90,19 +90,41 @@ fn document(content: &str) -> Result<Value, serde_json::Error> {
 
 pub async fn structured<T: DeserializeOwned>(
     client: &JobClient,
-    mut request: wire::ModelRequest,
+    request: wire::ModelRequest,
     schema_name: &'static str,
     validate: impl Fn(&T) -> Option<String>,
 ) -> Result<(T, Vec<wire::ModelMessage>), Error> {
     let contract = schema(schema_name)?;
-    let validator = jsonschema::validator_for(&contract).map_err(|_| Error::InvalidRequest)?;
+    structured_schema(client, request, schema_name, &contract, validate, None).await
+}
+
+pub(crate) async fn structured_schema<T: DeserializeOwned>(
+    client: &JobClient,
+    mut request: wire::ModelRequest,
+    schema_name: &'static str,
+    contract: &Value,
+    validate: impl Fn(&T) -> Option<String>,
+    mut journal: Option<&mut Journal>,
+) -> Result<(T, Vec<wire::ModelMessage>), Error> {
+    let validator = jsonschema::validator_for(contract).map_err(|_| Error::InvalidRequest)?;
     let format = ResponseSchema {
         name: schema_name,
-        schema: &contract,
+        schema: contract,
     };
     let mut detail = String::new();
     for attempt in 1..=STRUCTURED_ATTEMPTS {
-        let response = client.structured_model(&request, Some(format)).await?;
+        if let Some(journal) = journal.as_deref_mut() {
+            journal.record(&json!({"model_request": request})).await?;
+        }
+        let response = client.structured_model(&request, Some(format)).await;
+        if let Some(journal) = journal.as_deref_mut() {
+            let entry = match &response {
+                Ok(response) => json!({"model_response": response}),
+                Err(error) => json!({"model_error": error.to_string()}),
+            };
+            journal.record(&entry).await?;
+        }
+        let response = response?;
         if response.context_exceeded {
             return Err(Error::Context(Box::new(request)));
         }
@@ -245,9 +267,21 @@ fn history_resume(messages: &[wire::ModelMessage]) -> Result<wire::EvidenceReque
 
 pub async fn compact(
     client: &JobClient,
-    mut request: wire::ModelRequest,
+    request: wire::ModelRequest,
     journal_turns: usize,
 ) -> Result<Vec<wire::ModelMessage>, Error> {
+    compact_recorded(client, request, journal_turns, None).await
+}
+
+pub(crate) async fn compact_recorded(
+    client: &JobClient,
+    mut request: wire::ModelRequest,
+    journal_turns: usize,
+    mut journal: Option<&mut Journal>,
+) -> Result<Vec<wire::ModelMessage>, Error> {
+    let pending_turns = journal.as_ref().map_or(0, |journal| {
+        journal_turns.saturating_sub(journal.turns.len())
+    });
     let instruction = message(wire::ModelMessageRole::User, json!({ "task": include_str!("../prompts/compact.md"), "response_schema": schema("Checkpoint")? }).to_string());
     if request.messages.is_empty() {
         request.messages.push(message(
@@ -258,9 +292,21 @@ pub async fn compact(
     loop {
         let mut summarize = request.clone();
         summarize.messages.push(instruction.clone());
-        match structured::<wire::Checkpoint>(client, summarize, "Checkpoint", |_| None).await {
+        match structured_schema::<wire::Checkpoint>(
+            client,
+            summarize,
+            "Checkpoint",
+            &schema("Checkpoint")?,
+            |_| None,
+            journal.as_deref_mut(),
+        )
+        .await
+        {
             Ok((notes, _)) => {
                 let resume = history_resume(&request.messages)?;
+                let journal_turns = journal
+                    .as_ref()
+                    .map_or(journal_turns, |journal| journal.turns.len() + pending_turns);
                 return Ok(vec![
                     request.messages[0].clone(),
                     message(

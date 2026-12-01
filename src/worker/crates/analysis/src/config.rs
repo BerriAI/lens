@@ -37,8 +37,16 @@ pub struct Deployment {
     pub api_key: Secret,
     pub input_cost_per_token: Option<f64>,
     pub output_cost_per_token: Option<f64>,
+    pub cache_rates: CacheRates,
     pub capacity: ModelCapacity,
     pub output_limits: OutputLimits,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+pub struct CacheRates {
+    pub cache_read_input_token_cost: Option<f64>,
+    pub cache_creation_input_token_cost: Option<f64>,
+    pub cache_creation_input_token_cost_above_1hr: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug)]

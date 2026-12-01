@@ -35,6 +35,7 @@ import { useLensAgents } from "./agents/AgentScoped";
 import { AgentPicker } from "./agents/AgentPicker";
 import { AgentsView } from "./agents/AgentsView";
 import { ProfilesView } from "./profiles/ProfilesView";
+import { ReportsView } from "./reports/ReportsView";
 import { LensHome } from "./onboarding/LensHome";
 import { AgentGitHubDialog } from "./agents/AgentGitHubDialog";
 import { LensPageActionsContext, LensPageHelp } from "./ui/LensPageHeader";
@@ -103,6 +104,7 @@ const PANEL = "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto";
 function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">) {
   const host = useLensHost();
   const embedded = host.surface === "embedded";
+  const [returnToReport, setReturnToReport] = useState(false);
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null);
   const accessToken = useLensAccessToken();
   const { tab, defaultTab: entryTab, lensId, setLensId, demo, settingUp, setTab, setDemo, setSetup } = useLensRoute();
@@ -124,7 +126,9 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
   const allowedEntry = entryTab === "investigations" && !canViewInvestigations ? "findings" : entryTab;
   const defaultTab = embedded && allowedEntry === "home" ? "traces" : allowedEntry;
   const requestedTab =
-    (tab === "settings" && !canConfigure) || (tab === "alerts" && !canViewAlerts) ? defaultTab : (tab ?? defaultTab);
+    (tab === "settings" && !canConfigure) || ((tab === "alerts" || tab === "reports") && !canViewAlerts)
+      ? defaultTab
+      : (tab ?? defaultTab);
   const activeTab = requestedTab === "investigations" ? "findings" : requestedTab;
   const agentScoped =
     ["traces", "profiles", "findings"].includes(activeTab) && !lensId && tab !== "investigations" && !settingUp;
@@ -384,6 +388,25 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                         </p>
                       )}
                     </TabsContent>
+                    {canViewInvestigations && (
+                      <TabsContent value="reports" keepMounted className={PANEL}>
+                        <ReportsView
+                          agents={agents.list.agents.map(({ name }) => name)}
+                          initialAgent={agents.agent ?? undefined}
+                          active={activeTab === "reports"}
+                          demo={demo}
+                          readOnly={readOnly || !isAdmin}
+                          onConfigure={() => {
+                            setReturnToReport(true);
+                            showSettings();
+                          }}
+                          onOpenTrace={(ref) => {
+                            navigate("traces");
+                            openTrace(ref);
+                          }}
+                        />
+                      </TabsContent>
+                    )}
                     <TabsContent value="datasets" className={PANEL}>
                       <DatasetsPanel canView={canViewInvestigations} isAdmin={isAdmin} readOnly={readOnly} />
                     </TabsContent>
@@ -404,6 +427,21 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                 )}
                 {workers && list && (
                   <TabsContent value="settings" keepMounted className={PANEL}>
+                    {returnToReport && (
+                      <div className="px-[var(--lens-page-gutter)] pt-3">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setTab("reports");
+                            setReturnToReport(false);
+                          }}
+                        >
+                          <ArrowLeft aria-hidden />
+                          Back to report
+                        </Button>
+                      </div>
+                    )}
                     <LensSettings
                       list={list}
                       workerReadyAction={

@@ -85,6 +85,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 api_key: Secret::new(env::var("BENCHMARK_API_KEY")?),
                 input_cost_per_token: tested_judge.then_some(0.000002),
                 output_cost_per_token: tested_judge.then_some(0.00001),
+                cache_rates: Default::default(),
                 capacity: lens_inference::ModelCapacity {
                     max_input_tokens: tested_judge.then(|| 922_000.try_into().unwrap()),
                     max_output_tokens: tested_judge.then(|| 128_000.try_into().unwrap()),

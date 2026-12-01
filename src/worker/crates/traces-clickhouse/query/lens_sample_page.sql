@@ -1,4 +1,4 @@
-SELECT *, selection_key FROM (
+SELECT * EXCEPT(agent_names), selection_key FROM (
     SELECT *, if({sample_cap:UInt64}=0, ceiling(eligible*{sample_percent:Float64}/100),
         least(toFloat64({sample_cap:UInt64}),ceiling(eligible*{sample_percent:Float64}/100))) AS selected
     FROM (

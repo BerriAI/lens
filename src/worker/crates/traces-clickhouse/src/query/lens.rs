@@ -169,17 +169,20 @@ impl Query for TraceAgents {
 pub struct LensSample;
 
 impl LensSample {
+    pub const PAGE: &'static str = include_str!("../../query/lens_sample_page.sql");
+
     pub fn filtered_sql(selection: &'static str) -> String {
+        Self::selection_sql(selection, Self::PAGE)
+    }
+
+    pub fn selection_sql(selection: &str, output: &str) -> String {
         const CANDIDATES: &str = concat!(
             include_str!("../../query/lens_eval_spend.sql"),
             include_str!("../../query/profile_sample_candidates.sql"),
             include_str!("../../query/trace_profiles.sql"),
             include_str!("../../query/lens_sample.sql")
         );
-        format!(
-            "{CANDIDATES} selected_candidates AS ({selection}) {}",
-            include_str!("../../query/lens_sample_page.sql")
-        )
+        format!("{CANDIDATES} selected_candidates AS ({selection}) {output}")
     }
 }
 

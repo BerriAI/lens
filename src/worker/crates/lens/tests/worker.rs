@@ -734,6 +734,7 @@ async fn structured_retry_requests_a_complete_answer_after_provider_normalizatio
             api_key: lens_analysis::Secret::new("fixture-key"),
             input_cost_per_token: None,
             output_cost_per_token: None,
+            cache_rates: Default::default(),
             capacity: Default::default(),
             output_limits: Default::default(),
         }],

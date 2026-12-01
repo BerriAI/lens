@@ -21,7 +21,9 @@ use litellm_traces_clickhouse::query::profiles::ProfileTaxonomyParams;
 
 use crate::{Error, State, wait_for_read_slot};
 
+mod reports;
 mod saved_signal;
+pub(crate) use reports::ReportMetrics;
 
 #[derive(Clone)]
 pub struct SourceReader(pub Arc<State>);

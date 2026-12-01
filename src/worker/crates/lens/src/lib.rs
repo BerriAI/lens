@@ -21,6 +21,7 @@ pub mod model;
 pub mod optimizations;
 pub mod pipeline;
 mod quote;
+mod reports;
 pub mod sandbox;
 pub mod setup;
 pub mod signal_alerts;

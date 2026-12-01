@@ -4,6 +4,25 @@
  */
 
 export interface paths {
+    "/lens/admin/reports": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/reports/types").ReportListing } } } };
+        post: {
+            requestBody: { content: { "application/json": import("../../components/lens/reports/types").ReportRequest } };
+            responses: { 202: { content: { "application/json": import("../../components/lens/reports/types").ReportSummary } } };
+        };
+    };
+    "/lens/admin/reports/plan": {
+        post: {
+            requestBody: { content: { "application/json": import("../../components/lens/reports/types").ReportRequest } };
+            responses: { 200: { content: { "application/json": import("../../components/lens/reports/types").ReportPlan } } };
+        };
+    };
+    "/lens/admin/reports/{id}": {
+        get: {
+            parameters: { path: { id: string } };
+            responses: { 200: { content: { "application/json": import("../../components/lens/reports/types").Report } } };
+        };
+    };
     "/lens/profiles/start": {
         post: {
             requestBody: { content: { "application/json": import("./worker").ProfileStartRequest } };

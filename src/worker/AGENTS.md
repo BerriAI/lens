@@ -11,6 +11,8 @@
 
 ## Test fixtures and cases
 
+Database-backed suites should reuse a dedicated test ClickHouse through their fixture's supported setting: `CLICKHOUSE_STATE_TEST_URL` for Lens state tests or `LENS_TEST_CLICKHOUSE_URL` for traces-clickhouse. Confirm each test uses a separate database before sharing the server. Without an override, fixtures start a container per test. Cargo defaults to two test threads to bound local resource use; do not raise concurrency while building or running other database suites. Never point tests at a daily-use or production database
+
 Use [`#[rstest]`](https://docs.rs/rstest/latest/rstest/attr.rstest.html) for new and updated tests and [`#[fixture]`](https://docs.rs/rstest/latest/rstest/attr.fixture.html) for reusable setup, injected through typed test arguments. Express input variations as named `#[case::name(...)]` cases instead of loops or duplicated tests so each failure identifies its case. Keep behavior assertions in the test body and fixtures focused on setup. Use the workspace `rstest` dependency
 
 - Never loop over inputs (`for`, `.iter().for_each`, `.all`) inside a test body; give each input its own `#[case::name(...)]`, or use `#[values(...)]` for a cross product

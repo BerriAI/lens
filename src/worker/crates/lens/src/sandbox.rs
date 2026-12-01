@@ -244,6 +244,14 @@ async fn watch_computation<T>(
 }
 
 pub async fn execute(workspace: &Workspace, request: &wire::PythonRequest) -> Result<Value, Error> {
+    execute_bounded(workspace, request, 256 * 1024 * 1024).await
+}
+
+pub async fn execute_bounded(
+    workspace: &Workspace,
+    request: &wire::PythonRequest,
+    max_input_bytes: usize,
+) -> Result<Value, Error> {
     static SLOTS: OnceLock<Semaphore> = OnceLock::new();
     let permit = SLOTS
         .get_or_init(|| Semaphore::new(2))
@@ -256,7 +264,9 @@ pub async fn execute(workspace: &Workspace, request: &wire::PythonRequest) -> Re
     file.write_all(b"{\"code\":").await?;
     file.write_all(&serde_json::to_vec(&request.code)?).await?;
     file.write_all(b",\"data\":").await?;
-    workspace.python_input(request, &mut file).await?;
+    workspace
+        .python_input_bounded(request, &mut file, max_input_bytes)
+        .await?;
     file.write_all(b"}").await?;
     file.flush().await?;
     drop(file);
