@@ -15,16 +15,17 @@ export const REPORT_PRESETS: readonly ReportPreset[] = [
     title: "Cost efficiency",
     audience: "Coding agents",
     template: "cost",
-    question: "How can we make our coding agents more cost-efficient?",
+    question: "How can I use my coding agent more efficiently?",
     instructions:
-      "Compare recorded spend with the engineering work being done. Examine repeated repository exploration, failed commands, oversized tool output, growing context, and avoidable model turns. Look for routine work that could use a lighter model, but require an evaluation before recommending a switch. Prioritize concrete changes that reduce unnecessary work while preserving quality. Separate measured costs from estimated impact and explain missing telemetry.",
+      "Review these sessions for a person using an existing coding harness such as Claude Code or Codex. Recommend changes the user can make through prompts, project instructions, skills, repository scripts, documented settings, tool setup, and session habits. Do not assume the user owns the harness or can change its context assembly, caching, or model routing. Recommend such changes only when the evidence establishes a supported user control. Compare recurring patterns across the selected sessions, including repeated setup and repository exploration, failed commands, oversized tool output, and avoidable follow-up turns. For each recommendation, name where the user makes the change and how to compare cost and quality on an equivalent task. Preserve required checks. Do not invent commands, settings, costs, or savings; distinguish measured spend from estimated impact and explain missing telemetry.",
   },
   {
     id: "workflows",
     title: "Engineering workflows",
     audience: "Coding agents",
     template: "questions",
-    question: "Which coding workflows should we improve or turn into shared tools?",
+    question:
+      "Which coding workflows should we improve or turn into shared tools?",
     instructions:
       "Group the observed work into useful engineering tasks such as implementation, debugging, testing, code review, and understanding a codebase. Look for repeated setup, repository explanations, and corrections across sessions. Identify opportunities for a shared instruction, script, or skill, with specific examples. Compare resource use only where measured data supports it. Do not infer developer productivity, team-wide frequency, or shipped changes from a small sample.",
   },
@@ -33,7 +34,8 @@ export const REPORT_PRESETS: readonly ReportPreset[] = [
     title: "Resolution quality",
     audience: "Support agents",
     template: "custom",
-    question: "What should we fix first to help our support agents resolve requests?",
+    question:
+      "What should we fix first to help our support agents resolve requests?",
     instructions:
       "Examine the customer's goal, the steps the agent took, and the visible outcome. Look for repeated troubleshooting, unresolved requests, misleading answers, and unnecessary or missing escalations. Separate a successful resolution from a polite final response. Compare representative successful and unsuccessful conversations, cite the evidence, and recommend specific changes to guidance, tools, or escalation rules.",
   },
