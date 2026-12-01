@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testQueryClient } from "../../../../tests/test-utils";
@@ -9,6 +9,7 @@ import {
   type GatewayRequest,
 } from "../../../../tests/lens-test-utils";
 import { DatasetsView } from "./DatasetsView";
+import { datasetKeys } from "./api";
 import type { Dataset, DatasetCase, DatasetSummary } from "./types";
 
 vi.mock("../../../lib/http/requests", async (importOriginal) => ({
@@ -74,6 +75,11 @@ const revisionTwo: Dataset = {
     shippingCase,
   ],
 };
+const revisionThree: Dataset = {
+  ...revisionTwo,
+  revision: 3,
+  cases: [{ ...revisionTwo.cases[0], included: false }, shippingCase],
+};
 const summary: DatasetSummary = {
   id: revisionTwo.id,
   name: revisionTwo.name,
@@ -98,6 +104,20 @@ const savedBodies = () =>
       ([path]) => path === `/lens/admin/datasets/${revisionTwo.id}/revisions`,
     )
     .map(([, request]) => request.body);
+
+async function editExpectedAnswer() {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("row", { name: "Case 1" }));
+  const expected = screen.getByRole("textbox", { name: "Expected" });
+  fireEvent.change(expected, { target: { value: "My unsaved answer" } });
+  return user;
+}
+
+async function refreshDatasets() {
+  await act(() =>
+    testQueryClient.invalidateQueries({ queryKey: datasetKeys.details() }),
+  );
+}
 
 beforeEach(() => {
   testQueryClient.clear();
@@ -195,21 +215,70 @@ describe("DatasetsView", () => {
     });
   });
 
-  it("tells the user to reload when someone saved first", async () => {
-    const user = userEvent.setup();
-    const gateway = vi.mocked(fetch).getMockImplementation() as typeof fetch;
-    vi.mocked(fetch).mockImplementation(async (input, init) =>
-      (await readRequest(input, init)).method === "POST"
-        ? Response.json({ detail: "Dataset changed, reload" }, { status: 409 })
-        : gateway(input, init),
+  it("preserves a draft across refresh and applies only edited fields to the newer revision", async () => {
+    renderWithLens(<DatasetsView />, {
+      searchParams: `?tab=datasets&dataset=${revisionTwo.id}`,
+    });
+    const user = await editExpectedAnswer();
+    const included = screen.getByRole("checkbox", { name: "Include case 1" });
+    await user.click(included);
+    await user.click(included);
+    proxy.get.mockReturnValue(revisionThree);
+    await refreshDatasets();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Someone saved a newer revision",
     );
+    expect(screen.getByRole("textbox", { name: "Expected" })).toHaveValue(
+      "My unsaved answer",
+    );
+    expect(
+      screen.getByRole("button", { name: /Save as revision/ }),
+    ).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "Apply draft to latest" }),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Include case 1" }),
+    ).not.toBeChecked();
+
+    const cases = [
+      { ...revisionThree.cases[0], expected: "My unsaved answer" },
+      shippingCase,
+    ];
+    proxy.post.mockImplementation(() => {
+      const saved = { ...revisionThree, revision: 4, cases };
+      proxy.get.mockReturnValue(saved);
+      return saved;
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Save as revision 4" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Save as revision 5" }),
+    ).toBeDisabled();
+    expect(savedBodies()).toEqual([{ base_revision: 3, cases }]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("preserves the draft after a stale write and refetch until the user discards it", async () => {
+    const gateway = vi.mocked(fetch).getMockImplementation() as typeof fetch;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if ((await readRequest(input, init)).method !== "POST")
+        return gateway(input, init);
+      proxy.get.mockReturnValue(revisionThree);
+      return Response.json(
+        { detail: "Dataset changed, reload" },
+        { status: 409 },
+      );
+    });
     renderWithLens(<DatasetsView />, {
       searchParams: `?tab=datasets&dataset=${revisionTwo.id}`,
     });
 
-    await user.click(
-      await screen.findByRole("checkbox", { name: "Include case 1" }),
-    );
+    const user = await editExpectedAnswer();
+    await user.click(screen.getByRole("button", { name: "Close case (Esc)" }));
     await user.click(
       screen.getByRole("button", { name: "Save as revision 3" }),
     );
@@ -217,7 +286,46 @@ describe("DatasetsView", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Someone saved a newer revision",
     );
-    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    await user.click(screen.getByRole("row", { name: "Case 1" }));
+    const panel = within(
+      screen.getByRole("complementary", { name: "Case details" }),
+    );
+    expect(panel.getByRole("alert")).toHaveTextContent(
+      "replaces changes to the same fields",
+    );
+    expect(panel.getByRole("textbox", { name: "Expected" })).toHaveValue(
+      "My unsaved answer",
+    );
+    expect(
+      screen.getByRole("button", { name: "Apply draft to latest" }),
+    ).toBeEnabled();
+    await user.click(panel.getByRole("button", { name: "Discard draft" }));
+    expect(
+      screen.getByRole("button", { name: "Save as revision 4" }),
+    ).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(panel.getByRole("textbox", { name: "Expected" })).toHaveValue(
+      revisionThree.cases[0].expected,
+    );
+  });
+
+  it("does not lose a draft when the latest revision has removed its case", async () => {
+    renderWithLens(<DatasetsView />, {
+      searchParams: `?tab=datasets&dataset=${revisionTwo.id}`,
+    });
+    await editExpectedAnswer();
+    proxy.get.mockReturnValue({ ...revisionThree, cases: [shippingCase] });
+    await refreshDatasets();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "an edited case is missing from the latest revision",
+    );
+    expect(screen.getByRole("textbox", { name: "Expected" })).toHaveValue(
+      "My unsaved answer",
+    );
+    expect(
+      screen.getByRole("button", { name: "Apply draft to latest" }),
+    ).toBeDisabled();
   });
 
   it("shows an older revision's content read-only when picked", async () => {

@@ -27,14 +27,20 @@ export const withEdits = (
   edits: CaseEdits,
 ): DatasetCase[] => cases.map((item) => editedCase(item, edits[item.id]));
 
-export const changedCount = (
+export const changedEdits = (
   cases: readonly DatasetCase[],
   edits: CaseEdits,
-): number =>
-  cases.filter((item) => {
-    const next = editedCase(item, edits[item.id]);
-    return next.included !== item.included || next.expected !== item.expected;
-  }).length;
+): CaseEdits =>
+  Object.fromEntries(
+    cases.flatMap((item) => {
+      const next = editedCase(item, edits[item.id]);
+      const changed: CaseEdit = {
+        ...(next.included !== item.included && { included: next.included }),
+        ...(next.expected !== item.expected && { expected: next.expected }),
+      };
+      return Object.keys(changed).length ? [[item.id, changed]] : [];
+    }),
+  );
 
 export const shortCaseId = (id: string): string => id.slice(0, 8);
 
