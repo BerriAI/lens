@@ -1,4 +1,5 @@
-import { getProxyBaseUrl } from "../../../../../lib/http/requests";
+import { resolveRequestUrl } from "../../../../../lib/http/resolveApiBase";
+import { getRequestBaseUrl, resolveRequestPath } from "../../../../../lib/http/runtime";
 import type { TimeWindow } from "../../../../shared/timeRange/timeRange";
 import type { TraceQueryBody } from "../../types";
 
@@ -100,13 +101,18 @@ export function runQuerySql(query: SearchQuery<RunField>, range?: TimeWindow): s
 }
 
 /** Runs `sql` through the trace query API; the quoted heredoc keeps the SQL's own quotes intact. */
-export const traceQueryCommand = (sql: string): string =>
-  [
-    `curl -s "${getProxyBaseUrl().replace(/\/$/, "")}/v1/traces/query" \\`,
+export const traceQueryCommand = (sql: string): string => {
+  const url = resolveRequestUrl(resolveRequestPath("/v1/traces/query"), {
+    registeredBase: getRequestBaseUrl(),
+    pageOrigin: globalThis.location?.origin,
+  });
+  return [
+    `curl -s '${url.replaceAll("'", "'\"'\"'")}' \\`,
     `  -H "Authorization: Bearer $LITELLM_API_KEY" -H "Content-Type: application/json" -d @- <<'EOF'`,
     JSON.stringify({ sql } satisfies TraceQueryBody),
     "EOF",
   ].join("\n");
+};
 
 export const runQueryCommand =
   (range?: TimeWindow) =>
