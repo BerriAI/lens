@@ -1,5 +1,6 @@
 export { LensWorkspace } from "./components/lens/LensWorkspace";
 export { LensHostProvider, type LensHost, type SpendLogLookup, type SpendLogDrawerProps } from "./host/LensHost";
+export { gatewaySignalGuardrails } from "./host/gatewayGuardrails";
 export {
   GATEWAY_FRAME_CHANNEL,
   onGatewayFrameCommand,

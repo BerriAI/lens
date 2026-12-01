@@ -20,6 +20,7 @@ import { configFrom, draftFrom, draftProblems, newRow, type SignalDraft, type Si
 
 import { SignalAlertSettings } from "./SignalAlertSettings";
 import { SignalCard, SignalEditor } from "./SignalCard";
+import { SignalGuardrailExport } from "./SignalGuardrailExports";
 
 const LIBRARY_QUESTIONS: ReadonlySet<string> = new Set(SIGNAL_LIBRARY.map((signal) => signal.question));
 
@@ -177,6 +178,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   const showDefaults = editingDefaults;
   const choosingModel = showDefaults && !modelConfigured;
   const selectedRow = draft.rows.find((row) => row.key === openRow);
+  const selectedSignal = draftBase.signals?.find((signal) => signal.id === selectedRow?.id);
   const editingSignal = Boolean(selectedRow);
   const addingSignal = Boolean(selectedRow && !selectedRow.id);
   const saveRows = (rows: readonly SignalRow[]) => save.mutate(configFrom({ ...draft, rows }));
@@ -344,6 +346,14 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
             problems={problems.rows.get(selectedRow.key)}
             onChange={changeRow}
           />
+          {selectedSignal && (
+            <SignalGuardrailExport
+              key={selectedSignal.id}
+              signal={selectedSignal}
+              defaults={draftBase}
+              unsaved={dirty || savedElsewhere || save.isPending}
+            />
+          )}
         </section>
       ) : (
         <>
