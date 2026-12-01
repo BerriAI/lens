@@ -102,6 +102,7 @@ describe("Lens navigation", () => {
       return fetchDefault(input, init);
     });
     renderWithProviders(<LensWorkspace {...admin} />, { searchParams: "?tab=reports&report=report-id", onUrlUpdate });
+    expect(await within(screen.getByLabelText("Report details")).findByRole("heading", { name: "What happened?" })).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "cited-trace" }));
     expect(await screen.findByRole("tab", { name: "Traces", selected: true })).toBeVisible();
     await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("trace")).toBe("cited-trace"));

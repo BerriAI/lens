@@ -213,18 +213,17 @@ export function ReportsView({ agents, demo, readOnly, onConfigure, onOpenTrace }
   return (
     <>
       <LensPageHeader
-        page="reports"
+        page={isDetail ? undefined : "reports"}
+        aria-label={isDetail ? "Report details" : undefined}
         title={isDetail ? report?.question ?? "Report" : "Reports"}
         description={isDetail ? undefined : "Ask a question about your traces and share the answer."}
-        actions={isDetail ? (
+        navigation={isDetail ? (
+          <Button variant="ghost" size="sm" onClick={back}><ArrowLeft aria-hidden /> Reports</Button>
+        ) : undefined}
+        actions={isDetail ? report?.status === "completed" && (
           <>
-            <Button variant="ghost" size="sm" onClick={back}><ArrowLeft aria-hidden /> Reports</Button>
-            {report?.status === "completed" && (
-              <>
-                <Button variant="outline" size="sm" onClick={() => void copy()}><Copy aria-hidden /> Copy link</Button>
-                <Button variant="outline" size="sm" onClick={() => downloadReport(report)}><Download aria-hidden /> Markdown</Button>
-              </>
-            )}
+            <Button variant="outline" size="sm" onClick={() => void copy()}><Copy aria-hidden /> Copy link</Button>
+            <Button variant="outline" size="sm" onClick={() => downloadReport(report)}><Download aria-hidden /> Markdown</Button>
           </>
         ) : listing.data?.configured && !readOnly && !creating ? (
           <Button size="sm" onClick={() => { preview.reset(); run.reset(); setCreating(true); }}><Plus aria-hidden /> New report</Button>
