@@ -8,6 +8,8 @@ type SignalGuardrail = {
   question: string;
   model: string;
   threshold: number;
+  skipSystemMessages: boolean;
+  failOpen: boolean;
 };
 
 export type SignalGuardrails = {
@@ -53,7 +55,7 @@ export function gatewaySignalGuardrails(
           .map((group) => group.model_group),
       );
     },
-    async create({ id, question, model, threshold }) {
+    async create({ id, question, model, threshold, skipSystemMessages, failOpen }) {
       const guardrailName = `lens-${id}`;
       const created = await api.post<{ guardrail_id?: string; guardrail_name?: string }>("/guardrails", {
         redirect: "error",
@@ -65,6 +67,8 @@ export function gatewaySignalGuardrails(
               mode: "pre_call",
               decision_model: model,
               default_on: false,
+              skip_system_message_in_guardrail: skipSystemMessages,
+              unreachable_fallback: failOpen ? "fail_open" : "fail_closed",
               checks: [{ name: id, instructions: question, threshold, action: "block" }],
             },
           },
