@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readRequest, renderWithLens, requestPath } from "../../../../../tests/lens-test-utils";
@@ -25,7 +25,11 @@ const embedded: LensHost = {
   ),
 };
 
-const renderForm = (host: LensHost, guardrailResponse = Response.json({}), config: SignalConfig = saved) => {
+const renderForm = (
+  host: LensHost,
+  guardrailResponse: Response | Promise<Response> = Response.json({}),
+  config: SignalConfig = saved,
+) => {
   const network = vi.fn<typeof fetch>(async (input, init) => {
     const { path, method, body } = await readRequest(input, init);
     if (path === "/lens/admin/signals" && method === "PUT") {
@@ -110,28 +114,56 @@ describe("Export as guardrail", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: label })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: label }));
 
+    const dialog = await screen.findByRole("dialog", { name: "Create guardrail" });
+    expect(within(dialog).getByRole("checkbox", { name: "Skip system messages" })).toBeChecked();
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Allow requests if the check fails" }),
+    ).not.toBeChecked();
+    expect(network.mock.calls.some(([input]) => requestPath(input) === "/guardrails")).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Approve and create" }));
+
     expect(await screen.findByText(/Created lens-payment_request in LiteLLM/)).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Create guardrail" })).not.toBeInTheDocument();
     const call = network.mock.calls.find(([input]) => requestPath(input) === "/guardrails");
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
       guardrail: {
         litellm_params: {
           decision_model: signal.model,
           skip_system_message_in_guardrail: true,
+          unreachable_fallback: "fail_closed",
           checks: [{ instructions: signal.question, threshold: signal.threshold }],
         },
       },
     });
   });
 
-  it("explains a Gateway permission rejection without reporting success", async () => {
+  it("keeps approved options after a failed export and allows a retry", async () => {
     const user = userEvent.setup();
-    renderForm(embedded, Response.json({ detail: "Forbidden" }, { status: 403 }));
+    const network = renderForm(embedded, Response.json({ detail: "Forbidden" }, { status: 403 }));
     await user.click(screen.getByRole("button", { name: "Edit Payment request" }));
     await waitFor(() => expect(screen.getByRole("button", { name: label })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: label }));
+    const dialog = await screen.findByRole("dialog", { name: "Create guardrail" });
+    await user.click(within(dialog).getByRole("checkbox", { name: "Skip system messages" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Allow requests if the check fails" }));
+    await user.click(within(dialog).getByRole("button", { name: "Approve and create" }));
 
     expect(await screen.findByText("Only LiteLLM Gateway admins can create guardrails.")).toBeVisible();
     expect(screen.queryByText(/Created .* in LiteLLM/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: "Skip system messages" })).not.toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "Allow requests if the check fails" })).toBeChecked();
+    network.mockResolvedValueOnce(Response.json({ guardrail_id: "created-id" }));
+    await user.click(within(dialog).getByRole("button", { name: "Approve and create" }));
+    expect(await screen.findByText(/Created lens-payment_request in LiteLLM/)).toBeVisible();
+    const calls = network.mock.calls.filter(([input]) => requestPath(input) === "/guardrails");
+    expect(calls).toHaveLength(2);
+    for (const [, init] of calls) {
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        guardrail: {
+          litellm_params: { skip_system_message_in_guardrail: false, unreachable_fallback: "fail_open" },
+        },
+      });
+    }
   });
 
   it("exports the new saved question and shared defaults after clearing signal overrides", async () => {
@@ -146,6 +178,7 @@ describe("Export as guardrail", () => {
     await user.click(await screen.findByRole("button", { name: "Edit Payment request" }));
     await waitFor(() => expect(screen.getByRole("button", { name: label })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: label }));
+    await user.click(screen.getByRole("button", { name: "Approve and create" }));
     expect(await screen.findByText(/Created lens-payment_request in LiteLLM/)).toBeVisible();
     const call = network.mock.calls.find(([input]) => requestPath(input) === "/guardrails");
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
@@ -156,6 +189,47 @@ describe("Export as guardrail", () => {
         },
       },
     });
+  });
+
+  it("cancels without creating a guardrail and returns focus to export", async () => {
+    const user = userEvent.setup();
+    const network = renderForm(embedded);
+    await user.click(screen.getByRole("button", { name: "Edit Payment request" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: label })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: label }));
+    const dialog = await screen.findByRole("dialog", { name: "Create guardrail" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Create guardrail" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: label })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: label }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Create guardrail" })).not.toBeInTheDocument();
+    expect(network.mock.calls.some(([input]) => requestPath(input) === "/guardrails")).toBe(false);
+  });
+
+  it("keeps creation visible and prevents duplicate approval while the request is pending", async () => {
+    const user = userEvent.setup();
+    const pending = Promise.withResolvers<Response>();
+    const network = renderForm(embedded, pending.promise);
+    await user.click(screen.getByRole("button", { name: "Edit Payment request" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: label })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: label }));
+    const dialog = await screen.findByRole("dialog", { name: "Create guardrail" });
+    await user.click(within(dialog).getByRole("button", { name: "Approve and create" }));
+    expect(within(dialog).getByRole("button", { name: "Creating…" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(within(dialog).getByRole("checkbox", { name: "Skip system messages" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Allow requests if the check fails" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    expect(dialog).toBeVisible();
+    expect(network.mock.calls.filter(([input]) => requestPath(input) === "/guardrails")).toHaveLength(1);
+    pending.resolve(Response.json({ guardrail_id: "created-id" }));
+    expect(await screen.findByText(/Created lens-payment_request in LiteLLM/)).toBeVisible();
   });
 
   it.each(["chat-judge", "lens-only-judge", "unsupported-judge"])(
