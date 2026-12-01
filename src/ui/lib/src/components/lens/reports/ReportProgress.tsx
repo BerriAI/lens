@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Circle, Loader2, Square } from "lucide-react";
+import { Check, Loader2, Square } from "lucide-react";
 import { count, money } from "./ReportDocument";
 import type {
   Report,
@@ -46,7 +46,7 @@ export function reportEstimate(
 
 export function remainingTime(duration: number | undefined, elapsed: number) {
   if (duration === undefined) return "Estimating time remaining…";
-  if (elapsed >= duration) return "Taking longer than recent reports";
+  if (elapsed >= duration) return null;
   return `About ${timeAmount(duration - elapsed)} remaining`;
 }
 
@@ -96,49 +96,27 @@ const taskStatus = {
   stopped: { label: "Stopped", icon: Square },
 };
 
-function TaskRow({
-  task,
-  main,
-  waiting,
-  writing,
-}: {
-  task: ReportTask;
-  main?: boolean;
-  waiting?: boolean;
-  writing?: boolean;
-}) {
-  const running = writing || task.status === "running";
-  const status = taskStatus[writing ? "running" : task.status];
+function TaskRow({ task }: { task: ReportTask }) {
+  const running = task.status === "running";
+  const status = taskStatus[task.status];
   const Icon = status.icon;
-  const operation = writing
-    ? ""
-    : running
-      ? activeOperation(task.operations) ||
-        (waiting
-          ? "Waiting for subagent findings"
-          : "Investigating selected traces")
-      : "";
+  const label = running
+    ? activeOperation(task.operations) || status.label
+    : status.label;
   return (
     <li className="flex items-start gap-3">
       <Icon
         aria-hidden
         className={`mt-1 size-4 shrink-0 ${running ? "animate-spin" : "text-muted-foreground"}`}
       />
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <p
-            className={`break-words leading-6 ${main || running ? "font-medium" : "text-muted-foreground"}`}
-          >
-            {main ? (writing ? "Writing report" : "Main analysis") : task.label}
-          </p>
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {status.label}
-          </span>
-        </div>
-        {operation && (
-          <p className="text-xs leading-5 text-muted-foreground">{operation}</p>
-        )}
-      </div>
+      <p
+        className={`min-w-0 flex-1 break-words leading-6 ${running ? "font-medium" : "text-muted-foreground"}`}
+      >
+        {task.label}
+      </p>
+      <span className="max-w-40 shrink-0 pt-0.5 text-right text-xs leading-5 text-muted-foreground">
+        {label}
+      </span>
     </li>
   );
 }
@@ -154,18 +132,18 @@ export function evidenceLoaded(progress: ReportAnalysisProgress) {
 
 export function activeOperation(operations: string[]) {
   const labels: Record<string, string> = {
-    model: "Assessing evidence",
-    read: "Reading trace content",
-    search: "Querying trace data",
-    python: "Analyzing selected evidence",
-    query: "Querying trace data",
-    catalog: "Finding relevant traces",
+    model: "Reviewing evidence",
+    read: "Reading evidence",
+    search: "Querying traces",
+    python: "Analyzing",
+    query: "Querying traces",
+    catalog: "Finding traces",
     review_catalog: "Finding previous reviews",
     read_reviews: "Reading previous reviews",
     search_reviews: "Searching previous reviews",
     history: "Checking earlier findings",
     checkpoint: "Saving verified findings",
-    delegate: "Comparing independent reviews",
+    delegate: "Comparing reviews",
   };
   return Array.from(new Set(operations.map((operation) => labels[operation])))
     .filter(Boolean)
@@ -217,7 +195,7 @@ export function ReportProgress({
   const timing = estimate
     ? remainingTime(estimate.duration, elapsed)
     : writing
-      ? "Writing the final report"
+      ? null
       : budgetTime === 0
         ? "Analysis spending limit reached"
         : budgetTime !== null
@@ -230,100 +208,94 @@ export function ReportProgress({
       : budgetTime !== null
         ? `Based on elapsed time and ${estimatedSpend ? "estimated " : ""}analysis spend so far. The report can finish earlier.`
         : "A spending estimate will appear after the first model call completes.";
-  const steps = [
-    { label: "Select matching traces", done: analyzing, current: !analyzing },
-    {
-      label: investigation
-        ? stage
-        : analyzing
-          ? `Analyze excerpts from ${report.sampled_traces.toLocaleString()} sampled traces and write the report`
-          : "Analyze trace excerpts and write the report",
-      done: false,
-      current: analyzing,
-    },
-    { label: "Report ready", done: false, current: false },
-  ];
+  const mainTask =
+    mainTasks.find((task) => task.status === "running") ?? mainTasks[0];
+  const mainActivity = writing
+    ? "Combining verified findings"
+    : mainTask
+      ? mainTask.status !== "running"
+        ? taskStatus[mainTask.status].label
+        : activeOperation(mainTask.operations) ||
+          (subagentTasks.some((task) => task.status === "running")
+            ? "Waiting for subagent findings"
+            : "Inspecting evidence")
+      : analyzing
+        ? investigation
+          ? stage
+          : "Reviewing sampled trace excerpts"
+        : null;
+  const heading = writing
+    ? "Writing report"
+    : analyzing
+      ? `Analyzing ${count(report.sampled_traces)} sessions`
+      : "Selecting sessions";
   return (
     <section className="space-y-5 border-y py-6" aria-label="Report progress">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-medium">Generating report</h3>
-        <p className="text-sm text-muted-foreground tabular-nums">
-          {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}{" "}
-          elapsed
-        </p>
-      </div>
-      <ol aria-live="polite" aria-atomic="true" className="space-y-3 text-sm">
-        {steps.map(({ label, done, current }) => (
-          <li
-            key={label}
-            aria-current={current ? "step" : undefined}
-            className={`flex items-center gap-3 ${current ? "font-medium" : "text-muted-foreground"}`}
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-48 flex-1 space-y-2">
+          <h3
+            className="flex items-center gap-2 font-medium"
+            aria-live="polite"
           >
-            {done ? (
-              <Check aria-hidden className="size-4" />
-            ) : current ? (
-              <Loader2 aria-hidden className="size-4 animate-spin" />
-            ) : (
-              <Circle aria-hidden className="size-4" />
-            )}
-            {label}
-          </li>
-        ))}
-      </ol>
+            <Loader2 aria-hidden className="size-4 animate-spin" />
+            {heading}
+          </h3>
+          {mainActivity && (
+            <ul
+              aria-label="Main task"
+              className="pl-6 text-sm text-muted-foreground"
+            >
+              <li>{mainActivity}</li>
+            </ul>
+          )}
+        </div>
+        <div className="max-w-xs space-y-1 text-right text-sm">
+          {timing && <p>{timing}</p>}
+          <p className="text-xs text-muted-foreground tabular-nums">
+            {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}{" "}
+            elapsed
+          </p>
+        </div>
+      </div>
       {progress && (
         <div className="space-y-5 text-sm">
-          {(tasks.length > 0 || earlierCompleted > 0) && (
-            <section aria-label="Analysis tasks" className="space-y-4">
-              {mainTasks.length > 0 && (
-                <ul className="space-y-3" aria-label="Main task">
-                  {mainTasks.map((task) => (
-                    <TaskRow
-                      key={task.id}
-                      task={task}
-                      main
-                      writing={writing}
-                      waiting={subagentTasks.some(
-                        (child) => child.status === "running",
-                      )}
-                    />
-                  ))}
-                </ul>
-              )}
-              {(subagentTasks.length > 0 || earlierCompleted > 0) && (
-                <div className="ml-2 space-y-3 border-l pl-6">
-                  <h4 className="text-xs font-medium text-muted-foreground">
-                    Subagent tasks
-                  </h4>
-                  <ul className="space-y-4" aria-label="Subagent tasks">
-                    {subagentTasks.map((task) => (
-                      <TaskRow key={task.id} task={task} />
-                    ))}
-                  </ul>
-                  {earlierCompleted > 0 && (
-                    <p className="text-xs text-muted-foreground">
-                      {count(earlierCompleted)} earlier{" "}
-                      {earlierCompleted === 1
-                        ? "subagent task"
-                        : "subagent tasks"}{" "}
-                      completed
-                    </p>
-                  )}
-                </div>
+          {(subagentTasks.length > 0 || earlierCompleted > 0) && (
+            <section
+              aria-label="Analysis tasks"
+              className="ml-2 space-y-3 border-l pl-6"
+            >
+              <h4 className="text-xs font-medium text-muted-foreground">
+                Subagents
+              </h4>
+              <ul className="space-y-3" aria-label="Subagent tasks">
+                {subagentTasks.map((task) => (
+                  <TaskRow key={task.id} task={task} />
+                ))}
+              </ul>
+              {earlierCompleted > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {count(earlierCompleted)} earlier{" "}
+                  {earlierCompleted === 1 ? "subagent task" : "subagent tasks"}{" "}
+                  completed
+                </p>
               )}
             </section>
           )}
-          {(progress.fetched_spans ?? 0) > 0 && (
-            <p
-              aria-label="Original evidence opened"
-              className="text-muted-foreground"
-            >
-              {count(progress.fetched_spans ?? 0)} original spans opened across{" "}
-              {count(progress.fetched_sessions ?? 0)} traces
-            </p>
-          )}
           <details className="space-y-3 text-muted-foreground">
             <summary className="cursor-pointer">Analysis details</summary>
-            <dl className="flex flex-wrap gap-x-8 gap-y-3 pt-3 tabular-nums">
+            <p className="pt-3 tabular-nums">
+              {estimatedSpend ? "Estimated analysis spend" : "Analysis spend"}:{" "}
+              {money(progress.cost_usd)} of {money(report.request.budget_usd)}{" "}
+              limit
+            </p>
+            {timingDetail && <p className="text-xs">{timingDetail}</p>}
+            {(progress.fetched_spans ?? 0) > 0 && (
+              <p aria-label="Original evidence opened">
+                {count(progress.fetched_spans ?? 0)} original spans opened
+                across {count(progress.fetched_sessions ?? 0)} traces
+              </p>
+            )}
+            <dl className="flex flex-wrap gap-x-8 gap-y-3 tabular-nums">
               {[
                 ["Model calls", count(progress.model_calls)],
                 ["Tool calls", count(progress.tool_calls)],
@@ -349,18 +321,9 @@ export function ReportProgress({
               finding has been verified.
             </p>
           </details>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {estimatedSpend ? "Estimated analysis spend" : "Analysis spend"}:{" "}
-            {money(progress.cost_usd)} of {money(report.request.budget_usd)}{" "}
-            limit
-          </p>
         </div>
       )}
-      <div className="space-y-1 text-sm text-muted-foreground">
-        <p>{timing}</p>
-        {timingDetail && <p className="text-xs">{timingDetail}</p>}
-      </div>
-      <p className="text-sm text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         You can leave this page. Your report will be saved in Reports when it is
         ready.
       </p>

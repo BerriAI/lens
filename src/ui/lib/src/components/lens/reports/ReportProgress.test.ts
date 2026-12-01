@@ -99,7 +99,7 @@ describe("report ETA", () => {
     [undefined, 10_000, "Estimating time remaining…"],
     [60_000, 16_000, "About 45s remaining"],
     [90_000, 10_000, "About 2 min remaining"],
-    [20_000, 25_000, "Taking longer than recent reports"],
+    [20_000, 25_000, null],
   ])(
     "shows an honest estimate for %s duration and %s elapsed",
     (duration, elapsed, label) => {
@@ -181,8 +181,11 @@ describe("current report work", () => {
     expect(evidenceLoaded({} as ReportAnalysisProgress)).toBe("0 bytes");
   });
   it("names actual operations and ignores unknown diagnostics", () => {
+    expect(activeOperation(["model", "history"])).toBe(
+      "Reviewing evidence · Checking earlier findings",
+    );
     expect(
       activeOperation(["read", "python", "read", "internal_future_op"]),
-    ).toBe("Reading trace content · Analyzing selected evidence");
+    ).toBe("Reading evidence · Analyzing");
   });
 });

@@ -367,14 +367,13 @@ it("shows persisted progress and an ETA when reopening a running report", async 
     await screen.findByRole("region", { name: "Report progress" }),
   ).toBeVisible();
   expect(
-    screen.getByText(
-      "Analyze excerpts from 3 sampled traces and write the report",
-    ),
+    screen.getByRole("heading", { name: "Analyzing 3 sessions" }),
   ).toBeVisible();
+  expect(screen.getByText("Reviewing sampled trace excerpts")).toBeVisible();
   expect(await screen.findByText(/About \d+s remaining/)).toBeVisible();
   expect(
     screen.getByText("Estimated analysis spend: $0.10 of $0.25 limit"),
-  ).toBeVisible();
+  ).not.toBeVisible();
   expect(
     screen.queryByText(/until the analysis limit/),
   ).not.toBeInTheDocument();
@@ -438,9 +437,10 @@ it("shows real investigation activity without using old excerpt timings or imply
     );
   });
   renderReports("tab=reports&report=report-id");
-  expect(await screen.findByText("Checking original evidence")).toBeVisible();
+  expect(
+    await screen.findByRole("heading", { name: "Analyzing 3 sessions" }),
+  ).toBeVisible();
   const main = within(screen.getByRole("list", { name: "Main task" }));
-  expect(main.getByText("Main analysis")).toBeVisible();
   expect(main.getByText("Waiting for subagent findings")).toBeVisible();
   const subagents = within(
     screen.getByRole("list", { name: "Subagent tasks" }),
@@ -449,20 +449,34 @@ it("shows real investigation activity without using old excerpt timings or imply
     subagents.getByText("Check repeated setup costs and counterexamples"),
   ).toBeVisible();
   expect(subagents.getByText("Completed")).toBeVisible();
-  expect(subagents.getByText("Running")).toBeVisible();
+  expect(subagents.queryByText("Running")).not.toBeInTheDocument();
   expect(
     screen.getByText("Compare failed test commands with successful retries"),
   ).toBeVisible();
-  expect(
-    screen.getByText("Reading trace content · Analyzing selected evidence"),
-  ).toBeVisible();
+  expect(subagents.getByText("Reading evidence · Analyzing")).toBeVisible();
   expect(
     screen.getByText("80 original spans opened across 2 traces"),
-  ).toBeVisible();
+  ).not.toBeVisible();
   expect(screen.getByText("1.3 MB")).not.toBeVisible();
   expect(screen.getByText("Model calls")).not.toBeVisible();
   expect(screen.getByText("Tool calls")).not.toBeVisible();
+  expect(
+    screen.getByText("Estimated analysis spend: $0.42 of $10.00 limit"),
+  ).not.toBeVisible();
+  expect(
+    screen.getByText(
+      "About 23 min until the analysis limit at the current pace",
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      "Based on elapsed time and estimated analysis spend so far. The report can finish earlier.",
+    ),
+  ).not.toBeVisible();
   await userEvent.setup().click(screen.getByText("Analysis details"));
+  expect(
+    screen.getByText("80 original spans opened across 2 traces"),
+  ).toBeVisible();
   expect(screen.getByText("Model calls")).toBeVisible();
   expect(screen.getByText("Reviews returned")).toBeVisible();
   expect(screen.getByText("1.3 MB")).toBeVisible();
@@ -522,10 +536,19 @@ it("shows final report writing after the main investigation completes without a 
     );
   });
   renderReports("tab=reports&report=report-id");
-  expect(await screen.findByText("Writing the final report")).toBeVisible();
+  expect(
+    await screen.findByRole("heading", { name: "Writing report" }),
+  ).toBeVisible();
   const main = within(screen.getByRole("list", { name: "Main task" }));
-  expect(main.getByText("Writing report")).toBeVisible();
-  expect(main.getByText("Running")).toBeVisible();
+  expect(main.getByText("Combining verified findings")).toBeVisible();
+  expect(main.queryByText("Running")).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("Writing the final report"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByText("Analysis spend: $0.42 of $10.00 limit"),
+  ).not.toBeVisible();
+  await userEvent.setup().click(screen.getByText("Analysis details"));
   expect(
     screen.getByText("Analysis spend: $0.42 of $10.00 limit"),
   ).toBeVisible();
