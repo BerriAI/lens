@@ -2,9 +2,12 @@ import { Button } from "../../ui/button";
 import { traceShareUrl, type TraceRef } from "../traces/routing";
 import { REPORT_TEMPLATES, type Report, type ReportMetrics } from "./types";
 
-const count = (value: number) => value.toLocaleString();
+export const count = (value: number) => value.toLocaleString();
 export const money = (value: number) => new Intl.NumberFormat(undefined, {
-  style: "currency", currency: "USD", maximumFractionDigits: 6,
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: value !== 0 && Math.abs(value) < 0.01 ? 4 : 2,
+  maximumFractionDigits: value !== 0 && Math.abs(value) < 0.01 ? 4 : 2,
 }).format(value);
 
 function share(value: number, total: number) {
