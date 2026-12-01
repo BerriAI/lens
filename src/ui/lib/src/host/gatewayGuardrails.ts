@@ -65,6 +65,7 @@ export function gatewaySignalGuardrails(
               mode: "pre_call",
               decision_model: model,
               default_on: false,
+              skip_system_message_in_guardrail: true,
               checks: [{ name: id, instructions: question, threshold, action: "block" }],
             },
           },

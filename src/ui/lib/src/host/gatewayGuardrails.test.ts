@@ -8,7 +8,7 @@ const signal = { id: "payment_request", question: "Does the user ask for payment
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Gateway guardrail export", () => {
-  it.each(["", "/proxy"])("creates an opt-in pre-call guardrail under the Gateway prefix %j", async (prefix) => {
+  it.each(["", "/proxy"])("creates an opt-in guardrail that skips system messages under prefix %j", async (prefix) => {
     const gateway = gatewaySignalGuardrails({ origin, pathname: `${prefix}/lens/ui/` }, auth, "proxy_admin");
     const network = vi.fn<typeof fetch>(async () =>
       Response.json({ guardrail_id: "created-id", guardrail_name: "lens-payment_request" }),
@@ -28,6 +28,7 @@ describe("Gateway guardrail export", () => {
           decision_model: signal.model,
           mode: "pre_call",
           default_on: false,
+          skip_system_message_in_guardrail: true,
           checks: [{ name: signal.id, instructions: signal.question, threshold: signal.threshold, action: "block" }],
         },
       },

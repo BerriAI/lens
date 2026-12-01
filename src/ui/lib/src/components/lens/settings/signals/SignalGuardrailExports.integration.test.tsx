@@ -116,6 +116,7 @@ describe("Export as guardrail", () => {
       guardrail: {
         litellm_params: {
           decision_model: signal.model,
+          skip_system_message_in_guardrail: true,
           checks: [{ instructions: signal.question, threshold: signal.threshold }],
         },
       },
