@@ -33,6 +33,7 @@ const REPLY: &str = r#"Input:
 Output: {"role":"assistant","content":"Your refund is complete.\nThe \"refund\" tool confirmed it."}
 Status: STATUS_CODE_UNSET "#;
 const FAILURE: &str = "AssertionError: refund_status=failed";
+const UNREAD_EVIDENCE: &str = "You have not inspected original evidence";
 
 #[derive(Clone)]
 enum Reply {
@@ -370,7 +371,7 @@ async fn run_cannot_be_declared_unassessable_before_its_spans_were_read() {
         repair["rejected"][0]["problem"]
             .as_str()
             .unwrap()
-            .starts_with("You have not read the recorded spans")
+            .starts_with(UNREAD_EVIDENCE)
     );
 }
 
@@ -386,12 +387,7 @@ async fn listing_the_spans_does_not_count_as_reading_the_run() {
     ])
     .await;
     let error = session.run::<wire::Extraction>().await.err().unwrap();
-    assert!(
-        error
-            .to_string()
-            .contains("You have not read the recorded spans"),
-        "{error}"
-    );
+    assert!(error.to_string().contains(UNREAD_EVIDENCE), "{error}");
 }
 
 #[rstest]
@@ -402,12 +398,26 @@ async fn tool_request_reads_the_run_whose_id_it_mistyped(
     #[case] requested: &str,
     #[case] refused: bool,
 ) {
-    let session = Session::start(vec![
+    let unread =
+        Reply::Turn(json!({"result": {"cannot_assess": true, "reasoning": "Nothing to report."}}));
+    let mut replies = vec![
         Reply::Turn(json!({"tools": [{"action": "read", "execution_id": requested}]})),
-        Reply::Turn(json!({"result": {"cannot_assess": true, "reasoning": "Nothing to report."}})),
-    ])
-    .await;
-    session.run::<wire::Extraction>().await.unwrap();
+        unread.clone(),
+    ];
+    if refused {
+        replies.extend([unread.clone(), unread]);
+    }
+    let session = Session::start(replies).await;
+    let outcome = session.run::<wire::Extraction>().await;
+    if refused {
+        assert!(matches!(
+            outcome,
+            Err(Error::ModelValidation { attempts: 3, detail, .. })
+                if detail.contains(UNREAD_EVIDENCE)
+        ));
+    } else {
+        assert!(outcome.unwrap().cannot_assess);
+    }
     let requests = session.model_requests().await;
     let answered: Value =
         serde_json::from_str(&requests[1].messages.last().unwrap().content).unwrap();
@@ -428,10 +438,5 @@ async fn run_that_is_never_read_fails_instead_of_being_skipped() {
     let unread = Reply::Turn(json!({"result": {"cannot_assess": true}}));
     let session = Session::start(vec![unread.clone(), unread.clone(), unread]).await;
     let error = session.run::<wire::Extraction>().await.err().unwrap();
-    assert!(
-        error
-            .to_string()
-            .contains("You have not read the recorded spans"),
-        "{error}"
-    );
+    assert!(error.to_string().contains(UNREAD_EVIDENCE), "{error}");
 }
