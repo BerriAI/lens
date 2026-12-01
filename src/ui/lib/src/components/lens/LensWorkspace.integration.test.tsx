@@ -1954,6 +1954,6 @@ it("preserves a report draft through model setup and refreshes readiness on retu
     "Which handoffs should we fix first?",
   );
   expect(screen.getByRole("textbox", { name: "What to look for" })).toHaveValue("Check permission failures.");
-  expect(await screen.findByText("12 matching traces · 8 sampled for analysis")).toBeVisible();
+  expect(await screen.findByText("12 matching traces · 8 selected for analysis")).toBeVisible();
   expect(screen.getByRole("button", { name: "Generate report" })).toBeEnabled();
 });
