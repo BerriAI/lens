@@ -165,6 +165,46 @@ function DatasetRevision(props: DatasetRevisionProps) {
         },
       },
     );
+  const casePanelOpen = cases.some((item) => item.id === caseId);
+  const conflictNotice = conflict && (
+    <div
+      role="alert"
+      className="shrink-0 space-y-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-sm text-destructive"
+    >
+      <p>
+        Someone saved a newer revision. Your draft is still here.{" "}
+        {isLatest
+          ? "Check for the latest revision to apply your edits."
+          : missingEditedCase
+            ? "You can't apply it because an edited case is missing from the latest revision."
+            : "Applying your draft replaces changes to the same fields. Review the result before saving."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {isLatest ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={fetchingLatest}
+            onClick={onReload}
+          >
+            Check for latest revision
+          </Button>
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={missingEditedCase}
+            onClick={applyDraft}
+          >
+            Apply draft to latest
+          </Button>
+        )}
+        <Button variant="ghost" size="sm" onClick={discardDraft}>
+          Discard draft
+        </Button>
+      </div>
+    </div>
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <LensPageHeader
@@ -211,7 +251,7 @@ function DatasetRevision(props: DatasetRevisionProps) {
             </Button>
             {editable && (
               <>
-                {draft && (
+                {draft && !conflict && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -237,40 +277,7 @@ function DatasetRevision(props: DatasetRevisionProps) {
         }
       />
       <section aria-label="Cases" className="flex min-h-0 flex-1 flex-col">
-        {conflict && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-sm text-destructive"
-          >
-            <span>
-              Someone saved a newer revision. Your draft is still here.{" "}
-              {isLatest
-                ? "Check for the latest revision to apply your edits."
-                : missingEditedCase
-                  ? "You can't apply it because an edited case is missing from the latest revision."
-                  : "Applying your draft replaces changes to the same fields. Review the result before saving."}
-            </span>
-            {isLatest ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={fetchingLatest}
-                onClick={onReload}
-              >
-                Check for latest revision
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={missingEditedCase}
-                onClick={applyDraft}
-              >
-                Apply draft to latest
-              </Button>
-            )}
-          </div>
-        )}
+        {!casePanelOpen && conflictNotice}
         <SaveProblem
           error={(saveConflict ? null : save.error) ?? exportDataset.error}
         />
@@ -296,13 +303,16 @@ function DatasetRevision(props: DatasetRevisionProps) {
             onToggle={(id, included) => edit(id, { included })}
           >
             {(item) => (
-              <CasePanel
-                key={item.id}
-                item={item}
-                datasetName={dataset.name}
-                editable={editable && !save.isPending}
-                onEdit={(next) => edit(item.id, next)}
-              />
+              <>
+                {casePanelOpen && conflictNotice}
+                <CasePanel
+                  key={item.id}
+                  item={item}
+                  datasetName={dataset.name}
+                  editable={editable && !save.isPending}
+                  onEdit={(next) => edit(item.id, next)}
+                />
+              </>
             )}
           </CaseTable>
         )}

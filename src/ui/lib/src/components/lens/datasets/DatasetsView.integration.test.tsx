@@ -287,19 +287,24 @@ describe("DatasetsView", () => {
       "Someone saved a newer revision",
     );
     await user.click(screen.getByRole("row", { name: "Case 1" }));
-    expect(screen.getByRole("textbox", { name: "Expected" })).toHaveValue(
+    const panel = within(
+      screen.getByRole("complementary", { name: "Case details" }),
+    );
+    expect(panel.getByRole("alert")).toHaveTextContent(
+      "replaces changes to the same fields",
+    );
+    expect(panel.getByRole("textbox", { name: "Expected" })).toHaveValue(
       "My unsaved answer",
     );
     expect(
       screen.getByRole("button", { name: "Apply draft to latest" }),
     ).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Discard draft" }));
+    await user.click(panel.getByRole("button", { name: "Discard draft" }));
     expect(
       screen.getByRole("button", { name: "Save as revision 4" }),
     ).toBeDisabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("row", { name: "Case 1" }));
-    expect(screen.getByRole("textbox", { name: "Expected" })).toHaveValue(
+    expect(panel.getByRole("textbox", { name: "Expected" })).toHaveValue(
       revisionThree.cases[0].expected,
     );
   });
