@@ -1,7 +1,7 @@
 mod analysis;
 mod backend;
 
-use std::{sync::Arc, time::Duration};
+use std::{convert::Infallible, future::Future, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -20,8 +20,11 @@ use lens_contract::{
 };
 use litellm_storage_clickhouse::state::{Change, ClickHouseState, Snapshot};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use serde_json::{Value, json};
+use tokio::{
+    sync::{Mutex, OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
 use uuid::Uuid;
 
 use crate::{SampleRequest, SourceReader, gateway::Models, storage::ReportMetrics};
@@ -29,8 +32,10 @@ use analysis::{Citation, Document, Prepared, SAMPLE_SIZE};
 use backend::ReportProgress;
 
 const TIMEOUT: Duration = Duration::from_secs(60 * 60);
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const PREFIX: &str = "report/";
 const MAX_TRACES: u32 = 1000;
+type ReportWrites = Arc<Mutex<Instant>>;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -190,6 +195,8 @@ struct Report {
     error: Option<String>,
     #[serde(default)]
     progress: Option<ReportProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heartbeat_at: Option<DateTime<Utc>>,
 }
 
 impl Report {
@@ -197,7 +204,11 @@ impl Report {
         let last_activity = self
             .progress
             .as_ref()
-            .map_or(self.summary.created_at, |progress| progress.updated_at);
+            .map(|progress| progress.updated_at)
+            .into_iter()
+            .chain(self.heartbeat_at)
+            .max()
+            .unwrap_or(self.summary.created_at);
         if self.summary.status == Status::Running
             && (now - self.summary.created_at > TimeDelta::seconds(TIMEOUT.as_secs() as i64 + 30)
                 || now - last_activity > TimeDelta::minutes(15))
@@ -382,6 +393,7 @@ async fn create<R: SessionRepository + 'static>(
         document: None,
         error: None,
         progress: None,
+        heartbeat_at: Some(now),
     };
     let key = format!("{PREFIX}{id}");
     app.store
@@ -392,7 +404,15 @@ async fn create<R: SessionRepository + 'static>(
         .await?;
     tokio::spawn(async move {
         let _slot = slot;
-        match tokio::time::timeout(TIMEOUT, execute(&app, &mut report)).await {
+        let writes = Arc::new(Mutex::new(Instant::now()));
+        match with_heartbeat(
+            &app.store,
+            &key,
+            &writes,
+            tokio::time::timeout(TIMEOUT, execute(&app, &mut report, &writes)),
+        )
+        .await
+        {
             Ok(()) => {}
             Err(_) => {
                 report.summary.status = Status::Failed;
@@ -400,40 +420,85 @@ async fn create<R: SessionRepository + 'static>(
             }
         }
         report.summary.completed_at = Some(Utc::now());
-        if save(&app, &report).await.is_err() {
+        if save(&app, &report, &writes).await.is_err() {
             tracing::warn!(%id, "Could not save the completed report");
         }
     });
     Ok((StatusCode::ACCEPTED, Json(summary)))
 }
 
-async fn save<R: SessionRepository>(app: &App<R>, report: &Report) -> Result<(), Error> {
-    let snapshot = app
-        .store
-        .read(&format!("{PREFIX}{}", report.summary.id))
-        .await?;
-    let mut value = serde_json::to_value(report)?;
-    if report.progress.is_none()
-        && let Some(progress) = snapshot.value.get("progress")
+async fn with_heartbeat<T>(
+    store: &ClickHouseState,
+    key: &str,
+    writes: &ReportWrites,
+    work: impl Future<Output = T>,
+) -> T {
+    tokio::select! {
+        result = work => result,
+        never = heartbeat(store, key, writes) => match never {},
+    }
+}
+
+async fn heartbeat(store: &ClickHouseState, key: &str, writes: &ReportWrites) -> Infallible {
+    loop {
+        tokio::time::sleep(HEARTBEAT_INTERVAL).await;
+        let _write = writes.lock().await;
+        let now = Utc::now();
+        if store
+            .update(key, |current| with_heartbeat_at(current, now), 8)
+            .await
+            .is_err()
+        {
+            tracing::warn!(report = key, "Could not refresh report heartbeat");
+        }
+    }
+}
+
+fn with_heartbeat_at(current: &Value, now: DateTime<Utc>) -> Value {
+    let mut value = current.clone();
+    if value.get("status").and_then(Value::as_str) == Some("running") {
+        value["heartbeat_at"] = json!(now);
+    }
+    value
+}
+
+fn with_saved_report(current: &Value, saved: &Value) -> Value {
+    let mut value = saved.clone();
+    if value.get("progress").is_none_or(Value::is_null)
+        && let Some(progress) = current.get("progress")
     {
         value["progress"] = progress.clone();
     }
+    if let Some(heartbeat) = current.get("heartbeat_at") {
+        value["heartbeat_at"] = heartbeat.clone();
+    }
+    value
+}
+
+async fn save<R: SessionRepository>(
+    app: &App<R>,
+    report: &Report,
+    writes: &ReportWrites,
+) -> Result<(), Error> {
+    let _write = writes.lock().await;
+    let value = serde_json::to_value(report)?;
     app.store
-        .commit(vec![Change {
-            previous: snapshot,
-            value,
-        }])
+        .update(
+            &format!("{PREFIX}{}", report.summary.id),
+            |current| with_saved_report(current, &value),
+            8,
+        )
         .await?;
     Ok(())
 }
 
-async fn execute<R: SessionRepository>(app: &App<R>, report: &mut Report) {
+async fn execute<R: SessionRepository>(app: &App<R>, report: &mut Report, writes: &ReportWrites) {
     let (plan, prepared) = prepare(app, &report.request).await;
     report.sampled_traces = plan.sampled_traces;
     report.metrics = Some(plan.metrics);
     let result = match prepared {
         Some(prepared) => {
-            if save(app, report).await.is_err() {
+            if save(app, report, writes).await.is_err() {
                 tracing::warn!(id = %report.summary.id, "Could not save report progress");
             }
             analysis::complete(
@@ -441,6 +506,7 @@ async fn execute<R: SessionRepository>(app: &App<R>, report: &mut Report) {
                 app.store.clone(),
                 format!("{PREFIX}{}", report.summary.id),
                 app.model_slots.clone(),
+                writes.clone(),
             )
             .await
         }
@@ -547,6 +613,187 @@ async fn prepare<R: SessionRepository>(
 mod tests {
     use super::*;
     use rstest::{fixture, rstest};
+    use sha2::{Digest, Sha256};
+    use std::sync::Mutex as StdMutex;
+    use tokio::sync::Notify;
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    #[fixture]
+    fn running_report() -> Value {
+        let now = Utc::now();
+        let idle_at = now - TimeDelta::minutes(20);
+        json!({
+            "id": "test", "question": "What should we change?", "template": "cost",
+            "status": "running", "created_at": idle_at, "heartbeat_at": idle_at,
+            "request": {
+                "template": "cost", "start": now - TimeDelta::days(1),
+                "end": now, "budget_usd": 1.0,
+            },
+            "metrics": null, "sampled_traces": 100, "citations": [],
+            "document": null, "error": null,
+            "progress": ReportProgress {
+                model_calls: 2, tool_calls: 3, cost_usd: 0.1, updated_at: idle_at,
+                ..ReportProgress::default()
+            },
+        })
+    }
+
+    #[rstest]
+    #[case::fresh_heartbeat(20, 20, Some(0), Status::Running)]
+    #[case::fresh_progress(20, 0, Some(20), Status::Running)]
+    #[case::abandoned(20, 20, Some(20), Status::Failed)]
+    #[case::legacy_active(20, 0, None, Status::Running)]
+    #[case::legacy_abandoned(20, 20, None, Status::Failed)]
+    #[case::absolute_deadline(61, 0, Some(0), Status::Failed)]
+    fn report_liveness_keeps_activity_and_deadline_separate(
+        mut running_report: Value,
+        #[case] age_minutes: i64,
+        #[case] progress_minutes: i64,
+        #[case] heartbeat_minutes: Option<i64>,
+        #[case] expected: Status,
+    ) {
+        let now = Utc::now();
+        running_report["created_at"] = json!(now - TimeDelta::minutes(age_minutes));
+        running_report["progress"]["updated_at"] =
+            json!(now - TimeDelta::minutes(progress_minutes));
+        running_report["heartbeat_at"] =
+            json!(heartbeat_minutes.map(|minutes| now - TimeDelta::minutes(minutes)));
+        let report: Report = serde_json::from_value(running_report.clone()).unwrap();
+        let checked = report.mark_interrupted(now);
+        assert_eq!(checked.summary.status, expected);
+        assert_eq!(json!(checked.heartbeat_at), running_report["heartbeat_at"]);
+        assert_eq!(json!(checked.progress), running_report["progress"]);
+    }
+
+    #[rstest]
+    fn heartbeat_does_not_claim_evidence_progress(running_report: Value) {
+        let now = Utc::now();
+        let mut expected = running_report.clone();
+        expected["heartbeat_at"] = json!(now);
+        assert_eq!(with_heartbeat_at(&running_report, now), expected);
+    }
+
+    #[rstest]
+    #[case::completed("completed")]
+    #[case::failed("failed")]
+    fn terminal_save_preserves_latest_activity_and_stops_heartbeats(
+        running_report: Value,
+        #[case] status: &str,
+    ) {
+        let current = with_heartbeat_at(&running_report, Utc::now());
+        let mut completed = running_report;
+        completed["status"] = json!(status);
+        completed["progress"] = Value::Null;
+        completed["document"] = json!({"summary": "Keep the completed evidence"});
+        let saved = with_saved_report(&current, &completed);
+        assert_eq!(saved["status"], status);
+        assert_eq!(saved["document"], completed["document"]);
+        assert_eq!(saved["request"], current["request"]);
+        assert_eq!(saved["progress"], current["progress"]);
+        assert_eq!(saved["heartbeat_at"], current["heartbeat_at"]);
+        assert_eq!(with_heartbeat_at(&saved, Utc::now()), saved);
+    }
+
+    #[rstest]
+    #[case::completed(false)]
+    #[case::cancelled(true)]
+    #[tokio::test]
+    async fn model_slot_wait_keeps_heartbeat_without_advancing_progress(
+        running_report: Value,
+        #[case] cancelled: bool,
+    ) {
+        let server = MockServer::start().await;
+        let config = litellm_traces_clickhouse::Config::new(
+            "report_heartbeat_test".into(),
+            &server.uri(),
+            14,
+        )
+        .unwrap();
+        let store = ClickHouseState::new(
+            crate::config::http_client().unwrap(),
+            config.storage().reader().clone(),
+        );
+        let original = running_report.to_string();
+        let digest = format!("{:x}", Sha256::digest(original.as_bytes()));
+        let head = json!({"key": "report/test", "revision": 1, "digest": digest});
+        let blob = json!({"key": "report/test", "revision": 1, "digest": digest, "data": original});
+        let persisted = Arc::new(StdMutex::new(Vec::<Value>::new()));
+        let captured = persisted.clone();
+        let published = Arc::new(Notify::new());
+        let notify = published.clone();
+        Mock::given(method("POST"))
+            .respond_with(move |request: &wiremock::Request| {
+                let query = request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "query")
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap_or_default();
+                if query.starts_with("SELECT") && query.contains("FROM lens_state_heads") {
+                    return ResponseTemplate::new(200).set_body_string(format!("{head}\n"));
+                }
+                if query.starts_with("SELECT") && query.contains("FROM lens_state_blobs") {
+                    return ResponseTemplate::new(200).set_body_string(format!("{blob}\n"));
+                }
+                if query.starts_with("INSERT INTO lens_state_blobs") {
+                    let inserted: Value = serde_json::from_slice(&request.body).unwrap();
+                    captured
+                        .lock()
+                        .unwrap()
+                        .push(serde_json::from_str(inserted["data"].as_str().unwrap()).unwrap());
+                }
+                if query.starts_with("ALTER TABLE lens_state_heads") {
+                    notify.notify_one();
+                }
+                ResponseTemplate::new(200)
+            })
+            .mount(&server)
+            .await;
+        let writes = Arc::new(Mutex::new(Instant::now()));
+        let job_writes = writes.clone();
+        let slots = Arc::new(Semaphore::new(0));
+        let job_slots = slots.clone();
+        tokio::time::pause();
+        let mut work = Box::pin(async move {
+            with_heartbeat(&store, "report/test", &job_writes, async move {
+                let _slot = job_slots.acquire().await.unwrap();
+            })
+            .await;
+        });
+        assert!(futures_util::poll!(work.as_mut()).is_pending());
+        let job = tokio::spawn(work);
+        tokio::time::advance(HEARTBEAT_INTERVAL + Duration::from_millis(1)).await;
+        tokio::time::resume();
+        let completed = tokio::time::timeout(Duration::from_secs(2), published.notified()).await;
+        assert!(
+            completed.is_ok(),
+            "heartbeat made {} storage requests and {} inserts",
+            server.received_requests().await.unwrap().len(),
+            persisted.lock().unwrap().len()
+        );
+        drop(writes.lock().await);
+        assert!(!job.is_finished());
+        let saved = persisted.lock().unwrap()[0].clone();
+        let report: Report = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(
+            report.mark_interrupted(Utc::now()).summary.status,
+            Status::Running
+        );
+        assert_eq!(saved["progress"], running_report["progress"]);
+        assert_ne!(saved["heartbeat_at"], running_report["heartbeat_at"]);
+        if cancelled {
+            job.abort();
+            assert!(job.await.unwrap_err().is_cancelled());
+        } else {
+            slots.add_permits(1);
+            job.await.unwrap();
+        }
+        tokio::time::pause();
+        tokio::time::advance(HEARTBEAT_INTERVAL * 2).await;
+        tokio::time::resume();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert_eq!(persisted.lock().unwrap().len(), 1);
+    }
 
     #[fixture]
     fn slots() -> ReportSlots {

@@ -348,7 +348,7 @@ pub(super) struct ReportBackend {
     store: ClickHouseState,
     report_key: String,
     state: Mutex<RunState>,
-    writes: Mutex<Instant>,
+    writes: super::ReportWrites,
 }
 
 impl ReportBackend {
@@ -374,8 +374,13 @@ impl ReportBackend {
             store,
             report_key,
             state: Mutex::new(state),
-            writes: Mutex::new(Instant::now()),
+            writes: Arc::new(Mutex::new(Instant::now())),
         }
+    }
+
+    pub(super) fn with_writes(mut self, writes: super::ReportWrites) -> Self {
+        self.writes = writes;
+        self
     }
 
     pub fn client(self: &Arc<Self>, global_slots: Arc<Semaphore>, concurrency: usize) -> JobClient {
@@ -862,11 +867,12 @@ mod tests {
 
     #[rstest]
     fn progress_update_preserves_the_report_document_and_lifecycle() {
-        let current = json!({"status":"completed","document":{"summary":"Keep the evidence"},"progress":{"model_calls":1},"request":{"budget_usd":1.0}});
+        let current = json!({"status":"completed","document":{"summary":"Keep the evidence"},"progress":{"model_calls":1},"request":{"budget_usd":1.0},"heartbeat_at":"2026-01-01T00:00:00Z"});
         let updated = with_progress(&current, &json!({"model_calls":2,"cost_usd":0.1}));
         assert_eq!(updated["document"], current["document"]);
         assert_eq!(updated["status"], current["status"]);
         assert_eq!(updated["request"], current["request"]);
+        assert_eq!(updated["heartbeat_at"], current["heartbeat_at"]);
         assert_eq!(updated["progress"]["model_calls"], 2);
     }
 

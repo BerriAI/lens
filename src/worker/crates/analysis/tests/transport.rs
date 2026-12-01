@@ -2108,28 +2108,42 @@ async fn cache_write_alias_is_counted_once(
 }
 
 #[rstest]
+#[case::discounted_read_only(json!({"cache_read_input_token_cost": 0.001}), 1.0)]
+#[case::discounted_write_only(json!({"cache_creation_input_token_cost": 0.003}), 1.0)]
+#[case::discounted_cache(json!({"cache_read_input_token_cost": 0.001, "cache_creation_input_token_cost": 0.003, "cache_creation_input_token_cost_above_1hr": 0.004}), 1.0)]
+#[case::free_cache(json!({"cache_read_input_token_cost": 0.0, "cache_creation_input_token_cost": 0.0}), 1.0)]
+#[case::read_premium(json!({"cache_read_input_token_cost": 0.03}), 3.0)]
+#[case::write_premium(json!({"cache_creation_input_token_cost": 0.03}), 3.0)]
+#[case::hour_write_premium(json!({"cache_creation_input_token_cost_above_1hr": 0.04}), 4.0)]
 #[tokio::test]
-async fn known_cache_write_premium_is_reserved_even_without_cache_markers(request: ModelRequest) {
+async fn cache_reservation_keeps_the_uncached_input_floor(
+    mut request: ModelRequest,
+    #[case] cache_rates: Value,
+    #[case] input_multiplier: f64,
+    #[values(false, true)] cache_markers: bool,
+) {
     let server = MockServer::start().await;
     let catalog =
         Arc::new(Catalog::parse(br#"{"other":{"mode":"chat"}}"#, Default::default()).unwrap());
     let configured = Deployment {
         input_cost_per_token: Some(0.01),
-        output_cost_per_token: Some(0.02),
-        cache_rates: lens_analysis::CacheRates {
-            cache_creation_input_token_cost: Some(0.03),
-            ..Default::default()
-        },
+        output_cost_per_token: Some(0.0),
+        cache_rates: serde_json::from_value(cache_rates).unwrap(),
         capacity: ModelCapacity {
             max_output_tokens: 400.try_into().ok(),
             ..Default::default()
         },
         ..deployment(&server, Provider::OpenAiCompatible)
     };
-    let mut single = request;
-    single.messages.truncate(1);
-    let premium = client(catalog.clone(), configured.clone())
-        .prepare("analysis", &single)
+    if !cache_markers {
+        request.messages.clear();
+    }
+    assert_eq!(
+        !lens_inference::cache_injection_points(&request).is_empty(),
+        cache_markers
+    );
+    let cached = client(catalog.clone(), configured.clone())
+        .prepare("analysis", &request)
         .await
         .unwrap();
     let plain = client(
@@ -2139,10 +2153,11 @@ async fn known_cache_write_premium_is_reserved_even_without_cache_markers(reques
             ..configured
         },
     )
-    .prepare("analysis", &single)
+    .prepare("analysis", &request)
     .await
     .unwrap();
-    assert!(premium.estimate > plain.estimate);
+    assert!(plain.estimate > 0.0);
+    assert!((cached.estimate - plain.estimate * input_multiplier).abs() < 1e-10);
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 

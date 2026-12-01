@@ -311,17 +311,21 @@ pub(super) async fn complete(
     store: ClickHouseState,
     report_key: String,
     global_slots: Arc<Semaphore>,
+    writes: super::ReportWrites,
 ) -> Result<(Document, Vec<Citation>, ReportProgress), &'static str> {
     let concurrency = prepared.claim.job.settings.concurrency.get() as usize;
-    let backend = Arc::new(ReportBackend::new(
-        prepared.source,
-        prepared.scope,
-        prepared.sample.clone(),
-        prepared.models,
-        &prepared.claim.job.settings,
-        store,
-        report_key,
-    ));
+    let backend = Arc::new(
+        ReportBackend::new(
+            prepared.source,
+            prepared.scope,
+            prepared.sample.clone(),
+            prepared.models,
+            &prepared.claim.job.settings,
+            store,
+            report_key,
+        )
+        .with_writes(writes),
+    );
     let reservation = backend
         .reserve_finalization(prepared.initial_estimate)
         .await;
