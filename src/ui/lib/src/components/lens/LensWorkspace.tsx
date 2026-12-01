@@ -35,6 +35,7 @@ import { useLensAgents } from "./agents/AgentScoped";
 import { AgentPicker } from "./agents/AgentPicker";
 import { AgentsView } from "./agents/AgentsView";
 import { ProfilesView } from "./profiles/ProfilesView";
+import { ReportsView } from "./reports/ReportsView";
 import { LensHome } from "./onboarding/LensHome";
 import { AgentGitHubDialog } from "./agents/AgentGitHubDialog";
 import { LensPageActionsContext, LensPageHelp } from "./ui/LensPageHeader";
@@ -124,7 +125,9 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
   const allowedEntry = entryTab === "investigations" && !canViewInvestigations ? "findings" : entryTab;
   const defaultTab = embedded && allowedEntry === "home" ? "traces" : allowedEntry;
   const requestedTab =
-    (tab === "settings" && !canConfigure) || (tab === "alerts" && !canViewAlerts) ? defaultTab : (tab ?? defaultTab);
+    (tab === "settings" && !canConfigure) || ((tab === "alerts" || tab === "reports") && !canViewAlerts)
+      ? defaultTab
+      : (tab ?? defaultTab);
   const activeTab = requestedTab === "investigations" ? "findings" : requestedTab;
   const agentScoped =
     ["traces", "profiles", "findings"].includes(activeTab) && !lensId && tab !== "investigations" && !settingUp;
@@ -384,6 +387,17 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                         </p>
                       )}
                     </TabsContent>
+                    {canViewInvestigations && (
+                      <TabsContent value="reports" className={PANEL}>
+                        <ReportsView
+                          agents={agents.list.agents.map(({ name }) => name)}
+                          demo={demo}
+                          readOnly={readOnly || !isAdmin}
+                          onConfigure={showSettings}
+                          onOpenTrace={openTrace}
+                        />
+                      </TabsContent>
+                    )}
                     <TabsContent value="datasets" className={PANEL}>
                       <DatasetsPanel canView={canViewInvestigations} isAdmin={isAdmin} readOnly={readOnly} />
                     </TabsContent>

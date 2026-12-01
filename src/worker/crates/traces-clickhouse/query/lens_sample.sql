@@ -7,6 +7,7 @@ sample_candidates AS (
             argMin(SpanName, Timestamp)) AS name, concat(replaceOne(toString(toDateTime64(min(Timestamp), 3, 'UTC')), ' ', 'T'), 'Z') AS start_time,
         uniqExact(SpanId) AS span_count, countIf(ParentSpanId='') > 0 AS root_seen,
         argMin(ServiceName, Timestamp) AS service,
+        groupUniqArrayIf(toString(AgentName), AgentName != '') AS agent_names,
         arrayZip(mapKeys(argMin(mapConcat(ResourceAttributes, SpanAttributes), tuple(ParentSpanId!='',Timestamp))),
             mapValues(argMin(mapConcat(ResourceAttributes, SpanAttributes), tuple(ParentSpanId!='',Timestamp)))) AS attributes
     FROM otel_traces

@@ -19,6 +19,7 @@ export const LENS_TABS = {
   traces: "Traces",
   alerts: "Alerts",
   profiles: "Profiles",
+  reports: "Reports",
   findings: "Findings",
   investigations: "Investigations",
   datasets: "Datasets",
@@ -44,6 +45,12 @@ const LENS_PARSERS = {
 };
 
 const ISSUE_PARSERS = { issue: parseAsString };
+const REPORT_PARSERS = { report: parseAsString };
+
+export function useReportRoute() {
+  const [{ report }, setParams] = useQueryStates(REPORT_PARSERS, { history: "push" });
+  return { report, select: (id: string | null) => void setParams({ report: id }) };
+}
 
 const INBOX_PARSERS = {
   inbox_agent: parseAsString.withDefault("all"),
@@ -154,6 +161,7 @@ const SESSION_PARSERS = {
   ...OPEN_TRACE_PARSERS,
   ...RUN_FILTER_PARSERS,
   ...ISSUE_PARSERS,
+  ...REPORT_PARSERS,
   ...LIST_PARSERS,
   ...PROFILE_PARSERS,
   ...AGENT_LIST_PARSERS,
@@ -216,7 +224,7 @@ const preserveInvestigationTab = (tab: LensTab | null, lens: string | null) =>
 
 /** Lens navigation lives in the URL, sample session included, so any view is a shareable link. */
 export function useLensRoute(): LensRoute {
-  const [{ tab, lens, demo, setup, issue, dataset, eval: evaluation, eval_run, findings_view }, setParams] =
+  const [{ tab, lens, demo, setup, issue, report, dataset, eval: evaluation, eval_run, findings_view }, setParams] =
     useQueryStates(SESSION_PARSERS, { history: "push" });
   const defaultTab: LensTab = lens
     ? "investigations"
@@ -226,7 +234,9 @@ export function useLensRoute(): LensRoute {
         ? "evals"
         : dataset
           ? "datasets"
-          : "traces";
+          : report
+            ? "reports"
+            : "traces";
   const setTab = useCallback((next: LensTab) => void setParams({ tab: next, findings_view: null }), [setParams]);
   const openAgent = useCallback(
     (agent: string, page: LensTab = "traces") => void setParams({ ...CLEARED_AGENT_VIEW, agent, tab: page }),

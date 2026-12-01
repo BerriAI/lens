@@ -1,0 +1,466 @@
+mod analysis;
+
+use std::{sync::Arc, time::Duration};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, State},
+    http::{HeaderMap, Method, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use chrono::{DateTime, TimeDelta, Utc};
+use lens_auth::{Authentication, SessionRepository};
+use lens_contract::{
+    activity::ActivitySelection,
+    auth::Role,
+    investigations::Scope,
+    worker::{MetadataFilter, SavedSignalId},
+};
+use litellm_storage_clickhouse::state::{Change, ClickHouseState, Snapshot};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::Semaphore;
+use uuid::Uuid;
+
+use crate::{SampleRequest, SourceReader, gateway::Models, storage::ReportMetrics};
+use analysis::{Citation, Document, Prepared, SAMPLE_SIZE};
+
+const TIMEOUT: Duration = Duration::from_secs(180);
+const PREFIX: &str = "report/";
+
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error("Sign in to Lens to access reports")]
+    Unauthorized,
+    #[error("This account cannot access or run reports")]
+    Forbidden,
+    #[error("Report not found")]
+    NotFound,
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("Report storage is unavailable. Try again.")]
+    Storage(#[from] litellm_storage_clickhouse::Error),
+    #[error("The report could not be read")]
+    Json(#[from] serde_json::Error),
+    #[error("Another report is running. Try again when it finishes.")]
+    Busy,
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Busy => StatusCode::TOO_MANY_REQUESTS,
+            Self::Storage(_) | Self::Json(_) => StatusCode::SERVICE_UNAVAILABLE,
+        };
+        (status, Json(json!({"detail": self.to_string()}))).into_response()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Template {
+    Cost,
+    Misuse,
+    Questions,
+    Custom,
+}
+
+impl Template {
+    fn question(self) -> &'static str {
+        match self {
+            Self::Cost => "Where can I save money?",
+            Self::Misuse => "Where are people misusing the agent?",
+            Self::Questions => "What are the most common question types?",
+            Self::Custom => "",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    template: Template,
+    #[serde(default)]
+    question: String,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    #[serde(default)]
+    agents: Vec<String>,
+    #[serde(default)]
+    filters: Vec<MetadataFilter>,
+    #[serde(default)]
+    signal_id: Option<SavedSignalId>,
+    budget_usd: f64,
+}
+
+impl Request {
+    fn question(&self) -> &str {
+        match self.template {
+            Template::Custom => self.question.trim(),
+            template => template.question(),
+        }
+    }
+
+    fn validate(&self, now: DateTime<Utc>) -> Result<(), Error> {
+        if self.question().is_empty() || self.question().len() > 2000 {
+            return Err(Error::Invalid("Enter a question of up to 2,000 bytes"));
+        }
+        if self.start.timestamp() < 0
+            || self.end > now + TimeDelta::minutes(1)
+            || self.start >= self.end
+            || self.end - self.start > TimeDelta::days(30)
+        {
+            return Err(Error::Invalid("Choose a valid time range of up to 30 days"));
+        }
+        if self.agents.len() > 25
+            || self
+                .agents
+                .iter()
+                .any(|agent| agent.is_empty() || agent.len() > 256)
+            || self.filters.len() > 10
+            || self
+                .filters
+                .iter()
+                .any(|filter| filter.key.len() > 256 || filter.value.len() > 1024)
+        {
+            return Err(Error::Invalid("Too many filters or a filter is too long"));
+        }
+        if !(0.000_001..=10.0).contains(&self.budget_usd) {
+            return Err(Error::Invalid(
+                "Choose a report budget between $0.000001 and $10",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Running,
+    Completed,
+    Failed,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Summary {
+    id: String,
+    question: String,
+    template: Template,
+    status: Status,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Report {
+    #[serde(flatten)]
+    summary: Summary,
+    request: Request,
+    metrics: Option<ReportMetrics>,
+    sampled_traces: usize,
+    citations: Vec<Citation>,
+    document: Option<Document>,
+    error: Option<String>,
+}
+
+impl Report {
+    fn mark_interrupted(mut self, now: DateTime<Utc>) -> Self {
+        if self.summary.status == Status::Running
+            && now - self.summary.created_at > TimeDelta::seconds(TIMEOUT.as_secs() as i64 + 30)
+        {
+            self.summary.status = Status::Failed;
+            self.error = Some("The report did not finish. Run it again.".into());
+        }
+        self
+    }
+}
+
+#[derive(Serialize)]
+struct Plan {
+    metrics: ReportMetrics,
+    sampled_traces: usize,
+    estimated_cost_usd: Option<f64>,
+    issue: Option<&'static str>,
+}
+
+struct App<R> {
+    auth: Arc<Authentication<R>>,
+    source: SourceReader,
+    store: ClickHouseState,
+    models: Models,
+    slots: Arc<Semaphore>,
+}
+
+pub(crate) fn router<R: SessionRepository + 'static>(
+    auth: Arc<Authentication<R>>,
+    source: SourceReader,
+    models: Models,
+) -> Router {
+    let storage = &source.0.storage;
+    let store = ClickHouseState::new(
+        storage.client.clone(),
+        storage.config.storage().reader().clone(),
+    );
+    Router::new()
+        .route("/lens/admin/reports", get(list::<R>).post(create::<R>))
+        .route("/lens/admin/reports/plan", post(plan::<R>))
+        .route("/lens/admin/reports/{id}", get(read::<R>))
+        .layer(DefaultBodyLimit::max(24 * 1024))
+        .with_state(Arc::new(App {
+            auth,
+            source,
+            store,
+            models,
+            slots: Arc::new(Semaphore::new(2)),
+        }))
+}
+
+async fn authorize<R: SessionRepository>(
+    app: &App<R>,
+    headers: &HeaderMap,
+    method: Method,
+) -> Result<(), Error> {
+    let user = lens_server::auth::identity(&app.auth, headers, &method)
+        .await
+        .map_err(|_| Error::Unauthorized)?;
+    match (user.user_role, method) {
+        (Role::ProxyAdmin, _) | (Role::ProxyAdminViewer, Method::GET) => Ok(()),
+        _ => Err(Error::Forbidden),
+    }
+}
+
+#[derive(Serialize)]
+struct Listing {
+    configured: bool,
+    reports: Vec<Summary>,
+}
+
+async fn list<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+) -> Result<Json<Listing>, Error> {
+    authorize(&app, &headers, Method::GET).await?;
+    let keys = app.store.keys(PREFIX, "", 1000).await?;
+    let keys: Vec<_> = keys.iter().map(String::as_str).collect();
+    let now = Utc::now();
+    let mut reports = app
+        .store
+        .read_many(&keys)
+        .await?
+        .into_iter()
+        .filter(|snapshot| !snapshot.value.is_null())
+        .map(|snapshot| {
+            serde_json::from_value::<Report>(snapshot.value)
+                .map(|report| report.mark_interrupted(now).summary)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    reports.sort_unstable_by_key(|report| std::cmp::Reverse(report.created_at));
+    Ok(Json(Listing {
+        configured: !app.models.analysis().models().is_empty(),
+        reports,
+    }))
+}
+
+async fn read<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Report>, Error> {
+    authorize(&app, &headers, Method::GET).await?;
+    Uuid::parse_str(&id).map_err(|_| Error::NotFound)?;
+    let snapshot = app.store.read(&format!("{PREFIX}{id}")).await?;
+    if snapshot.value.is_null() {
+        return Err(Error::NotFound);
+    }
+    let report: Report = serde_json::from_value(snapshot.value)?;
+    Ok(Json(report.mark_interrupted(Utc::now())))
+}
+
+async fn plan<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Json(request): Json<Request>,
+) -> Result<Json<Plan>, Error> {
+    authorize(&app, &headers, Method::POST).await?;
+    request.validate(Utc::now())?;
+    let _slot = app
+        .slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| Error::Busy)?;
+    let (plan, _) = prepare(&app, &request).await;
+    Ok(Json(plan))
+}
+
+async fn create<R: SessionRepository + 'static>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Json(request): Json<Request>,
+) -> Result<(StatusCode, Json<Summary>), Error> {
+    authorize(&app, &headers, Method::POST).await?;
+    let now = Utc::now();
+    request.validate(now)?;
+    let slot = app
+        .slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| Error::Busy)?;
+    let id = Uuid::new_v4();
+    let summary = Summary {
+        id: id.to_string(),
+        question: request.question().to_owned(),
+        template: request.template,
+        status: Status::Running,
+        created_at: now,
+    };
+    let mut report = Report {
+        summary: summary.clone(),
+        request,
+        metrics: None,
+        sampled_traces: 0,
+        citations: Vec::new(),
+        document: None,
+        error: None,
+    };
+    let key = format!("{PREFIX}{id}");
+    app.store
+        .commit(vec![Change {
+            previous: Snapshot::empty(&key),
+            value: serde_json::to_value(&report)?,
+        }])
+        .await?;
+    tokio::spawn(async move {
+        let _slot = slot;
+        match tokio::time::timeout(TIMEOUT, execute(&app, &mut report)).await {
+            Ok(()) => {}
+            Err(_) => {
+                report.summary.status = Status::Failed;
+                report.error = Some("The report ran out of time. Try a smaller scope.".into());
+            }
+        }
+        let write = async {
+            let snapshot = app.store.read(&key).await?;
+            app.store
+                .commit(vec![Change {
+                    previous: snapshot,
+                    value: serde_json::to_value(&report)?,
+                }])
+                .await?;
+            Ok::<_, Error>(())
+        };
+        if write.await.is_err() {
+            tracing::warn!(%id, "Could not save the completed report");
+        }
+    });
+    Ok((StatusCode::ACCEPTED, Json(summary)))
+}
+
+async fn execute<R: SessionRepository>(app: &App<R>, report: &mut Report) {
+    let (plan, prepared) = prepare(app, &report.request).await;
+    report.sampled_traces = plan.sampled_traces;
+    report.metrics = Some(plan.metrics);
+    let result = match prepared {
+        Some(prepared) => analysis::complete(prepared).await,
+        None => Err(plan.issue.unwrap_or("Could not prepare the report.")),
+    };
+    match result {
+        Ok((document, citations)) => {
+            report.summary.status = Status::Completed;
+            report.document = Some(document);
+            report.citations = citations;
+        }
+        Err(reason) => {
+            report.summary.status = Status::Failed;
+            report.error = Some(reason.into());
+        }
+    }
+}
+
+async fn prepare<R: SessionRepository>(
+    app: &App<R>,
+    request: &Request,
+) -> (Plan, Option<Prepared>) {
+    let scope = Scope {
+        all_teams: true,
+        ..Scope::default()
+    };
+    let selection = ActivitySelection {
+        filters: request.filters.clone(),
+        signal_id: request.signal_id.clone(),
+        sample_size: std::num::NonZeroU64::new(SAMPLE_SIZE.into()),
+        ..ActivitySelection::default()
+    };
+    let mut plan = Plan {
+        metrics: ReportMetrics::default(),
+        sampled_traces: 0,
+        estimated_cost_usd: None,
+        issue: None,
+    };
+    let models = app.models.analysis();
+    let Some(model) = models.models().into_iter().next() else {
+        plan.issue = Some("Not configured. Connect an analysis model in Settings to run reports.");
+        return (plan, None);
+    };
+    let data = app
+        .source
+        .report_data(
+            &scope,
+            SampleRequest {
+                selection: &selection,
+                start: request.start.timestamp_millis() as u64,
+                end: request.end.timestamp_millis() as u64,
+                offset: 0,
+                page_size: SAMPLE_SIZE,
+                preview: false,
+                cursor: "",
+            },
+            &request.agents,
+        )
+        .await;
+    let (metrics, sample) = match data {
+        Ok(data) => data,
+        Err(crate::Error::InvalidRequest) if request.signal_id.is_some() => {
+            plan.issue = Some("That signal is unavailable. Choose an enabled signal.");
+            return (plan, None);
+        }
+        Err(_) => {
+            plan.issue =
+                Some("Could not read traces for this scope. Try again with a shorter range.");
+            return (plan, None);
+        }
+    };
+    plan.metrics = metrics;
+    if sample.executions.is_empty() {
+        plan.issue = Some("No traces matched this scope. Choose a wider range or remove a filter.");
+        return (plan, None);
+    }
+    match analysis::prepare(
+        &app.source,
+        &scope,
+        models,
+        &model,
+        request,
+        &plan.metrics,
+        sample,
+    )
+    .await
+    {
+        Ok(prepared) => {
+            plan.estimated_cost_usd = Some(prepared.estimate());
+            plan.sampled_traces = prepared.citations.len();
+            if prepared.estimate() <= request.budget_usd {
+                return (plan, Some(prepared));
+            }
+            plan.issue = Some(
+                "The report exceeds its analysis budget. Raise the budget or narrow the scope.",
+            );
+        }
+        Err(error) => plan.issue = Some(error),
+    }
+    (plan, None)
+}

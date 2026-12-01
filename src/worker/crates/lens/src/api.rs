@@ -157,6 +157,11 @@ impl Application {
             token_hash,
         )
         .with_investigator_environment();
+        self.router = self.router.merge(crate::reports::router(
+            self.authentication.clone(),
+            control.sources.clone(),
+            models.clone(),
+        ));
         let wake = control.wake.clone();
         self.router = self
             .router
