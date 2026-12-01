@@ -45,6 +45,7 @@ describe("Lens navigation", () => {
             matches: [],
           });
         if (path === "/lens/admin/alerts/rules") return Response.json({ revision: 0, rules: [] });
+        if (path === "/lens/admin/reports") return Response.json({ configured: true, reports: [] });
         if (path === "/v1/traces") return Response.json({ data: [{}] });
         if (path === "/lens")
           return Response.json({
@@ -73,6 +74,37 @@ describe("Lens navigation", () => {
     expect(screen.getByRole("link", { name: "Book a call" })).toBeVisible();
     await user.hover(screen.getByRole("link", { name: "Book a call" }));
     expect(await screen.findByText("Book a call with LiteLLM founders")).toBeVisible();
+  });
+
+  it("opens a cited trace from a report on the Traces tab", async () => {
+    const user = userEvent.setup();
+    const onUrlUpdate = vi.fn();
+    const fetchDefault = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (requestPath(input) === "/lens/admin/reports/report-id")
+        return Response.json({
+          id: "report-id",
+          status: "completed",
+          template: "custom",
+          question: "What happened?",
+          sampled_traces: 1,
+          metrics: {
+            traces: 1, traces_with_root: 1, model_spans: 1, model_spans_with_tokens: 1,
+            tool_calls: 1, tool_failures: 0, input_tokens: 12, output_tokens: 8,
+            recorded_spend_usd: null, traces_with_spend: 0,
+          },
+          citations: [{ trace_id: "cited-trace", trace_ref: "cited-ref", name: "Support request" }],
+          document: {
+            summary: "The request succeeded",
+            sections: [{ heading: "Success", observation: "The tool returned an answer", recommendation: "Keep the flow", citations: [0] }],
+          },
+        });
+      return fetchDefault(input, init);
+    });
+    renderWithProviders(<LensWorkspace {...admin} />, { searchParams: "?tab=reports&report=report-id", onUrlUpdate });
+    await user.click(await screen.findByRole("button", { name: "cited-trace" }));
+    expect(await screen.findByRole("tab", { name: "Traces", selected: true })).toBeVisible();
+    await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("trace")).toBe("cited-trace"));
   });
 
   it("opens investigation history through Findings without disrupting traces", async () => {

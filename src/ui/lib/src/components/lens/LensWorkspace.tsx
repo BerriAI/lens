@@ -394,7 +394,10 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                           demo={demo}
                           readOnly={readOnly || !isAdmin}
                           onConfigure={showSettings}
-                          onOpenTrace={openTrace}
+                          onOpenTrace={(ref) => {
+                            navigate("traces");
+                            openTrace(ref);
+                          }}
                         />
                       </TabsContent>
                     )}

@@ -97,7 +97,7 @@ export function ReportDocument({ report, onOpenTrace }: { report: Report; onOpen
               return citation && (
                 <li key={id}>
                   <Button size="sm" variant="outline" onClick={() => onOpenTrace(ref(citation))} title={citation.trace_id}>
-                    {citation.name || citation.trace_id}
+                    {citation.trace_id}
                   </Button>
                 </li>
               );
