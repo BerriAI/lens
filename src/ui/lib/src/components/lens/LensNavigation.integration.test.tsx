@@ -7,6 +7,7 @@ import { LensWorkspace } from "./LensWorkspace";
 import { LensHostProvider } from "../../host/LensHost";
 import { GATEWAY_FRAME_CHANNEL } from "../../host/gatewayFrame";
 import { DEFAULT_SIGNAL_THRESHOLD } from "./model/signals";
+import type { Report } from "./reports/types";
 
 const admin = { accessToken: "test-token", userRole: "Admin", readOnly: false };
 vi.mock("./traces/list/AgentTracesPage", () => ({
@@ -87,23 +88,32 @@ describe("Lens navigation", () => {
           status: "completed",
           template: "custom",
           question: "What happened?",
+          created_at: "2026-11-30T12:00:00Z",
+          completed_at: "2026-11-30T12:01:00Z",
+          request: {
+            template: "custom", question: "What happened?", agents: ["Support"], filters: [],
+            start: "2026-11-29T12:00:00Z", end: "2026-11-30T12:00:00Z", budget_usd: 0.25,
+          },
           sampled_traces: 1,
           metrics: {
             traces: 1, traces_with_root: 1, model_spans: 1, model_spans_with_tokens: 1,
             tool_calls: 1, tool_failures: 0, input_tokens: 12, output_tokens: 8,
             recorded_spend_usd: null, traces_with_spend: 0,
+            tool_retry_candidates: 0, prompt_cache_input_tokens: 0, prompt_cache_read_tokens: 0,
+            prompt_cache_write_tokens: 0, workstreams: [],
           },
           citations: [{ trace_id: "cited-trace", trace_ref: "cited-ref", name: "Support request" }],
           document: {
             summary: "The request succeeded",
             sections: [{ heading: "Success", observation: "The tool returned an answer", recommendation: "Keep the flow", citations: [0] }],
           },
-        });
+          error: null,
+        } satisfies Report);
       return fetchDefault(input, init);
     });
     renderWithProviders(<LensWorkspace {...admin} />, { searchParams: "?tab=reports&report=report-id", onUrlUpdate });
-    expect(await within(screen.getByLabelText("Report details")).findByRole("heading", { name: "What happened?" })).toBeVisible();
-    await user.click(await screen.findByRole("button", { name: "cited-trace" }));
+    expect(await screen.findByRole("heading", { name: "What happened?" })).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Support request" }));
     expect(await screen.findByRole("tab", { name: "Traces", selected: true })).toBeVisible();
     await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("trace")).toBe("cited-trace"));
   });

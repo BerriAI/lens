@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{Request, Template};
 use crate::{SourceReader, storage::ReportMetrics};
 
-pub(super) const SAMPLE_SIZE: u32 = 8;
+pub(super) const SAMPLE_SIZE: u32 = 100;
 const SYSTEM: &str = include_str!("prompt.md");
 const INVALID_REPLY: &str =
     "The analysis model returned an incomplete or invalid report. Run it again.";
