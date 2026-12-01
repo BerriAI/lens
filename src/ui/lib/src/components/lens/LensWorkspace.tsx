@@ -104,6 +104,7 @@ const PANEL = "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto";
 function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">) {
   const host = useLensHost();
   const embedded = host.surface === "embedded";
+  const [returnToReport, setReturnToReport] = useState(false);
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null);
   const accessToken = useLensAccessToken();
   const { tab, defaultTab: entryTab, lensId, setLensId, demo, settingUp, setTab, setDemo, setSetup } = useLensRoute();
@@ -388,12 +389,17 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                       )}
                     </TabsContent>
                     {canViewInvestigations && (
-                      <TabsContent value="reports" className={PANEL}>
+                      <TabsContent value="reports" keepMounted className={PANEL}>
                         <ReportsView
                           agents={agents.list.agents.map(({ name }) => name)}
+                          initialAgent={agents.agent ?? undefined}
+                          active={activeTab === "reports"}
                           demo={demo}
                           readOnly={readOnly || !isAdmin}
-                          onConfigure={showSettings}
+                          onConfigure={() => {
+                            setReturnToReport(true);
+                            showSettings();
+                          }}
                           onOpenTrace={(ref) => {
                             navigate("traces");
                             openTrace(ref);
@@ -421,6 +427,21 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                 )}
                 {workers && list && (
                   <TabsContent value="settings" keepMounted className={PANEL}>
+                    {returnToReport && (
+                      <div className="px-[var(--lens-page-gutter)] pt-3">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setTab("reports");
+                            setReturnToReport(false);
+                          }}
+                        >
+                          <ArrowLeft aria-hidden />
+                          Back to report
+                        </Button>
+                      </div>
+                    )}
                     <LensSettings
                       list={list}
                       workerReadyAction={

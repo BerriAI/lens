@@ -1,8 +1,8 @@
 export const REPORT_TEMPLATES = {
-  cost: "Where can I save money?",
-  misuse: "Where are people misusing the agent?",
-  questions: "What are the most common question types?",
-  custom: "Custom question",
+  cost: "Cost efficiency",
+  misuse: "Unexpected usage",
+  questions: "Agent workflows",
+  custom: "Custom report",
 } as const;
 
 export type ReportTemplate = keyof typeof REPORT_TEMPLATES;
@@ -10,6 +10,7 @@ export type ReportTemplate = keyof typeof REPORT_TEMPLATES;
 export interface ReportRequest {
   template: ReportTemplate;
   question: string;
+  instructions?: string;
   start: string;
   end: string;
   agents: string[];
@@ -33,7 +34,12 @@ export interface ReportMetrics {
   prompt_cache_write_tokens: number;
   recorded_spend_usd: number | null;
   traces_with_spend: number;
-  workstreams: { name: string; traces: number; tokens: number; spend: number | null }[];
+  workstreams: {
+    name: string;
+    traces: number;
+    tokens: number;
+    spend: number | null;
+  }[];
 }
 
 export interface ReportPlan {
@@ -49,6 +55,7 @@ export interface ReportSummary {
   template: ReportTemplate;
   status: "running" | "completed" | "failed";
   created_at: string;
+  completed_at?: string | null;
 }
 
 export interface ReportListing {
@@ -63,7 +70,13 @@ export interface Report extends ReportSummary {
   citations: { trace_id: string; trace_ref: string; name: string }[];
   document: {
     summary: string;
-    sections: { heading: string; observation: string; recommendation: string; citations: number[] }[];
+    sections: {
+      heading: string;
+      observation: string;
+      recommendation: string;
+      verification?: string;
+      citations: number[];
+    }[];
   } | null;
   error: string | null;
 }

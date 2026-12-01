@@ -1,20 +1,48 @@
+import { ArrowUpRight } from "lucide-react";
 import { Button } from "../../ui/button";
 import { traceShareUrl, type TraceRef } from "../traces/routing";
-import { REPORT_TEMPLATES, type Report, type ReportMetrics } from "./types";
+import type { Report, ReportMetrics, ReportRequest } from "./types";
 
 export const count = (value: number) => value.toLocaleString();
-export const money = (value: number) => new Intl.NumberFormat(undefined, {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: value !== 0 && Math.abs(value) < 0.01 ? 4 : 2,
-  maximumFractionDigits: value !== 0 && Math.abs(value) < 0.01 ? 4 : 2,
-}).format(value);
+export const money = (value: number) =>
+  new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: value !== 0 && Math.abs(value) < 0.01 ? 4 : 2,
+    maximumFractionDigits: value !== 0 && Math.abs(value) < 0.01 ? 4 : 2,
+  }).format(value);
 
-function share(value: number, total: number) {
-  return total > 0 ? new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(value / total) : "Not available";
+const date = (value: string) =>
+  new Date(value).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+
+export function reportScope(request: ReportRequest) {
+  return `${request.agents.length ? request.agents.join(", ") : "All agents"} · ${date(request.start)} – ${date(request.end)}`;
 }
 
-function figures(metrics: ReportMetrics, cost: boolean): [string, string][] {
+function filters(request: ReportRequest) {
+  return [
+    ...request.filters.map(({ key, value }) => `${key}: ${value}`),
+    ...(request.signal_id ? [`Signal: ${request.signal_id}`] : []),
+  ].join(" · ");
+}
+
+function share(value: number, total: number) {
+  return total > 0
+    ? new Intl.NumberFormat(undefined, {
+        style: "percent",
+        maximumFractionDigits: 1,
+      }).format(value / total)
+    : "Not available";
+}
+
+function figures(metrics: ReportMetrics): [string, string][] {
   return [
     ["Matching traces", count(metrics.traces)],
     ["Recorded spend", metrics.recorded_spend_usd === null ? "Not available" : money(metrics.recorded_spend_usd)],
@@ -22,24 +50,29 @@ function figures(metrics: ReportMetrics, cost: boolean): [string, string][] {
     ["Output tokens", count(metrics.output_tokens)],
     ["Tool calls", count(metrics.tool_calls)],
     ["Failed tool calls", count(metrics.tool_failures)],
-    ...(cost ? [
-      ["Retry candidates (estimated)", count(metrics.tool_retry_candidates)],
-      ["Prompt cache input tokens (where available)", count(metrics.prompt_cache_input_tokens)],
-      ["Prompt cache read tokens (where available)", count(metrics.prompt_cache_read_tokens)],
-      ["Prompt cache write tokens (where available)", count(metrics.prompt_cache_write_tokens)],
-    ] as [string, string][] : []),
+    ["Retry candidates (estimated)", count(metrics.tool_retry_candidates)],
+    ["Prompt cache input tokens (where available)", count(metrics.prompt_cache_input_tokens)],
+    ["Prompt cache read tokens (where available)", count(metrics.prompt_cache_read_tokens)],
+    ["Prompt cache write tokens (where available)", count(metrics.prompt_cache_write_tokens)],
   ];
 }
 
 function coverage(report: Report, metrics: ReportMetrics) {
-  return `Read excerpts from ${count(report.sampled_traces)} of ${count(metrics.traces)} matching traces. Root spans: ${count(metrics.traces_with_root)} of ${count(metrics.traces)} traces. Recorded spend: ${count(metrics.traces_with_spend)} of ${count(metrics.traces)} traces. Token data: ${count(metrics.model_spans_with_tokens)} of ${count(metrics.model_spans)} model spans.`;
+  return `Findings are based on excerpts from ${count(report.sampled_traces)} of ${count(metrics.traces)} matching traces. Measured totals cover the full selection; findings may not represent every trace.`;
+}
+
+function availability(metrics: ReportMetrics) {
+  return `Root spans: ${count(metrics.traces_with_root)} of ${count(metrics.traces)} traces. Recorded spend: ${count(metrics.traces_with_spend)} of ${count(metrics.traces)} traces. Token data: ${count(metrics.model_spans_with_tokens)} of ${count(metrics.model_spans)} model spans.`;
 }
 
 function workstreams(metrics: ReportMetrics) {
   const totalTokens = metrics.workstreams.reduce((sum, { tokens }) => sum + tokens, 0);
   const totalSpend = metrics.recorded_spend_usd ?? 0;
   return metrics.workstreams.map(({ name, traces, tokens, spend }) => [
-    name, share(traces, metrics.traces), share(tokens, totalTokens), spend === null ? "Not available" : share(spend, totalSpend),
+    name,
+    share(traces, metrics.traces),
+    share(tokens, totalTokens),
+    spend === null ? "Not available" : share(spend, totalSpend),
   ]);
 }
 
@@ -47,41 +80,143 @@ function ref(citation: Report["citations"][number]): TraceRef {
   return { traceId: citation.trace_id, traceRef: citation.trace_ref };
 }
 
-const WORKSTREAM_COLUMNS = ["Workstream", "Run share", "Token share", "Recorded spend share"];
-const RETRY_NOTE = "Retry candidates are inferred from ordered tool calls after a failure. They are not confirmed retries or measured savings.";
+const WORKSTREAM_COLUMNS = ["Workstream", "Trace share", "Token share", "Spend share"];
+const RETRY_NOTE =
+  "Retry candidates are inferred from ordered tool calls after a failure. They are not confirmed retries or measured savings.";
 
 export function ReportDocument({ report, onOpenTrace }: { report: Report; onOpenTrace: (trace: TraceRef) => void }) {
   const { metrics, document } = report;
   if (!metrics || !document) return <p role="alert">This report does not contain a completed document.</p>;
   const cost = report.template === "cost";
+  const highlights = [
+    ["Matching traces", count(metrics.traces)],
+    ...(cost
+      ? [
+          ["Recorded spend", metrics.recorded_spend_usd === null ? "Not available" : money(metrics.recorded_spend_usd)],
+          ["Input tokens", count(metrics.input_tokens)],
+        ]
+      : [["Tool calls", count(metrics.tool_calls)]]),
+    ["Failed tool calls", count(metrics.tool_failures)],
+  ];
   return (
-    <article className="lens-panel max-w-4xl space-y-6 p-4 sm:p-6">
-      <section className="space-y-2">
-        <h3 className="lens-section-label">TL;DR</h3>
-        <p className="text-sm">{document.summary}</p>
-      </section>
-      <section className="space-y-2">
-        <h3 className="lens-section-label">Key numbers across the full scope</h3>
-        <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {figures(metrics, cost).map(([label, value]) => (
-            <div key={label} className="rounded-md border p-3 text-sm">
-              <dt className="text-muted-foreground">{label}</dt><dd className="mt-1 text-base font-semibold tabular-nums">{value}</dd>
+    <article className="max-w-4xl space-y-7 pb-8">
+      <header className="space-y-3">
+        <h2 className="max-w-3xl text-2xl font-semibold leading-snug tracking-tight sm:text-3xl">{report.question}</h2>
+        <p className="text-sm leading-6 text-muted-foreground">{reportScope(report.request)}</p>
+        {filters(report.request) && (
+          <p className="break-words text-sm text-muted-foreground">{filters(report.request)}</p>
+        )}
+      </header>
+      {document.sections.length > 0 ? (
+        <section aria-label="Recommended changes" className="rounded-lg border bg-muted/15 px-5">
+          <h3 className="pt-5 text-base font-semibold">Recommended changes</h3>
+          <ol className="divide-y">
+            {document.sections.map((section, index) => (
+              <li key={index} className="flex gap-4 py-4">
+                <span aria-hidden className="pt-0.5 text-sm text-muted-foreground tabular-nums">
+                  {index + 1}.
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <h4 className="text-sm font-semibold leading-6">
+                    <a
+                      href={`#report-finding-${index}`}
+                      className="inline-flex items-center gap-2 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      {section.heading}
+                      <ArrowUpRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                    </a>
+                  </h4>
+                  <p className="max-w-3xl text-sm leading-6 text-muted-foreground">{section.recommendation}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : (
+        <p className="max-w-3xl text-base leading-7">{document.summary}</p>
+      )}
+      <section aria-label="Report measurements" className="space-y-4">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 border-y py-5 sm:flex sm:flex-wrap sm:gap-x-10">
+          {highlights.map(([label, value]) => (
+            <div key={label}>
+              <dt className="text-xs text-muted-foreground">{label}</dt>
+              <dd className="mt-1 text-xl font-semibold tracking-tight tabular-nums">{value}</dd>
             </div>
           ))}
         </dl>
-        {cost && <p className="text-xs text-muted-foreground">{RETRY_NOTE}</p>}
+        <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
+          {coverage(report, metrics)}
+          {cost && ` Spend is recorded for ${count(metrics.traces_with_spend)} of ${count(metrics.traces)} traces.`}
+        </p>
       </section>
+      <div className="max-w-3xl space-y-8">
+        {document.sections.map((section, index) => (
+          <section id={`report-finding-${index}`} className="scroll-mt-6 space-y-3" key={index}>
+            <h3 className="text-lg font-semibold tracking-tight">{section.heading}</h3>
+            <p className="text-sm leading-7">{section.observation}</p>
+            {section.verification && (
+              <div className="border-l-2 border-primary/30 pl-4 text-sm leading-7">
+                <p className="text-muted-foreground">
+                  <span className="font-medium text-foreground">Check the result: </span>
+                  {section.verification}
+                </p>
+              </div>
+            )}
+            <ul aria-label={`Evidence for ${section.heading}`} className="space-y-1 pt-1">
+              {Array.from(new Set(section.citations)).map((id) => {
+                const citation = report.citations[id];
+                return (
+                  citation && (
+                    <li key={id}>
+                      <Button
+                        size="sm"
+                        variant="link"
+                        className="h-auto max-w-full justify-start gap-2 px-0 py-1 text-left font-normal whitespace-normal"
+                        onClick={() => onOpenTrace(ref(citation))}
+                      >
+                        <ArrowUpRight aria-hidden className="size-3.5 shrink-0" />
+                        <span className="break-words">{citation.name.trim() || `Trace ${id + 1}`}</span>
+                      </Button>
+                    </li>
+                  )
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
       {cost && metrics.workstreams.length > 0 && (
-        <section className="space-y-2">
-          <h3 className="lens-section-label">Workstreams</h3>
+        <section className="space-y-3 border-t pt-6">
+          <h3 className="font-semibold">Where the work and spend go</h3>
+          <p className="text-sm text-muted-foreground">
+            Shares of measured activity across the selected traces. Spend shares use recorded cost only.
+          </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead><tr>{WORKSTREAM_COLUMNS.map((column) => <th scope="col" key={column} className="border-b p-2 font-medium">{column}</th>)}</tr></thead>
+              <thead>
+                <tr>
+                  {WORKSTREAM_COLUMNS.map((column, index) => (
+                    <th
+                      scope="col"
+                      key={column}
+                      className={`border-b py-3 pr-4 font-medium text-muted-foreground ${index ? "text-right" : ""}`}
+                    >
+                      {column}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
               <tbody>
                 {workstreams(metrics).map(([name, ...cells]) => (
                   <tr key={name}>
-                    <th scope="row" className="border-b p-2 font-medium">{name}</th>
-                    {cells.map((cell, index) => <td key={WORKSTREAM_COLUMNS[index + 1]} className="border-b p-2 tabular-nums">{cell}</td>)}
+                    <th scope="row" className="border-b py-3 pr-4 font-medium">
+                      {name}
+                    </th>
+                    {cells.map((cell, index) => (
+                      <td key={WORKSTREAM_COLUMNS[index + 1]} className="border-b py-3 pr-4 text-right tabular-nums">
+                        {cell}
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -89,29 +224,30 @@ export function ReportDocument({ report, onOpenTrace }: { report: Report; onOpen
           </div>
         </section>
       )}
-      {document.sections.map((section, index) => (
-        <section className="space-y-2 border-t pt-4 text-sm" key={index}>
-          <h3 className="font-semibold">{section.heading}</h3>
-          <p><strong>Evidence from sampled traces:</strong> {section.observation}</p>
-          <p><strong>Recommendation (estimated):</strong> {section.recommendation}</p>
-          <ul aria-label="Cited traces" className="flex flex-wrap gap-2">
-            {Array.from(new Set(section.citations)).map((id) => {
-              const citation = report.citations[id];
-              return citation && (
-                <li key={id}>
-                  <Button size="sm" variant="outline" onClick={() => onOpenTrace(ref(citation))} title={citation.trace_id}>
-                    {citation.trace_id}
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
-      <section className="space-y-2 border-t pt-4 text-sm">
-        <h3 className="lens-section-label">Coverage</h3>
-        <p className="text-muted-foreground">{coverage(report, metrics)}</p>
-      </section>
+      <details className="space-y-4 border-t pt-5 text-sm">
+        <summary className="cursor-pointer font-medium">Scope, instructions, and measurement details</summary>
+        <div className="space-y-5 pt-4 text-muted-foreground">
+          {document.sections.length > 0 && <p className="leading-6">{document.summary}</p>}
+          <p>
+            Generated {date(report.created_at)}. {availability(metrics)}
+          </p>
+          {report.request.instructions && (
+            <div className="space-y-2">
+              <h3 className="font-medium text-foreground">What this report looked for</h3>
+              <p className="whitespace-pre-line leading-6">{report.request.instructions}</p>
+            </div>
+          )}
+          <dl className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
+            {figures(metrics).map(([label, value]) => (
+              <div className="flex justify-between gap-4" key={label}>
+                <dt>{label}</dt>
+                <dd className="text-right text-foreground tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="leading-6">{RETRY_NOTE}</p>
+        </div>
+      </details>
     </article>
   );
 }
@@ -121,34 +257,73 @@ const markdownText = (value: string) => value.replace(/[\r\n]+/g, " ").replace(/
 export function reportMarkdown(report: Report, location: Pick<Location, "origin" | "pathname" | "search">) {
   const { metrics, document } = report;
   if (!metrics || !document) return "";
-  const cost = report.template === "cost";
   const rows = (entries: string[][]) => entries.map((row) => `| ${row.map(markdownText).join(" | ")} |`);
   return [
-    `# ${markdownText(report.question)}`, "",
-    `Template: ${markdownText(REPORT_TEMPLATES[report.template])}`, "",
-    `Scope: ${report.request.start} to ${report.request.end}`, "",
-    "## TL;DR", "", markdownText(document.summary), "",
-    "## Key numbers across the full scope", "",
-    ...figures(metrics, cost).map(([label, value]) => `- ${label}: ${value}`), "",
-    ...(cost ? [RETRY_NOTE, ""] : []),
-    ...(cost && metrics.workstreams.length > 0 ? [
-      "## Workstreams", "", ...rows([WORKSTREAM_COLUMNS, WORKSTREAM_COLUMNS.map(() => "---"), ...workstreams(metrics)]), "",
-    ] : []),
-    ...document.sections.flatMap(({ heading, observation, recommendation, citations }) => [
-      `## ${markdownText(heading)}`, "",
-      `**Evidence from sampled traces:** ${markdownText(observation)}`, "",
-      `**Recommendation (estimated):** ${markdownText(recommendation)}`, "",
+    `# ${markdownText(report.question)}`,
+    "",
+    `Agents: ${markdownText(report.request.agents.join(", ") || "All agents")}`,
+    "",
+    `Time window (UTC): ${report.request.start} to ${report.request.end}`,
+    "",
+    ...(filters(report.request) ? [`Filters: ${markdownText(filters(report.request))}`, ""] : []),
+    ...(document.sections.length
+      ? [
+          "## Recommended changes",
+          "",
+          ...document.sections.flatMap((section, index) => [
+            `${index + 1}. **${markdownText(section.heading)}** ${markdownText(section.recommendation)}`,
+            "",
+          ]),
+        ]
+      : [markdownText(document.summary), ""]),
+    coverage(report, metrics),
+    "",
+    ...document.sections.flatMap(({ heading, observation, verification, citations }) => [
+      `## ${markdownText(heading)}`,
+      "",
+      markdownText(observation),
+      "",
+      ...(verification ? [`**How to check:** ${markdownText(verification)}`, ""] : []),
       ...Array.from(new Set(citations)).flatMap((id) => {
         const citation = report.citations[id];
-        return citation ? [`- [${markdownText(citation.trace_id)}](<${traceShareUrl(ref(citation), location)}>)`] : [];
-      }), "",
+        return citation
+          ? [
+              `- [${markdownText(citation.name.trim() || `Trace ${id + 1}`)}](<${traceShareUrl(ref(citation), location)}>)`,
+            ]
+          : [];
+      }),
+      "",
     ]),
-    "## Coverage", "", coverage(report, metrics), "",
+    ...(report.template === "cost" && metrics.workstreams.length > 0
+      ? [
+          "## Where the work and spend go",
+          "",
+          "Shares of measured activity. Spend shares use recorded cost only.",
+          "",
+          ...rows([WORKSTREAM_COLUMNS, WORKSTREAM_COLUMNS.map(() => "---"), ...workstreams(metrics)]),
+          "",
+        ]
+      : []),
+    "## Measurement details",
+    "",
+    `Generated: ${report.created_at}`,
+    "",
+    availability(metrics),
+    "",
+    ...figures(metrics).map(([label, value]) => `- ${label}: ${value}`),
+    "",
+    RETRY_NOTE,
+    "",
+    ...(report.request.instructions
+      ? ["## Report instructions", "", markdownText(report.request.instructions), ""]
+      : []),
   ].join("\n");
 }
 
 export function downloadReport(report: Report) {
-  const blob = new Blob([reportMarkdown(report, window.location)], { type: "text/markdown;charset=utf-8" });
+  const blob = new Blob([reportMarkdown(report, window.location)], {
+    type: "text/markdown;charset=utf-8",
+  });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

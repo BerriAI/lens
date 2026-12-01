@@ -73,9 +73,9 @@ enum Template {
 impl Template {
     fn question(self) -> &'static str {
         match self {
-            Self::Cost => "Where can I save money?",
-            Self::Misuse => "Where are people misusing the agent?",
-            Self::Questions => "What are the most common question types?",
+            Self::Cost => "How can we make our agents more cost-efficient?",
+            Self::Misuse => "How are people using our agents outside their intended purpose?",
+            Self::Questions => "What work are people using our agents for?",
             Self::Custom => "",
         }
     }
@@ -87,6 +87,8 @@ struct Request {
     template: Template,
     #[serde(default)]
     question: String,
+    #[serde(default)]
+    instructions: String,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
     #[serde(default)]
@@ -100,15 +102,19 @@ struct Request {
 
 impl Request {
     fn question(&self) -> &str {
-        match self.template {
-            Template::Custom => self.question.trim(),
-            template => template.question(),
+        if self.question.trim().is_empty() {
+            self.template.question()
+        } else {
+            self.question.trim()
         }
     }
 
     fn validate(&self, now: DateTime<Utc>) -> Result<(), Error> {
         if self.question().is_empty() || self.question().len() > 2000 {
             return Err(Error::Invalid("Enter a question of up to 2,000 bytes"));
+        }
+        if self.instructions.len() > 8000 {
+            return Err(Error::Invalid("Keep report instructions under 8,000 bytes"));
         }
         if self.start.timestamp() < 0
             || self.end > now + TimeDelta::minutes(1)
@@ -154,6 +160,8 @@ struct Summary {
     template: Template,
     status: Status,
     created_at: DateTime<Utc>,
+    #[serde(default)]
+    completed_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -317,6 +325,7 @@ async fn create<R: SessionRepository + 'static>(
         template: request.template,
         status: Status::Running,
         created_at: now,
+        completed_at: None,
     };
     let mut report = Report {
         summary: summary.clone(),
@@ -343,21 +352,26 @@ async fn create<R: SessionRepository + 'static>(
                 report.error = Some("The report ran out of time. Try a smaller scope.".into());
             }
         }
-        let write = async {
-            let snapshot = app.store.read(&key).await?;
-            app.store
-                .commit(vec![Change {
-                    previous: snapshot,
-                    value: serde_json::to_value(&report)?,
-                }])
-                .await?;
-            Ok::<_, Error>(())
-        };
-        if write.await.is_err() {
+        report.summary.completed_at = Some(Utc::now());
+        if save(&app, &report).await.is_err() {
             tracing::warn!(%id, "Could not save the completed report");
         }
     });
     Ok((StatusCode::ACCEPTED, Json(summary)))
+}
+
+async fn save<R: SessionRepository>(app: &App<R>, report: &Report) -> Result<(), Error> {
+    let snapshot = app
+        .store
+        .read(&format!("{PREFIX}{}", report.summary.id))
+        .await?;
+    app.store
+        .commit(vec![Change {
+            previous: snapshot,
+            value: serde_json::to_value(report)?,
+        }])
+        .await?;
+    Ok(())
 }
 
 async fn execute<R: SessionRepository>(app: &App<R>, report: &mut Report) {
@@ -365,7 +379,12 @@ async fn execute<R: SessionRepository>(app: &App<R>, report: &mut Report) {
     report.sampled_traces = plan.sampled_traces;
     report.metrics = Some(plan.metrics);
     let result = match prepared {
-        Some(prepared) => analysis::complete(prepared).await,
+        Some(prepared) => {
+            if save(app, report).await.is_err() {
+                tracing::warn!(id = %report.summary.id, "Could not save report progress");
+            }
+            analysis::complete(prepared).await
+        }
         None => Err(plan.issue.unwrap_or("Could not prepare the report.")),
     };
     match result {
@@ -463,4 +482,42 @@ async fn prepare<R: SessionRepository>(
         Err(error) => plan.issue = Some(error),
     }
     (plan, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::editable_template("cost", "Which coding task should we change?", None, true)]
+    #[case::legacy_template("cost", "", None, true)]
+    #[case::empty_custom("custom", "", None, false)]
+    #[case::instructions("custom", "What should we change?", Some("Inspect handoffs.".into()), true)]
+    #[case::long_instructions("custom", "What should we change?", Some("x".repeat(8001)), false)]
+    fn request_keeps_edits_and_accepts_older_clients(
+        #[case] template: &str,
+        #[case] question: &str,
+        #[case] instructions: Option<String>,
+        #[case] valid: bool,
+    ) {
+        let now = Utc::now();
+        let mut payload = json!({
+            "template": template, "question": question,
+            "start": now - TimeDelta::days(1), "end": now, "budget_usd": 0.25,
+        });
+        if let Some(instructions) = instructions {
+            payload["instructions"] = json!(instructions);
+        }
+        let request: Request = serde_json::from_value(payload).unwrap();
+        assert_eq!(request.validate(now).is_ok(), valid);
+        assert_eq!(
+            request.question(),
+            if question.is_empty() {
+                request.template.question()
+            } else {
+                question
+            }
+        );
+    }
 }

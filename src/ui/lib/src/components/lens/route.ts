@@ -45,11 +45,32 @@ const LENS_PARSERS = {
 };
 
 const ISSUE_PARSERS = { issue: parseAsString };
-const REPORT_PARSERS = { report: parseAsString };
+const REPORT_PARSERS = {
+  report: parseAsString,
+  report_view: parseAsStringLiteral(["generate"]),
+  report_template: parseAsString,
+};
 
 export function useReportRoute() {
-  const [{ report }, setParams] = useQueryStates(REPORT_PARSERS, { history: "push" });
-  return { report, select: (id: string | null) => void setParams({ report: id }) };
+  const [{ report, report_view, report_template }, setParams] = useQueryStates(REPORT_PARSERS, { history: "push" });
+  return {
+    report,
+    generating: report_view === "generate",
+    template: report_template,
+    choose: (id: string) =>
+      void setParams({
+        report: null,
+        report_view: "generate",
+        report_template: id,
+      }),
+    generate: () =>
+      void setParams({
+        report: null,
+        report_view: "generate",
+        report_template: null,
+      }),
+    select: (id: string | null) => void setParams({ report: id, report_view: null, report_template: null }),
+  };
 }
 
 const INBOX_PARSERS = {
@@ -224,8 +245,10 @@ const preserveInvestigationTab = (tab: LensTab | null, lens: string | null) =>
 
 /** Lens navigation lives in the URL, sample session included, so any view is a shareable link. */
 export function useLensRoute(): LensRoute {
-  const [{ tab, lens, demo, setup, issue, report, dataset, eval: evaluation, eval_run, findings_view }, setParams] =
-    useQueryStates(SESSION_PARSERS, { history: "push" });
+  const [
+    { tab, lens, demo, setup, issue, report, report_view, dataset, eval: evaluation, eval_run, findings_view },
+    setParams,
+  ] = useQueryStates(SESSION_PARSERS, { history: "push" });
   const defaultTab: LensTab = lens
     ? "investigations"
     : issue
@@ -234,7 +257,7 @@ export function useLensRoute(): LensRoute {
         ? "evals"
         : dataset
           ? "datasets"
-          : report
+          : report || report_view
             ? "reports"
             : "traces";
   const setTab = useCallback((next: LensTab) => void setParams({ tab: next, findings_view: null }), [setParams]);

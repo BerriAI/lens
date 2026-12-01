@@ -1909,3 +1909,51 @@ it("caps only unread Findings at 9+ and remembers opening one across a reload", 
     within(screen.getByRole("row", { name: "Failure 0", exact: true })).queryByLabelText("Unread"),
   ).not.toBeInTheDocument();
 });
+
+it("preserves a report draft through model setup and refreshes readiness on return", async () => {
+  let configured = false;
+  network.mockImplementation(async (input, init) => {
+    const { path } = await readRequest(input, init);
+    if (path === "/lens/admin/reports") return Response.json({ configured, reports: [] });
+    if (path === "/lens/admin/reports/plan")
+      return Response.json({
+        metrics: { traces: 12 },
+        sampled_traces: 8,
+        estimated_cost_usd: 0.02,
+        issue: null,
+      });
+    if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
+    if (path === "/v1/traces/agents") return Response.json({ agents: [] });
+    if (path === "/lens/admin/signals") return Response.json({ signals: [] });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(
+    <LensHostProvider host={{ surface: "standalone" }}>
+      <LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />
+    </LensHostProvider>,
+    {
+      searchParams: "?tab=reports&report_view=generate&report_template=custom",
+    },
+  );
+  const user = userEvent.setup();
+  const question = await screen.findByRole("textbox", {
+    name: "Question",
+    exact: true,
+  });
+  fireEvent.change(question, {
+    target: { value: "Which handoffs should we fix first?" },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "What to look for" }), {
+    target: { value: "Check permission failures." },
+  });
+  await user.click(screen.getByRole("button", { name: "Set up analysis" }));
+  expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeVisible();
+  configured = true;
+  await user.click(screen.getByRole("button", { name: "Back to report" }));
+  expect(screen.getByRole("textbox", { name: "Question", exact: true })).toHaveValue(
+    "Which handoffs should we fix first?",
+  );
+  expect(screen.getByRole("textbox", { name: "What to look for" })).toHaveValue("Check permission failures.");
+  expect(await screen.findByText("12 matching traces · 8 sampled for analysis")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Generate report" })).toBeEnabled();
+});
