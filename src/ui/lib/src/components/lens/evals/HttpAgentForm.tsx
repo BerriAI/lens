@@ -30,9 +30,7 @@ export function HttpAgentForm({
   return (
     <div className="grid gap-4">
       <p className="text-xs leading-5 text-muted-foreground">
-        Lens saves this mapping. Its HTTP runner calls your agent from your
-        machine or CI. After saving, set up the URL and authentication in your
-        local connection profile
+        Lens saves the shape of the request and response. After saving, choose how to run the eval
       </p>
       {text("Connection profile name", "connection")}
       <div className="grid gap-3 sm:grid-cols-2">

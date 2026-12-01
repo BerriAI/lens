@@ -6,7 +6,15 @@ Use a server and [SDK](../src/sdk/README.md#run-a-saved-eval) that support contr
 
 In the Lens UI, open **Evals > New eval** and choose **HTTP API** under **Agent execution**. Select a dataset, name the local connection profile, and enter the POST path, request JSON, input pointers and output pointer. Choose polling for an API that returns a job ID. Add a trace mapping only when the agent exports matching traces
 
-After saving, **Connect your agent API** generates the connection profile and named-run command. Enter the agent origin and choose authentication, then copy the profile into your project's `pyproject.toml` and set the indicated environment variables. These local connection settings are not saved in Lens. **API setup** reopens the instructions on an existing eval. GitHub setup generates a workflow using `eval-name` for HTTP evals, without a Python task callback
+After saving, select **Run from CLI** to generate the connection profile and named-run command. Enter the agent origin and choose authentication, then copy the profile into your project's `pyproject.toml` and set the indicated environment variables. The connection settings stay in your project. GitHub setup generates a workflow using `eval-name` for HTTP evals, without a Python task callback
+
+## Choose where to run a saved HTTP eval
+
+Open **Evals** and select the saved eval. **Run from CLI** shows the connection profile and the command for your project or CI job
+
+A workspace with an installed endpoint runner can also offer **Invoke agent endpoint**. Select a registered deployment and click once. Lens opens the run returned by the workspace, where you can follow the trials, inspect failed checks and open a tool trace. Open the run details to see which dataset revision the runner used. GitHub Actions remains available for teams using a connected workflow
+
+The standalone Lens server supplies the CLI path. Endpoint execution requires a workspace integration. The browser sends a deployment identifier and an idempotency key to its own workspace. Agent credentials and endpoint selection stay with the integration
 
 ## An agent that returns its answer immediately
 

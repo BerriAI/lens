@@ -28,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../../ui/dialog";
+import { EndpointRunActions } from "./runs/EndpointRunActions";
 import { HttpAgentSetup } from "./runs/HttpAgentSetup";
 import { useDatasets } from "../datasets/api";
 import type { DatasetSummary } from "../datasets/types";
@@ -311,6 +312,7 @@ function EvalPage({
   const definition = useEvalDefinition(name);
   const datasets = useDatasets();
   const [apiSetup, setApiSetup] = useState(false);
+  const [startingEndpoint, setStartingEndpoint] = useState(false);
   if (definition.isPending) return loading("Loading eval…");
   if (definition.error) return failed("Couldn't load eval", definition.error);
   const spec = definition.data.spec;
@@ -321,13 +323,13 @@ function EvalPage({
         title={name}
         actions={
           spec.agent_io ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setApiSetup(true)}
-            >
-              API setup
-            </Button>
+            <EndpointRunActions
+              key={definition.data.name}
+              definition={definition.data}
+              onCli={() => setApiSetup(true)}
+              onStarting={setStartingEndpoint}
+              onOpen={onOpenRun}
+            />
           ) : undefined
         }
         navigation={
@@ -375,6 +377,7 @@ function EvalPage({
       </LensPageHeader>
       <RunsTab
         definition={definition.data}
+        startingEndpoint={startingEndpoint}
         datasetName={dataset?.name ?? spec.dataset_id}
         revision={spec.revision ?? dataset?.revision ?? 1}
         onOpen={onOpenRun}
@@ -383,7 +386,7 @@ function EvalPage({
         <Dialog open onOpenChange={setApiSetup}>
           <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
             <DialogHeader>
-              <DialogTitle>API setup</DialogTitle>
+              <DialogTitle>Run from CLI</DialogTitle>
               <DialogDescription>
                 Run this saved eval from your machine or CI
               </DialogDescription>

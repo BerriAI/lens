@@ -38,6 +38,7 @@ const api = createApiClient({
 });
 const sessionSchema = z.object({
   user_id: z.string(),
+  endpoint_evals: z.boolean().optional(),
   user_name: z.string().optional(),
   user_role: z.string(),
 });
@@ -157,6 +158,7 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
           auth,
           session.data.user_role,
         )}
+        endpointEvals={session.data.endpoint_evals}
         userRole={session.data.user_role}
         readOnly={session.data.user_role === "proxy_admin_viewer"}
         user={
@@ -242,12 +244,14 @@ function HostedUnavailable({
 
 function Surface({
   accessToken = "",
+  endpointEvals,
   signalGuardrails,
   userRole,
   readOnly,
   user,
 }: {
   accessToken?: string;
+  endpointEvals?: boolean;
   signalGuardrails?: LensHost["signalGuardrails"];
   userRole: string;
   readOnly: boolean;
@@ -259,6 +263,7 @@ function Surface({
       <LensHostProvider
         host={{
           analysis: "deployment",
+          endpointEvals,
           signalGuardrails,
           surface:
             Boolean(accessToken) || Boolean(forcedTheme)

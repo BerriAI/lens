@@ -6,6 +6,7 @@ import { renderWithLens, stubGateway, type GatewayRequest } from "../../../../te
 import { LensServicesProvider } from "../data/LensServices";
 import { createLensDemo } from "../data/demo/createLensDemo";
 import type { Dataset, DatasetSummary } from "../datasets/types";
+import { LensHostProvider } from "../../../host/LensHost";
 import { EvalsView } from "./EvalsView";
 import { RunsTab } from "./runs/RunsTab";
 import { diff, evalRun, httpAgentIo, runCase, step, summary, trial } from "./runs/testRuns";
@@ -295,6 +296,7 @@ describe("Evals", () => {
     expect(written).toBeDefined();
     const [input, init] = written!;
     expect(new Headers(input instanceof Request ? input.headers : init?.headers).get("X-Lens-Contract")).toBe("2");
+    await user.click(screen.getByRole("button", { name: "Run from CLI" }));
     const setup = await screen.findByRole("region", { name: "HTTP API runner setup" });
     expect(within(setup).getByText(/uv run lens eval --name 'api-regressions'/)).toBeVisible();
     fireEvent.change(within(setup).getByRole("textbox", { name: "Agent origin" }), { target: { value: "https://agent.example.com" } });
@@ -302,8 +304,58 @@ describe("Evals", () => {
     expect(within(setup).getByText(/auth = "none"/)).toBeVisible();
     expect(within(setup).getByText(/export AGENT_BASE_URL='https:\/\/agent.example.com'/)).toBeVisible();
     expect(proxy.put).toHaveBeenCalledOnce();
-    await user.click(screen.getByRole("button", { name: "API setup" }));
-    expect(await screen.findByRole("dialog", { name: "API setup" })).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "Run from CLI" })).toBeVisible();
+  });
+
+  it("submits the chosen endpoint once and opens the returned run", async () => {
+    const user = userEvent.setup();
+    const saved = { ...definition, spec: { ...definition.spec, agent_io: httpAgentIo } };
+    const onUrlUpdate = vi.fn();
+    proxy.get.mockImplementation((path, request) => {
+      if (path === "/lens/evals/agent-regressions") return saved;
+      if (path.endsWith("/endpoints")) return [{ id: "stable", label: "Stable" }, { id: "candidate", label: "Candidate" }];
+      return serve(path, request);
+    });
+    proxy.post.mockImplementation((path) => {
+      if (path === "/lens/evals/agent-regressions/invoke") return { run_id: redRun.id };
+      throw new Error("Unexpected endpoint");
+    });
+    renderWithLens(<LensHostProvider host={{ endpointEvals: true }}><EvalsView /></LensHostProvider>, { searchParams: evalPage, onUrlUpdate });
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Agent deployment" }), "candidate");
+    await user.click(screen.getByRole("button", { name: "Invoke agent endpoint" }));
+    await waitFor(() => expect(onUrlUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      searchParams: expect.any(URLSearchParams),
+    })));
+    expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("eval_run")).toBe(redRun.id);
+    expect(proxy.post).toHaveBeenCalledExactlyOnceWith("/lens/evals/agent-regressions/invoke", expect.objectContaining({
+      body: { deployment: "candidate" },
+    }));
+  });
+
+  it.each([
+    { enabled: true, readOnly: true },
+    { enabled: false, readOnly: false },
+  ])("keeps CLI available without requesting deployments when endpointEvals=$enabled and readOnly=$readOnly", async ({ enabled, readOnly }) => {
+    const saved = { ...definition, spec: { ...definition.spec, agent_io: httpAgentIo } };
+    proxy.get.mockImplementation((path, request) => path === "/lens/evals/agent-regressions" ? saved : serve(path, request));
+    renderWithLens(<LensHostProvider host={{ endpointEvals: enabled }}><EvalsView /></LensHostProvider>, {
+      searchParams: evalPage, onboarding: { readOnly },
+    });
+    expect(await screen.findByRole("button", { name: "Run from CLI" })).toBeEnabled();
+    expect(proxy.get.mock.calls.some(([path]) => path.endsWith("/endpoints"))).toBe(false);
+    expect(screen.queryByRole("button", { name: "Invoke agent endpoint" })).not.toBeInTheDocument();
+  });
+
+  it("explains when the runner has no deployment for this eval", async () => {
+    const saved = { ...definition, spec: { ...definition.spec, agent_io: httpAgentIo } };
+    proxy.get.mockImplementation((path, request) => {
+      if (path === "/lens/evals/agent-regressions") return saved;
+      if (path.endsWith("/endpoints")) return [];
+      return serve(path, request);
+    });
+    renderWithLens(<LensHostProvider host={{ endpointEvals: true }}><EvalsView /></LensHostProvider>, { searchParams: evalPage });
+    expect(await screen.findByText("No deployment is connected to this eval.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Run from CLI" })).toBeEnabled();
   });
 
   it("opens GitHub setup for an eval with no runs, then opens the first run once it arrives", async () => {
