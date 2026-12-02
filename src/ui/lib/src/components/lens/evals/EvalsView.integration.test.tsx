@@ -178,6 +178,31 @@ describe("Evals", () => {
     } }));
   });
 
+  it("requires a reply field when an imported reply may be a string or an object", async () => {
+    const user = userEvent.setup();
+    const field = { type: "string" };
+    const json = (schema: object) => ({ content: { "application/json": { schema } } });
+    const post = {
+      requestBody: json({ type: "object", properties: { input: field } }),
+      responses: { 200: json({ oneOf: [field, { type: "object", properties: { answer: field, summary: field } }] }) },
+    };
+    const file = new File([JSON.stringify({ openapi: "3.1.0", info: { title: "Agent", version: "1" },
+      servers: [{ url: "https://agent.example.com" }], paths: { "/invoke": { post } },
+    })], "agent.json", { type: "application/json" });
+    proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
+      ? { endpoints: [], datasets: [], supports_sample_config: true } : serve(path, request));
+    renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>);
+    await user.click(screen.getByRole("button", { name: "Register agent endpoint" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(await dialog.findByText("Import OpenAPI or Swagger file"));
+    await user.upload(dialog.getByLabelText("API specification (JSON or YAML)"), file);
+    expect(await dialog.findByText(/Choose the question and reply fields/)).toBeVisible();
+    const submit = dialog.getByRole("button", { name: "Test and register" });
+    expect(submit).toBeDisabled();
+    fireEvent.change(dialog.getByRole("combobox", { name: "Output field in response" }), { target: { value: "/answer" } });
+    expect(submit).toBeEnabled();
+  });
+
   it("saves an endpoint name and optional JSON field mappings after a successful sample", async () => {
     const user = userEvent.setup();
     const url = "https://support.example.com/invoke";

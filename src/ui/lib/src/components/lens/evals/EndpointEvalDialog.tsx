@@ -146,7 +146,7 @@ function RegisterEndpoint({
     ...savedEndpoint?.mapping, ...edits,
   };
   const [key, setKey] = useState(() => crypto.randomUUID());
-  const missingField = imported && (!mapping.input_pointer || (!mapping.output_pointer && !imported.outputs.includes("")));
+  const missingField = imported && (!mapping.input_pointer || (!mapping.output_pointer && !imported.wholeResponse));
   const register = useMutation({
     mutationFn: () => {
       if (!mapping.input_pointer || !jsonPointer.safeParse(mapping.input_pointer).success || !jsonPointer.safeParse(mapping.output_pointer).success)
@@ -215,7 +215,7 @@ function RegisterEndpoint({
             {field === "input_pointer" ? "Input field in request" : "Output field in response"}
             <Input className="font-mono text-xs" value={mapping[field]} disabled={register.isPending}
               list={imported ? `spec-${field}` : undefined}
-              placeholder={field === "output_pointer" && imported?.outputs.includes("") ? "Entire JSON response" : undefined}
+              placeholder={field === "output_pointer" && imported?.wholeResponse ? "Entire JSON response" : undefined}
               onChange={(e) => { setEdits({ ...edits, [field]: e.target.value }); changed(); }} />
             {imported && <datalist id={`spec-${field}`}>
               {(field === "input_pointer" ? imported.inputs : imported.outputs).map((p) => <option key={p} value={p} />)}

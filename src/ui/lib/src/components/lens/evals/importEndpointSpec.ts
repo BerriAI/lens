@@ -7,6 +7,7 @@ export type EndpointOperation = {
   url: string;
   inputs: string[];
   outputs: string[];
+  wholeResponse: boolean;
   mapping: EndpointMapping;
 };
 
@@ -92,12 +93,14 @@ function deployment(servers: unknown, path: string): string {
 }
 
 export function importEndpointSpec(text: string): EndpointOperation[] {
-  let source: Fields;
+  let parsed: Fields;
   try {
-    source = fields(normalize(text));
+    parsed = fields(normalize(text));
   } catch {
     throw new Error("Check the JSON or YAML syntax and try again");
   }
+  const source =
+    parsed.swagger === 2 ? { ...parsed, swagger: "2.0" } : parsed;
   if (
     source.swagger !== "2.0" &&
     !(
@@ -157,6 +160,7 @@ export function importEndpointSpec(text: string): EndpointOperation[] {
           name: typeof name === "string" ? name.slice(0, 80) : "",
           inputs,
           outputs,
+          wholeResponse: outputs.length === 1 && outputs[0] === "",
           mapping: {
             input_pointer: suggestedPointer(inputs, "/input"),
             output_pointer: suggestedPointer(outputs, "/output"),

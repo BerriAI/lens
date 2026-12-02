@@ -60,6 +60,9 @@ export function EndpointSpecImport({
           type="file"
           accept=".json,.yaml,.yml"
           disabled={disabled || reading}
+          onClick={(event) => {
+            event.currentTarget.value = "";
+          }}
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void read(file);

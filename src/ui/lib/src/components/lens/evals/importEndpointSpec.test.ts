@@ -74,11 +74,43 @@ definitions:
     );
     expect(result.url).toBe("https://west.example.com/invoke");
     expect(result.outputs).toEqual([""]);
+    expect(result.wholeResponse).toBe(true);
     expect(result.mapping).toEqual({
       input_pointer: "/input",
       output_pointer: "",
       include_request_id: false,
     });
+  });
+
+  it("accepts an unquoted YAML Swagger 2.0 version", () => {
+    const [result] = importEndpointSpec(`swagger: 2.0
+info: {title: Support, version: '1'}
+host: agent.example.com
+schemes: [https]
+paths:
+  /invoke:
+    post:
+      consumes: [application/json]
+      produces: [application/json]
+      parameters:
+        - {in: body, name: body, schema: {type: object, properties: {input: {type: string}}}}
+      responses:
+        '200': {description: OK, schema: {type: string}}
+`);
+    expect(result).toMatchObject({
+      url: "https://agent.example.com/invoke",
+      mapping: { input_pointer: "/input", output_pointer: "" },
+    });
+  });
+
+  it("does not treat an ambiguous reply that may also be a string as the whole response", () => {
+    const reply = { oneOf: [string, object({ answer: string, summary: string })] };
+    const [result] = importEndpointSpec(
+      source({ ...post, responses: { 200: body(reply) } }),
+    );
+    expect(result.outputs).toEqual(["", "/answer", "/summary"]);
+    expect(result.wholeResponse).toBe(false);
+    expect(result.mapping.output_pointer).toBe("");
   });
 
   it("keeps ambiguous options for review and asks for the URL when the spec has a relative server", () => {
