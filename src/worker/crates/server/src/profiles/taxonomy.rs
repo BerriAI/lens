@@ -24,7 +24,9 @@ use super::{App, ProfileHttpError, ProfileStore, ProfileStoreError, scope, taxon
 use crate::{auth, routing::PublicRoutes};
 
 mod continuous;
-pub use continuous::{categories as update_categories, start as start_continuous};
+pub use continuous::{
+    categories as update_categories, start as start_continuous, start_work_types,
+};
 
 pub const DEFAULT_SETTINGS_ID: &str = "defaults";
 
@@ -148,6 +150,8 @@ pub enum TransitionError {
     InvalidEdit,
     #[error("Discovery reads between 20 and 500 runs from a non-empty range")]
     InvalidSize,
+    #[error("Work types start classifying from a time that has already passed")]
+    InvalidStart,
     #[error("Discovery needs at least 20 eligible runs in this range")]
     TooFewRuns,
     #[error("Turn on task discovery for this agent first")]
@@ -164,6 +168,8 @@ pub enum TransitionError {
     AlreadyClassifying,
     #[error("This draft has no discovery range to classify")]
     NoRange,
+    #[error("This agent already has task categories")]
+    AlreadyActive,
 }
 
 fn complete_choice(choice: &DiscoveryModelChoice) -> bool {
@@ -665,6 +671,9 @@ impl From<TransitionError> for ProfileHttpError {
             TransitionError::InvalidSize => ProfileHttpError::Invalid(
                 "Discovery reads between 20 and 500 runs from a non-empty range",
             ),
+            TransitionError::InvalidStart => ProfileHttpError::Invalid(
+                "Work types start classifying from a time that has already passed",
+            ),
             TransitionError::TooFewRuns => {
                 ProfileHttpError::Invalid("Discovery needs at least 20 eligible runs in this range")
             }
@@ -691,6 +700,9 @@ impl From<TransitionError> for ProfileHttpError {
             TransitionError::NoRange => {
                 ProfileHttpError::Invalid("This draft has no discovery range to classify")
             }
+            TransitionError::AlreadyActive => ProfileHttpError::Invalid(
+                "This agent already has task categories; edit them in task discovery",
+            ),
         }
     }
 }
@@ -703,6 +715,7 @@ pub(super) fn router<
 >() -> Router<Arc<App<R, S>>> {
     Router::new()
         .public_route("/lens/profiles/start", post(start_route::<R, S>))
+        .public_route("/lens/profiles/work-types", post(work_types_route::<R, S>))
         .public_route(
             "/lens/profiles/categories",
             axum::routing::put(categories_route::<R, S>),
@@ -753,6 +766,21 @@ async fn start_route<R: SessionRepository, S: TaxonomyStore + DiscoveryCatalog>(
         })
     })
     .await;
+    Ok(Json(view(&state)))
+}
+
+async fn work_types_route<R: SessionRepository, S: TaxonomyStore + DiscoveryCatalog>(
+    State(app): Profiles<R, S>,
+    headers: HeaderMap,
+    method: Method,
+    Json(request): Json<lens_contract::profiles::WorkTypesRequest>,
+) -> Result<Json<lens_contract::profiles::TaxonomyView>, ProfileHttpError> {
+    let id = writer(&app, &headers, &method, &request.agent).await?;
+    let options = app.store.options().await;
+    let state = apply(&app, &id, |state| {
+        start_work_types(state, &id, &request, &options, Utc::now())
+    })
+    .await?;
     Ok(Json(view(&state)))
 }
 

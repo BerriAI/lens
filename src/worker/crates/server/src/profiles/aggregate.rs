@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lens_contract::profiles::{
-    MatrixCell, ProfileCoverage, ProfileRunRef, ProfileSource, ProfileTotals, Taxonomy,
+    FlowOutcome, FlowPath, MatrixCell, ProfileCoverage, ProfileRunRef, ProfileSource,
+    ProfileTotals, Taxonomy,
 };
 use litellm_traces::LedgerRequest;
 
@@ -34,7 +35,11 @@ pub struct Charge {
 pub struct Call {
     pub span_id: String,
     pub agent: String,
+    pub framework: String,
     pub duration_ms: f64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub failed: bool,
     pub charges: Vec<Charge>,
     pub fallback: Column,
 }
@@ -109,7 +114,17 @@ struct Request<'a> {
     attribution: Attribution,
 }
 
-impl Request<'_> {
+impl<'a> Request<'a> {
+    fn harness(&self) -> Option<&'a str> {
+        let mut names = self
+            .calls
+            .iter()
+            .map(|&(_, call)| call.framework.as_str())
+            .filter(|name| !name.is_empty());
+        let first = names.next()?;
+        names.all(|name| name == first).then_some(first)
+    }
+
     fn spend(&self) -> Option<f64> {
         if self.charges.is_empty() {
             return None;
@@ -141,6 +156,23 @@ impl Request<'_> {
             .iter()
             .map(|(_, call)| call.duration_ms)
             .fold(0.0, f64::max)
+    }
+
+    /// Overlapping exports of one request repeat its usage, so the largest reading stands.
+    fn tokens(&self, reading: impl Fn(&Call) -> u64) -> u64 {
+        self.calls
+            .iter()
+            .map(|(_, call)| reading(call))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn outcome(&self) -> FlowOutcome {
+        if self.calls.iter().any(|(_, call)| call.failed) {
+            FlowOutcome::Errored
+        } else {
+            FlowOutcome::Completed
+        }
     }
 }
 
@@ -377,20 +409,73 @@ impl<'a> View<'a> {
             .collect()
     }
 
+    pub fn flow(&self) -> Vec<(Column, FlowPath)> {
+        let mut grouped = BTreeMap::new();
+        for request in self.own() {
+            let column = request.column();
+            let outcome = request.outcome();
+            let (_, path) = grouped
+                .entry((
+                    request.run.profile_id.clone(),
+                    column.key(),
+                    outcome,
+                    request.harness(),
+                ))
+                .or_insert_with(|| {
+                    let path = FlowPath {
+                        profile_id: request.run.profile_id.clone(),
+                        column_key: column.key(),
+                        outcome,
+                        harness: request.harness().map(str::to_owned),
+                        spend_usd: None,
+                        request_count: 0,
+                        input_tokens: 0,
+                        output_tokens: 0,
+                    };
+                    (column, path)
+                });
+            path.request_count += 1;
+            path.input_tokens += request.tokens(|call| call.input_tokens);
+            path.output_tokens += request.tokens(|call| call.output_tokens);
+            if let Some(spend) = request.spend() {
+                let total = path.spend_usd.unwrap_or_default() + spend;
+                path.spend_usd = total.is_finite().then_some(total);
+            }
+        }
+        grouped.into_values().collect()
+    }
+
     pub fn runs_for(&self, profile_id: &str, limit: usize) -> Vec<ProfileRunRef> {
+        self.flow_runs_for(profile_id, limit, None, None)
+    }
+
+    pub fn flow_runs_for(
+        &self,
+        profile_id: &str,
+        limit: usize,
+        column: Option<&str>,
+        harness: Option<&str>,
+    ) -> Vec<ProfileRunRef> {
         let own = self.own();
         self.runs
             .iter()
             .filter(|run| run.profile_id == profile_id)
-            .take(limit)
-            .map(|run| {
+            .filter_map(|run| {
                 let requests: Vec<&Request> = own
                     .iter()
                     .filter(|request| std::ptr::eq(request.run, run))
+                    .filter(|request| column.is_none_or(|column| request.column().key() == column))
+                    .filter(|request| {
+                        harness
+                            .is_none_or(|harness| request.harness().unwrap_or_default() == harness)
+                    })
                     .collect();
+                if (column.is_some() || harness.is_some()) && requests.is_empty() {
+                    return None;
+                }
                 let spend = finite_sum(requests.iter().map(|request| request.spend()))
                     .filter(|_| !requests.is_empty());
-                ProfileRunRef {
+                Some(ProfileRunRef {
                     trace_id: run.trace_id.clone(),
                     trace_ref: trace_ref(run),
                     start_ms: run.start_ms,
@@ -398,8 +483,9 @@ impl<'a> View<'a> {
                     resolved: self.calls.contains_key(&run_key(run)),
                     request_count: requests.len() as u64,
                     spend_usd: spend,
-                }
+                })
             })
+            .take(limit)
             .collect()
     }
 }
@@ -509,9 +595,13 @@ mod tests {
 
     fn call(span_id: &str, agent: &str, charges: Vec<Charge>) -> Call {
         Call {
+            framework: String::new(),
             span_id: span_id.into(),
             agent: agent.into(),
             duration_ms: 100.0,
+            input_tokens: 0,
+            output_tokens: 0,
+            failed: false,
             charges,
             fallback: Column::Unmatched {
                 model: "claude".into(),
@@ -888,5 +978,187 @@ mod tests {
     #[case::unclassified("unclassified", ProfileSource::Unclassified)]
     fn profile_ids_map_to_their_source(#[case] profile_id: &str, #[case] expected: ProfileSource) {
         assert_eq!(source(profile_id), expected);
+    }
+
+    fn used(call: Call, input_tokens: u64, output_tokens: u64, failed: bool) -> Call {
+        Call {
+            input_tokens,
+            output_tokens,
+            failed,
+            ..call
+        }
+    }
+
+    fn path(
+        profile_id: &str,
+        column_key: &str,
+        outcome: FlowOutcome,
+        request_count: u64,
+        input_tokens: u64,
+        output_tokens: u64,
+        spend_usd: Option<f64>,
+    ) -> FlowPath {
+        FlowPath {
+            profile_id: profile_id.into(),
+            column_key: column_key.into(),
+            outcome,
+            harness: None,
+            spend_usd,
+            request_count,
+            input_tokens,
+            output_tokens,
+        }
+    }
+
+    #[rstest]
+    fn flow_splits_tokens_by_profile_model_and_outcome() {
+        let runs = vec![run("t1", "task:coding", 1), run("t2", "task:docs", 1)];
+        let calls: RunCalls = [
+            (
+                run_key(&runs[0]),
+                vec![
+                    used(
+                        call("s1", "agent", vec![charge("r1", Some(1.0))]),
+                        100,
+                        20,
+                        false,
+                    ),
+                    used(
+                        call("s2", "agent", vec![charge("r2", Some(1.0))]),
+                        300,
+                        40,
+                        false,
+                    ),
+                    used(call("s3", "agent", vec![charge("r3", None)]), 50, 0, true),
+                ],
+            ),
+            (
+                run_key(&runs[1]),
+                vec![used(call("s4", "agent", Vec::new()), 7, 3, false)],
+            ),
+        ]
+        .into_iter()
+        .collect();
+
+        let paths: Vec<FlowPath> = view(&runs, &calls, "agent")
+            .flow()
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect();
+
+        assert_eq!(
+            paths,
+            vec![
+                path(
+                    "task:coding",
+                    "id:dep-1",
+                    FlowOutcome::Completed,
+                    2,
+                    400,
+                    60,
+                    Some(2.0),
+                ),
+                path(
+                    "task:coding",
+                    "id:dep-1",
+                    FlowOutcome::Errored,
+                    1,
+                    50,
+                    0,
+                    None
+                ),
+                path(
+                    "task:docs",
+                    "unmatched:claude",
+                    FlowOutcome::Completed,
+                    1,
+                    7,
+                    3,
+                    None,
+                ),
+            ]
+        );
+    }
+
+    #[rstest]
+    fn flow_counts_a_request_exported_twice_once_and_keeps_its_failure() {
+        let runs = vec![run("t1", "task:a", 1)];
+        let calls = resolved(
+            &runs[0],
+            vec![
+                used(
+                    call("wrapper", "agent", vec![charge("a", Some(1.0))]),
+                    100,
+                    20,
+                    false,
+                ),
+                used(
+                    call("attempt", "agent", vec![charge("a", Some(1.0))]),
+                    100,
+                    25,
+                    true,
+                ),
+            ],
+        );
+
+        let paths: Vec<FlowPath> = view(&runs, &calls, "agent")
+            .flow()
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect();
+
+        assert_eq!(
+            paths,
+            vec![path(
+                "task:a",
+                "id:dep-1",
+                FlowOutcome::Errored,
+                1,
+                100,
+                25,
+                Some(1.0)
+            )]
+        );
+    }
+
+    #[rstest]
+    fn flow_leaves_out_tokens_other_agents_spent_in_a_shared_run() {
+        let runs = vec![run("t1", "task:a", 2)];
+        let calls = resolved(
+            &runs[0],
+            vec![
+                used(
+                    call("s1", "planner", vec![charge("r1", Some(1.0))]),
+                    10,
+                    1,
+                    false,
+                ),
+                used(
+                    call("s2", "coder", vec![charge("r2", Some(1.0))]),
+                    900,
+                    90,
+                    false,
+                ),
+            ],
+        );
+
+        let paths: Vec<FlowPath> = view(&runs, &calls, "planner")
+            .flow()
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect();
+
+        assert_eq!(
+            paths,
+            vec![path(
+                "task:a",
+                "id:dep-1",
+                FlowOutcome::Completed,
+                1,
+                10,
+                1,
+                Some(1.0)
+            )]
+        );
     }
 }

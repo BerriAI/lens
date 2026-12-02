@@ -13,6 +13,8 @@ Sign in as a Lens admin. Configure a gateway or an analysis model under **Settin
 
 The default request has `input` and `request_id` fields. Return an HTTP 200 JSON response with a nonempty string in `output`. For example, use `/ticket/question` and `/reply/text` for a nested request and response. Lens also sends an `Idempotency-Key` header. An agent that performs side effects should deduplicate that key because Lens can resume an interrupted trial with the same ID
 
+If you have an API specification, open **Import OpenAPI or Swagger file** in the registration form and choose a JSON or YAML file. Lens reads OpenAPI 3 and Swagger 2 documents in the browser. Choose the POST operation if several accept a JSON body and return a JSON reply at HTTP 200. Review the URL, name, and field mappings. Enter the full deployment URL if the file omits a server or uses a relative URL. When several fields could hold the question or reply, choose the ones to use under **Advanced configuration**. Click **Test and register** to send the sample. Include referenced schemas in the same file
+
 The reply is sufficient for scoring. If the agent already exports traces to this Lens workspace, return its OpenTelemetry trace ID as a top-level `trace_id` to link the case to its tool calls. A model switch happens at the agent endpoint. Lens compares the replies it actually receives
 
 ### Private or authenticated endpoints

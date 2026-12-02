@@ -33,6 +33,7 @@
     "@handlewithcare/react-prosemirror": "3.2.9",
     "@headlessui/tailwindcss": "0.2.2",
     "@hookform/resolvers": "5.4.0",
+    "@scalar/openapi-parser": "0.29.31",
     "@tailwindcss/forms": "0.5.11",
     "@tanstack/react-pacer": "0.22.1",
     "@tanstack/react-table": "8.21.3",

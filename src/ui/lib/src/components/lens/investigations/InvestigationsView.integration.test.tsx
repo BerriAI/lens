@@ -1013,6 +1013,68 @@ it("pauses monitoring from the detail menu by saving the investigation with moni
   expect(sentBody(proxy.put, "/lens/admin/lens")).toEqual([{ ...watching.settings, enabled: false }]);
 });
 
+it.each([
+  {
+    scenario: "all runs are unreadable",
+    selected: 10,
+    unreadable: 10,
+    findings: [],
+    status: "Insufficient evidence",
+    headline: "0 of 10 runs assessable",
+    reviewed: "0 / 10",
+  },
+  {
+    scenario: "only one run is assessable",
+    selected: 10,
+    unreadable: 9,
+    findings: [],
+    status: "Completed",
+    headline: "Nothing found across 1 run",
+    reviewed: "1 / 10",
+  },
+  {
+    scenario: "no runs were selected",
+    selected: 0,
+    unreadable: 0,
+    findings: [],
+    status: "Insufficient evidence",
+    headline: "No runs were available to review",
+    reviewed: "0 / 0",
+  },
+  {
+    scenario: "an assessable run has a finding",
+    selected: 2,
+    unreadable: 1,
+    findings: [issue],
+    status: "Completed",
+    headline: "Found 1 issue across 1 run",
+    reviewed: "1 / 2",
+  },
+])("reports assessment coverage when $scenario", async ({ selected, unreadable, findings, status, headline, reviewed }) => {
+  testQueryClient.clear();
+  const job = {
+    ...lens.jobs[0],
+    findings,
+    coverage: { ...lens.jobs[0].coverage, selected, screened: selected, unassessable: unreadable },
+  };
+  const jobs = [job];
+  proxy.get.mockImplementation(async (path) => {
+    if (path === "/lens") return { lenses: [{ ...lens, jobs, findings }], workers: [], tracing_enabled: true };
+    if (path === "/lens/admin/lens/runs") return jobs;
+    return { data: [] };
+  });
+  renderWithProviders(<InvestigationsView readOnly />);
+  const report = within(await screen.findByRole("region", { name: "Run report" }));
+  expect(report.getByRole("heading", { name: headline })).toBeVisible();
+  expect(report.getByText(status)).toBeVisible();
+  expect(report.getByText("Runs reviewed")).toBeVisible();
+  expect(report.getByText(reviewed)).toBeVisible();
+  if (unreadable) expect(report.getByText(`${unreadable} unreadable`)).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: "History" }));
+  const history = within(await screen.findByRole("tabpanel", { name: "History" }));
+  expect(history.getByText(`${selected - unreadable} runs reviewed`, { exact: false })).toBeVisible();
+});
+
 it("updates elapsed time without reformatting the activity log and still shows new model calls", async () => {
   vi.useFakeTimers();
   const formatTime = vi.spyOn(Date.prototype, "toLocaleTimeString");

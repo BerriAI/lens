@@ -30,7 +30,7 @@ import {
   type SituationInput,
 } from "../../model/runSituation";
 import type { Finding, Job, Lens } from "../../model/types";
-import { activeJob, failedTaskSummary } from "../../model/status";
+import { activeJob, assessableRuns, failedTaskSummary } from "../../model/status";
 import { InvestigationProgress } from "../InvestigationProgress";
 import type { QueueContext } from "../useQueueReason";
 import { StepFeed } from "../StepFeed";
@@ -51,6 +51,7 @@ export interface RunReportProps {
 
 interface Facts {
   readonly runs: string;
+  readonly selected: number;
   readonly found: string;
   readonly openIssues: number;
   readonly reused: number;
@@ -119,6 +120,13 @@ const SITUATIONS: Record<RunSituation, SituationView> = {
     tone: "warning",
     headline: (known) => (known.found ? completed(known) : `Stopped after reviewing ${known.runs}`),
     body: "partial",
+  },
+  insufficient: {
+    status: "Insufficient evidence",
+    tone: "warning",
+    headline: ({ selected }) =>
+      selected ? `0 of ${plural(selected, "run")} assessable` : "No runs were available to review",
+    body: null,
   },
   unknown: {
     status: "Completed",
@@ -214,7 +222,8 @@ function facts(job: Job | undefined, findings: readonly Finding[] | null | undef
     return total ? plural(total, noun) : "";
   };
   return {
-    runs: plural(job?.coverage?.screened ?? 0, "run"),
+    runs: plural(assessableRuns(job?.coverage), "run"),
+    selected: job?.coverage?.selected ?? 0,
     found: [count("issue", "issue"), count("pattern", "pattern")].filter(Boolean).join(" and "),
     openIssues: openIssues(findings),
     reused: job?.coverage?.reused ?? 0,
@@ -263,14 +272,14 @@ function RunDuration({ job }: { job: Job }) {
 
 function RunStats({ job, findings }: { job: Job; findings: readonly Finding[] | null | undefined }) {
   const calls = (job.steps ?? []).filter((step) => step.kind === "model").length;
-  const { screened = 0, selected = 0 } = job.coverage ?? {};
+  const selected = job.coverage?.selected ?? 0;
   return (
     <dl className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-4">
       <Stat label="Cost" value={money(job.cost ?? 0)} note={plural(calls, "model call")} />
       <Stat label="Duration" value={<RunDuration job={job} />} note={`Started ${shortTime(job.created_at)}`} />
       <Stat
         label="Runs reviewed"
-        value={`${screened.toLocaleString()} / ${selected.toLocaleString()}`}
+        value={`${assessableRuns(job.coverage).toLocaleString()} / ${selected.toLocaleString()}`}
         note={coverageNote(job)}
       />
       <Stat label="Issues" {...issueStat(job, findings)} />

@@ -135,6 +135,98 @@ async fn model_retries_respect_server_delay_and_exponential_backoff(
 }
 
 #[rstest]
+#[case::all_unreadable(true, vec![(1, 1), (2, 2)])]
+#[case::mixed(false, vec![(1, 1), (2, 1)])]
+#[tokio::test]
+async fn publishes_unassessable_coverage_as_each_execution_is_screened(
+    #[case] second_unreadable: bool,
+    #[case] expected: Vec<(i64, i64)>,
+) {
+    let server = MockServer::start().await;
+    let mut claim = fixture();
+    claim["job"]["settings"]["concurrency"] = 1.into();
+    let mut sample: wire::Sample =
+        serde_json::from_str(include_str!("fixtures/sample.json")).unwrap();
+    let first = sample.executions[0].clone();
+    let second = wire::Execution {
+        id: "run-second".into(),
+        trace_id: "trace-second".into(),
+        ..first.clone()
+    };
+    sample.executions.push(second.clone());
+    sample.selected = 2;
+    sample.eligible = 2;
+    Mock::given(method("GET"))
+        .and(path("/replay/lens-test/job-test/content"))
+        .respond_with(move |request: &Request| {
+            let execution = if request
+                .url
+                .query_pairs()
+                .any(|(key, value)| key == "execution_id" && value == "run-second")
+            {
+                &second
+            } else {
+                &first
+            };
+            ResponseTemplate::new(200).set_body_json(json!({
+                "execution": execution,
+                "parts": [{"execution_id": execution.id, "span_id": "span-test", "name": "refund",
+                    "kind": "tool", "content": QUOTE, "truncated": false}],
+            }))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/replay/lens-test/job-test/progress"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let calls = AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/replay/lens-test/job-test/model"))
+        .respond_with(move |_: &Request| {
+            let content = match calls.fetch_add(1, Ordering::SeqCst) {
+                0 => json!({"tools": [{"action": "read", "execution_id": "run-test"}]}),
+                1 => json!({"result": {"observations": [], "cannot_assess": true}}),
+                2 => json!({"tools": [{"action": "read", "execution_id": "run-second"}]}),
+                _ => json!({"result": {"observations": [], "cannot_assess": second_unreadable}}),
+            };
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"content": content.to_string(), "cost": 0}))
+        })
+        .expect(4)
+        .mount(&server)
+        .await;
+
+    let result = pipeline::analyze(
+        &serde_json::from_value(claim).unwrap(),
+        sample,
+        client(&server),
+    )
+    .await
+    .unwrap();
+    assert!(result.error.is_empty(), "{}", result.error);
+    let updates: Vec<_> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.url.path().ends_with("/progress"))
+        .map(|request| request.body_json::<wire::Progress>().unwrap())
+        .filter(|update| update.review.is_some())
+        .map(|update| {
+            let coverage = update.coverage.unwrap();
+            (coverage.screened, coverage.unassessable)
+        })
+        .collect();
+    assert_eq!(updates, expected);
+    assert_eq!(
+        (result.coverage.screened, result.coverage.unassessable),
+        expected[1]
+    );
+}
+
+#[rstest]
 #[case::healthy_reads(false, false)]
 #[case::review_read_fails(true, false)]
 #[case::candidate_read_fails(false, true)]
