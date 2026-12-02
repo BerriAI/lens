@@ -75,24 +75,36 @@ function demoFlow(
   agent: string,
   tasks: readonly TaskDefinition[] | undefined,
   requestTotal: number,
+  spendTotal: number | null,
 ): ProfilesFlow {
   const total = DEMO_TOKENS_PER_REQUEST * requestTotal;
   const groups = tasks?.length
     ? tasks.map((task) => ({ profile_id: `task:${task.task_id}`, name: task.name, source: "enhanced" as const }))
     : [{ profile_id: "unclassified", name: "Unclassified", source: "unclassified" as const }];
-  const weight = groups.reduce((sum, _, index) => sum + DEMO_FLOW_SHAPE[index % DEMO_FLOW_SHAPE.length].share, 0);
-  const sized = groups.flatMap((group, index) => {
+  const candidates = groups.flatMap((group, index) => {
     const shape = DEMO_FLOW_SHAPE[index % DEMO_FLOW_SHAPE.length];
     return DEMO_FLOW_MODELS.flatMap((model, at) =>
       (["completed", "errored"] as const).flatMap((outcome) => {
         const fraction = outcome === "errored" ? shape.errored : 1 - shape.errored;
-        const tokens = Math.round((total * shape.share * shape.models[at] * fraction) / weight);
-        return tokens ? [{ profile_id: group.profile_id, column_key: `group:${model}`, outcome, tokens }] : [];
+        const weight = shape.share * shape.models[at] * fraction;
+        return weight ? [{ profile_id: group.profile_id, column_key: `group:${model}`, outcome, model: at, weight }] : [];
       }),
     );
   });
-  const exact = sized.map((path) => (path.tokens * requestTotal) / Math.max(1, total));
-  const counts = exact.map(Math.floor);
+  const heaviest = new Set(candidates.toSorted((a, b) => b.weight - a.weight).slice(0, requestTotal));
+  const sized = candidates.flatMap((candidate, index) => {
+    if (!heaviest.has(candidate)) return [];
+    const { model, ...path } = candidate;
+    return [{
+      ...path,
+      rate: DEMO_RATES[model],
+      harness: DEMO_HARNESSES[(model + Math.floor(index / 5)) % DEMO_HARNESSES.length],
+    }];
+  });
+  const weightTotal = sized.reduce((sum, path) => sum + path.weight, 0);
+  const spendWeightTotal = sized.reduce((sum, path) => sum + path.weight * path.rate, 0);
+  const exact = sized.map((path) => (path.weight / weightTotal) * (requestTotal - sized.length));
+  const counts = exact.map((value) => 1 + Math.floor(value));
   const spare = requestTotal - counts.reduce((sum, count) => sum + count, 0);
   const byRemainder = exact.map((value, index) => ({ index, rest: value - counts[index] })).sort((a, b) => b.rest - a.rest);
   for (const { index } of byRemainder.slice(0, spare)) counts[index] += 1;
@@ -101,15 +113,14 @@ function demoFlow(
     coverage: { runs_listed: 0, runs_resolved: 0, truncated: false },
     profiles: groups.map((group) => ({ ...group, required_capabilities: null })),
     models: DEMO_FLOW_MODELS.map(flowModel),
-    paths: sized.map(({ tokens, ...path }, index) => {
-      const model = DEMO_FLOW_MODELS.findIndex((name) => path.column_key === `group:${name}`);
+    paths: sized.map(({ weight, rate, ...path }, index) => {
+      const tokens = Math.round((weight / weightTotal) * total);
       return {
         ...path,
-        harness: DEMO_HARNESSES[(model + Math.floor(index / 5)) % DEMO_HARNESSES.length],
         request_count: counts[index],
         input_tokens: Math.round(tokens * 0.86),
         output_tokens: tokens - Math.round(tokens * 0.86),
-        spend_usd: Number((tokens * DEMO_RATES[model] / 1_000_000).toFixed(6)),
+        spend_usd: spendTotal === null ? null : spendTotal * (weight * rate / spendWeightTotal),
       };
     }),
     pending_runs: 0,
@@ -270,8 +281,10 @@ function cells(runs: DemoRun[]): MatrixCell[] {
 
 export function demoProfilesApi(data: LensDemoData, usage: ProfilesApi["usage"]): ProfilesApi {
   const enabled = new Map<string, { tasks: TaskDefinition[]; revision: number }>();
-  const flow = (window: TimeWindow, agent: string) =>
-    demoFlow(window, agent, enabled.get(agent)?.tasks, requests(demoRuns(data, window, agent)));
+  const flow = (window: TimeWindow, agent: string) => {
+    const runs = demoRuns(data, window, agent);
+    return demoFlow(window, agent, enabled.get(agent)?.tasks, requests(runs), spendOf(runs));
+  };
   const view = (agent: string) => {
     const state = enabled.get(agent);
     return {
