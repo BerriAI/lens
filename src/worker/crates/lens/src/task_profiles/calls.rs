@@ -254,6 +254,7 @@ fn priced(call: ModelCall, ledger: &Ledger) -> Call {
             .collect(),
         span_id: call.span_id,
         agent: call.agent,
+        framework: call.framework,
         duration_ms: call.duration_ns as f64 / NANOS_PER_MS as f64,
         input_tokens: u64::from(call.input_tokens),
         output_tokens: u64::from(call.output_tokens),
@@ -392,6 +393,7 @@ mod tests {
     #[rstest]
     fn an_unmatched_call_falls_back_to_its_span_model_only() {
         let call = ModelCall {
+            framework: String::new(),
             span_id: "span".into(),
             agent: "agent".into(),
             model: "gpt-5".into(),

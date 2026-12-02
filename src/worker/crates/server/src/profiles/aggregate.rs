@@ -35,6 +35,7 @@ pub struct Charge {
 pub struct Call {
     pub span_id: String,
     pub agent: String,
+    pub framework: String,
     pub duration_ms: f64,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -113,7 +114,17 @@ struct Request<'a> {
     attribution: Attribution,
 }
 
-impl Request<'_> {
+impl<'a> Request<'a> {
+    fn harness(&self) -> Option<&'a str> {
+        let mut names = self
+            .calls
+            .iter()
+            .map(|&(_, call)| call.framework.as_str())
+            .filter(|name| !name.is_empty());
+        let first = names.next()?;
+        names.all(|name| name == first).then_some(first)
+    }
+
     fn spend(&self) -> Option<f64> {
         if self.charges.is_empty() {
             return None;
@@ -399,18 +410,24 @@ impl<'a> View<'a> {
     }
 
     pub fn flow(&self) -> Vec<(Column, FlowPath)> {
-        let mut grouped: BTreeMap<(String, String, FlowOutcome), (Column, FlowPath)> =
-            BTreeMap::new();
+        let mut grouped = BTreeMap::new();
         for request in self.own() {
             let column = request.column();
             let outcome = request.outcome();
             let (_, path) = grouped
-                .entry((request.run.profile_id.clone(), column.key(), outcome))
+                .entry((
+                    request.run.profile_id.clone(),
+                    column.key(),
+                    outcome,
+                    request.harness(),
+                ))
                 .or_insert_with(|| {
                     let path = FlowPath {
                         profile_id: request.run.profile_id.clone(),
                         column_key: column.key(),
                         outcome,
+                        harness: request.harness().map(str::to_owned),
+                        spend_usd: None,
                         request_count: 0,
                         input_tokens: 0,
                         output_tokens: 0,
@@ -420,24 +437,45 @@ impl<'a> View<'a> {
             path.request_count += 1;
             path.input_tokens += request.tokens(|call| call.input_tokens);
             path.output_tokens += request.tokens(|call| call.output_tokens);
+            if let Some(spend) = request.spend() {
+                let total = path.spend_usd.unwrap_or_default() + spend;
+                path.spend_usd = total.is_finite().then_some(total);
+            }
         }
         grouped.into_values().collect()
     }
 
     pub fn runs_for(&self, profile_id: &str, limit: usize) -> Vec<ProfileRunRef> {
+        self.flow_runs_for(profile_id, limit, None, None)
+    }
+
+    pub fn flow_runs_for(
+        &self,
+        profile_id: &str,
+        limit: usize,
+        column: Option<&str>,
+        harness: Option<&str>,
+    ) -> Vec<ProfileRunRef> {
         let own = self.own();
         self.runs
             .iter()
             .filter(|run| run.profile_id == profile_id)
-            .take(limit)
-            .map(|run| {
+            .filter_map(|run| {
                 let requests: Vec<&Request> = own
                     .iter()
                     .filter(|request| std::ptr::eq(request.run, run))
+                    .filter(|request| column.is_none_or(|column| request.column().key() == column))
+                    .filter(|request| {
+                        harness
+                            .is_none_or(|harness| request.harness().unwrap_or_default() == harness)
+                    })
                     .collect();
+                if (column.is_some() || harness.is_some()) && requests.is_empty() {
+                    return None;
+                }
                 let spend = finite_sum(requests.iter().map(|request| request.spend()))
                     .filter(|_| !requests.is_empty());
-                ProfileRunRef {
+                Some(ProfileRunRef {
                     trace_id: run.trace_id.clone(),
                     trace_ref: trace_ref(run),
                     start_ms: run.start_ms,
@@ -445,8 +483,9 @@ impl<'a> View<'a> {
                     resolved: self.calls.contains_key(&run_key(run)),
                     request_count: requests.len() as u64,
                     spend_usd: spend,
-                }
+                })
             })
+            .take(limit)
             .collect()
     }
 }
@@ -556,6 +595,7 @@ mod tests {
 
     fn call(span_id: &str, agent: &str, charges: Vec<Charge>) -> Call {
         Call {
+            framework: String::new(),
             span_id: span_id.into(),
             agent: agent.into(),
             duration_ms: 100.0,
@@ -956,11 +996,14 @@ mod tests {
         request_count: u64,
         input_tokens: u64,
         output_tokens: u64,
+        spend_usd: Option<f64>,
     ) -> FlowPath {
         FlowPath {
             profile_id: profile_id.into(),
             column_key: column_key.into(),
             outcome,
+            harness: None,
+            spend_usd,
             request_count,
             input_tokens,
             output_tokens,
@@ -1012,16 +1055,26 @@ mod tests {
                     FlowOutcome::Completed,
                     2,
                     400,
-                    60
+                    60,
+                    Some(2.0),
                 ),
-                path("task:coding", "id:dep-1", FlowOutcome::Errored, 1, 50, 0),
+                path(
+                    "task:coding",
+                    "id:dep-1",
+                    FlowOutcome::Errored,
+                    1,
+                    50,
+                    0,
+                    None
+                ),
                 path(
                     "task:docs",
                     "unmatched:claude",
                     FlowOutcome::Completed,
                     1,
                     7,
-                    3
+                    3,
+                    None,
                 ),
             ]
         );
@@ -1056,7 +1109,15 @@ mod tests {
 
         assert_eq!(
             paths,
-            vec![path("task:a", "id:dep-1", FlowOutcome::Errored, 1, 100, 25)]
+            vec![path(
+                "task:a",
+                "id:dep-1",
+                FlowOutcome::Errored,
+                1,
+                100,
+                25,
+                Some(1.0)
+            )]
         );
     }
 
@@ -1089,7 +1150,15 @@ mod tests {
 
         assert_eq!(
             paths,
-            vec![path("task:a", "id:dep-1", FlowOutcome::Completed, 1, 10, 1)]
+            vec![path(
+                "task:a",
+                "id:dep-1",
+                FlowOutcome::Completed,
+                1,
+                10,
+                1,
+                Some(1.0)
+            )]
         );
     }
 }

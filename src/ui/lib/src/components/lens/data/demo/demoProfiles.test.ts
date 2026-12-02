@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createLensDemo } from "./createLensDemo";
 import { demoProfilesApi } from "./demoProfiles";
 import { createLensDemoData } from "./fixtures";
+import { usageNdjson, type EnrichedUsageEvent } from "../../profiles/enrichedUsage";
 
 const NOW = Date.UTC(2026, 10, 13, 12);
 const everything = { startMs: 0, endMs: NOW + 1 };
@@ -111,5 +112,24 @@ describe("demo profiles", () => {
     );
     expect((await api.taxonomy("support_agent")).active?.tasks.map((task) => task.name)).toEqual(["Coding", "Admin work"]);
     expect((await api.taxonomy("research_agent")).active).toBeNull();
+  });
+
+  it("exports the exact harness, work type, token, and spend figures represented in the chart", async () => {
+    const api = profiles();
+    const chart = await api.flow(everything, "support_agent");
+    const samples = await api.flowSamples!(everything, "support_agent");
+    const decoded: EnrichedUsageEvent[] = usageNdjson(samples.map(({ event }) => event)).trim().split("\n").map((line) => JSON.parse(line));
+    expect(decoded.map((event) => ({
+      profile_id: event.work_type.id,
+      column_key: `group:${event.model}`,
+      outcome: event.outcome,
+      harness: event.harness,
+      request_count: event.request_count,
+      input_tokens: event.tokens.input,
+      output_tokens: event.tokens.output,
+      spend_usd: event.cost_usd,
+    }))).toEqual(chart.paths);
+    expect(decoded[0].classification.prompt_chars_used).toBe(samples[0].prompt.length);
+    expect(JSON.stringify(decoded[0])).not.toContain(samples[0].prompt);
   });
 });

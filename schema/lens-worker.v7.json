@@ -1412,6 +1412,16 @@
         "column_key": {
           "type": "string"
         },
+        "harness": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "input_tokens": {
           "minimum": 0,
           "type": "integer"
@@ -1429,6 +1439,16 @@
         "request_count": {
           "minimum": 0,
           "type": "integer"
+        },
+        "spend_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

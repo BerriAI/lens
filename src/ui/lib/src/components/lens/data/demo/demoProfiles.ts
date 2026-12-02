@@ -4,6 +4,7 @@ import type { MatrixCell, ProfileSummary, ProfilesFlow, ProfilesOverview, TaskDe
 import { usageCategory } from "../../profiles/usageProfile";
 import type { TimeWindow } from "../../../shared/timeRange/timeRange";
 import type { LensDemoData } from "./fixtures";
+import { boundPrompt, boundToolNames, type ClassifiedUsageSample } from "../../profiles/enrichedUsage";
 
 const readOnly = () => Promise.reject(new Error("The demo is read-only"));
 
@@ -33,10 +34,12 @@ const spendOf = (runs: readonly DemoRun[]) => pricedSpend(runs.flatMap((run) => 
 
 const DEMO_CLASSIFIER = "gpt-6.1-sol";
 const DEMO_FLOW_MODELS = ["claude-opus-5-5", "gpt-6.1-sol", "gemini-4-argon"];
-const DEMO_TOKENS_PER_REQUEST = 60_000;
+const DEMO_HARNESSES = ["claude-code", "codex", "cursor"];
+const DEMO_RATES = [12, 5, 2];
+const DEMO_TOKENS_PER_REQUEST = 1_850_000;
 /** Share of an agent's demo tokens per work type, then how each splits across DEMO_FLOW_MODELS and how much of it errored. */
 const DEMO_FLOW_SHAPE = [
-  { share: 0.34, models: [0.62, 0.3, 0.08], errored: 0.04 },
+  { share: 0.66, models: [0.62, 0.3, 0.08], errored: 0.04 },
   { share: 0.17, models: [0.45, 0.4, 0.15], errored: 0.09 },
   { share: 0.13, models: [0.5, 0.42, 0.08], errored: 0.06 },
   { share: 0.06, models: [0.7, 0.3, 0], errored: 0.14 },
@@ -45,6 +48,16 @@ const DEMO_FLOW_SHAPE = [
   { share: 0.07, models: [0.1, 0.3, 0.6], errored: 0.01 },
   { share: 0.04, models: [0, 0.2, 0.8], errored: 0.03 },
 ];
+const DEMO_FLOW_EVIDENCE: Record<string, { prompt: string; tools: string[] }> = {
+  "Coding and feature work": { prompt: "Add a retry counter to the job history view and cover it with a component test.", tools: ["read_file", "apply_patch", "run_tests"] },
+  Troubleshooting: { prompt: "Find why the nightly import has started timing out without changing the deployment.", tools: ["query_logs", "inspect_metrics"] },
+  "Bug fixes": { prompt: "Fix the pagination bug that repeats the last row on the next page.", tools: ["read_file", "apply_patch", "run_tests"] },
+  "Incident remediation": { prompt: "Summarize the queue backlog and prepare a recovery checklist for the on-call team.", tools: ["inspect_metrics", "read_runbook"] },
+  "Slack responses": { prompt: "Draft a Slack reply explaining when the dashboard numbers will refresh.", tools: ["search_messages"] },
+  "Data analysis": { prompt: "Compare weekly conversion rates by cohort and flag unusually large changes.", tools: ["query_dataset", "plot_series"] },
+  "Presentations and documentation": { prompt: "Write a short guide explaining how to interpret the usage report.", tools: ["read_docs", "draft_doc"] },
+  "Admin work": { prompt: "Group the open access requests by owner and draft a follow-up checklist.", tools: ["list_requests", "draft_checklist"] },
+};
 
 const flowModel = (model: string): ProfilesFlow["models"][number] => ({
   column_key: `group:${model}`,
@@ -88,14 +101,61 @@ function demoFlow(
     coverage: { runs_listed: 0, runs_resolved: 0, truncated: false },
     profiles: groups.map((group) => ({ ...group, required_capabilities: null })),
     models: DEMO_FLOW_MODELS.map(flowModel),
-    paths: sized.map(({ tokens, ...path }, index) => ({
-      ...path,
-      request_count: counts[index],
-      input_tokens: Math.round(tokens * 0.86),
-      output_tokens: tokens - Math.round(tokens * 0.86),
-    })),
+    paths: sized.map(({ tokens, ...path }, index) => {
+      const model = DEMO_FLOW_MODELS.findIndex((name) => path.column_key === `group:${name}`);
+      return {
+        ...path,
+        harness: DEMO_HARNESSES[(model + Math.floor(index / 5)) % DEMO_HARNESSES.length],
+        request_count: counts[index],
+        input_tokens: Math.round(tokens * 0.86),
+        output_tokens: tokens - Math.round(tokens * 0.86),
+        spend_usd: Number((tokens * DEMO_RATES[model] / 1_000_000).toFixed(6)),
+      };
+    }),
     pending_runs: 0,
   };
+}
+
+function demoFlowSamples(data: LensDemoData, flow: ProfilesFlow): ClassifiedUsageSample[] {
+  const { agent, start_ms, end_ms } = flow.window;
+  const traces = data.runs.filter(({ trace: { summary } }) => {
+    const start = Date.parse(summary.start_time);
+    return start >= start_ms && start < end_ms && traceAgentNames(summary).includes(agent);
+  });
+  if (!traces.length) return [];
+  return flow.paths.map((path, index) => {
+    const { trace: { summary, spans } } = traces[index % traces.length];
+    const workType = flow.profiles.find(({ profile_id }) => profile_id === path.profile_id)!;
+    const evidence = DEMO_FLOW_EVIDENCE[workType.name];
+    const prompt = boundPrompt(evidence?.prompt ?? summary.input_preview);
+    const toolNames = boundToolNames(evidence?.tools ?? spans.filter(({ type }) => type === "tool").map(({ name }) => name));
+    const classified = workType.source === "enhanced";
+    return {
+      column: path.column_key,
+      prompt,
+      event: {
+        schema_version: "1.0",
+        event_id: `${agent}:${path.profile_id}:${path.column_key}:${path.outcome}:${path.harness}`,
+        occurred_at: summary.start_time,
+        session_id: summary.trace_id,
+        user: { id: null, team: null },
+        harness: path.harness ?? null,
+        model: path.column_key.replace("group:", ""),
+        work_type: { id: workType.profile_id, name: workType.name },
+        outcome: path.outcome,
+        request_count: path.request_count,
+        tokens: { input: path.input_tokens, output: path.output_tokens, cache_read_input: null },
+        cost_usd: path.spend_usd ?? null,
+        classification: {
+          version: "demo-fixture-v1",
+          confidence: classified ? 0.87 + (index % 9) / 100 : null,
+          rationale: classified ? `Sample assignment to ${workType.name} from the demo taxonomy.` : null,
+          prompt_chars_used: prompt.length,
+          tool_names: toolNames,
+        },
+      },
+    };
+  });
 }
 
 function demoTaxonomy(agent: string, tasks: TaskDefinition[], revision: number): Taxonomy {
@@ -210,6 +270,8 @@ function cells(runs: DemoRun[]): MatrixCell[] {
 
 export function demoProfilesApi(data: LensDemoData, usage: ProfilesApi["usage"]): ProfilesApi {
   const enabled = new Map<string, { tasks: TaskDefinition[]; revision: number }>();
+  const flow = (window: TimeWindow, agent: string) =>
+    demoFlow(window, agent, enabled.get(agent)?.tasks, requests(demoRuns(data, window, agent)));
   const view = (agent: string) => {
     const state = enabled.get(agent);
     return {
@@ -275,8 +337,8 @@ export function demoProfilesApi(data: LensDemoData, usage: ProfilesApi["usage"])
         models: cells(own),
       };
     },
-    flow: async (window, agent) =>
-      demoFlow(window, agent, enabled.get(agent)?.tasks, requests(demoRuns(data, window, agent))),
+    flow: async (window, agent) => flow(window, agent),
+    flowSamples: async (window, agent) => demoFlowSamples(data, flow(window, agent)),
     taxonomy: async (agent) => view(agent),
     settings: async (agent) => ({
       settings: {

@@ -1,6 +1,7 @@
 import { apiClient } from "../../../lib/http/requests";
 import type { TimeWindow } from "../../shared/timeRange/timeRange";
 import type { TraceQueryBody } from "../traces/types";
+import type { ClassifiedUsageSample } from "./enrichedUsage";
 import {
   detailSchema,
   flowSchema,
@@ -73,7 +74,8 @@ export interface ProfilesApi {
   overview(window: TimeWindow, agent: string, signal?: AbortSignal, signalId?: string | null): Promise<ProfilesOverview>;
   matrix(window: TimeWindow, agent: string, signal?: AbortSignal, signalId?: string | null): Promise<ProfilesMatrix>;
   flow(window: TimeWindow, agent: string, signal?: AbortSignal, signalId?: string | null): Promise<ProfilesFlow>;
-  detail(window: TimeWindow, agent: string, profileId: string, signal?: AbortSignal, signalId?: string | null): Promise<ProfileDetail>;
+  flowSamples?(window: TimeWindow, agent: string): Promise<ClassifiedUsageSample[]>;
+  detail(window: TimeWindow, agent: string, profileId: string, signal?: AbortSignal, signalId?: string | null, flow?: { model?: string; harness?: string }): Promise<ProfileDetail>;
   taxonomy(agent: string, signal?: AbortSignal): Promise<TaxonomyView>;
   settings(agent: string, signal?: AbortSignal): Promise<ProfileSettingsView>;
   saveSettings(update: SettingsUpdate): Promise<ProfileSettings>;
@@ -138,10 +140,14 @@ export function liveProfilesApi(accessToken: string): ProfilesApi {
       get("/lens/profiles/matrix", windowQuery(window, agent, signalId), (value) => matrixSchema.parse(value), signal),
     flow: (window, agent, signal, signalId) =>
       get("/lens/profiles/flow", windowQuery(window, agent, signalId), (value) => flowSchema.parse(value), signal),
-    detail: (window, agent, profileId, signal, signalId) =>
+    detail: (window, agent, profileId, signal, signalId, flow) =>
       get(
         "/lens/profiles/detail",
-        { ...windowQuery(window, agent, signalId), profile_id: profileId },
+        {
+          ...windowQuery(window, agent, signalId), profile_id: profileId,
+          ...(flow?.model === undefined ? {} : { flow_model: flow.model }),
+          ...(flow?.harness === undefined ? {} : { flow_harness: flow.harness }),
+        },
         (value) => detailSchema.parse(value),
         signal,
       ),

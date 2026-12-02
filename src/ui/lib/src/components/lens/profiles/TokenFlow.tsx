@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
+import { parseAsString, parseAsStringLiteral, useQueryState } from "nuqs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Workflow } from "lucide-react";
 import { Layer, Rectangle, ResponsiveContainer, Sankey, Tooltip } from "recharts";
@@ -12,7 +13,8 @@ import { useProfilesApi } from "../data/LensServices";
 import type { WorkType } from "./api";
 import { settingsKey, taxonomyKey } from "./CategoryLifecycle";
 import { CategoryEditor } from "./CategoryEditor";
-import { formatCount, profileColors } from "./profilesData";
+import { formatCount, formatUsd, profileColors } from "./profilesData";
+import { ClassifiedFlowRuns, type WorkTypeSelection } from "./ClassifiedFlowRuns";
 import type { ProfilesFlow, TaxonomyView } from "./schemas";
 import {
   classifierChoice,
@@ -23,13 +25,23 @@ import {
   flowRows,
   formatShare,
   formatTokens,
+  selectableWorkType,
   MAX_HISTORY_MS,
   workTypesError,
   type FlowHover,
+  type FlowMetric,
   type FlowNode,
 } from "./tokenFlowData";
 
 const OUTCOME_COLORS: Record<string, string> = { completed: "var(--primary)", errored: "var(--destructive)" };
+const WORK_TYPE_COLORS = ["#5668e8", "#268b9a", "#9965ca", "#c67d29", "#2682c9", "#299579", "#ce5578", "#817348"];
+const flowMetric = parseAsStringLiteral(["tokens", "cost"] as const).withDefault("tokens");
+const selectStyle = "h-8 rounded-md border bg-background px-2 text-xs";
+const displayValue = (value: number, metric: FlowMetric) =>
+  metric === "cost" ? formatUsd(value) : `${formatTokens(value)} tokens`;
+
+const harnessName = (name: string) =>
+  ({ "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor" })[name] ?? (name || "Unknown harness");
 
 function nodeColor(node: FlowNode, colors: ReadonlyMap<string, string>) {
   if (node.kind === "profile") return colors.get(node.id) ?? "var(--muted-foreground)";
@@ -57,54 +69,91 @@ interface NodeProps {
   payload: FlowNode;
 }
 
-function FlowChart({ flow, colors }: { flow: ProfilesFlow; colors: ReadonlyMap<string, string> }) {
-  const graph = useMemo(() => flowGraph(flow), [flow]);
-  const stages = new Set(graph.nodes.map((node) => node.kind)).size;
-  const height = Math.max(280, Math.max(...["profile", "model", "outcome"].map((kind) => graph.nodes.filter((node) => node.kind === kind).length)) * 44);
+function FlowChart({ flow, metric, colors, onWorkType }: {
+  flow: ProfilesFlow;
+  metric: FlowMetric;
+  colors: ReadonlyMap<string, string>;
+  onWorkType: (selection: WorkTypeSelection) => void;
+}) {
+  const graph = useMemo(() => flowGraph(flow, metric), [flow, metric]);
+  const height = Math.max(280, graph.nodes.filter((node) => node.kind === "profile").length * 35);
   const [hover, setHover] = useState<FlowHover | null>(null);
   const lit = useMemo(() => (hover ? flowHighlight(flow, graph, hover) : null), [flow, graph, hover]);
-  const renderLink = ({ sourceX, sourceY, sourceControlX, targetX, targetY, targetControlX, linkWidth, index }: LinkProps) => (
-    <path
+  const readout = (value: number) => `${displayValue(value, metric)} · ${formatShare(value / graph.total)} of total`;
+  const activeNode = hover?.type === "node" ? graph.nodes[hover.index] : undefined;
+  const activeLink = hover?.type === "link" ? graph.links[hover.index] : undefined;
+  const activeText = activeNode?.name ?? (activeLink ? `${graph.nodes[activeLink.source].name} to ${graph.nodes[activeLink.target].name}` : "All matching requests");
+  const action = (type: FlowHover["type"], index: number) => {
+    const target = selectableWorkType(graph, { type, index });
+    if (!target) return {};
+    return {
+      role: "button",
+      tabIndex: 0,
+      className: "cursor-pointer",
+      onClick: () => onWorkType(target),
+      onKeyDown: (event: React.KeyboardEvent<SVGElement>) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        onWorkType(target);
+      },
+      onFocus: () => setHover({ type, index }),
+      onBlur: () => setHover(null),
+    };
+  };
+  const renderLink = ({ sourceX, sourceY, sourceControlX, targetX, targetY, targetControlX, linkWidth, index }: LinkProps) => {
+    const link = graph.links[index];
+    if (!link) return null;
+    return <path
       d={`M${sourceX},${sourceY} C${sourceControlX},${sourceY} ${targetControlX},${targetY} ${targetX},${targetY}`}
       fill="none"
-      stroke={lit?.links.has(index) ? "var(--primary)" : "var(--muted-foreground)"}
+      stroke={colors.get(link.profileId) ?? "var(--muted-foreground)"}
       strokeWidth={linkWidth}
-      strokeOpacity={lit ? (lit.links.has(index) ? 0.45 : 0.08) : 0.22}
-    />
-  );
+      strokeOpacity={lit ? (lit.links.has(index) ? 0.63 : 0.09) : 0.34}
+      aria-label={`${graph.nodes[link.source].name} to ${graph.nodes[link.target].name}: ${readout(link.value)}`}
+      {...action("link", index)}
+    />;
+  };
   const renderNode = ({ x, y, width, height: nodeHeight, payload, index }: NodeProps) => {
-    const last = payload.kind === "profile";
+    const last = payload.kind === "outcome";
     return (
-      <Layer opacity={lit && !lit.nodes.has(index) ? 0.35 : 1}>
+      <Layer opacity={lit && !lit.nodes.has(index) ? 0.35 : 1} aria-label={`${payload.name}: ${readout(payload.value)}`} {...action("node", index)}>
         <Rectangle x={x} y={y} width={width} height={nodeHeight} fill={nodeColor(payload, colors)} radius={2} />
         <text
           x={last ? x - 8 : x + width + 8}
           y={y + nodeHeight / 2}
           textAnchor={last ? "end" : "start"}
           dominantBaseline="middle"
-          className="fill-foreground text-xs"
+          paintOrder="stroke"
+          strokeWidth={4}
+          strokeLinejoin="round"
+          className="fill-foreground stroke-background text-xs font-medium"
         >
           {payload.name}
-          <tspan className="fill-muted-foreground"> {formatShare(graph.total ? payload.tokens / graph.total : 0)}</tspan>
+          <tspan className="fill-muted-foreground"> {payload.kind === "total" ? displayValue(payload.value, metric) : formatShare(payload.value / graph.total)}</tspan>
         </text>
       </Layer>
     );
   };
   return (
-    <div className="overflow-x-auto">
-      <div className="min-w-[640px]">
-        <div className="grid text-xs text-muted-foreground" style={{ gridTemplateColumns: `repeat(${stages}, 1fr)` }}>
-          <span>Outcome</span>
-          <span className="text-center">Model</span>
-          <span className="text-right">Work type</span>
+    <section className="lens-panel overflow-x-auto px-4 py-3" aria-label="Token flow from total to work type to model to outcome">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b pb-3">
+        <div><h3 className="font-semibold">{metric === "tokens" ? "Token lifecycle" : "Cost lifecycle"}</h3>
+          <p className="text-xs text-muted-foreground">Follow usage from work type through model and outcome. Select a work type or its band to see matching runs</p>
         </div>
-        <div style={{ height }} role="img" aria-label="Token flow from outcome to model to work type">
+        <p aria-live="polite" className="text-xs tabular-nums text-muted-foreground">{activeText}: {readout(activeNode?.value ?? activeLink?.value ?? graph.total)}</p>
+      </div>
+      <div className="min-w-[640px]">
+        <div className="flex justify-between text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span>Total</span><span>Work type</span><span>Model</span><span>Outcome</span>
+        </div>
+        <div style={{ height }}>
           <ResponsiveContainer width="100%" height="100%">
             <Sankey
               data={graph}
-              nodePadding={14}
+              nodePadding={19}
               nodeWidth={10}
               iterations={0}
+              sort={false}
               margin={{ top: 8, right: 4, bottom: 8, left: 4 }}
               link={renderLink as never}
               onMouseEnter={(item: { index: number }, type: "node" | "link") => setHover({ type, index: item.index })}
@@ -113,7 +162,7 @@ function FlowChart({ flow, colors }: { flow: ProfilesFlow; colors: ReadonlyMap<s
               node={renderNode as never}
             >
               <Tooltip
-                formatter={(value) => [`${formatTokens(Number(value))} tokens`, ""]}
+                formatter={(value) => [readout(Number(value)), ""]}
                 separator=""
                 contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 6, fontSize: 12 }}
               />
@@ -121,11 +170,11 @@ function FlowChart({ flow, colors }: { flow: ProfilesFlow; colors: ReadonlyMap<s
           </ResponsiveContainer>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
 
-function FlowTable({ flow, colors }: { flow: ProfilesFlow; colors: ReadonlyMap<string, string> }) {
+function FlowTable({ flow, colors, onWorkType }: { flow: ProfilesFlow; colors: ReadonlyMap<string, string>; onWorkType: (selection: WorkTypeSelection) => void }) {
   const rows = flowRows(flow);
   return (
     <table aria-label="Tokens by work type" className="w-full text-sm">
@@ -147,7 +196,7 @@ function FlowTable({ flow, colors }: { flow: ProfilesFlow; colors: ReadonlyMap<s
             <tr key={row.profileId} className="border-t">
               <th scope="row" className="py-1.5 text-left font-normal">
                 <span className="mr-2 inline-block size-2 rounded-full" style={{ background: colors.get(row.profileId) }} aria-hidden="true" />
-                {row.name}
+                <button type="button" className="hover:underline" onClick={() => onWorkType({ id: row.profileId })}>{row.name}</button>
               </th>
               <td className="py-1.5 text-right">{formatShare(row.share)}</td>
               <td className="py-1.5 text-right">{formatTokens(row.inputTokens)}</td>
@@ -339,6 +388,9 @@ export function TokenFlow({
 }) {
   const api = useProfilesApi();
   const [editing, setEditing] = useState(false);
+  const [workType, setWorkType] = useState<WorkTypeSelection | null>(null);
+  const [metric, setMetric] = useQueryState("flow_metric", flowMetric);
+  const [harness, setHarness] = useQueryState("flow_harness", parseAsString);
   const active = taxonomy?.active;
   const enabled = taxonomy ? !!active || !!taxonomy.taxonomy : undefined;
   const flow = useQuery({
@@ -348,9 +400,18 @@ export function TokenFlow({
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[4] === agent && previousQuery?.queryKey[5] === signalId ? previous : undefined,
   });
-  const shown = flow.data;
-  const colors = useMemo(() => profileColors(shown?.profiles ?? []), [shown]);
+  const shown = useMemo(() => flow.data && ({ ...flow.data, paths: flow.data.paths.filter((path) => harness === null || (path.harness ?? "") === harness) }), [flow.data, harness]);
+  const colors = useMemo(() => {
+    const profiles = flow.data?.profiles ?? [];
+    const base = profileColors(profiles);
+    return new Map(profiles.map((profile, index) => [profile.profile_id, profile.source === "unclassified" ? base.get(profile.profile_id)! : WORK_TYPE_COLORS[index % WORK_TYPE_COLORS.length]]));
+  }, [flow.data]);
+  const harnesses = [...new Set(flow.data?.paths.map((path) => path.harness ?? ""))].sort();
   const total = shown?.paths.reduce((sum, path) => sum + path.input_tokens + path.output_tokens, 0) ?? 0;
+  const spendRows = shown?.paths.flatMap((path) => path.spend_usd === null || path.spend_usd === undefined ? [] : [path.spend_usd]) ?? [];
+  const spend = spendRows.length ? spendRows.reduce((sum, cost) => sum + cost, 0) : null;
+  const requests = shown?.paths.reduce((sum, path) => sum + path.request_count, 0) ?? 0;
+  const completed = shown?.paths.reduce((sum, path) => sum + (path.outcome === "completed" ? path.request_count : 0), 0) ?? 0;
   return (
     <div className="flex flex-col gap-4">
       {enabled === false && <EnableWorkTypes agent={agent} window={window} />}
@@ -363,19 +424,26 @@ export function TokenFlow({
           </Button>
         </div>
       )}
-      {shown && total === 0 && (
+      {shown && total === 0 && spend === null && (
         <p role="status" className="text-sm text-muted-foreground">
           No tokens were recorded for {agent}&apos;s model requests in this time range.
         </p>
       )}
-      {shown && total > 0 && (
+      {shown && (total > 0 || spend !== null || harnesses.length > 0) && (
         <>
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="text-lg font-semibold tabular-nums">{formatTokens(total)} tokens</p>
-              <p className="text-xs text-muted-foreground">
-                Input plus output tokens of requests by {agent}, grouped by work type, model and whether the request errored
-              </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-2 text-xs">Measure
+                <select aria-label="Measure" className={selectStyle} value={metric} onChange={(event) => void setMetric(event.target.value === "cost" ? "cost" : "tokens")}>
+                  <option value="tokens">Tokens</option><option value="cost">Cost</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-xs">Harness
+                <select aria-label="Harness" className={selectStyle} value={harness === null ? "all" : `h:${harness}`} onChange={(event) => void setHarness(event.target.value === "all" ? null : event.target.value.slice(2))}>
+                  <option value="all">All harnesses</option>
+                  {harnesses.map((name) => <option key={name} value={`h:${name}`}>{harnessName(name)}</option>)}
+                </select>
+              </label>
             </div>
             {active && (
               <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
@@ -383,6 +451,12 @@ export function TokenFlow({
               </Button>
             )}
           </div>
+          <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {[
+              ["Total tokens", `${formatTokens(total)} tokens`], ["Known spend", formatUsd(spend) ?? "Unavailable"],
+              ["Requests", formatCount(requests)], ["Completed requests", requests ? formatShare(completed / requests) : "Unavailable"],
+            ].map(([label, value]) => <div key={label} className="lens-panel px-3 py-2"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd></div>)}
+          </dl>
           {enabled === false && (
             <p role="status" className="text-xs text-muted-foreground">
               Work types are not enabled yet, so runs without a recorded category show as unclassified.
@@ -400,8 +474,12 @@ export function TokenFlow({
               {formatCount(shown.coverage.runs_listed)} runs. Narrow the time range for complete figures.
             </p>
           )}
-          <FlowChart flow={shown} colors={colors} />
-          <FlowTable flow={shown} colors={colors} />
+          {metric === "cost" && <p className="text-xs text-muted-foreground">Cost shows recorded spend only; unpriced requests have no band width</p>}
+          {(metric === "tokens" ? total > 0 : (spend ?? 0) > 0) ? (
+            <FlowChart key={`${metric}:${harness}`} flow={shown} metric={metric} colors={colors} onWorkType={setWorkType} />
+          ) : <p role="status" className="text-sm text-muted-foreground">No {metric === "tokens" ? "tokens" : "known spend"} for this selection</p>}
+          <FlowTable flow={shown} colors={colors} onWorkType={setWorkType} />
+          {workType && <ClassifiedFlowRuns agent={agent} window={window} signalId={signalId} harness={harness} selection={workType} flow={shown} generation={taxonomy?.active?.revision} onClose={() => setWorkType(null)} />}
         </>
       )}
       {active && taxonomy && (

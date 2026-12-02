@@ -123,6 +123,8 @@ export const flowSchema = z.object({
       profile_id: z.string(),
       column_key: z.string(),
       outcome: z.enum(flowOutcomes),
+      harness: z.string().nullish(),
+      spend_usd: money.optional(),
       request_count: count,
       input_tokens: count,
       output_tokens: count,

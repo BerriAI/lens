@@ -175,6 +175,8 @@ pub struct FlowPath {
     pub profile_id: String,
     pub column_key: String,
     pub outcome: FlowOutcome,
+    pub harness: Option<String>,
+    pub spend_usd: Option<f64>,
     pub request_count: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,

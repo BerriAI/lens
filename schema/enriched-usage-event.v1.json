@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Enriched gateway usage event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "occurred_at",
+    "session_id",
+    "user",
+    "harness",
+    "model",
+    "work_type",
+    "outcome",
+    "request_count",
+    "tokens",
+    "cost_usd",
+    "classification"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "event_id": { "type": "string", "minLength": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "session_id": { "type": "string", "minLength": 1 },
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "team"],
+      "properties": {
+        "id": { "type": ["string", "null"] },
+        "team": { "type": ["string", "null"] }
+      }
+    },
+    "harness": { "type": ["string", "null"] },
+    "model": { "type": "string", "minLength": 1 },
+    "work_type": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 }
+      }
+    },
+    "outcome": { "enum": ["completed", "errored"] },
+    "request_count": { "$ref": "#/$defs/count" },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output", "cache_read_input"],
+      "properties": {
+        "input": { "$ref": "#/$defs/count" },
+        "output": { "$ref": "#/$defs/count" },
+        "cache_read_input": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Already included in input"
+        }
+      }
+    },
+    "cost_usd": { "type": ["number", "null"] },
+    "classification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "confidence",
+        "rationale",
+        "prompt_chars_used",
+        "tool_names"
+      ],
+      "properties": {
+        "version": { "type": "string", "minLength": 1 },
+        "confidence": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rationale": { "type": ["string", "null"] },
+        "prompt_chars_used": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "tool_names": {
+          "type": "array",
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": { "type": "string", "maxLength": 80 }
+        }
+      }
+    }
+  },
+  "$defs": { "count": { "type": "integer", "minimum": 0 } }
+}
