@@ -32,6 +32,34 @@ fn key_uses_canonical_unicode_json_without_names_or_threshold() {
         )
     );
     assert_eq!(config_key(&config), expected);
+    let mut explicit = json!(config);
+    explicit["signals"][0]["answer"] = json!({"type":"yes_no"});
+    assert_eq!(
+        config_key(&serde_json::from_value(explicit).unwrap()),
+        expected
+    );
+}
+
+#[rstest]
+#[case::choice_alert(json!({"type":"choice","options":["A","B"]}), json!({"type":"choice","options":["A","B"],"alert_on":["B"]}), true)]
+#[case::choice_option(json!({"type":"choice","options":["A","B"]}), json!({"type":"choice","options":["A","C"]}), false)]
+#[case::score_bounds(json!({"type":"score","levels":["A","B"]}), json!({"type":"score","levels":["A","B"],"alert_on":{"max":0.5}}), true)]
+#[case::score_reordered(json!({"type":"score","levels":["A","B"]}), json!({"type":"score","levels":["B","A"]}), false)]
+#[case::type_changed(json!({"type":"choice","options":["A","B"]}), json!({"type":"score","levels":["A","B"]}), false)]
+fn typed_fingerprint_tracks_primary_questions_only(
+    config: SignalConfig,
+    #[case] before: Value,
+    #[case] after: Value,
+    #[case] unchanged: bool,
+) {
+    let mut config = json!(config);
+    config["signals"][0]["answer"] = before;
+    let original = config_key(&serde_json::from_value(config.clone()).unwrap());
+    config["signals"][0]["answer"] = after;
+    assert_eq!(
+        original == config_key(&serde_json::from_value(config).unwrap()),
+        unchanged
+    );
 }
 
 #[rstest]

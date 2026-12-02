@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Signal {
     #[serde(deserialize_with = "signal_id")]
@@ -28,6 +28,150 @@ pub struct Signal {
     )]
     #[schemars(range(min = 0.05, max = 0.95))]
     pub threshold: Option<f64>,
+    #[serde(default, skip_serializing_if = "SignalAnswer::is_yes_no")]
+    pub answer: SignalAnswer,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "Signal", deny_unknown_fields)]
+struct SignalInput {
+    #[serde(deserialize_with = "signal_id")]
+    id: String,
+    #[serde(deserialize_with = "signal_name")]
+    name: String,
+    #[serde(deserialize_with = "signal_question")]
+    question: String,
+    #[serde(default = "default_enabled")]
+    enabled: bool,
+    model: Option<String>,
+    #[serde(default, deserialize_with = "optional_threshold")]
+    threshold: Option<f64>,
+    #[serde(default)]
+    answer: SignalAnswer,
+}
+
+impl<'de> Deserialize<'de> for Signal {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let signal = SignalInput::deserialize(deserializer)?;
+        if signal.threshold.is_some() && !signal.answer.is_yes_no() {
+            return Err(D::Error::custom(
+                "Signal threshold is only valid for yes/no",
+            ));
+        }
+        signal.answer.validate().map_err(D::Error::custom)?;
+        Ok(signal)
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SignalAnswer {
+    #[default]
+    YesNo,
+    Choice {
+        #[serde(deserialize_with = "labels")]
+        #[schemars(length(min = 2, max = 20))]
+        options: Vec<String>,
+        #[serde(default, deserialize_with = "alert_options")]
+        alert_on: Vec<String>,
+    },
+    Score {
+        #[serde(deserialize_with = "labels")]
+        #[schemars(length(min = 2, max = 20))]
+        levels: Vec<String>,
+        #[serde(default)]
+        alert_on: ScoreRange,
+    },
+}
+
+impl SignalAnswer {
+    pub fn is_yes_no(&self) -> bool {
+        matches!(self, Self::YesNo)
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Choice { options, alert_on }
+                if !alert_on.iter().all(|option| options.contains(option)) =>
+            {
+                Err("Alert options must be defined signal options")
+            }
+            Self::Score { levels, alert_on } => {
+                let max_score = levels.len().saturating_sub(1) as f64;
+                if ![alert_on.min, alert_on.max]
+                    .into_iter()
+                    .flatten()
+                    .all(|value| (0.0..=max_score).contains(&value))
+                    || matches!((alert_on.min, alert_on.max), (Some(min), Some(max)) if min > max)
+                {
+                    return Err("Alert score range must be ordered and within the signal levels");
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScoreRange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TypedAnswer {
+    Choice {
+        choice: String,
+        confidence: f64,
+    },
+    Score {
+        score: f64,
+        confidence: f64,
+        probabilities: Vec<f64>,
+    },
+}
+
+impl TypedAnswer {
+    pub fn from_distribution(
+        probabilities: Vec<f64>,
+        level_count: usize,
+        confidence: Option<f64>,
+        reported_score: Option<f64>,
+    ) -> Option<Self> {
+        if level_count < 2
+            || probabilities.len() != level_count
+            || !probabilities.iter().all(|p| (0.0..=1.0).contains(p))
+            || reported_score
+                .is_some_and(|score| !(0.0..=(level_count - 1) as f64).contains(&score))
+        {
+            return None;
+        }
+        let total = probabilities.iter().sum::<f64>();
+        if (total - 1.0).abs() > 0.01 {
+            return None;
+        }
+        let confidence =
+            confidence.unwrap_or_else(|| probabilities.iter().copied().fold(0.0, f64::max));
+        if !(0.0..=1.0).contains(&confidence) {
+            return None;
+        }
+        let score = probabilities
+            .iter()
+            .enumerate()
+            .map(|(index, probability)| index as f64 * (probability / total))
+            .sum::<f64>()
+            .min((level_count - 1) as f64);
+        Some(Self::Score {
+            score,
+            confidence,
+            probabilities,
+        })
+    }
 }
 
 impl Signal {
@@ -99,7 +243,7 @@ fn default_signals() -> Vec<Signal> {
         ("repeated_request", "Repeated request", "Did the user make the same concrete request in two distinct live user turns? Count an explicit retry or rephrasing that still seeks the same requested result, including after access was restored. Supplying a missing field, reporting that access is restored, or consenting to a proposed next step is not by itself another request. A change of target, a new follow-up, or reformatting a result already delivered as requested is not repetition. Quoted dialogue, duplicated history pasted into later model inputs, and automatic tool retries do not add user turns."),
     ]
     .into_iter()
-    .map(|(id, name, question)| Signal { id: id.into(), name: name.into(), question: question.into(), enabled: true, model: None, threshold: None })
+    .map(|(id, name, question)| Signal { id: id.into(), name: name.into(), question: question.into(), enabled: true, model: None, threshold: None, answer: SignalAnswer::YesNo })
     .collect()
 }
 
@@ -194,6 +338,8 @@ pub struct SignalData {
     pub status: SignalStatus,
     #[serde(default, deserialize_with = "scores")]
     pub scores: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub answers: BTreeMap<String, TypedAnswer>,
     #[serde(default)]
     pub evidence: BTreeMap<String, SignalEvidence>,
     #[serde(default)]
@@ -235,6 +381,8 @@ pub struct SignalAttempt {
     pub status: SignalAttemptStatus,
     #[serde(default, deserialize_with = "scores")]
     pub scores: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub answers: BTreeMap<String, TypedAnswer>,
     #[serde(default)]
     pub evidence: BTreeMap<String, SignalEvidence>,
     pub model: String,
@@ -308,6 +456,33 @@ fn optional_threshold<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Opti
     Option::<Value>::deserialize(deserializer)?
         .map(checked_threshold)
         .transpose()
+}
+
+fn labels<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let values = alert_options(deserializer)?;
+    if !(2..=20).contains(&values.len()) {
+        return Err(D::Error::custom(
+            "Signals need between 2 and 20 options or levels",
+        ));
+    }
+    Ok(values)
+}
+
+fn alert_options<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let values: Vec<String> = Vec::<String>::deserialize(deserializer)?
+        .into_iter()
+        .map(|value| value.trim().to_owned())
+        .collect();
+    if values
+        .iter()
+        .any(|label| !(1..=80).contains(&label.chars().count()))
+        || values.iter().collect::<BTreeSet<_>>().len() != values.len()
+    {
+        return Err(D::Error::custom(
+            "Signal labels must be unique and contain between 1 and 80 characters",
+        ));
+    }
+    Ok(values)
 }
 
 fn checked_threshold<E: Error>(value: Value) -> Result<f64, E> {

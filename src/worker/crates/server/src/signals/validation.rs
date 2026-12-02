@@ -2,6 +2,7 @@ use crate::{
     datasets::validation::{self, Field, Kind as FieldKind},
     error::ValidationError,
 };
+use lens_contract::signals::SignalAnswer;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -15,6 +16,7 @@ pub(crate) enum Model {
 pub(crate) enum Kind {
     Id,
     Threshold,
+    Answer,
 }
 
 impl Model {
@@ -47,6 +49,7 @@ impl Model {
                     FieldKind::Optional(&FieldKind::Signals(Kind::Threshold)),
                 ),
                 ("enabled", false, FieldKind::Boolean),
+                ("answer", false, FieldKind::Signals(Kind::Answer)),
             ],
         }
     }
@@ -59,7 +62,18 @@ pub(crate) fn after(
     path: &[Value],
     errors: &mut Vec<ValidationError>,
 ) {
-    if !matches!(model, Model::Config) {
+    if matches!(model, Model::Signal) {
+        if value.get("threshold").is_some_and(|v| !v.is_null())
+            && let Some(answer) = value.get("answer")
+            && answer["type"] != "yes_no"
+        {
+            invalid_value(
+                errors,
+                path,
+                "Signal threshold is only valid for yes/no",
+                input,
+            );
+        }
         return;
     }
     let Some(signals) = value.get("signals").and_then(Value::as_array) else {
@@ -77,14 +91,18 @@ pub(crate) fn after(
         None
     };
     if let Some(message) = message {
-        errors.push(validation::failure(
-            "value_error",
-            path,
-            format!("Value error, {message}"),
-            input,
-            Some(json!({"error":{}})),
-        ));
+        invalid_value(errors, path, message, input);
     }
+}
+
+fn invalid_value(errors: &mut Vec<ValidationError>, path: &[Value], message: &str, input: Value) {
+    errors.push(validation::failure(
+        "value_error",
+        path,
+        format!("Value error, {message}"),
+        input,
+        Some(json!({"error":{}})),
+    ));
 }
 
 pub(crate) fn validate(
@@ -120,6 +138,15 @@ pub(crate) fn validate(
         Kind::Threshold => {
             if let Err(error) = threshold(value, path) {
                 errors.push(error);
+            }
+        }
+        Kind::Answer => {
+            let error = match serde_json::from_value::<SignalAnswer>(value.clone()) {
+                Ok(answer) => answer.validate().err().map(str::to_owned),
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(message) = error {
+                invalid_value(errors, path, &message, value.clone());
             }
         }
     }
@@ -180,9 +207,39 @@ fn threshold(value: &mut Value, path: &[Value]) -> Result<(), ValidationError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, validate};
+    use super::{Kind, Model, validate, validation};
     use rstest::rstest;
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    #[rstest]
+    #[case::valid(json!({"type":"choice","options":["A","B"],"alert_on":["B"]}), None, None)]
+    #[case::empty_options(json!({"type":"choice","options":[]}), None, Some("answer"))]
+    #[case::score_with_threshold(json!({"type":"score","levels":["Low","High"]}), Some(0.5), Some("body"))]
+    fn signal_request_validation_handles_typed_answers(
+        #[case] answer: Value,
+        #[case] threshold: Option<f64>,
+        #[case] field: Option<&str>,
+    ) {
+        let mut value = json!({
+            "id":"signal","name":"Signal","question":"How was the run?","answer":answer,
+            "threshold":threshold
+        });
+        let mut errors = Vec::new();
+        validation::validate(
+            &mut value,
+            validation::Kind::Record(validation::Model::Signals(Model::Signal)),
+            &[json!("body")],
+            &mut errors,
+        );
+        let errors = serde_json::to_value(errors).unwrap();
+        assert_eq!(
+            errors.as_array().unwrap().len(),
+            usize::from(field.is_some())
+        );
+        if let Some(field) = field {
+            assert_eq!(errors[0]["loc"].as_array().unwrap().last().unwrap(), field);
+        }
+    }
 
     #[rstest]
     #[case::length("a".repeat(65))]

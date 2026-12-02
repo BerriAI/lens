@@ -2,8 +2,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use lens_contract::{
     feedback::TraceIdentity,
     signals::{
-        SignalConfig, SignalData, SignalFlag, SignalStatus, StoredTraceSignal, TraceSignalStatus,
-        TraceSignals,
+        SignalAnswer, SignalConfig, SignalData, SignalFlag, SignalStatus, StoredTraceSignal,
+        TraceSignalStatus, TraceSignals,
     },
     worker::Execution,
 };
@@ -17,6 +17,15 @@ pub fn config_key(config: &SignalConfig) -> String {
         .enabled_signals()
         .map(|signal| {
             let mut value = serde_json::json!({"id":signal.id,"question":signal.question});
+            match &signal.answer {
+                SignalAnswer::YesNo => {}
+                SignalAnswer::Choice { options, .. } => {
+                    value["answer"] = serde_json::json!({"type":"choice","options":options});
+                }
+                SignalAnswer::Score { levels, .. } => {
+                    value["answer"] = serde_json::json!({"type":"score","levels":levels});
+                }
+            }
             if single_model.is_none() {
                 value["model"] = serde_json::json!(signal.effective_model(config));
             }

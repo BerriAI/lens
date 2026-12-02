@@ -1,9 +1,14 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use lens_analysis::AnalysisModels;
-use lens_contract::worker::{ModelMessage, ModelMessageRole, ModelRequest, ModelRequestPurpose};
+use lens_contract::{
+    signals::TypedAnswer,
+    worker::{ModelMessage, ModelMessageRole, ModelRequest, ModelRequestPurpose},
+};
 use lens_decisions::EvaluationModels;
-use lens_signals::{DecisionLimits, DecisionRequest, Decisions, DecisionsError, Question};
+use lens_signals::{
+    DecisionLimits, DecisionRequest, Decisions, DecisionsError, Question, is_evidence_question,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -13,6 +18,8 @@ const CHAT_LIMITS: DecisionLimits = DecisionLimits {
     choices: usize::MAX,
     deadline: Duration::from_secs(240),
 };
+
+const TYPED_INSTRUCTIONS: &str = " For questions with type signal_choice, select exactly one of the provided options using its exact text as choice and set confidence to a number from 0 to 1. For questions with type score, return probabilities, one number from 0 to 1 per level in the given order, summing to 1. Add the confidence and probabilities fields to the answer when required.";
 
 pub struct SignalModels {
     pub evaluation: Arc<EvaluationModels>,
@@ -31,6 +38,10 @@ struct Answer {
     probability: Option<f64>,
     #[serde(default)]
     choice: Option<String>,
+    #[serde(default)]
+    confidence: Option<f64>,
+    #[serde(default)]
+    probabilities: Option<Vec<f64>>,
 }
 
 impl SignalModels {
@@ -47,18 +58,32 @@ impl SignalModels {
                 Question::Noul { instructions } => {
                     json!({"id": id, "type": "noul", "instructions": instructions})
                 }
-                Question::Choice { instructions, .. } => {
+                Question::Choice { instructions, .. } if is_evidence_question(id) => {
                     json!({"id": id, "type": "choice", "instructions": instructions})
+                }
+                Question::Choice { instructions, criteria } => {
+                    json!({"id": id, "type": "signal_choice", "instructions": instructions, "options": criteria.keys().collect::<Vec<_>>()})
+                }
+                Question::Score { instructions, levels } => {
+                    json!({"id": id, "type": "score", "instructions": instructions, "levels": levels})
                 }
             })
             .collect();
+        let instructions = if request.questions.iter().any(|(id, question)| {
+            matches!(question, Question::Score { .. })
+                || matches!(question, Question::Choice { .. }) && !is_evidence_question(id)
+        }) {
+            format!("{INSTRUCTIONS}{TYPED_INSTRUCTIONS}")
+        } else {
+            INSTRUCTIONS.into()
+        };
         let body = ModelRequest {
             purpose: ModelRequestPurpose::Extract,
-            prompt: INSTRUCTIONS.try_into().map_err(unavailable)?,
+            prompt: instructions.as_str().try_into().map_err(unavailable)?,
             messages: vec![
                 ModelMessage {
                     role: ModelMessageRole::System,
-                    content: INSTRUCTIONS.into(),
+                    content: instructions,
                 },
                 ModelMessage {
                     role: ModelMessageRole::User,
@@ -127,12 +152,28 @@ fn answers(content: &str, request: &DecisionRequest) -> Option<Value> {
                         .filter(|probability| (0.0..=1.0).contains(probability))?;
                     json!({"type": "noul", "noul": probability})
                 }
-                Question::Choice { criteria, .. } => {
+                Question::Choice { criteria, .. } if is_evidence_question(&answer.id) => {
                     let choice = answer.choice?;
                     let label = choice.trim_matches(['[', ']', ' ']);
                     criteria
                         .contains_key(label)
                         .then(|| json!({"type": "choice", "choice": label, "confidence": 1.0}))?
+                }
+                Question::Choice { criteria, .. } => {
+                    let choice = answer.choice?;
+                    let confidence = answer.confidence.filter(|p| (0.0..=1.0).contains(p))?;
+                    criteria.contains_key(&choice).then(
+                        || json!({"type": "choice", "choice": choice, "confidence": confidence}),
+                    )?
+                }
+                Question::Score { levels, .. } => {
+                    let score = TypedAnswer::from_distribution(
+                        answer.probabilities?,
+                        levels.len(),
+                        None,
+                        None,
+                    )?;
+                    serde_json::to_value(score).ok()?
                 }
             };
             Some((answer.id, value))
@@ -226,6 +267,42 @@ mod tests {
         assert_eq!(
             answers(content, &request).unwrap(),
             json!({"answers": expected})
+        );
+    }
+
+    #[rstest]
+    #[case::valid("[B]", 0.75, json!([0.25,0.25,0.5]), json!({
+        "intent":{"type":"choice","choice":"[B]","confidence":0.75},
+        "completion":{"type":"score","score":1.25,"confidence":0.5,"probabilities":[0.25,0.25,0.5]}
+    }))]
+    #[case::invalid("B", 0.75, json!([0.1,0.1,0.1]), json!({}))]
+    #[case::missing_probability_entries("[B]", 1.25, json!([0.25,0.75]), json!({}))]
+    fn judge_validates_typed_choices_and_score_probabilities(
+        mut request: DecisionRequest,
+        #[case] choice: &str,
+        #[case] confidence: f64,
+        #[case] probabilities: Value,
+        #[case] expected: Value,
+    ) {
+        request.questions.insert(
+            "intent".into(),
+            Question::Choice {
+                instructions: "What did the user want?".into(),
+                criteria: BTreeMap::from([("A".into(), None), ("[B]".into(), None)]),
+            },
+        );
+        request.questions.insert(
+            "completion".into(),
+            Question::Score {
+                instructions: "How complete is the result?".into(),
+                levels: vec!["Low".into(), "Middle".into(), "High".into()],
+            },
+        );
+        let response = json!({"answers":[{"id":"intent","choice":choice,"confidence":confidence},
+            {"id":"completion","probabilities":probabilities}]});
+        assert_eq!(
+            answers(&response.to_string(), &request).unwrap(),
+            json!({"answers":expected})
         );
     }
 

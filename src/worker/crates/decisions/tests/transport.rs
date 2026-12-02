@@ -368,6 +368,54 @@ async fn adapters_preserve_provider_paths_model_names_and_decision_body(
 }
 
 #[rstest]
+#[case::indexed_distribution(json!({"2":0.5,"0":0.25,"1":0.25}), json!({"type":"score","score":1.25,"confidence":0.7,"probabilities":[0.25,0.25,0.5]}))]
+#[case::missing_level(json!({"0":0.25,"2":0.75}), Value::Null)]
+#[tokio::test]
+async fn perplexity_scores_use_the_native_contract(
+    deployment: Deployment,
+    mut request: DecisionRequest,
+    #[case] probabilities: Value,
+    #[case] expected: Value,
+) {
+    request.questions.insert(
+        "completion".into(),
+        Question::Score {
+            instructions: "How complete is the task?".into(),
+            levels: vec!["Low".into(), "Middle".into(), "High".into()],
+        },
+    );
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/decisions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"answers":{
+            "completion":{"type":"score","score":1.25,"confidence":0.7,"probabilities":probabilities},
+            "a":{"type":"noul","noul":0.9}
+        }})))
+        .expect(1)
+        .mount(&server).await;
+    let api = models(
+        vec![Deployment {
+            provider: Provider::Perplexity,
+            api_base: Some(server.uri().parse().unwrap()),
+            ..deployment
+        }],
+        Default::default(),
+    )
+    .unwrap();
+    let result = api.evaluate(&request).await.unwrap();
+    assert_eq!(result["answers"]["completion"], expected);
+    assert_eq!(result["answers"]["a"]["noul"], 0.9);
+    let received = server.received_requests().await.unwrap();
+    let body: Value = received[0].body_json().unwrap();
+    assert_eq!(
+        body["questions"]["completion"],
+        json!({
+            "type":"score","instructions":"How complete is the task?","criteria":["Low","Middle","High"]
+        })
+    );
+}
+
+#[rstest]
 #[case::wrapped(json!({"result":{"answers":{"a":{"type":"noul","noul":0.2}}}}),json!({"answers":{"a":{"type":"noul","noul":0.2}}}))]
 #[case::top_level_wins(json!({"answers":{},"result":{"answers":{"wrong":1}}}),json!({"answers":{},"result":{"answers":{"wrong":1}}}))]
 #[case::nonobject_result(json!({"result":[]}),json!({"result":[]}))]
