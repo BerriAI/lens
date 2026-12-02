@@ -147,6 +147,30 @@ async function expectCaseResult() {
 const evalPage = `?tab=evals&eval=${definition.name}`;
 
 describe("Evals", () => {
+  it("saves an endpoint name and optional JSON field mappings after a successful sample", async () => {
+    const user = userEvent.setup();
+    const url = "https://support.example.com/invoke";
+    const mapping = { input_pointer: "/ticket/question", output_pointer: "/reply/text" };
+    proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
+      ? { endpoints: [], datasets: [], suggested_url: url } : serve(path, request));
+    proxy.post.mockReturnValue({ id: "staging", url, name: "Support staging", mapping,
+      sample_input: "Where is my refund?", sample_output: "Your refund was issued." });
+    renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>, { searchParams: "?tab=evals" });
+    await user.click(screen.getByRole("button", { name: "Register agent endpoint" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(await dialog.findByRole("textbox", { name: /Endpoint name/ }), { target: { value: "Support staging" } });
+    await user.click(dialog.getByText("Advanced configuration"));
+    fireEvent.change(dialog.getByRole("textbox", { name: "Input field in request" }), { target: { value: mapping.input_pointer } });
+    fireEvent.change(dialog.getByRole("textbox", { name: "Output field in response" }), { target: { value: mapping.output_pointer } });
+    await user.click(dialog.getByRole("button", { name: "Test and register" }));
+    expect(await dialog.findByText("Your refund was issued.")).toBeVisible();
+    expect(proxy.post).toHaveBeenCalledExactlyOnceWith("/lens/agent-endpoints", expect.objectContaining({
+      body: { url, name: "Support staging", mapping },
+    }));
+    await user.click(dialog.getByRole("button", { name: "New eval" }));
+    expect(dialog.getByRole("combobox", { name: "Agent" })).toHaveDisplayValue("Support staging");
+  });
+
   it("registers an endpoint in Evals and runs the selected dataset against it", async () => {
     const user = userEvent.setup();
     const onUrlUpdate = vi.fn();

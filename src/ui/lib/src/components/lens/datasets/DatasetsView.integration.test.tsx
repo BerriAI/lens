@@ -126,6 +126,73 @@ beforeEach(() => {
 });
 
 describe("DatasetsView", () => {
+  it("retries a failed upload into the same dataset and opens the saved cases", async () => {
+    const user = userEvent.setup();
+    const exported = JSON.stringify(shippingCase);
+    const initial = { ...revisionOne, cases: [], revision: 0 };
+    const saved = { ...initial, cases: [shippingCase], revision: 1 };
+    let attempts = 0;
+    proxy.post.mockImplementation((path, request) => {
+      if (path === "/lens/admin/datasets/build") {
+        expect(request.body).toEqual({
+          sources: [{ kind: "text", text: exported }],
+          dataset_id: "",
+        });
+        return { cases: [shippingCase], skipped: [] };
+      }
+      if (path === "/lens/admin/datasets") {
+        expect(request.body).toEqual({ name: summary.name, agent_name: "" });
+        return initial;
+      }
+      if (++attempts === 1) throw new Error("Storage unavailable");
+      return saved;
+    });
+    proxy.get.mockImplementation((path) =>
+      path === "/lens/admin/datasets" ? [] : attempts === 1 ? initial : saved,
+    );
+    renderWithLens(<DatasetsView />, { searchParams: "?tab=datasets" });
+    await user.click(screen.getByRole("button", { name: "Upload dataset" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.upload(
+      dialog.getByLabelText("Dataset file"),
+      new File([exported], `${summary.name}.jsonl`),
+    );
+    expect(dialog.getByRole("textbox", { name: "Dataset name" })).toHaveValue(
+      summary.name,
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "Upload", exact: true }),
+    );
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "Storage unavailable",
+    );
+    await user.click(dialog.getByRole("button", { name: "Retry upload" }));
+    expect(
+      await screen.findByRole("heading", { name: summary.name }),
+    ).toBeVisible();
+    expect(screen.getByRole("row", { name: "Case 1" })).toHaveTextContent(
+      "Where is my package?",
+    );
+    expect(
+      proxy.post.mock.calls.filter(([path]) => path === "/lens/admin/datasets"),
+    ).toHaveLength(1);
+    expect(savedBodies()).toEqual(
+      Array(2).fill({ base_revision: 0, cases: [shippingCase] }),
+    );
+  });
+
+  it("keeps dataset upload out of read-only workspaces", async () => {
+    renderWithLens(<DatasetsView readOnly />, {
+      searchParams: "?tab=datasets",
+    });
+    expect(
+      await screen.findByRole("row", { name: summary.name }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Upload dataset" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("lists datasets and opens one from the list", async () => {
     const user = userEvent.setup();
     renderWithLens(<DatasetsView />, { searchParams: "?tab=datasets" });

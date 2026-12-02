@@ -123,7 +123,7 @@ describe("GitHub eval workflow setup", () => {
     expect(
       screen.queryByRole("option", { name: otherAgent.name }),
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: otherEval.name }));
+    await user.click(await screen.findByRole("option", { name: otherEval.name }));
     change("GitHub repository", `${repositoryUrl}.git`);
     change("Lens URL", "https://lens.example.test/");
     await user.click(screen.getByText("Agent runtime"));

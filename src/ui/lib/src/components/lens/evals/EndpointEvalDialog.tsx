@@ -6,10 +6,12 @@ import { Button } from "../../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../ui/dialog";
 import { Input } from "../../ui/input";
 import { useLensAccessToken, useLensApi } from "../data/LensServices";
+import { datasetKeys } from "../datasets/api";
 import { useEvalRunRoute } from "../route";
 import { SELECT_CLASS } from "./HttpAgentForm";
+import { EMPTY_AGENT_IO, jsonPointer } from "./agentIo";
 import { evalKeys, evalRunKeys } from "./runs/api";
-import { agentEndpoints, type EndpointCatalog, type RegisteredEndpoint } from "./agentEndpoints";
+import { agentEndpoints, type EndpointCatalog, type EndpointMapping, type RegisteredEndpoint } from "./agentEndpoints";
 
 export type EndpointStep = "register" | "eval";
 
@@ -25,7 +27,7 @@ export function EndpointEvalDialog({
   const token = useLensAccessToken();
   const { scope } = useLensApi();
   const cache = useQueryClient();
-  const key = ["lens-agent-endpoints", scope];
+  const key = [...datasetKeys.lists(), "agent-endpoints", scope];
   const catalog = useQuery({
     queryKey: key,
     queryFn: () => agentEndpoints.list(token),
@@ -94,7 +96,7 @@ export function EndpointEvalDialog({
             ) : (
               <RegisterEndpoint
                 token={token}
-                initialUrl={catalog.data.suggested_url ?? ""}
+                catalog={catalog.data}
                 saved={saved}
                 setBusy={setBusy}
               />
@@ -120,24 +122,39 @@ export function EndpointEvalDialog({
 
 function RegisterEndpoint({
   token,
-  initialUrl,
+  catalog,
   saved,
   setBusy,
 }: {
   readonly token: string;
-  readonly initialUrl: string;
+  readonly catalog: EndpointCatalog;
   readonly saved: (result: RegisteredEndpoint) => void;
   readonly setBusy: (busy: boolean) => void;
 }) {
-  const [url, setUrl] = useState(initialUrl);
+  const [url, setUrl] = useState(catalog.suggested_url ?? "");
+  const [name, setName] = useState<string>();
+  const [edits, setEdits] = useState<Partial<EndpointMapping>>({});
+  const savedEndpoint = catalog.endpoints.find((entry) => entry.url === url.trim().replace(/\/$/, ""));
+  const mapping = {
+    input_pointer: EMPTY_AGENT_IO.inputPointer, output_pointer: EMPTY_AGENT_IO.outputPointer,
+    ...savedEndpoint?.mapping, ...edits,
+  };
   const [key, setKey] = useState(() => crypto.randomUUID());
   const register = useMutation({
-    mutationFn: () => agentEndpoints.register(token, url.trim(), key),
+    mutationFn: () => {
+      if (!mapping.input_pointer || !jsonPointer.safeParse(mapping.input_pointer).success || !jsonPointer.safeParse(mapping.output_pointer).success)
+        throw new Error("Use JSON Pointers such as /input and /output");
+      return agentEndpoints.register(token, {
+        url: url.trim(), ...(name !== undefined && { name: name.trim() }),
+        ...(Object.keys(edits).length > 0 && { mapping }),
+      }, key);
+    },
     retry: false,
     onMutate: () => setBusy(true),
     onSettled: () => setBusy(false),
     onSuccess: saved,
   });
+  const changed = () => { setKey(crypto.randomUUID()); register.reset(); };
   return (
     <form
       className="space-y-4"
@@ -156,11 +173,26 @@ function RegisterEndpoint({
           placeholder="https://agent.example.com/invoke"
           onChange={(event) => {
             setUrl(event.target.value);
-            setKey(crypto.randomUUID());
-            register.reset();
+            setEdits({});
+            changed();
           }}
         />
       </label>
+      <label className="grid gap-1.5 text-sm font-medium">Endpoint name (optional)
+        <Input value={name ?? savedEndpoint?.name ?? ""} maxLength={80} placeholder="e.g. Support staging"
+          disabled={register.isPending} onChange={(e) => { setName(e.target.value); changed(); }} />
+      </label>
+      <details className="space-y-3 text-sm">
+        <summary className="w-fit cursor-pointer font-medium">Advanced configuration</summary>
+        <p className="text-xs text-muted-foreground">Use JSON Pointers to choose where Lens sends each question and reads the reply</p>
+        {(["input_pointer", "output_pointer"] as const).map((field) => (
+          <label key={field} className="grid gap-1.5 text-sm">
+            {field === "input_pointer" ? "Input field in request" : "Output field in response"}
+            <Input className="font-mono text-xs" value={mapping[field]} disabled={register.isPending}
+              onChange={(e) => { setEdits({ ...edits, [field]: e.target.value }); changed(); }} />
+          </label>
+        ))}
+      </details>
       {register.error && (
         <p role="alert" className="text-sm text-destructive">
           {register.error.message}

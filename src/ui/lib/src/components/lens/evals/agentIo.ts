@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { agentOrigin } from "./runs/httpConnection";
 
-const pointer = z
+export const jsonPointer = z
   .string()
   .regex(/^(?:\/(?:[^~/]|~[01])*)*$/, "Use a JSON Pointer such as /output");
 const path = z
@@ -44,7 +44,7 @@ export const agentIoSchema = z
       .array(
         z.object({
           source: z.enum(["case.input", "case.followups", "trial.request_id"]),
-          target: pointer,
+          target: jsonPointer,
         }),
       )
       .min(1),
@@ -52,7 +52,7 @@ export const agentIoSchema = z
       z.object({ kind: z.literal("immediate") }),
       z.object({
         kind: z.literal("poll"),
-        id_pointer: pointer,
+        id_pointer: jsonPointer,
         path_template: z
           .string()
           .refine(
@@ -61,15 +61,15 @@ export const agentIoSchema = z
               path.safeParse(value.replace("{id}", "id")).success,
             "Polling path must contain exactly one {id}, such as /runs/{id}",
           ),
-        status_pointer: pointer,
+        status_pointer: jsonPointer,
         success: states,
         failure: states,
-        error_pointer: pointer.optional(),
+        error_pointer: jsonPointer.optional(),
         interval_ms: z.number().int().min(250).max(60_000),
         timeout_ms: z.number().int().min(1000).max(3_600_000),
         require_item: z
           .object({
-            array_pointer: pointer,
+            array_pointer: jsonPointer,
             matches: z
               .record(z.string(), scalar)
               .refine(
@@ -80,12 +80,12 @@ export const agentIoSchema = z
           .optional(),
       }),
     ]),
-    output: z.object({ pointer, require_nonempty: z.boolean() }),
+    output: z.object({ pointer: jsonPointer, require_nonempty: z.boolean() }),
     trace: z
       .object({
         source: z.enum(["accepted", "completed"]),
         attribute: z.enum(["session.id", "trace_id"]),
-        pointer,
+        pointer: jsonPointer,
       })
       .optional(),
   })

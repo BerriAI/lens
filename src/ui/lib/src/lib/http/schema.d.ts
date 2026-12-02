@@ -7,7 +7,7 @@ export interface paths {
     "/lens/agent-endpoints": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").EndpointCatalog } } } };
         post: {
-            requestBody: { content: { "application/json": { url: string } } };
+            requestBody: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").RegistrationRequest } };
             responses: { 200: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").RegisteredEndpoint } } };
         };
     };

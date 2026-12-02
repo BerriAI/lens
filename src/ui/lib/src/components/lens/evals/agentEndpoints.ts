@@ -1,8 +1,24 @@
 import { apiClient } from "../../../lib/http/requests";
 
-export interface RegisteredEndpoint {
+export interface EndpointMapping {
+  readonly input_pointer: string;
+  readonly output_pointer: string;
+}
+
+export interface RegistrationRequest {
+  readonly url: string;
+  readonly name?: string;
+  readonly mapping?: EndpointMapping;
+}
+
+export interface EndpointChoice {
   readonly id: string;
   readonly name: string;
+  readonly url?: string;
+  readonly mapping?: EndpointMapping;
+}
+
+export interface RegisteredEndpoint extends EndpointChoice {
   readonly url: string;
   readonly sample_input: string;
   readonly sample_output: string;
@@ -16,7 +32,7 @@ export interface TestDataset {
 }
 
 export interface EndpointCatalog {
-  readonly endpoints: readonly Pick<RegisteredEndpoint, "id" | "name">[];
+  readonly endpoints: readonly EndpointChoice[];
   readonly datasets: readonly TestDataset[];
   readonly suggested_url?: string;
 }
@@ -32,11 +48,11 @@ const headers = { "X-Lens-Contract": "2" };
 
 export const agentEndpoints = {
   list: (accessToken: string) => apiClient.get<EndpointCatalog>(path, { accessToken, headers }),
-  register: (accessToken: string, url: string, key: string) =>
+  register: (accessToken: string, body: RegistrationRequest, key: string) =>
     apiClient.post<RegisteredEndpoint>(path, {
       accessToken,
       headers: { ...headers, "Idempotency-Key": key },
-      body: { url },
+      body,
     }),
   run: (accessToken: string, id: string, dataset: TestDataset, key: string) =>
     apiClient.post<EndpointTestRun>(`${path}/${encodeURIComponent(id)}/test-runs`, {
