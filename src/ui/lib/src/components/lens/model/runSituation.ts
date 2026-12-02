@@ -1,4 +1,4 @@
-import { isPartial } from "./status";
+import { assessableRuns, isPartial } from "./status";
 import type { Finding, Job, Lens } from "./types";
 
 export interface SituationInput {
@@ -17,6 +17,7 @@ export type RunSituation =
   | "failed"
   | "cancelled"
   | "partial"
+  | "insufficient"
   | "unknown"
   | "issues"
   | "watching"
@@ -45,6 +46,10 @@ const RULES: readonly (readonly [RunSituation, (input: SituationInput) => boolea
   ["failed", ({ job }) => failed(job)],
   ["cancelled", ({ job }) => job?.status === "cancelled"],
   ["partial", ({ job }) => job !== undefined && isPartial(job)],
+  [
+    "insufficient",
+    ({ job, findings }) => job?.status === "completed" && !findings?.length && assessableRuns(job.coverage) === 0,
+  ],
   ["unknown", ({ findings }) => findings == null],
   ["issues", ({ findings }) => openIssues(findings) > 0],
   ["watching", ({ lens }) => lens.settings.enabled],
@@ -64,6 +69,7 @@ export const NEXT_ACTION: Record<RunSituation, RunAction | null> = {
   failed: "retry",
   cancelled: "retry",
   partial: "retry",
+  insufficient: null,
   unknown: null,
   issues: "reviewIssues",
   watching: null,
