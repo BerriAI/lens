@@ -483,6 +483,8 @@ pub fn local_admin() -> Identity {
 
 pub fn session_view(identity: Identity) -> SessionView {
     SessionView {
+        agent_registration: false,
+        endpoint_evals: false,
         user_id: identity.user_id.unwrap_or_default(),
         user_name: identity.user_name.filter(|name| !name.trim().is_empty()),
         user_role: identity.user_role,

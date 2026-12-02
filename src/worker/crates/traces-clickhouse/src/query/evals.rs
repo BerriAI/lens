@@ -69,6 +69,7 @@ impl Query for Locate {
     const SQL: &'static str = "SELECT DISTINCT TraceId AS trace_id,ApiKeyHash AS api_key_hash FROM otel_traces \
         WHERE TeamId={team:String} AND EngineReceivedMs<={snapshot_ms:Int64} \
         AND (({attribute:String}='trace_id' AND TraceId={value:String}) OR \
+        ({attribute:String}='original_trace_id' AND SpanAttributes['lens.original_trace_id']={value:String}) OR \
         ({attribute:String}='session.id' \
         AND coalesce(nullIf(SpanAttributes['session.id'],''),ResourceAttributes['session.id'])={value:String})) \
         ORDER BY TraceId,ApiKeyHash";
@@ -234,7 +235,21 @@ impl EvalTraces {
             value: reference.value.clone(),
             snapshot_ms,
         };
-        let traces = fetch::<Locate>(&self.client, &self.connection, &lookup).await?;
+        let direct = fetch::<Locate>(&self.client, &self.connection, &lookup).await?;
+        let original = direct.is_empty() && reference.attribute == TraceAttribute::TraceId;
+        let traces = if original {
+            fetch::<Locate>(
+                &self.client,
+                &self.connection,
+                &Lookup {
+                    attribute: "original_trace_id",
+                    ..lookup
+                },
+            )
+            .await?
+        } else {
+            direct
+        };
         if traces.is_empty() {
             return Ok(None);
         }
@@ -251,7 +266,10 @@ impl EvalTraces {
         let mut roots = Vec::new();
         let mut identities = Vec::new();
         for trace in &traces {
-            let batch = self.spans(team, trace, snapshot_ms).await?;
+            let mut batch = self.spans(team, trace, snapshot_ms).await?;
+            if original {
+                batch.retain(|row| row.summary.0.original_trace_id == reference.value);
+            }
             let root = batch
                 .iter()
                 .filter(|row| is_root(&row.summary.0.parent_span_id))
@@ -301,7 +319,13 @@ impl EvalTraces {
             },
             trace_ids: traces
                 .into_iter()
-                .map(|trace| trace.trace_id)
+                .map(|trace| {
+                    if original {
+                        reference.value.clone()
+                    } else {
+                        trace.trace_id
+                    }
+                })
                 .chain(keys.trace_ids)
                 .collect::<BTreeSet<_>>()
                 .into_iter()

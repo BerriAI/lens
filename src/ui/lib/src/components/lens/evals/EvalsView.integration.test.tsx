@@ -152,7 +152,7 @@ describe("Evals", () => {
     const url = "https://support.example.com/invoke";
     const mapping = { input_pointer: "/ticket/question", output_pointer: "/reply/text" };
     proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
-      ? { endpoints: [], datasets: [], suggested_url: url } : serve(path, request));
+      ? { endpoints: [], datasets: [], suggested_url: url, supports_sample_config: true } : serve(path, request));
     proxy.post.mockReturnValue({ id: "staging", url, name: "Support staging", mapping,
       sample_input: "Where is my refund?", sample_output: "Your refund was issued." });
     renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>, { searchParams: "?tab=evals" });
@@ -162,13 +162,32 @@ describe("Evals", () => {
     await user.click(dialog.getByText("Advanced configuration"));
     fireEvent.change(dialog.getByRole("textbox", { name: "Input field in request" }), { target: { value: mapping.input_pointer } });
     fireEvent.change(dialog.getByRole("textbox", { name: "Output field in response" }), { target: { value: mapping.output_pointer } });
+    await user.click(dialog.getByRole("checkbox", { name: /Include request_id/ }));
+    fireEvent.change(dialog.getByLabelText(/Sample input/), { target: { value: "Where is my refund?" } });
     await user.click(dialog.getByRole("button", { name: "Test and register" }));
     expect(await dialog.findByText("Your refund was issued.")).toBeVisible();
     expect(proxy.post).toHaveBeenCalledExactlyOnceWith("/lens/agent-endpoints", expect.objectContaining({
-      body: { url, name: "Support staging", mapping },
+      body: { url, name: "Support staging", sample_input: "Where is my refund?", mapping: { ...mapping, include_request_id: false } },
     }));
     await user.click(dialog.getByRole("button", { name: "New eval" }));
     expect(dialog.getByRole("combobox", { name: "Agent" })).toHaveDisplayValue("Support staging");
+  });
+
+  it("prefills only the exact registered endpoint path", async () => {
+    const user = userEvent.setup();
+    const url = "https://support.example.com/invoke";
+    const endpoints = [
+      { id: "one", name: "No slash", url },
+      { id: "two", name: "With slash", url: url + "/" },
+    ];
+    proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
+      ? { endpoints, suggested_url: url, datasets: [] } : serve(path, request));
+    renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>, { searchParams: "?tab=evals" });
+    await user.click(screen.getByRole("button", { name: "Register agent endpoint" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByLabelText(/Endpoint name/)).toHaveValue("No slash");
+    fireEvent.change(dialog.getByLabelText("Agent endpoint URL"), { target: { value: url + "/" } });
+    expect(dialog.getByLabelText(/Endpoint name/)).toHaveValue("With slash");
   });
 
   it("registers an endpoint in Evals and runs the selected dataset against it", async () => {

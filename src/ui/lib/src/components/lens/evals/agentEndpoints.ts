@@ -3,9 +3,11 @@ import { apiClient } from "../../../lib/http/requests";
 export interface EndpointMapping {
   readonly input_pointer: string;
   readonly output_pointer: string;
+  readonly include_request_id?: boolean;
 }
 
 export interface RegistrationRequest {
+  readonly sample_input?: string;
   readonly url: string;
   readonly name?: string;
   readonly mapping?: EndpointMapping;
@@ -35,6 +37,7 @@ export interface EndpointCatalog {
   readonly endpoints: readonly EndpointChoice[];
   readonly datasets: readonly TestDataset[];
   readonly suggested_url?: string;
+  readonly supports_sample_config?: boolean;
 }
 
 export interface EndpointTestRun {

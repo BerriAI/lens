@@ -79,12 +79,6 @@ impl Application {
         Ok(self)
     }
 
-    pub fn with_evaluations(mut self) -> Result<Self, Error> {
-        let worker = self.local_worker.as_ref().ok_or(Error::Unavailable)?;
-        self.evals.judge = self.evals.judge.with_models(worker.models.clone());
-        Ok(self)
-    }
-
     pub async fn with_local(
         self,
         state: Arc<State>,
@@ -355,10 +349,21 @@ pub async fn initialize(
     authentication.refresh_gateway().await?;
     let traces_reader = EvalTraces::new(state.storage.client.clone(), connection.reader().clone());
     let optimizations = crate::optimizations::Optimizations::new(state.clone(), store.clone());
+    let endpoint_config = std::env::var("LENS_AGENT_ENDPOINTS").unwrap_or_else(|_| "[]".into());
+    let policy = lens_server::endpoints::EndpointPolicy::parse(&endpoint_config)
+        .map_err(|_| Error::Configuration("Invalid LENS_AGENT_ENDPOINTS configuration"))?;
+    let endpoints = lens_server::endpoints::Endpoints::new(EvalStore::new(store.clone()), policy);
+    let judge = evals.judge.clone();
+    let endpoint_api = endpoints.router(
+        authentication.clone(),
+        evals.public_url.clone(),
+        move |model| judge.supports(model),
+    );
     let eval_runtime = EvalRuntime::new(
         EvalStore::new(store.clone()),
         traces_reader.clone(),
         evals.judge,
+        endpoints,
     );
     let (eval_api, eval_cases) = lens_server::evals::split_router_with_traces(
         authentication.clone(),
@@ -371,27 +376,29 @@ pub async fn initialize(
         ingestion.clone(),
         state.credentials.clone(),
     ));
-    let router = lens_server::sessions::router_with_auth(authentication.clone())
-        .merge(lens_server::datasets::router(
-            authentication.clone(),
-            Datasets(store.clone()),
-            state.storage.dataset_reader(store),
-            datasets,
-        ))
-        .merge(lens_server::tracing::router(
-            authentication.clone(),
-            TraceApi(state.clone()),
-            traces,
-        ))
-        .merge(lens_server::feedback::router(
-            authentication.clone(),
-            crate::FeedbackApi(state.clone()),
-        ))
-        .merge(eval_api)
-        .merge(crate::optimizations::router(
-            authentication.clone(),
-            optimizations.clone(),
-        ));
+    let router =
+        lens_server::sessions::router_with_endpoint_registration(authentication.clone(), true)
+            .merge(endpoint_api)
+            .merge(lens_server::datasets::router(
+                authentication.clone(),
+                Datasets(store.clone()),
+                state.storage.dataset_reader(store),
+                datasets,
+            ))
+            .merge(lens_server::tracing::router(
+                authentication.clone(),
+                TraceApi(state.clone()),
+                traces,
+            ))
+            .merge(lens_server::feedback::router(
+                authentication.clone(),
+                crate::FeedbackApi(state.clone()),
+            ))
+            .merge(eval_api)
+            .merge(crate::optimizations::router(
+                authentication.clone(),
+                optimizations.clone(),
+            ));
     let router = router.merge(lens_server::ingestion::router(
         authentication.clone(),
         ingestion,

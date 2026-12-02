@@ -133,8 +133,9 @@ function RegisterEndpoint({
 }) {
   const [url, setUrl] = useState(catalog.suggested_url ?? "");
   const [name, setName] = useState<string>();
+  const [sample, setSample] = useState("");
   const [edits, setEdits] = useState<Partial<EndpointMapping>>({});
-  const savedEndpoint = catalog.endpoints.find((entry) => entry.url === url.trim().replace(/\/$/, ""));
+  const savedEndpoint = catalog.endpoints.find((entry) => entry.url === url.trim());
   const mapping = {
     input_pointer: EMPTY_AGENT_IO.inputPointer, output_pointer: EMPTY_AGENT_IO.outputPointer,
     ...savedEndpoint?.mapping, ...edits,
@@ -145,7 +146,9 @@ function RegisterEndpoint({
       if (!mapping.input_pointer || !jsonPointer.safeParse(mapping.input_pointer).success || !jsonPointer.safeParse(mapping.output_pointer).success)
         throw new Error("Use JSON Pointers such as /input and /output");
       return agentEndpoints.register(token, {
-        url: url.trim(), ...(name !== undefined && { name: name.trim() }),
+        url: url.trim(),
+        ...(sample.trim() && { sample_input: sample.trim() }),
+        ...(name !== undefined && { name: name.trim() }),
         ...(Object.keys(edits).length > 0 && { mapping }),
       }, key);
     },
@@ -192,6 +195,34 @@ function RegisterEndpoint({
               onChange={(e) => { setEdits({ ...edits, [field]: e.target.value }); changed(); }} />
           </label>
         ))}
+        {catalog.supports_sample_config && (
+          <>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={mapping.include_request_id ?? true}
+                disabled={register.isPending}
+                onChange={(event) => {
+                  setEdits({ ...edits, include_request_id: event.target.checked });
+                  changed();
+                }}
+              />
+              Include request_id in the JSON body
+            </label>
+            <label className="grid gap-1.5">
+              Sample input (optional)
+              <Input
+                value={sample}
+                placeholder="A question your agent can answer"
+                disabled={register.isPending}
+                onChange={(event) => {
+                  setSample(event.target.value);
+                  changed();
+                }}
+              />
+            </label>
+          </>
+        )}
       </details>
       {register.error && (
         <p role="alert" className="text-sm text-destructive">

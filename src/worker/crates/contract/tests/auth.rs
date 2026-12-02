@@ -39,6 +39,8 @@ fn identity_rejects_invalid_scope(#[case] value: Value) {
 #[rstest]
 fn session_contract_retains_exact_response() {
     let view = SessionView {
+        agent_registration: false,
+        endpoint_evals: false,
         user_id: "user".into(),
         user_name: None,
         user_role: Role::Team,

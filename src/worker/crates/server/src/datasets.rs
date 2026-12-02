@@ -24,6 +24,7 @@ use lens_datasets::{
     DatasetReader, DatasetRepository, Limits, Scope, build_cases, can_access, export_jsonl,
     included_cases, revision_cases, revision_problem,
 };
+use sha2::{Digest, Sha256};
 
 use crate::{auth, error::DatasetError};
 
@@ -178,18 +179,44 @@ async fn create<R: SessionRepository, D: DatasetRepository, B: DatasetReader>(
     let identity = auth::identity(&app.authentication, &headers, &method).await?;
     let request: DatasetCreate = validation::request(parsed, validation::Model::Create)?;
     user_scope(&identity, true)?;
+    let cases = revision_cases(&request.cases);
+    if let Some(problem) = revision_problem(&cases, app.config.limits) {
+        return Err(problem.into());
+    }
     let now = Utc::now();
+    let team = identity.team_id.unwrap_or_default();
+    let user = identity.user_id.unwrap_or_default();
+    let id = match &request.upload_id {
+        Some(key) => format!(
+            "upload-{:x}",
+            Sha256::digest(serde_json::json!([team, user, key]).to_string())
+        ),
+        None => uuid::Uuid::new_v4().to_string(),
+    };
     let dataset = Dataset {
-        id: uuid::Uuid::new_v4().to_string(),
+        id,
         name: request.name,
         agent_name: request.agent_name,
-        team_id: identity.team_id.unwrap_or_default(),
+        team_id: team,
         created_at: now,
-        revision: 0,
-        created_by: identity.user_id.unwrap_or_default(),
-        cases: Vec::new(),
+        revision: i64::from(!cases.is_empty() || request.upload_id.is_some()),
+        created_by: user,
+        cases,
     };
     if !app.datasets.insert(&dataset, now).await? {
+        if request.upload_id.is_some()
+            && let Some(existing) = app
+                .datasets
+                .get(&dataset.id, Some(dataset.revision))
+                .await?
+            && existing.name == dataset.name
+            && existing.cases == dataset.cases
+            && existing.agent_name == dataset.agent_name
+            && existing.created_by == dataset.created_by
+            && existing.team_id == dataset.team_id
+        {
+            return Ok(Json(existing));
+        }
         return Err(DatasetError::AlreadyExists);
     }
     Ok(Json(dataset))

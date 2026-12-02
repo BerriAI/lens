@@ -37,6 +37,10 @@ pub struct Identity {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionView {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_registration: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub endpoint_evals: bool,
     pub user_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_name: Option<String>,

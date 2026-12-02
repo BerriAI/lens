@@ -101,13 +101,20 @@ async fn run() -> Result<(), litellm_lens::Error> {
         Some(token) => State::connected(storage, token),
         None => State::standalone(storage),
     });
+    let models = litellm_lens::gateway::Models::new(
+        config.analysis_models,
+        config.evaluation_models,
+        config.gateway_inference,
+        config.gateway_models,
+    )?;
     let evals = api::EvalConfig {
         judge: litellm_lens::eval_judge::GatewayJudge::new(
             client.clone(),
             config.public_url.clone(),
             config.eval_judge_api_key.clone(),
             config.eval_judge_model.clone(),
-        ),
+        )
+        .with_models(models.clone()),
         public_url: config.public_url.to_string(),
     };
     let application = api::initialize(
@@ -130,18 +137,8 @@ async fn run() -> Result<(), litellm_lens::Error> {
         config.github_service_url,
         config.github_service_enabled,
     )?
-    .with_models(
-        state.clone(),
-        litellm_lens::gateway::Models::new(
-            config.analysis_models,
-            config.evaluation_models,
-            config.gateway_inference,
-            config.gateway_models,
-        )?,
-        &config.query_secret,
-    )
+    .with_models(state.clone(), models, &config.query_secret)
     .await?
-    .with_evaluations()?
     .with_profiles(
         state.clone(),
         litellm_lens::task_profiles::discovery_defaults(|name| std::env::var(name).ok()),

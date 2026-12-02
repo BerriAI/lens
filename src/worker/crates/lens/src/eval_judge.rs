@@ -38,6 +38,22 @@ impl GatewayJudge {
         self
     }
 
+    pub(crate) fn supports(&self, requested: &str) -> bool {
+        let selected = (!requested.is_empty())
+            .then_some(requested)
+            .or(self.default_model.as_deref());
+        match &self.models {
+            Some(models) => {
+                let available = models.get().models();
+                selected.map_or_else(
+                    || !available.is_empty(),
+                    |name| available.iter().any(|alias| alias == name),
+                )
+            }
+            None => self.control.is_some() && selected.is_some(),
+        }
+    }
+
     pub fn unconfigured() -> Self {
         Self {
             models: None,

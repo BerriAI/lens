@@ -30,6 +30,11 @@ const ATTEMPTS: u32 = 40;
 const PAGE_SIZE: u32 = 100;
 pub const SCORING_LEASE_SECONDS: i64 = 60;
 
+pub enum Submission<'a> {
+    Client { key: Option<&'a str> },
+    Endpoint { key: &'a str, url: &'a str },
+}
+
 #[derive(Clone)]
 pub struct EvalStore {
     state: ClickHouseState,
@@ -53,6 +58,32 @@ impl EvalStore {
         public_url: &str,
         now: DateTime<Utc>,
     ) -> Result<StoredRun, EvalError> {
+        self.create_from(
+            team,
+            request,
+            cases,
+            Submission::Client {
+                key: idempotency_key,
+            },
+            public_url,
+            now,
+        )
+        .await
+    }
+
+    pub async fn create_from(
+        &self,
+        team: &str,
+        request: CreateEvalRun,
+        cases: Vec<StoredCase>,
+        source: Submission<'_>,
+        public_url: &str,
+        now: DateTime<Utc>,
+    ) -> Result<StoredRun, EvalError> {
+        let (idempotency_key, endpoint) = match source {
+            Submission::Client { key } => (key, None),
+            Submission::Endpoint { key, url } => (Some(key), Some(url)),
+        };
         validate_cases(&request, &cases)?;
         if idempotency_key.is_some_and(|key| key.is_empty() || key.len() > 512) {
             return Err(EvalError::InvalidRequest("invalid idempotency key"));
@@ -79,6 +110,7 @@ impl EvalStore {
                 summary: None,
                 failure: String::new(),
             },
+            endpoint: endpoint.map(str::to_owned),
             request,
             cases,
             trials: Vec::new(),
@@ -106,7 +138,7 @@ impl EvalStore {
             {
                 let reference: RunReference = decode(snapshot)?;
                 let existing = self.get(team, &reference.id).await?;
-                return if existing.request == run.request {
+                return if existing.request == run.request && existing.endpoint == run.endpoint {
                     Ok(existing)
                 } else {
                     Err(EvalError::IdempotencyConflict)
@@ -116,6 +148,10 @@ impl EvalStore {
                 previous: Snapshot::empty(&key),
                 value: encode(&run)?,
             })
+            .chain(endpoint.map(|_| Change {
+                previous: Snapshot::empty(format!("eval-endpoint-job/{id}")),
+                value: serde_json::json!({"team":team,"run":id}),
+            }))
             .chain(self.missing_definition(team, &run.request, now).await?)
             .chain(
                 mapping

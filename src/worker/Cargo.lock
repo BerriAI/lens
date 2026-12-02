@@ -2539,6 +2539,7 @@ dependencies = [
  "tokio",
  "tower",
  "tower-http",
+ "tracing",
  "url",
  "uuid",
  "wiremock",

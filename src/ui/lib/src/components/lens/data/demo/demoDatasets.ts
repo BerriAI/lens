@@ -221,16 +221,19 @@ export function demoDatasetsApi(
       const found = revision === undefined ? history?.at(-1) : history?.find((item) => item.revision === revision);
       return found ? Promise.resolve(found) : missing();
     },
-    create: async ({ name, agent_name }) => {
+    create: async ({ name, agent_name, cases = [], upload_id }) => {
+      const id = upload_id ? `demo-upload-${upload_id}` : `demo-dataset-${revisions.size + 1}`;
+      const previous = revisions.get(id)?.[0];
+      if (previous) return previous;
       const dataset: Dataset = {
-        id: `demo-dataset-${revisions.size + 1}`,
+        id,
         name,
         agent_name: agent_name ?? "",
         team_id: "",
         created_at: now().toISOString(),
-        revision: 0,
+        revision: cases.length || upload_id ? 1 : 0,
         created_by: "demo",
-        cases: [],
+        cases,
       };
       revisions.set(dataset.id, [dataset]);
       persist();

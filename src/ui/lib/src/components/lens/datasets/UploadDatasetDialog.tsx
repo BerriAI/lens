@@ -15,7 +15,6 @@ import { Input } from "../../ui/input";
 import { useLensApi } from "../data/LensServices";
 import { useInvalidateDatasets } from "./api";
 import { SKIP_REASON_TEXT } from "./draft";
-import type { DatasetCase } from "./types";
 import { datasetFileSource } from "./upload";
 
 export function UploadDatasetDialog({
@@ -33,25 +32,12 @@ export function UploadDatasetDialog({
     editedName ??
     file?.name.replace(/\.(jsonl|ndjson)$/i, "").slice(0, 120) ??
     "";
-  const [created, setCreated] = useState<{
-    id: string;
-    cases: DatasetCase[];
-  }>();
+  const [uploadId, setUploadId] = useState(() => crypto.randomUUID());
   const upload = useMutation({
     retry: false,
     mutationFn: async () => {
       if (!file || !name.trim())
         throw new Error("Choose a file and name the dataset");
-      if (created) {
-        const latest = await datasets.get(created.id);
-        const existing = new Set(latest.cases.map((item) => item.id));
-        const missing = created.cases.filter((item) => !existing.has(item.id));
-        if (!missing.length) return latest;
-        return datasets.saveRevision(latest.id, {
-          base_revision: latest.revision,
-          cases: [...latest.cases, ...missing],
-        });
-      }
       const source = datasetFileSource(await file.text());
       const { cases, skipped } = await datasets.build({
         sources: [source],
@@ -63,17 +49,17 @@ export function UploadDatasetDialog({
         );
       }
       if (!cases.length) throw new Error("The file contains no test cases");
-      const base = await datasets.create({ name: name.trim(), agent_name: "" });
-      setCreated({ id: base.id, cases });
-      return datasets.saveRevision(base.id, {
-        base_revision: base.revision,
+      return datasets.create({
+        name: name.trim(),
+        agent_name: "",
         cases,
+        upload_id: uploadId,
       });
     },
     onSuccess: (saved) => onSaved(saved.id),
     onSettled: invalidate,
   });
-  const locked = upload.isPending || !!created;
+
   return (
     <Dialog
       open
@@ -102,10 +88,11 @@ export function UploadDatasetDialog({
               type="file"
               accept=".jsonl,.ndjson,application/x-ndjson"
               aria-required="true"
-              disabled={locked}
+              disabled={upload.isPending}
               onChange={(event) => {
                 const selected = event.target.files?.[0];
                 setFile(selected);
+                setUploadId(crypto.randomUUID());
                 upload.reset();
               }}
             />
@@ -122,13 +109,16 @@ export function UploadDatasetDialog({
               required
               maxLength={120}
               value={name}
-              disabled={locked}
-              onChange={(event) => setName(event.target.value)}
+              disabled={upload.isPending}
+              onChange={(event) => {
+                setName(event.target.value);
+                setUploadId(crypto.randomUUID());
+                upload.reset();
+              }}
             />
           </label>
           {upload.error && (
             <p role="alert" className="text-sm text-destructive">
-              {created && "Dataset created. Retry to finish adding its cases. "}
               {upload.error.message}
             </p>
           )}
@@ -145,11 +135,7 @@ export function UploadDatasetDialog({
               type="submit"
               disabled={upload.isPending || !file || !name.trim()}
             >
-              {upload.isPending
-                ? "Uploading…"
-                : created
-                  ? "Retry upload"
-                  : "Upload"}
+              {upload.isPending ? "Uploading…" : "Upload"}
             </Button>
           </DialogFooter>
         </form>

@@ -126,7 +126,7 @@ beforeEach(() => {
 });
 
 describe("DatasetsView", () => {
-  it("retries a failed upload into the same dataset and opens the saved cases", async () => {
+  it("retries an atomic upload with the same key and opens its saved cases", async () => {
     const user = userEvent.setup();
     const exported = JSON.stringify(shippingCase);
     const initial = { ...revisionOne, cases: [], revision: 0 };
@@ -140,10 +140,13 @@ describe("DatasetsView", () => {
         });
         return { cases: [shippingCase], skipped: [] };
       }
-      if (path === "/lens/admin/datasets") {
-        expect(request.body).toEqual({ name: summary.name, agent_name: "" });
-        return initial;
-      }
+      expect(path).toBe("/lens/admin/datasets");
+      expect(request.body).toEqual({
+        name: summary.name,
+        agent_name: "",
+        cases: [shippingCase],
+        upload_id: expect.any(String),
+      });
       if (++attempts === 1) throw new Error("Storage unavailable");
       return saved;
     });
@@ -166,19 +169,19 @@ describe("DatasetsView", () => {
     expect(await dialog.findByRole("alert")).toHaveTextContent(
       "Storage unavailable",
     );
-    await user.click(dialog.getByRole("button", { name: "Retry upload" }));
+    await user.click(dialog.getByRole("button", { name: "Upload" }));
     expect(
       await screen.findByRole("heading", { name: summary.name }),
     ).toBeVisible();
     expect(screen.getByRole("row", { name: "Case 1" })).toHaveTextContent(
       "Where is my package?",
     );
-    expect(
-      proxy.post.mock.calls.filter(([path]) => path === "/lens/admin/datasets"),
-    ).toHaveLength(1);
-    expect(savedBodies()).toEqual(
-      Array(2).fill({ base_revision: 0, cases: [shippingCase] }),
-    );
+    const uploads = proxy.post.mock.calls
+      .filter(([path]) => path === "/lens/admin/datasets")
+      .map(([, request]) => request.body);
+    expect(uploads).toHaveLength(2);
+    expect(uploads[1]).toEqual(uploads[0]);
+    expect(savedBodies()).toHaveLength(0);
   });
 
   it("keeps dataset upload out of read-only workspaces", async () => {

@@ -155,7 +155,8 @@ impl Database {
                     url.parse().unwrap(),
                     None,
                     None,
-                ),
+                )
+                .with_models(models.clone()),
             },
         )
         .await
@@ -165,8 +166,6 @@ impl Database {
             application
                 .with_models(state.clone(), models, ADMIN)
                 .await
-                .unwrap()
-                .with_evaluations()
                 .unwrap()
         } else {
             application

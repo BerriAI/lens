@@ -1,20 +1,37 @@
 # Save an agent input/output contract
 
-A saved eval defines which dataset to run, how to call the agent, and how to score its answer. The SDK executes the agent requests on your machine or CI runner. Save the definition once, then call `lens.evals.run("agent-regressions")` from an ordinary test
+A saved eval defines the dataset, the agent request and the scoring rules. Standalone Lens can run a registered HTTP endpoint directly. The eval CLI can also run a saved definition from your machine or CI
 
-## Run an eval with a registered endpoint
+## Run an agent from Lens
 
-In a workspace with endpoint registration enabled, open **Evals** and click **Register agent endpoint**. Enter the full URL including the request path, then click **Test and register**. The workspace runner sends a sample request using its configured credentials. Lens displays the question and the reply after the runner saves the endpoint
+Sign in as a Lens admin. Configure a gateway or an analysis model under **Settings > Analysis** so Lens can grade each reply. If you have several models, set `LENS_EVAL_JUDGE_MODEL` to the analysis model alias you want to use. [Configure analysis models](analysis.md)
 
-Click **New eval**, select a saved **Dataset** and a registered **Agent**, then click **Run eval**. Lens opens the results and shows the cases as they finish. For the next run, start at **New eval**. Choose **Advanced setup** if you need to edit the HTTP mapping, trial count or scoring rules
+1. Open **Datasets**. Select an existing dataset or click **Upload dataset** and choose a JSONL file with one case per line, such as `{"input":"Where is my refund?","expected":"The refund was issued"}`. Lens opens the saved revision. You can also click **Add case** to write a case by hand
+2. Open **Evals > Register agent endpoint**. Paste the full URL including its path, enter an endpoint name and click **Test and register**. Lens sends a real POST and shows the reply. Under **Advanced configuration**, you can supply a sample question, change the request and response fields using JSON Pointers, or omit the request ID from the JSON body
+3. Click **New eval**, select the dataset and agent, then **Run eval**. Lens pins the dataset revision and sends each included question to the endpoint. Open a case to see the actual reply. The judge checks that reply against the expected answer
+4. To compare another model or build, register the endpoint serving that configuration and run the same dataset revision against it. The results show which previously passing cases regressed. To repeat a saved endpoint eval, open it, select the deployment and click **Invoke agent endpoint**
 
-Registration and direct execution use a workspace runner that can reach the agent. The standalone SDK path below uses your local connection
+The default request has `input` and `request_id` fields. Return an HTTP 200 JSON response with a nonempty string in `output`. For example, use `/ticket/question` and `/reply/text` for a nested request and response. Lens also sends an `Idempotency-Key` header. An agent that performs side effects should deduplicate that key because Lens can resume an interrupted trial with the same ID
+
+The reply is sufficient for scoring. If the agent already exports traces to this Lens workspace, return its OpenTelemetry trace ID as a top-level `trace_id` to link the case to its tool calls. A model switch happens at the agent endpoint. Lens compares the replies it actually receives
+
+### Private or authenticated endpoints
+
+Lens can call public HTTPS endpoints from the server. For an agent on a private network or one that needs a bearer token, the operator configures the exact URL, including its path, in the Lens service environment. Provide the bearer value through the deployment's secret configuration
+
+```dotenv
+LENS_AGENT_ENDPOINTS='[{"url":"https://support.example.com/invoke","bearer_token_env":"SUPPORT_AGENT_TOKEN"}]'
+```
+
+For an endpoint without authentication, omit `bearer_token_env`. Compose loads these service variables from its environment file. In Helm, use `extraEnv` for `LENS_AGENT_ENDPOINTS` and a `secretKeyRef` or `extraEnvFrom` for the credential. Apply the deployment change, then register that same URL in **Evals**. The Lens server needs network access to the agent. Credentials stay in the service environment and requests do not follow redirects
+
+## Save a custom HTTP or CLI definition
 
 Use a server and [SDK](../src/sdk/README.md#run-a-saved-eval) that support contract 2. The API accepts the definition below at `PUT /lens/evals/{name}` with `X-Lens-Contract: 2`. Contract 1 keeps its existing trace-only response shapes and cannot write agent I/O contracts or direct outputs. The JSON declaration's own `version` is `1`
 
 To add a case without a trace, open a dataset, click **Add case**, enter the customer input and an optional expected answer, then click **Save case**. Lens creates a revision. Its eval results will contain the actual agent replies
 
-In the Lens UI, open **Evals > New eval** and choose **HTTP API** under **Agent execution**. Select a dataset, name the local connection profile, and enter the POST path, request JSON, input pointers and output pointer. Choose polling for an API that returns a job ID. Add a trace mapping only when the agent exports matching traces
+In the Lens UI, open **Evals > New eval > Advanced setup** and choose **HTTP API** under **Agent execution**. Select a dataset, name the local connection profile, and enter the POST path, request JSON, input pointers and output pointer. Choose polling for an API that returns a job ID. Add a trace mapping only when the agent exports matching traces
 
 Leave **Agent base URL (optional)** blank to inherit the connection default. To pin an eval to a deployment, enter its origin and keep the request path in the separate POST path field. The runner must have that origin configured for the connection
 
@@ -24,9 +41,7 @@ After saving, select **Run from CLI** to generate the connection profile and nam
 
 Open **Evals** and select the saved eval. **Run from CLI** shows the connection profile and the command for your project or CI job
 
-A workspace with an installed endpoint runner can also offer **Invoke agent endpoint**. Select a registered deployment and click once. Lens opens the run returned by the workspace, where you can follow the trials, inspect failed checks and open a tool trace. Open the run details to see which dataset revision the runner used. GitHub Actions remains available for teams using a connected workflow
-
-The standalone Lens server supplies the CLI path. Endpoint execution requires a workspace integration. The browser sends a deployment identifier and an idempotency key to its own workspace. Agent credentials and endpoint selection stay with the integration
+Registered endpoint evals also have **Invoke agent endpoint**. An eval with a custom CLI connection uses that connection's profile, including its polling or authentication settings. A workspace integration can also supply compatible deployments for a custom definition
 
 ## An agent that returns its answer immediately
 

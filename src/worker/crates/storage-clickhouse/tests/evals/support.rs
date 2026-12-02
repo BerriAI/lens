@@ -117,6 +117,7 @@ pub async fn paged_runs(#[future(awt)] live_run: LiveRun) -> LiveRun {
     let runs = (0..130).map(|index| {
         let id = format!("batch-{index:03}");
         let run = StoredRun {
+            endpoint: None,
             request: CreateEvalRun {
                 agent: if index == 129 { "needle" } else { "other" }.into(),
                 ..live_run.run.request.clone()

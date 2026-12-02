@@ -31855,6 +31855,8 @@ export interface components {
         };
         /** DatasetCreate */
         DatasetCreate: {
+            cases?: components["schemas"]["DatasetCase"][];
+            upload_id?: string;
             /**
              * Agent Name
              * @default

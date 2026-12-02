@@ -781,6 +781,12 @@ impl IntoResponse for SignalError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum EvalApiError {
+    #[error("Endpoint registration and execution require proxy administrator access")]
+    EndpointForbidden,
+    #[error("The endpoint changed during registration. Reopen the form and retry")]
+    EndpointChanged,
+    #[error("The endpoint sample failed: {0}")]
+    SampleFailed(String),
     #[error("Unsupported Lens contract version; send X-Lens-Contract: 1 or 2")]
     ContractVersion,
     #[error("Dataset not found")]
@@ -809,6 +815,21 @@ impl IntoResponse for EvalApiError {
         use litellm_storage_clickhouse::EvalError;
         let detail = self.to_string();
         let (status, code) = match self {
+            Self::EndpointForbidden => (StatusCode::FORBIDDEN, ApiErrorCode::Unauthorized),
+            Self::EndpointChanged => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({"detail":detail, "code":"endpoint_changed"})),
+                )
+                    .into_response();
+            }
+            Self::SampleFailed(_) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(serde_json::json!({"detail":detail, "code":"sample_failed"})),
+                )
+                    .into_response();
+            }
             Self::ContractVersion => (StatusCode::CONFLICT, ApiErrorCode::ContractVersion),
             Self::DatasetNotFound => (StatusCode::NOT_FOUND, ApiErrorCode::DatasetNotFound),
             Self::RevisionNotFound => (StatusCode::NOT_FOUND, ApiErrorCode::RevisionNotFound),

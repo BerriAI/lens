@@ -28,5 +28,12 @@ export function datasetFileSource(text: string): BuildSource {
   });
   if (!cases.length)
     throw new Error("Choose a file with at least one test case");
-  return { kind: "text", text: cases.join("\n") };
+  const jsonl = cases
+    .join("\n")
+    .replace(
+      /[\u0085\u2028\u2029]/gu,
+      (separator) =>
+        `\\u${separator.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+  return { kind: "text", text: jsonl };
 }

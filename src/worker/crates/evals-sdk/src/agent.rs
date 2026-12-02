@@ -132,6 +132,7 @@ pub struct Executor {
     headers: HeaderMap,
     secrets: Vec<String>,
     cancel_on_timeout: bool,
+    registered: bool,
 }
 
 fn header(value: &str) -> Result<HeaderValue> {
@@ -147,6 +148,29 @@ struct Session {
     csrf: String,
 }
 impl Executor {
+    pub fn registered(
+        io: AgentIo,
+        origin: Url,
+        http: reqwest::Client,
+        bearer: Option<String>,
+    ) -> Result<Self> {
+        io.validate()
+            .map_err(|_| Error::Configuration("Invalid registered endpoint mapping"))?;
+        let mut headers = HeaderMap::new();
+        if let Some(token) = &bearer {
+            headers.insert(AUTHORIZATION, header(&format!("Bearer {token}"))?);
+        }
+        Ok(Self {
+            io,
+            origin,
+            http,
+            headers,
+            secrets: bearer.into_iter().collect(),
+            cancel_on_timeout: false,
+            registered: true,
+        })
+    }
+
     pub async fn connect(io: AgentIo, connection: ResolvedConnection) -> Result<Self> {
         io.validate()
             .map_err(|_| Error::Configuration("Invalid saved agent_io contract"))?;
@@ -164,6 +188,7 @@ impl Executor {
             http,
             headers: HeaderMap::new(),
             secrets: Vec::new(),
+            registered: false,
             cancel_on_timeout: false,
         };
         match connection.authentication {
@@ -261,6 +286,17 @@ impl Executor {
         body: Option<&Value>,
         status: u16,
     ) -> Result<Value> {
+        self.request_with_id(method, path, body, status, None).await
+    }
+
+    async fn request_with_id(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        status: u16,
+        request_id: Option<&str>,
+    ) -> Result<Value> {
         let url = self
             .origin
             .join(path)
@@ -271,6 +307,10 @@ impl Executor {
             ));
         }
         let request = self.http.request(method, url).headers(self.headers.clone());
+        let request = match request_id {
+            Some(key) if self.registered => request.header("Idempotency-Key", key),
+            _ => request,
+        };
         let response = match body {
             Some(body) => request.json(body),
             None => request,
@@ -282,6 +322,18 @@ impl Executor {
             return Err(Error::AgentHttp {
                 status: response.status().as_u16(),
             });
+        }
+        if self.registered {
+            let mut response = response;
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(Error::AgentTransport)? {
+                if bytes.len().saturating_add(chunk.len()) > 2 * 1024 * 1024 {
+                    return Err(Error::AgentResponse("Agent response exceeds 2 MiB"));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            return serde_json::from_slice(&bytes)
+                .map_err(|_| Error::AgentResponse("Agent returned invalid JSON"));
         }
         response
             .json()
@@ -360,11 +412,12 @@ impl Executor {
                 .ok_or(Error::Configuration("Agent input target is missing"))? = input;
         }
         let accepted = self
-            .request(
+            .request_with_id(
                 Method::POST,
                 &self.io.submit.path,
                 Some(&body),
                 self.io.submit.accepted_status,
+                Some(request_id),
             )
             .await?;
         let completed = match &self.io.completion {
@@ -391,6 +444,11 @@ impl Executor {
         )?;
         if self.io.output.require_nonempty && output.trim().is_empty() {
             return Err(Error::AgentResponse("Agent returned an empty output"));
+        }
+        if self.registered && self.secrets.iter().any(|secret| output.contains(secret)) {
+            return Err(Error::AgentResponse(
+                "Agent reply contained its authentication credential",
+            ));
         }
         let trace = self
             .io
@@ -420,7 +478,18 @@ impl Executor {
                     value: value.to_owned(),
                 })
             })
-            .transpose()?;
+            .transpose()?
+            .or_else(|| {
+                let trace_id = completed.get("trace_id")?.as_str()?;
+                (self.registered
+                    && trace_id.len() == 32
+                    && trace_id.bytes().all(|c| c.is_ascii_hexdigit())
+                    && trace_id.bytes().any(|c| c != b'0'))
+                .then(|| TraceRef {
+                    attribute: "trace_id".into(),
+                    value: trace_id.to_ascii_lowercase(),
+                })
+            });
         Ok(CaseResult {
             trace,
             output: Some(output.to_owned()),
@@ -564,6 +633,7 @@ mod tests {
                 (ORIGIN, header(&server.uri()).unwrap()),
             ]),
             secrets: vec![],
+            registered: false,
             cancel_on_timeout: true,
         };
         let case = Case {

@@ -64,6 +64,8 @@ You can record traces without an analysis model. When you want Lens to investiga
 
 To compare models for your agent, open **Model optimizations**. The [model optimizations guide](https://docs.litellm.ai/docs/proxy/lens/model-optimizations) explains Live, Shadow, and Offline comparisons, with runnable examples and the results you can expect
 
+To run a dataset against an HTTP agent, configure an analysis model and open **Evals > Register agent endpoint**. The standalone Lens service calls the endpoint and scores its replies. [Run an agent from Lens](../../docs/agent-io.md#run-an-agent-from-lens)
+
 ## Trace content and size
 
 Lens preserves accepted input, output, and attribute values without truncation. Oversized requests are rejected with HTTP 413. Trace uploads and internal spend batches accept up to 32 MiB per request; gzip uploads must also expand to at most 32 MiB across all members. Other API request bodies, including dataset, eval, signal and feedback requests, accept up to 2 MiB. Reduce the exporter batch size or split an API operation when it exceeds these limits

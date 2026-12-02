@@ -24,6 +24,29 @@ describe("datasetFileSource", () => {
     });
   });
 
+  it.each(["\u0085", "\u2028", "\u2029"])(
+    "preserves both cases when their text contains a dataset line separator (%j)",
+    (separator) => {
+      const input = `First${separator}second`;
+      const expected = `One${separator}two`;
+      const exported = {
+        messages: [{ role: "user", content: input }],
+        expected,
+      };
+      const written = { input: "Another question", expected };
+      const source = datasetFileSource(
+        [JSON.stringify(exported), JSON.stringify(written)].join("\n"),
+      );
+      if (source.kind !== "text") throw new Error("Expected a text source");
+      const lines = source.text.split(/[\n\u0085\u2028\u2029]/u);
+      expect(lines).toHaveLength(2);
+      expect(lines.map((line) => JSON.parse(line))).toEqual([
+        exported,
+        { messages: [{ role: "user", content: written.input }], expected },
+      ]);
+    },
+  );
+
   it.each([
     [" ", "at least one test case"],
     ['{"input":"a"}\n\nnot-json', "Line 3"],

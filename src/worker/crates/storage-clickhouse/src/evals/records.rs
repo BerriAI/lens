@@ -30,6 +30,8 @@ pub struct StoredTrial {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoredRun {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
     pub team: String,
     pub request: CreateEvalRun,
     pub run: EvalRun,
@@ -138,6 +140,8 @@ pub(super) fn baseline_prefix(run: &StoredRun) -> Result<String, EvalError> {
     ))
     .map_err(|_| Error::InvalidState)?;
     let identity = match &run.request.agent_io {
+        _ if run.endpoint.is_some() => serde_json::to_vec(&("registered-endpoint", identity))
+            .map_err(|_| Error::InvalidState)?,
         Some(agent_io) => {
             serde_json::to_vec(&(identity, agent_io)).map_err(|_| Error::InvalidState)?
         }

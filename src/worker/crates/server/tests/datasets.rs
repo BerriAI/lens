@@ -449,3 +449,75 @@ async fn revisions_outside_rust_integer_range_preserve_lookup_and_conflict_behav
         .unwrap();
     assert_eq!(missing.status(), 404);
 }
+
+#[rstest]
+#[tokio::test]
+async fn upload_creates_the_populated_revision_once_across_restarts(
+    #[future(awt)] database: Database,
+) {
+    let upload = json!({"name":"Imported cases","upload_id":"retry-one","cases":[
+        {"id":"a","messages":[{"role":"user","content":"line\u{2028}one"}],"expected":"first","source":{}},
+        {"id":"b","messages":[{"role":"user","content":"line two"}],"expected":"second","source":{}}
+    ]});
+    let send = |server: &Server, payload: Value| {
+        server
+            .client
+            .post(server.url.join("/lens/admin/datasets").unwrap())
+            .bearer_auth(ADMIN)
+            .json(&payload)
+            .send()
+    };
+    let server = serve(&database, SourceResult::Missing, DatasetConfig::default()).await;
+    let (first, duplicate) =
+        tokio::join!(send(&server, upload.clone()), send(&server, upload.clone()));
+    let first: Dataset = first
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let duplicate: Dataset = duplicate
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first, duplicate);
+    assert_eq!(first.revision, 1);
+    assert_eq!(
+        first
+            .cases
+            .iter()
+            .map(|c| c.expected.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+    drop(server);
+    let restarted = serve(&database, SourceResult::Missing, DatasetConfig::default()).await;
+    assert_eq!(
+        send(&restarted, upload.clone())
+            .await
+            .unwrap()
+            .json::<Dataset>()
+            .await
+            .unwrap(),
+        first
+    );
+    let mut changed = upload;
+    changed["cases"][0]["expected"] = json!("different");
+    assert_eq!(send(&restarted, changed).await.unwrap().status(), 409);
+    let catalog = restarted
+        .client
+        .get(restarted.url.join("/lens/admin/datasets").unwrap())
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap()
+        .json::<Vec<Value>>()
+        .await
+        .unwrap();
+    assert_eq!(catalog.len(), 1);
+    assert_eq!(catalog[0]["case_count"], 2);
+}
