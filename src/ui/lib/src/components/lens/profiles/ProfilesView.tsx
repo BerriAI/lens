@@ -314,7 +314,7 @@ export function ProfilesView({
                 />
               </TabsContent>
               <TabsContent value="flow">
-                <TokenFlow agent={agent} window={window} signalId={signalId} taxonomy={taxonomy.data} />
+                <TokenFlow key={agent} agent={agent} window={window} signalId={signalId} taxonomy={taxonomy.data} />
               </TabsContent>
               <TabsContent value="export">
                 <UsageExport agent={agent} window={window} generation={taxonomy.data?.active?.revision} />

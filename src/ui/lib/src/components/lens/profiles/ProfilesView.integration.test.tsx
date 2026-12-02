@@ -889,3 +889,43 @@ it("switches to known spend, filters a harness, and requests the corresponding c
     query: expect.objectContaining({ profile_id: "recorded:Coding", flow_harness: "codex" }),
   }));
 });
+
+it("explains an unmatched harness and restores the flow when the filter is cleared", async () => {
+  const user = userEvent.setup();
+  routes(stubGateway());
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant&profile_view=flow&flow_harness=cursor",
+  });
+
+  expect(await screen.findByText("No requests match the Cursor harness filter.")).toBeVisible();
+  expect(screen.queryByText(/No tokens were recorded/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Clear harness filter" }));
+  expect(await screen.findByRole("table", { name: "Tokens by work type" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Harness" })).toHaveValue("all");
+});
+
+it("closes the classified runs sheet when switching to another agent with cached flow data", async () => {
+  const user = userEvent.setup();
+  const proxy = stubGateway();
+  routes(proxy);
+  const otherAgent = {
+    ...agents,
+    agent: "reviewer",
+    list: { ...agents.list, agents: [...agents.list.agents, { ...agents.list.agents[0], name: "reviewer" }] },
+  };
+  const table = () => screen.findByRole("table", { name: "Tokens by work type" });
+  const { rerender } = renderWithLens(<ProfilesView agents={otherAgent} />, {
+    searchParams: "?tab=profiles&agent=reviewer&profile_view=flow",
+  });
+  await table();
+  rerender(<ProfilesView agents={agents} />);
+  await user.click(within(await table()).getByRole("button", { name: "Coding" }));
+  expect(await screen.findByRole("dialog", { name: "Classified runs" })).toBeVisible();
+
+  rerender(<ProfilesView agents={otherAgent} />);
+  expect(await table()).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Classified runs" })).not.toBeInTheDocument();
+  expect(proxy.get).not.toHaveBeenCalledWith("/lens/profiles/detail", expect.objectContaining({
+    query: expect.objectContaining({ agent: "reviewer" }),
+  }));
+});

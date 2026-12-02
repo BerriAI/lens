@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProfilesFlow } from "./schemas";
-import { classifierChoice, cleanWorkTypes, DEFAULT_WORK_TYPES, flowGraph, flowHighlight, flowRows, selectableWorkType, workTypesError } from "./tokenFlowData";
+import { classifierChoice, cleanWorkTypes, DEFAULT_WORK_TYPES, flowChartHeight, flowGraph, flowHighlight, flowRows, selectableWorkType, workTypesError } from "./tokenFlowData";
 
 const path = (profile_id: string, column_key: string, outcome: "completed" | "errored", input_tokens: number, output_tokens: number) => ({
   profile_id,
@@ -24,6 +24,15 @@ const flow = (paths: ProfilesFlow["paths"]): ProfilesFlow => ({
 });
 
 describe("flowGraph", () => {
+  it.each(["model", "work type"])("adds height when the %s column has many nodes", (column) => {
+    const graph = flowGraph(flow(Array.from({ length: 12 }, (_, index) =>
+      column === "model"
+        ? path("task:coding", `group:model-${index}`, "completed", 100, 1)
+        : path(`task:work-${index}`, "group:model", "completed", 100, 1),
+    )));
+    expect(flowChartHeight(graph.nodes)).toBe(420);
+  });
+
   it("links total to work type to model to outcome by input plus output tokens, largest first", () => {
     const graph = flowGraph(
       flow([

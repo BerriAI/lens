@@ -50,6 +50,13 @@ const pathKey: Record<FlowNodeKind, (path: ProfilesFlow["paths"][number]) => str
   profile: (path) => path.profile_id,
 };
 const STAGES = ["total", "profile", "model", "outcome"] as const;
+
+export function flowChartHeight(nodes: readonly FlowNode[]): number {
+  const counts = new Map<FlowNodeKind, number>();
+  for (const { kind } of nodes) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  return Math.max(280, ...Array.from(counts.values(), (count) => count * 35));
+}
+
 const weight = (path: ProfilesFlow["paths"][number], metric: FlowMetric) =>
   metric === "tokens" ? tokens(path) : Math.max(0, path.spend_usd ?? 0);
 

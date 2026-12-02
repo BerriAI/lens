@@ -20,6 +20,7 @@ import {
   classifierChoice,
   cleanWorkTypes,
   DEFAULT_WORK_TYPES,
+  flowChartHeight,
   flowGraph,
   flowHighlight,
   flowRows,
@@ -76,7 +77,7 @@ function FlowChart({ flow, metric, colors, onWorkType }: {
   onWorkType: (selection: WorkTypeSelection) => void;
 }) {
   const graph = useMemo(() => flowGraph(flow, metric), [flow, metric]);
-  const height = Math.max(280, graph.nodes.filter((node) => node.kind === "profile").length * 35);
+  const height = flowChartHeight(graph.nodes);
   const [hover, setHover] = useState<FlowHover | null>(null);
   const lit = useMemo(() => (hover ? flowHighlight(flow, graph, hover) : null), [flow, graph, hover]);
   const readout = (value: number) => `${displayValue(value, metric)} · ${formatShare(value / graph.total)} of total`;
@@ -407,6 +408,7 @@ export function TokenFlow({
     return new Map(profiles.map((profile, index) => [profile.profile_id, profile.source === "unclassified" ? base.get(profile.profile_id)! : WORK_TYPE_COLORS[index % WORK_TYPE_COLORS.length]]));
   }, [flow.data]);
   const harnesses = [...new Set(flow.data?.paths.map((path) => path.harness ?? ""))].sort();
+  const harnessMiss = harness !== null && shown?.paths.length === 0;
   const total = shown?.paths.reduce((sum, path) => sum + path.input_tokens + path.output_tokens, 0) ?? 0;
   const spendRows = shown?.paths.flatMap((path) => path.spend_usd === null || path.spend_usd === undefined ? [] : [path.spend_usd]) ?? [];
   const spend = spendRows.length ? spendRows.reduce((sum, cost) => sum + cost, 0) : null;
@@ -424,12 +426,22 @@ export function TokenFlow({
           </Button>
         </div>
       )}
-      {shown && total === 0 && spend === null && (
+      {harnessMiss && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="text-sm text-muted-foreground">
+            No requests match the {harnessName(harness)} harness filter.
+          </p>
+          <Button size="sm" variant="outline" onClick={() => void setHarness(null)}>
+            Clear harness filter
+          </Button>
+        </div>
+      )}
+      {shown && !harnessMiss && total === 0 && spend === null && (
         <p role="status" className="text-sm text-muted-foreground">
           No tokens were recorded for {agent}&apos;s model requests in this time range.
         </p>
       )}
-      {shown && (total > 0 || spend !== null || harnesses.length > 0) && (
+      {shown && !harnessMiss && (total > 0 || spend !== null || harnesses.length > 0) && (
         <>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
