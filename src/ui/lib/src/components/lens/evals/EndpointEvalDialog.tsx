@@ -12,6 +12,8 @@ import { SELECT_CLASS } from "./HttpAgentForm";
 import { EMPTY_AGENT_IO, jsonPointer } from "./agentIo";
 import { evalKeys, evalRunKeys } from "./runs/api";
 import { agentEndpoints, type EndpointCatalog, type EndpointMapping, type RegisteredEndpoint } from "./agentEndpoints";
+import { EndpointSpecImport } from "./EndpointSpecImport";
+import type { EndpointOperation } from "./importEndpointSpec";
 
 export type EndpointStep = "register" | "eval";
 
@@ -135,12 +137,16 @@ function RegisterEndpoint({
   const [name, setName] = useState<string>();
   const [sample, setSample] = useState("");
   const [edits, setEdits] = useState<Partial<EndpointMapping>>({});
+  const [imported, setImported] = useState<EndpointOperation>();
+  const [choosingOperation, setChoosingOperation] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const savedEndpoint = catalog.endpoints.find((entry) => entry.url === url.trim());
   const mapping = {
     input_pointer: EMPTY_AGENT_IO.inputPointer, output_pointer: EMPTY_AGENT_IO.outputPointer,
     ...savedEndpoint?.mapping, ...edits,
   };
   const [key, setKey] = useState(() => crypto.randomUUID());
+  const missingField = imported && (!mapping.input_pointer || (!mapping.output_pointer && !imported.outputs.includes("")));
   const register = useMutation({
     mutationFn: () => {
       if (!mapping.input_pointer || !jsonPointer.safeParse(mapping.input_pointer).success || !jsonPointer.safeParse(mapping.output_pointer).success)
@@ -163,7 +169,7 @@ function RegisterEndpoint({
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!register.isPending) register.mutate();
+        if (!register.isPending && !choosingOperation && !missingField) register.mutate();
       }}
     >
       <label className="grid gap-1.5 text-sm font-medium">
@@ -176,7 +182,7 @@ function RegisterEndpoint({
           placeholder="https://agent.example.com/invoke"
           onChange={(event) => {
             setUrl(event.target.value);
-            setEdits({});
+            if (!imported) setEdits({});
             changed();
           }}
         />
@@ -185,14 +191,35 @@ function RegisterEndpoint({
         <Input value={name ?? savedEndpoint?.name ?? ""} maxLength={80} placeholder="e.g. Support staging"
           disabled={register.isPending} onChange={(e) => { setName(e.target.value); changed(); }} />
       </label>
-      <details className="space-y-3 text-sm">
+      {catalog.supports_sample_config && <EndpointSpecImport disabled={register.isPending} pending={setChoosingOperation} apply={(operation) => {
+        setImported(operation);
+        setUrl(operation.url);
+        setName(operation.name);
+        setEdits(operation.mapping);
+        setAdvanced(true);
+        changed();
+      }} />}
+      {imported && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {imported.url ? `Imported POST ${imported.path}.` : `Enter the full deployment URL for POST ${imported.path}.`}
+          {" "}{missingField
+            ? "Choose the question and reply fields under Advanced configuration."
+            : "Check the request and response fields, then test the endpoint."}
+        </p>
+      )}
+      <details className="space-y-3 text-sm" open={advanced} onToggle={(event) => setAdvanced(event.currentTarget.open)}>
         <summary className="w-fit cursor-pointer font-medium">Advanced configuration</summary>
         <p className="text-xs text-muted-foreground">Use JSON Pointers to choose where Lens sends each question and reads the reply</p>
         {(["input_pointer", "output_pointer"] as const).map((field) => (
           <label key={field} className="grid gap-1.5 text-sm">
             {field === "input_pointer" ? "Input field in request" : "Output field in response"}
             <Input className="font-mono text-xs" value={mapping[field]} disabled={register.isPending}
+              list={imported ? `spec-${field}` : undefined}
+              placeholder={field === "output_pointer" && imported?.outputs.includes("") ? "Entire JSON response" : undefined}
               onChange={(e) => { setEdits({ ...edits, [field]: e.target.value }); changed(); }} />
+            {imported && <datalist id={`spec-${field}`}>
+              {(field === "input_pointer" ? imported.inputs : imported.outputs).map((p) => <option key={p} value={p} />)}
+            </datalist>}
           </label>
         ))}
         {catalog.supports_sample_config && (
@@ -229,7 +256,7 @@ function RegisterEndpoint({
           {register.error.message}
         </p>
       )}
-      <Button type="submit" disabled={!url.trim() || register.isPending}>
+      <Button type="submit" disabled={!url.trim() || register.isPending || choosingOperation || missingField}>
         {register.isPending ? "Waiting for agent…" : "Test and register"}
       </Button>
     </form>
