@@ -23,7 +23,7 @@ export function RunPicker({ lens, job }: RunPickerProps) {
   if (!job) return null;
   const options = history.data ?? lens.jobs;
   const reused = job.coverage?.reused ?? 0;
-  const newlyReviewed = Math.max(0, (job.coverage?.screened ?? 0) - reused);
+  const newlyScreened = Math.max(0, (job.coverage?.screened ?? 0) - reused);
   const aggregate = batchId === "latest" || batchId === "all";
   const outsideHistory = !aggregate && !options.some((j) => j.id === batchId);
   return (
@@ -58,7 +58,7 @@ export function RunPicker({ lens, job }: RunPickerProps) {
           <PopoverContent align="end" className="gap-3">
             <PopoverTitle>Run details</PopoverTitle>
             <p className="text-xs text-muted-foreground">
-              {newlyReviewed} newly reviewed · {reused} reused reviews
+              {newlyScreened} newly screened · {reused} reused reviews
               <ScanDuration job={job} />
             </p>
             <p className="text-xs text-muted-foreground">

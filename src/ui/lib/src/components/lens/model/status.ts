@@ -142,6 +142,10 @@ export function runStatus(job: Pick<Job, "status" | "error">): string {
   return isPartial(job) ? "Partial" : status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+export function assessableRuns(coverage: Job["coverage"] | undefined): number {
+  return Math.max(0, (coverage?.screened ?? 0) - (coverage?.unassessable ?? 0));
+}
+
 export function failedTaskSummary(job: Pick<Job, "coverage">): string {
   const failed = job.coverage.failed_tasks ?? 0;
   const total = job.coverage.screened + job.coverage.investigated;
