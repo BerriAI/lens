@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentOrigin } from "./runs/httpConnection";
 
 const pointer = z
   .string()
@@ -20,6 +21,13 @@ const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 export const agentIoSchema = z
   .object({
     version: z.literal(1),
+    base_url: z
+      .string()
+      .refine(
+        (value) => agentOrigin(value).ok,
+        "Enter an HTTPS agent origin or local HTTP origin without a path or credentials",
+      )
+      .optional(),
     connection: z
       .string()
       .regex(
@@ -146,6 +154,7 @@ function resolvePointer(value: unknown, target: string): unknown {
 
 export interface AgentIoDraft {
   readonly connection: string;
+  readonly baseUrl: string;
   readonly submitPath: string;
   readonly acceptedStatus: string;
   readonly body: string;
@@ -173,6 +182,7 @@ export interface AgentIoDraft {
 
 export const EMPTY_AGENT_IO: AgentIoDraft = {
   connection: "agent-service",
+  baseUrl: "",
   submitPath: "/invoke",
   acceptedStatus: "200",
   body: '{\n  "input": "",\n  "request_id": ""\n}',
@@ -216,6 +226,7 @@ export function buildAgentIo(draft: AgentIoDraft): AgentIoResult {
   const result = agentIoSchema.safeParse({
     version: 1,
     connection: draft.connection.trim(),
+    ...(draft.baseUrl.trim() ? { base_url: draft.baseUrl.trim() } : {}),
     submit: {
       method: "POST",
       path: draft.submitPath.trim(),

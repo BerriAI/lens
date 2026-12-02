@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Play } from "lucide-react";
 import { cn } from "../../../../lib/cva.config";
 import { useLensHost } from "../../../../host/LensHost";
@@ -9,6 +9,7 @@ import { Button } from "../../../ui/button";
 import { useOptionalOnboarding } from "../../onboarding/OnboardingContext";
 import { useLensApi } from "../../data/LensServices";
 import { SELECT_CLASS } from "../HttpAgentForm";
+import { evalRunKeys } from "./api";
 import type { EvalDefinition } from "./types";
 
 export function EndpointRunActions({
@@ -23,6 +24,7 @@ export function EndpointRunActions({
   readonly onStarting: (starting: boolean) => void;
 }) {
   const api = useLensApi();
+  const cache = useQueryClient();
   const { endpointEvals } = useLensHost();
   const readOnly = useOptionalOnboarding()?.readOnly;
   const { endpoints: listEndpoints, invoke } = api.evalRuns;
@@ -62,6 +64,9 @@ export function EndpointRunActions({
         request.current.key,
       );
       if (!id) throw new Error("The endpoint runner did not return a Lens run");
+      void cache.invalidateQueries({
+        queryKey: evalRunKeys.list(api.scope, { eval: definition.name }),
+      });
       return id;
     },
   });

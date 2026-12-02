@@ -10,6 +10,22 @@ describe("HTTP agent mapping", () => {
     });
   });
 
+  it("saves the selected origin and omits the override when cleared", () => {
+    expect(
+      buildAgentIo({
+        ...EMPTY_AGENT_IO,
+        baseUrl: " https://agent.example.com ",
+      }),
+    ).toEqual({
+      ok: true,
+      value: { ...httpAgentIo, base_url: "https://agent.example.com" },
+    });
+    expect(buildAgentIo({ ...EMPTY_AGENT_IO, baseUrl: "  " })).toEqual({
+      ok: true,
+      value: httpAgentIo,
+    });
+  });
+
   it("saves polling, output, follow-ups and trace mappings", () => {
     const result = buildAgentIo({
       ...EMPTY_AGENT_IO,
@@ -66,6 +82,11 @@ describe("HTTP agent mapping", () => {
   });
 
   it.each<[string, Partial<AgentIoDraft>]>([
+    [
+      "a full agent endpoint in the base URL",
+      { baseUrl: "https://agent.example.com/invoke" },
+    ],
+    ["remote HTTP", { baseUrl: "http://agent.example.com" }],
     ["malformed JSON", { body: "{" }],
     ["a non-object body", { body: "[]" }],
     ["a missing target", { inputPointer: "/missing" }],

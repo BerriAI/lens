@@ -54,6 +54,8 @@ pub struct AgentIo {
     pub version: u32,
     #[schemars(regex(pattern = r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"))]
     pub connection: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
     pub submit: AgentRequest,
     #[schemars(length(min = 1))]
     pub input: Vec<InputBinding>,
@@ -183,6 +185,19 @@ fn overlaps(left: &JsonPointer, right: &JsonPointer) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
+pub fn agent_origin(value: &str) -> Option<url::Url> {
+    let url = url::Url::parse(value).ok()?;
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    (url.has_host()
+        && (url.scheme() == "https" || (local && url.scheme() == "http"))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then_some(url)
+}
+
 impl AgentIo {
     pub fn validate(&self) -> Result<(), InvalidAgentIo> {
         if self.version != 1 {
@@ -198,6 +213,13 @@ impl AgentIo {
                 .all(|value| value.is_ascii_alphanumeric() || matches!(value, '_' | '-'))
         {
             return Err(InvalidAgentIo::Connection);
+        }
+        if self
+            .base_url
+            .as_deref()
+            .is_some_and(|s| agent_origin(s).is_none())
+        {
+            return Err(InvalidAgentIo::BaseUrl);
         }
         if !relative_path(&self.submit.path) {
             return Err(InvalidAgentIo::RequestPath);

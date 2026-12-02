@@ -42,6 +42,25 @@ fn accepted_contracts_round_trip(mut contract: Value, #[case] completion: Option
 }
 
 #[rstest]
+#[case::local("http://localhost:8080", true)]
+#[case::https("https://agent.example.com", true)]
+#[case::remote_http("http://agent.example.com", false)]
+#[case::path("https://agent.example.com/invoke", false)]
+#[case::credentials("https://user@agent.example.com", false)]
+#[case::query("https://agent.example.com/?q=test", false)]
+#[case::fragment("https://agent.example.com/#anchor", false)]
+fn validates_saved_agent_origins(mut contract: Value, #[case] origin: &str, #[case] valid: bool) {
+    contract["base_url"] = json!(origin);
+    let io: AgentIo = serde_json::from_value(contract).unwrap();
+    let expected = if valid {
+        Ok(())
+    } else {
+        Err(InvalidAgentIo::BaseUrl)
+    };
+    assert_eq!(io.validate(), expected);
+}
+
+#[rstest]
 #[case::invalid_source("/input/0/source", json!("env.SECRET"))]
 #[case::invalid_method("/submit/method", json!("GET"))]
 #[case::body_must_be_object("/submit/json", json!([]))]

@@ -23,13 +23,19 @@ use crate::{
 pub enum Connection {
     None {
         base_url_env: String,
+        #[serde(default)]
+        allowed_base_url_envs: Vec<String>,
     },
     Bearer {
         base_url_env: String,
+        #[serde(default)]
+        allowed_base_url_envs: Vec<String>,
         token_env: String,
     },
     MoyaiSession {
         base_url_env: String,
+        #[serde(default)]
+        allowed_base_url_envs: Vec<String>,
         password_env: String,
     },
 }
@@ -50,6 +56,14 @@ impl Connection {
         &self,
         environment: impl Fn(&str) -> Option<String>,
     ) -> Result<ResolvedConnection> {
+        self.resolve_for(None, environment)
+    }
+
+    pub fn resolve_for(
+        &self,
+        override_url: Option<&str>,
+        environment: impl Fn(&str) -> Option<String>,
+    ) -> Result<ResolvedConnection> {
         let required = |name: &str| {
             environment(name)
                 .filter(|value| !value.trim().is_empty())
@@ -58,19 +72,45 @@ impl Connection {
                     value: name.to_owned(),
                 })
         };
-        let base_url_env = match self {
-            Self::None { base_url_env }
-            | Self::Bearer { base_url_env, .. }
-            | Self::MoyaiSession { base_url_env, .. } => base_url_env,
+        let (default_env, allowed_envs) = match self {
+            Self::None {
+                base_url_env,
+                allowed_base_url_envs,
+            }
+            | Self::Bearer {
+                base_url_env,
+                allowed_base_url_envs,
+                ..
+            }
+            | Self::MoyaiSession {
+                base_url_env,
+                allowed_base_url_envs,
+                ..
+            } => (base_url_env, allowed_base_url_envs),
         };
-        let endpoint = client::endpoint(&required(base_url_env)?)?;
-        let origin =
-            Url::parse(&endpoint).map_err(|_| Error::Configuration("Invalid agent origin"))?;
-        if origin.path() != "/" {
-            return Err(Error::Configuration(
-                "Agent connections require an origin without a path",
-            ));
-        }
+        let parse = |s: &str| {
+            lens_contract::agent_io::agent_origin(s).ok_or(Error::Configuration(
+                "Agent connections require an HTTPS origin or local HTTP origin without a path",
+            ))
+        };
+        let origin = match override_url {
+            None => parse(&required(default_env)?)?,
+            Some(value) => {
+                let target = parse(value)?;
+                let allowed = std::iter::once(default_env)
+                    .chain(allowed_envs)
+                    .filter_map(|name| environment(name))
+                    .any(|value| {
+                        lens_contract::agent_io::agent_origin(&value).as_ref() == Some(&target)
+                    });
+                if !allowed {
+                    return Err(Error::Configuration(
+                        "The eval base URL is not configured for this connection",
+                    ));
+                }
+                target
+            }
+        };
         let authentication = match self {
             Self::None { .. } => Authentication::None,
             Self::Bearer { token_env, .. } => Authentication::Bearer(required(token_env)?),

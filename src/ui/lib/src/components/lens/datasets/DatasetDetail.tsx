@@ -13,6 +13,7 @@ import {
   useExportDataset,
   useSaveRevision,
 } from "./api";
+import { AddCaseDialog } from "./AddCaseDialog";
 import { CasePanel } from "./CasePanel";
 import { LensPageHeader } from "../ui/LensPageHeader";
 import { CaseTable } from "./CaseTable";
@@ -118,6 +119,7 @@ function DatasetRevision(props: DatasetRevisionProps) {
   const optimize = useOptimizationRoute();
   const optimizationStore = useOptimizationStore();
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [addingCase, setAddingCase] = useState(false);
   const save = useSaveRevision();
   const exportDataset = useExportDataset();
   const dataset = draft?.base ?? viewed;
@@ -207,6 +209,17 @@ function DatasetRevision(props: DatasetRevisionProps) {
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {addingCase && (
+        <AddCaseDialog
+          datasetId={dataset.id}
+          onClose={() => setAddingCase(false)}
+          onSaved={(id) => {
+            setAddingCase(false);
+            onShowLatest();
+            setCaseId(id);
+          }}
+        />
+      )}
       <LensPageHeader
         navigation={
           <Button size="xs" variant="ghost" onClick={onBack}>
@@ -217,6 +230,15 @@ function DatasetRevision(props: DatasetRevisionProps) {
         description={dataset.agent_name || "Any agent"}
         actions={
           <>
+            {!readOnly && isLatest && (
+              <Button
+                size="sm"
+                disabled={draft !== null || save.isPending}
+                onClick={() => setAddingCase(true)}
+              >
+                Add case
+              </Button>
+            )}
             {optimizationStore && (
               <Button
                 size="sm"
@@ -292,7 +314,7 @@ function DatasetRevision(props: DatasetRevisionProps) {
         )}
         {cases.length === 0 ? (
           <p className="lens-empty-state m-4 rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
-            This revision has no cases. Add some from a trace or a finding.
+            This revision has no cases.
           </p>
         ) : (
           <CaseTable

@@ -42,7 +42,7 @@ function parsedMessages(raw: string): DatasetMessage[] {
   }
 }
 
-function makeCase(messages: DatasetMessage[], reply: string, source: CaseSource): Candidate {
+function makeCase(messages: DatasetMessage[], reply: string, source: CaseSource, expected = ""): Candidate {
   if (messages.length === 0 && !reply) return { source, reason: "no_content" };
   const id = contentHash(JSON.stringify({ messages, reply }));
   return {
@@ -50,7 +50,7 @@ function makeCase(messages: DatasetMessage[], reply: string, source: CaseSource)
     messages,
     reply,
     tool_calls: [],
-    expected: "",
+    expected,
     included: true,
     source,
     agent_version: "",
@@ -75,7 +75,7 @@ function textCases(text: string): Candidate[] {
     .filter(Boolean);
   const parsed = lines.map((line) => {
     try {
-      const value: { messages?: unknown; reply?: unknown } = JSON.parse(line);
+      const value: { messages?: unknown; reply?: unknown; expected?: unknown } = JSON.parse(line);
       return Array.isArray(value.messages) ? value : null;
     } catch {
       return null;
@@ -88,6 +88,7 @@ function textCases(text: string): Candidate[] {
       parsedMessages(JSON.stringify(value?.messages)),
       typeof value?.reply === "string" ? value.reply : "",
       NO_SOURCE,
+      typeof value?.expected === "string" ? value.expected : "",
     ),
   );
 }

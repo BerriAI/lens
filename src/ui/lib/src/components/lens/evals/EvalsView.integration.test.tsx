@@ -265,7 +265,7 @@ describe("Evals", () => {
     const created: EvalDefinition = {
       ...definition,
       name: "api-regressions",
-      spec: { ...definition.spec, agent_io: { ...httpAgentIo, submit: { ...httpAgentIo.submit, path: "/tasks", accepted_status: 202 }, completion: {
+      spec: { ...definition.spec, agent_io: { ...httpAgentIo, base_url: "https://staging.example.com", submit: { ...httpAgentIo.submit, path: "/tasks", accepted_status: 202 }, completion: {
         kind: "poll", id_pointer: "/id", path_template: "/tasks/{id}", status_pointer: "/status",
         success: ["completed"], failure: ["failed", "cancelled"], interval_ms: 1000, timeout_ms: 600000,
       } } },
@@ -283,6 +283,7 @@ describe("Evals", () => {
     await user.click(within(form).getByRole("combobox", { name: "Dataset" }));
     await user.click(await screen.findByRole("option", { name: "Refund agent regressions@2" }));
     fireEvent.change(within(form).getByRole("combobox", { name: "Execution type" }), { target: { value: "http" } });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Agent base URL (optional)" }), { target: { value: "https://staging.example.com" } });
     fireEvent.change(within(form).getByRole("textbox", { name: "POST path" }), { target: { value: "/tasks" } });
     fireEvent.change(within(form).getByRole("textbox", { name: "Accepted HTTP status" }), { target: { value: "202" } });
     fireEvent.change(within(form).getByRole("combobox", { name: "Response handling" }), { target: { value: "poll" } });
@@ -298,6 +299,8 @@ describe("Evals", () => {
     expect(new Headers(input instanceof Request ? input.headers : init?.headers).get("X-Lens-Contract")).toBe("2");
     await user.click(screen.getByRole("button", { name: "Run from CLI" }));
     const setup = await screen.findByRole("region", { name: "HTTP API runner setup" });
+    expect(within(setup).getByText("https://staging.example.com")).toBeVisible();
+    expect(within(setup).getByRole("textbox", { name: "Agent origin" })).toHaveValue("");
     expect(within(setup).getByText(/uv run lens eval --name 'api-regressions'/)).toBeVisible();
     fireEvent.change(within(setup).getByRole("textbox", { name: "Agent origin" }), { target: { value: "https://agent.example.com" } });
     fireEvent.change(within(setup).getByRole("combobox", { name: "Authentication" }), { target: { value: "none" } });
@@ -307,17 +310,22 @@ describe("Evals", () => {
     expect(await screen.findByRole("dialog", { name: "Run from CLI" })).toBeVisible();
   });
 
-  it("submits the chosen endpoint once and opens the returned run", async () => {
+  it("opens the new endpoint run once and lets the user return to run history", async () => {
     const user = userEvent.setup();
     const saved = { ...definition, spec: { ...definition.spec, agent_io: httpAgentIo } };
     const onUrlUpdate = vi.fn();
+    let runs: EvalRun[] = [];
     proxy.get.mockImplementation((path, request) => {
       if (path === "/lens/evals/agent-regressions") return saved;
       if (path.endsWith("/endpoints")) return [{ id: "stable", label: "Stable" }, { id: "candidate", label: "Candidate" }];
+      if (path === "/lens/evals/runs") return runs;
       return serve(path, request);
     });
     proxy.post.mockImplementation((path) => {
-      if (path === "/lens/evals/agent-regressions/invoke") return { run_id: redRun.id };
+      if (path === "/lens/evals/agent-regressions/invoke") {
+        runs = [redRun];
+        return { run_id: redRun.id };
+      }
       throw new Error("Unexpected endpoint");
     });
     renderWithLens(<LensHostProvider host={{ endpointEvals: true }}><EvalsView /></LensHostProvider>, { searchParams: evalPage, onUrlUpdate });
@@ -330,6 +338,9 @@ describe("Evals", () => {
     expect(proxy.post).toHaveBeenCalledExactlyOnceWith("/lens/evals/agent-regressions/invoke", expect.objectContaining({
       body: { deployment: "candidate" },
     }));
+    await user.click(await screen.findByRole("button", { name: "All runs" }));
+    expect(await screen.findByRole("row", { name: /drop-policy-check/ })).toBeInTheDocument();
+    expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("eval_run")).toBeNull();
   });
 
   it.each([

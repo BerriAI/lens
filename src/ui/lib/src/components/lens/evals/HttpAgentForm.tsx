@@ -30,9 +30,22 @@ export function HttpAgentForm({
   return (
     <div className="grid gap-4">
       <p className="text-xs leading-5 text-muted-foreground">
-        Lens saves the shape of the request and response. After saving, choose how to run the eval
+        Lens saves the shape of the request and response. After saving, choose
+        how to run the eval
       </p>
       {text("Connection profile name", "connection")}
+      <ApiField label="Agent base URL (optional)">
+        <Input
+          type="url"
+          placeholder="Use connection default"
+          value={draft.baseUrl}
+          onChange={(event) => onChange({ baseUrl: event.target.value })}
+        />
+      </ApiField>
+      <p className="text-xs text-muted-foreground">
+        Leave blank to use the connection’s default URL, or enter an origin
+        configured for this connection.
+      </p>
       <div className="grid gap-3 sm:grid-cols-2">
         {text("POST path", "submitPath")}
         {text("Accepted HTTP status", "acceptedStatus")}

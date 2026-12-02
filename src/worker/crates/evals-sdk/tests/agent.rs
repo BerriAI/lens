@@ -40,6 +40,28 @@ fn polled(immediate: AgentIo) -> AgentIo {
     value["trace"] = json!({"source":"accepted","attribute":"session.id","pointer":"/id"});
     serde_json::from_value(value).unwrap()
 }
+#[rstest]
+#[case::other_host("https://other.example.com")]
+#[case::other_port("https://agent.example.com:8443")]
+fn unconfigured_origin_is_rejected_before_reading_the_credential(#[case] target: &str) {
+    let profile: Connection = serde_json::from_value(json!({
+        "auth": "bearer", "base_url_env": "DEFAULT", "token_env": "TOKEN",
+        "allowed_base_url_envs": ["STAGING"]
+    }))
+    .unwrap();
+    let result = profile.resolve_for(Some(target), |name| match name {
+        "DEFAULT" => Some("https://agent.example.com".into()),
+        "STAGING" => Some("https://staging.example.com".into()),
+        _ => panic!("credentials must only be read for configured origins"),
+    });
+    assert!(matches!(
+        result,
+        Err(lens_evals_sdk::Error::Configuration(
+            "The eval base URL is not configured for this connection"
+        ))
+    ));
+}
+
 async fn executor(server: &MockServer, io: AgentIo) -> Executor {
     let profile: Connection =
         serde_json::from_value(json!({"auth":"bearer","base_url_env":"URL","token_env":"TOKEN"}))

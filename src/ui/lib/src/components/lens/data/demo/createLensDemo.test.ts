@@ -4,6 +4,18 @@ import { createLensDemoData } from "./fixtures";
 import { evidenceTarget } from "../../model/findings";
 
 describe("Lens demo data", () => {
+  it("keeps a written case's expected answer without a source trace", async () => {
+    const api = createLensDemo().lens.datasets;
+    const { cases } = await api.build({
+      sources: [{ kind: "text", text: JSON.stringify({
+        messages: [{ role: "user", content: "Where is my order?" }],
+        expected: "Ask for the order number",
+      }) }],
+    });
+    expect(cases).toHaveLength(1);
+    expect(cases[0]).toMatchObject({ expected: "Ask for the order number", source: { trace_id: "" }, reply: "" });
+  });
+
   it("opens seeded eval runs after a reload with the same case results", async () => {
     const initial = createLensDemo().lens.evalRuns;
     const runs = await initial.list({ eval: "support-quality" });

@@ -35,7 +35,7 @@ export function useSaveEval() {
   });
 }
 
-const evalRunKeys = {
+export const evalRunKeys = {
   all: () => [...datasetKeys.all(), "evalRuns"] as const,
   list: (scope: string, filter: EvalRunFilter) => [...evalRunKeys.all(), "list", { scope, ...filter }] as const,
   detail: (scope: string, runId: string) => [...evalRunKeys.all(), "detail", { scope, runId }] as const,

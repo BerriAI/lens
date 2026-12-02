@@ -16,6 +16,8 @@ export function agentOrigin(
     const url = new URL(input);
     if (
       !["http:", "https:"].includes(url.protocol) ||
+      (url.protocol === "http:" &&
+        !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) ||
       url.username ||
       url.password ||
       url.pathname !== "/" ||
@@ -25,7 +27,7 @@ export function agentOrigin(
       return {
         ok: false,
         error:
-          "Use an HTTP(S) origin without a path, credentials, query or fragment",
+          "Use HTTPS or local HTTP, without a path, credentials, query or fragment",
       };
     return { ok: true, value: url.origin };
   } catch {

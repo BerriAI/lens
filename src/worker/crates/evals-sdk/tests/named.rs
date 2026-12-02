@@ -20,8 +20,12 @@ use wiremock::{
 };
 
 #[rstest]
+#[case::connection_default(false)]
+#[case::saved_override(true)]
 #[tokio::test]
-async fn saved_definition_creates_one_snapshotted_run_and_replay_does_not_submit_again() {
+async fn saved_definition_creates_one_snapshotted_run_and_replay_does_not_submit_again(
+    #[case] saved_override: bool,
+) {
     let agent = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/run"))
@@ -34,6 +38,14 @@ async fn saved_definition_creates_one_snapshotted_run_and_replay_does_not_submit
         .mount(&agent)
         .await;
     let io = json!({"version":1,"connection":"local","submit":{"method":"POST","path":"/run","accepted_status":200,"json":{"input":"","request_id":""}},"input":[{"source":"case.input","target":"/input"},{"source":"trial.request_id","target":"/request_id"}],"completion":{"kind":"immediate"},"output":{"pointer":"/output","require_nonempty":true},"trace":{"source":"accepted","attribute":"session.id","pointer":"/id"}});
+    let io = if saved_override {
+        let mut override_io = io;
+        override_io["base_url"] = json!(agent.uri());
+        override_io
+    } else {
+        io
+    };
+    let default = MockServer::start().await;
     let definition = json!({"name":"demo","updated_at":"now","spec":{"agent":"saved-agent","dataset_id":"demo","revision":null,"scorers":[{"kind":"task_completed"}],"trials":2,"baseline":"main","gate":{"pass_rate":1},"timeout_per_trial_ms":3000,"agent_io":io}});
     let captured = Arc::new(Mutex::new(Vec::new()));
     let requests = captured.clone();
@@ -65,9 +77,10 @@ async fn saved_definition_creates_one_snapshotted_run_and_replay_does_not_submit
         }));
     let server = support::serve(app).await;
     let root = tempfile::tempdir().unwrap();
-    fs::write(root.path().join("pyproject.toml"), "[tool.lens]\nproject='ignored-local-name'\n[tool.lens.connections.local]\nauth='bearer'\nbase_url_env='URL'\ntoken_env='TOKEN'\n").unwrap();
+    fs::write(root.path().join("pyproject.toml"), "[tool.lens]\nproject='ignored-local-name'\n[tool.lens.connections.local]\nauth='bearer'\nbase_url_env='URL'\nallowed_base_url_envs=['STAGING']\ntoken_env='TOKEN'\n").unwrap();
     let environment = |name: &str| match name {
-        "URL" => Some(agent.uri()),
+        "URL" if saved_override => Some(default.uri()),
+        "URL" | "STAGING" => Some(agent.uri()),
         "TOKEN" => Some("agent-token".into()),
         _ => panic!("Remote data must not select an environment variable"),
     };
@@ -114,6 +127,7 @@ async fn saved_definition_creates_one_snapshotted_run_and_replay_does_not_submit
         })
         .collect::<BTreeSet<_>>();
     assert_eq!(ids.len(), 4);
+    assert!(default.received_requests().await.unwrap().is_empty());
     let requests = captured.lock().unwrap();
     let creations = requests
         .iter()

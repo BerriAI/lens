@@ -3,6 +3,12 @@
     "AgentIo": {
       "additionalProperties": false,
       "properties": {
+        "base_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "completion": {
           "$ref": "#/$defs/Completion"
         },

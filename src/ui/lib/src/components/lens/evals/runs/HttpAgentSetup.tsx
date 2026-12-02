@@ -33,11 +33,16 @@ export function HttpAgentSetup({
       <div className="space-y-1">
         <h3 className="font-medium">Connect your agent API</h3>
         <p className="text-xs leading-5 text-muted-foreground">
-          The mapping is saved in Lens. The URL and authentication below
-          generate a local connection profile. Copy it into your project; these
-          connection settings are not stored in Lens
+          Copy this connection profile into your project and configure its
+          credentials on the runner
         </p>
       </div>
+      {io.base_url && (
+        <p className="text-xs text-muted-foreground">
+          This eval uses <code>{io.base_url}</code>. Configure that origin as
+          the connection default or in its allowed_base_url_envs list
+        </p>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <ApiField label="Agent origin">
           <Input

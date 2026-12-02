@@ -312,6 +312,7 @@ class AgentIo(BaseModel):
         extra="forbid",
         frozen=True,
     )
+    base_url: str | None = None
     completion: ImmediateCompletion | PollCompletion
     connection: str = Field(..., pattern="^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
     input: Sequence[InputBinding] = Field(..., min_length=1)

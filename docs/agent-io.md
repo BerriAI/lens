@@ -4,7 +4,11 @@ A saved eval defines which dataset to run, how to call the agent, and how to sco
 
 Use a server and [SDK](../src/sdk/README.md#run-a-saved-eval) that support contract 2. The API accepts the definition below at `PUT /lens/evals/{name}` with `X-Lens-Contract: 2`. Contract 1 keeps its existing trace-only response shapes and cannot write agent I/O contracts or direct outputs. The JSON declaration's own `version` is `1`
 
+To add a case without a trace, open a dataset, click **Add case**, enter the customer input and an optional expected answer, then click **Save case**. Lens creates a revision. Its eval results will contain the actual agent replies
+
 In the Lens UI, open **Evals > New eval** and choose **HTTP API** under **Agent execution**. Select a dataset, name the local connection profile, and enter the POST path, request JSON, input pointers and output pointer. Choose polling for an API that returns a job ID. Add a trace mapping only when the agent exports matching traces
+
+Leave **Agent base URL (optional)** blank to inherit the connection default. To pin an eval to a deployment, enter its origin and keep the request path in the separate POST path field. The runner must have that origin configured for the connection
 
 After saving, select **Run from CLI** to generate the connection profile and named-run command. Enter the agent origin and choose authentication, then copy the profile into your project's `pyproject.toml` and set the indicated environment variables. The connection settings stay in your project. GitHub setup generates a workflow using `eval-name` for HTTP evals, without a Python task callback
 
@@ -154,7 +158,7 @@ Output must resolve to a JSON string. `require_nonempty: true` rejects empty or 
 
 Output-only evals support judge scorers. `task_completed`, `called_before`, and cost gates require a trace mapping because output text cannot establish tool execution or spend. To add trace checks to the Moyai definition, include scorers such as `{"kind":"task_completed"}` alongside its judge and retain the trace mapping
 
-The saved contract contains no credentials or environment variable names. It selects a trusted local profile, whose credentials stay separate from `LENS_API_KEY` and the agent's tracing key. Requests remain on that profile's origin and do not follow redirects. The SDK does not import or execute code from saved definitions, and it does not automatically retry an uncertain task submission
+The saved contract contains no credentials or environment variable names. It selects a trusted local profile, whose credentials stay separate from `LENS_API_KEY` and the agent's tracing key. Requests stay on the selected origin. The connection accepts its `base_url_env` address and any additional addresses named in `allowed_base_url_envs`. The SDK disables redirects. The SDK does not import or execute code from saved definitions, and it does not automatically retry an uncertain task submission
 
 Unexpected HTTP statuses, missing fields, wrong types, failed agent states, and timeouts become explicit trial errors. Missing definitions or local configuration fail the named run. A quality-gate failure still returns a completed report; call `report.assert_passed()` to fail your test
 

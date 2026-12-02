@@ -47,12 +47,12 @@ export function RunsTab({
       waited.current = false;
       return;
     }
-    if (runs.data?.length === 0) waited.current = true;
+    if (runs.data?.length === 0 && runs.isFetchedAfterMount) waited.current = true;
     else if (first && waited.current) {
       waited.current = false;
       onOpen(first);
     }
-  }, [runs.data, first, onOpen, startingEndpoint]);
+  }, [runs.data, runs.isFetchedAfterMount, first, onOpen, startingEndpoint]);
   if (runs.isPending)
     return (
       <StateMessage
