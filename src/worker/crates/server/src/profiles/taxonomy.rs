@@ -150,6 +150,8 @@ pub enum TransitionError {
     InvalidEdit,
     #[error("Discovery reads between 20 and 500 runs from a non-empty range")]
     InvalidSize,
+    #[error("Work types start classifying from a time that has already passed")]
+    InvalidStart,
     #[error("Discovery needs at least 20 eligible runs in this range")]
     TooFewRuns,
     #[error("Turn on task discovery for this agent first")]
@@ -668,6 +670,9 @@ impl From<TransitionError> for ProfileHttpError {
             ),
             TransitionError::InvalidSize => ProfileHttpError::Invalid(
                 "Discovery reads between 20 and 500 runs from a non-empty range",
+            ),
+            TransitionError::InvalidStart => ProfileHttpError::Invalid(
+                "Work types start classifying from a time that has already passed",
             ),
             TransitionError::TooFewRuns => {
                 ProfileHttpError::Invalid("Discovery needs at least 20 eligible runs in this range")

@@ -13,7 +13,7 @@ import { useProfilesApi } from "../data/LensServices";
 import type { WorkType } from "./api";
 import { settingsKey, taxonomyKey } from "./CategoryLifecycle";
 import { CategoryEditor } from "./CategoryEditor";
-import { formatCount, formatUsd, profileColors } from "./profilesData";
+import { formatCount, formatUsd, isOutsideGroups, profileColors } from "./profilesData";
 import { ClassifiedFlowRuns, type WorkTypeSelection } from "./ClassifiedFlowRuns";
 import type { ProfilesFlow, TaxonomyView } from "./schemas";
 import {
@@ -393,7 +393,8 @@ export function TokenFlow({
   const [metric, setMetric] = useQueryState("flow_metric", flowMetric);
   const [harness, setHarness] = useQueryState("flow_harness", parseAsString);
   const active = taxonomy?.active;
-  const enabled = taxonomy ? !!active || !!taxonomy.taxonomy : undefined;
+  // A failed, cleared or unpublished draft leaves the agent without categories, so setup stays on offer
+  const enabled = taxonomy ? !!active || taxonomy.taxonomy?.status === "discovering" : undefined;
   const flow = useQuery({
     queryKey: ["lens", "profile-flow", api.scope, window, agent, signalId],
     queryFn: ({ signal }) => api.flow(window, agent, signal, signalId),
@@ -405,7 +406,7 @@ export function TokenFlow({
   const colors = useMemo(() => {
     const profiles = flow.data?.profiles ?? [];
     const base = profileColors(profiles);
-    return new Map(profiles.map((profile, index) => [profile.profile_id, profile.source === "unclassified" ? base.get(profile.profile_id)! : WORK_TYPE_COLORS[index % WORK_TYPE_COLORS.length]]));
+    return new Map(profiles.map((profile, index) => [profile.profile_id, isOutsideGroups(profile.source) ? base.get(profile.profile_id)! : WORK_TYPE_COLORS[index % WORK_TYPE_COLORS.length]]));
   }, [flow.data]);
   const harnesses = [...new Set(flow.data?.paths.map((path) => path.harness ?? ""))].sort();
   const harnessMiss = harness !== null && shown?.paths.length === 0;

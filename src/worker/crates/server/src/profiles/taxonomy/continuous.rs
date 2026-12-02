@@ -134,7 +134,7 @@ pub fn start_work_types(
         return Err(TransitionError::UnavailableModel(ModelRole::Classification));
     }
     if request.start_ms < 0 || request.start_ms > now.timestamp_millis() {
-        return Err(TransitionError::InvalidSize);
+        return Err(TransitionError::InvalidStart);
     }
     let mut names = HashSet::new();
     let tasks: Vec<TaskDefinition> = request

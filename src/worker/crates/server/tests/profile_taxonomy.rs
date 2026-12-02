@@ -1179,6 +1179,22 @@ fn work_types_are_validated_before_anything_is_saved(
 }
 
 #[rstest]
+#[case::before_the_epoch(-1)]
+#[case::in_the_future(later(10).timestamp_millis())]
+fn work_types_reject_a_start_that_has_not_passed(#[case] start_ms: i64) {
+    let state = AgentState::default();
+    let request = WorkTypesRequest {
+        start_ms,
+        ..work_types(&state, &["Coding"])
+    };
+
+    assert_eq!(
+        start_work_types(&state, "taxonomy", &request, &options(), now()),
+        Err(TransitionError::InvalidStart)
+    );
+}
+
+#[rstest]
 fn discovery_models_can_be_added_after_starting_from_work_types() {
     let state = AgentState::default();
     let started = applied(

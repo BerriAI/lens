@@ -131,6 +131,7 @@ function routes(
   data: {
     overview?: ProfilesOverview;
     admin?: boolean;
+    draft?: unknown;
     decisionModels?: string[];
   } = {},
 ) {
@@ -213,7 +214,7 @@ function routes(
     }
     if (path === "/lens/profiles/taxonomy")
       return {
-        taxonomy: null,
+        taxonomy: data.draft ?? null,
         active: null,
         discovery_available: false,
         can_write: data.admin ?? false,
@@ -856,6 +857,32 @@ it("opens token flow from its tab and enables the default work types in one clic
       }),
     ),
   );
+});
+
+it("still offers work type setup when the agent's only discovery failed", async () => {
+  const proxy = stubGateway();
+  routes(proxy, {
+    admin: true,
+    draft: {
+      taxonomy_id: "tax",
+      agent: "assistant",
+      version: 1,
+      revision: 1,
+      status: "failed",
+      tasks: [],
+      points: [],
+      job: null,
+      discovered_at: null,
+      frozen_at: null,
+      error: "The discovery model returned no categories",
+      models: { distill: "", embedding: "", synthesis: "", decision: "" },
+      discovery: null,
+      windows: [],
+    },
+  });
+  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant&profile_view=flow" });
+
+  expect(await screen.findByRole("button", { name: "Enable with defaults" })).toBeVisible();
 });
 
 it("deep links to token flow and tells a viewer who cannot enable it to ask an administrator", async () => {
