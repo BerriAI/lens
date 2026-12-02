@@ -41,11 +41,21 @@ import { RunDetail } from "./runs/RunDetail";
 import { RunsTab } from "./runs/RunsTab";
 import type { EvalDefinition } from "./runs/types";
 import { gateLabel, scorerLabel } from "./labels";
+import { useLensHost } from "../../../host/LensHost";
+import { useLensApi } from "../data/LensServices";
+import { useOptionalOnboarding } from "../onboarding/OnboardingContext";
+import { EndpointEvalDialog, type EndpointStep } from "./EndpointEvalDialog";
 
 export function EvalsView() {
   const { evalName, runId, caseId, openEval, openRun, openCase } =
     useEvalRunRoute();
   const [creating, setCreating] = useState(false);
+  const [step, setStep] = useState<EndpointStep | null>(null);
+  const { agentRegistration } = useLensHost();
+  const { scope } = useLensApi();
+  const onboarding = useOptionalOnboarding();
+  const hasRegistration = agentRegistration === true && scope !== "demo" && !onboarding?.readOnly;
+  const create = () => hasRegistration ? setStep("eval") : setCreating(true);
   if (runId)
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-card">
@@ -84,14 +94,18 @@ export function EvalsView() {
         title="Evals"
         description="Run your agent against saved test cases. Inspect every result and trace"
         actions={
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <Plus /> New eval
-          </Button>
+          <>
+            {hasRegistration && <Button size="sm" variant="outline" onClick={() => setStep("register")}>Register agent endpoint</Button>}
+            <Button size="sm" onClick={create}><Plus /> New eval</Button>
+          </>
         }
       />
       <div className="lens-page-body flex min-h-0 flex-1 flex-col">
-        <EvalList onOpen={openEval} onCreate={() => setCreating(true)} />
+        <EvalList onOpen={openEval} onCreate={create} />
       </div>
+      {hasRegistration && step && <EndpointEvalDialog initial={step} close={() => setStep(null)} manual={() => {
+        setStep(null); setCreating(true);
+      }} />}
     </>
   );
 }

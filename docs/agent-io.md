@@ -2,6 +2,14 @@
 
 A saved eval defines which dataset to run, how to call the agent, and how to score its answer. The SDK executes the agent requests on your machine or CI runner. Save the definition once, then call `lens.evals.run("agent-regressions")` from an ordinary test
 
+## Run an eval with a registered endpoint
+
+In a workspace with endpoint registration enabled, open **Evals** and click **Register agent endpoint**. Enter the full URL including the request path, then click **Test and register**. The workspace runner sends a sample request using its configured credentials. Lens displays the question and the reply after the runner saves the endpoint
+
+Click **New eval**, select a saved **Dataset** and a registered **Agent**, then click **Run eval**. Lens opens the results and shows the cases as they finish. For the next run, start at **New eval**. Choose **Advanced setup** if you need to edit the HTTP mapping, trial count or scoring rules
+
+Registration and direct execution use a workspace runner that can reach the agent. The standalone SDK path below uses your local connection
+
 Use a server and [SDK](../src/sdk/README.md#run-a-saved-eval) that support contract 2. The API accepts the definition below at `PUT /lens/evals/{name}` with `X-Lens-Contract: 2`. Contract 1 keeps its existing trace-only response shapes and cannot write agent I/O contracts or direct outputs. The JSON declaration's own `version` is `1`
 
 To add a case without a trace, open a dataset, click **Add case**, enter the customer input and an optional expected answer, then click **Save case**. Lens creates a revision. Its eval results will contain the actual agent replies

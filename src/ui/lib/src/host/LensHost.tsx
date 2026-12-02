@@ -34,6 +34,7 @@ export interface LensHost {
   readonly signalGuardrails?: SignalGuardrails;
   readonly analysis?: "deployment";
   readonly endpointEvals?: boolean;
+  readonly agentRegistration?: boolean;
   readonly gatewayFrameNavigation?: boolean;
   readonly navigation?: {
     readonly Container: ComponentType<{ readonly children: ReactNode }>;

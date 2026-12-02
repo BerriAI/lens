@@ -147,6 +147,50 @@ async function expectCaseResult() {
 const evalPage = `?tab=evals&eval=${definition.name}`;
 
 describe("Evals", () => {
+  it("registers an endpoint in Evals and runs the selected dataset against it", async () => {
+    const user = userEvent.setup();
+    const onUrlUpdate = vi.fn();
+    const url = "https://support.example.com/invoke";
+    const agent = { id: "support", name: "Support", url, sample_input: "Has my refund cleared?", sample_output: "Your refund was issued." };
+    const first = { id: "other", name: "Other questions", revision: 1, cases: 2 };
+    const tickets = { id: dataset.id, name: dataset.name, revision: 4, cases: 6 };
+    proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
+      ? { endpoints: [{ ...agent, id: "earlier", name: "Earlier build" }], datasets: [first, tickets] } : serve(path, request));
+    proxy.post.mockImplementation((path) => {
+      if (path === "/lens/agent-endpoints") return agent;
+      if (path === "/lens/agent-endpoints/support/test-runs") return { agent: definition.spec.agent, eval: definition.name, run_id: redRun.id };
+      throw new Error("Unexpected endpoint");
+    });
+    renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>, { searchParams: "?tab=evals", onUrlUpdate });
+    await user.click(screen.getByRole("button", { name: "Register agent endpoint" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(await dialog.findByRole("textbox", { name: "Agent endpoint URL" }), { target: { value: url } });
+    await user.click(dialog.getByRole("button", { name: "Test and register" }));
+    expect(await dialog.findByText(agent.sample_output)).toBeVisible();
+    expect(proxy.post).toHaveBeenCalledExactlyOnceWith("/lens/agent-endpoints", expect.objectContaining({ body: { url } }));
+    await user.click(dialog.getByRole("button", { name: "New eval" }));
+    await user.selectOptions(dialog.getByRole("combobox", { name: "Dataset" }), tickets.id);
+    expect(dialog.getByRole("combobox", { name: "Agent" })).toHaveValue(agent.id);
+    await user.click(dialog.getByRole("button", { name: "Run eval" }));
+    await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("eval_run")).toBe(redRun.id));
+    expect(proxy.post).toHaveBeenCalledWith("/lens/agent-endpoints/support/test-runs", expect.objectContaining({
+      body: { dataset_id: tickets.id, revision: tickets.revision },
+    }));
+  });
+
+  it("opens New eval for a returning user and requires a registered endpoint before running", async () => {
+    const user = userEvent.setup();
+    proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
+      ? { endpoints: [], datasets: [{ id: dataset.id, name: dataset.name, revision: 2, cases: 3 }] } : serve(path, request));
+    renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>, { searchParams: "?tab=evals" });
+    await user.click(screen.getByRole("button", { name: "New eval" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByRole("combobox", { name: "Dataset" })).toHaveValue(dataset.id);
+    expect(dialog.getByRole("button", { name: "Run eval" })).toBeDisabled();
+    await user.click(dialog.getByRole("button", { name: "Register agent endpoint" }));
+    expect(await dialog.findByRole("textbox", { name: "Agent endpoint URL" })).toBeVisible();
+  });
+
   it("should list evals and all cases, then open a case result", async () => {
     const user = userEvent.setup();
     const onUrlUpdate = vi.fn();

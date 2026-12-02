@@ -6,7 +6,7 @@ import { datasetKeys } from "../../datasets/api";
 import type { EvalRunsApi } from "./client";
 import type { EvalRunFilter, EvalSpec } from "./types";
 
-const evalKeys = {
+export const evalKeys = {
   all: () => [...datasetKeys.all(), "evals"] as const,
   list: (scope: string) => [...evalKeys.all(), "list", { scope }] as const,
   detail: (scope: string, name: string) => [...evalKeys.all(), "detail", { scope, name }] as const,
