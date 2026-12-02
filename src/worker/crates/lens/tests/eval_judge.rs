@@ -39,6 +39,7 @@ fn input() -> RunScoreInput {
     };
     RunScoreInput {
         run: StoredRun {
+            endpoint: None,
             team: "team-a".into(),
             request: serde_json::from_str(include_str!(
                 "../../contract/fixtures/lens_eval/create_run.json"

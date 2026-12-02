@@ -6,7 +6,7 @@ import { datasetKeys } from "../../datasets/api";
 import type { EvalRunsApi } from "./client";
 import type { EvalRunFilter, EvalSpec } from "./types";
 
-const evalKeys = {
+export const evalKeys = {
   all: () => [...datasetKeys.all(), "evals"] as const,
   list: (scope: string) => [...evalKeys.all(), "list", { scope }] as const,
   detail: (scope: string, name: string) => [...evalKeys.all(), "detail", { scope, name }] as const,
@@ -35,7 +35,7 @@ export function useSaveEval() {
   });
 }
 
-const evalRunKeys = {
+export const evalRunKeys = {
   all: () => [...datasetKeys.all(), "evalRuns"] as const,
   list: (scope: string, filter: EvalRunFilter) => [...evalRunKeys.all(), "list", { scope, ...filter }] as const,
   detail: (scope: string, runId: string) => [...evalRunKeys.all(), "detail", { scope, runId }] as const,

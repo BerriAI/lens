@@ -126,6 +126,76 @@ beforeEach(() => {
 });
 
 describe("DatasetsView", () => {
+  it("retries an atomic upload with the same key and opens its saved cases", async () => {
+    const user = userEvent.setup();
+    const exported = JSON.stringify(shippingCase);
+    const initial = { ...revisionOne, cases: [], revision: 0 };
+    const saved = { ...initial, cases: [shippingCase], revision: 1 };
+    let attempts = 0;
+    proxy.post.mockImplementation((path, request) => {
+      if (path === "/lens/admin/datasets/build") {
+        expect(request.body).toEqual({
+          sources: [{ kind: "text", text: exported }],
+          dataset_id: "",
+        });
+        return { cases: [shippingCase], skipped: [] };
+      }
+      expect(path).toBe("/lens/admin/datasets");
+      expect(request.body).toEqual({
+        name: summary.name,
+        agent_name: "",
+        cases: [shippingCase],
+        upload_id: expect.any(String),
+      });
+      if (++attempts === 1) throw new Error("Storage unavailable");
+      return saved;
+    });
+    proxy.get.mockImplementation((path) =>
+      path === "/lens/admin/datasets" ? [] : attempts === 1 ? initial : saved,
+    );
+    renderWithLens(<DatasetsView />, { searchParams: "?tab=datasets" });
+    await user.click(screen.getByRole("button", { name: "Upload dataset" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.upload(
+      dialog.getByLabelText("Dataset file"),
+      new File([exported], `${summary.name}.jsonl`),
+    );
+    expect(dialog.getByRole("textbox", { name: "Dataset name" })).toHaveValue(
+      summary.name,
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "Upload", exact: true }),
+    );
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "Storage unavailable",
+    );
+    await user.click(dialog.getByRole("button", { name: "Upload" }));
+    expect(
+      await screen.findByRole("heading", { name: summary.name }),
+    ).toBeVisible();
+    expect(screen.getByRole("row", { name: "Case 1" })).toHaveTextContent(
+      "Where is my package?",
+    );
+    const uploads = proxy.post.mock.calls
+      .filter(([path]) => path === "/lens/admin/datasets")
+      .map(([, request]) => request.body);
+    expect(uploads).toHaveLength(2);
+    expect(uploads[1]).toEqual(uploads[0]);
+    expect(savedBodies()).toHaveLength(0);
+  });
+
+  it("keeps dataset upload out of read-only workspaces", async () => {
+    renderWithLens(<DatasetsView readOnly />, {
+      searchParams: "?tab=datasets",
+    });
+    expect(
+      await screen.findByRole("row", { name: summary.name }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Upload dataset" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("lists datasets and opens one from the list", async () => {
     const user = userEvent.setup();
     renderWithLens(<DatasetsView />, { searchParams: "?tab=datasets" });
@@ -172,6 +242,90 @@ describe("DatasetsView", () => {
     expect(
       within(panel).getByRole("textbox", { name: "Expected" }),
     ).toHaveValue("Refunds above $40 need approval");
+  });
+
+  it("saves a typed case without a trace, preserving earlier cases and opening the new one", async () => {
+    const user = userEvent.setup();
+    const input =
+      "Can I change the shipping address?\nThe order is still pending.";
+    const expected = "Ask for the new address.";
+    const typed = {
+      ...shippingCase,
+      id: "manual-case",
+      messages: [{ ...shippingCase.messages[0], content: input }],
+      reply: "",
+      expected,
+      source: { ...shippingCase.source, trace_id: "" },
+    };
+    const saved = {
+      ...revisionTwo,
+      revision: 3,
+      cases: [...revisionTwo.cases, typed],
+    };
+    proxy.post.mockImplementation((path) => {
+      if (path === "/lens/admin/datasets/build")
+        return { cases: [typed], skipped: [] };
+      proxy.get.mockReturnValue(saved);
+      return saved;
+    });
+    renderWithLens(<DatasetsView />, {
+      searchParams: "?tab=datasets&dataset=ds-1",
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Add case" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("button", { name: "Save case" })).toBeDisabled();
+    fireEvent.change(dialog.getByRole("textbox", { name: "Input" }), {
+      target: { value: input },
+    });
+    fireEvent.change(dialog.getByRole("textbox", { name: /Expected answer/ }), {
+      target: { value: expected },
+    });
+    await user.click(dialog.getByRole("button", { name: "Save case" }));
+
+    expect(proxy.post.mock.calls[0][1].body).toEqual({
+      dataset_id: revisionTwo.id,
+      sources: [
+        {
+          kind: "text",
+          text: JSON.stringify({
+            messages: [{ role: "user", content: input }],
+            expected,
+          }),
+        },
+      ],
+    });
+    expect(savedBodies()).toEqual([{ base_revision: 2, cases: saved.cases }]);
+    const panel = within(
+      await screen.findByRole("complementary", { name: "Case details" }),
+    );
+    expect(panel.getByRole("textbox", { name: "Expected" })).toHaveValue(
+      expected,
+    );
+    expect(panel.getByRole("region", { name: "Input" })).toHaveTextContent(
+      "Can I change the shipping address?",
+    );
+  });
+
+  it("retains the typed input when the builder finds it in the dataset", async () => {
+    const user = userEvent.setup();
+    proxy.post.mockResolvedValue({
+      cases: [],
+      skipped: [{ source: refundCase.source, reason: "duplicate" }],
+    });
+    renderWithLens(<DatasetsView />, {
+      searchParams: "?tab=datasets&dataset=ds-1",
+    });
+    await user.click(await screen.findByRole("button", { name: "Add case" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const input = dialog.getByRole("textbox", { name: "Input" });
+    fireEvent.change(input, { target: { value: "Where is my package?" } });
+    await user.click(dialog.getByRole("button", { name: "Save case" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "Already in the dataset",
+    );
+    expect(input).toHaveValue("Where is my package?");
+    expect(savedBodies()).toHaveLength(0);
   });
 
   it("shows an empty state when there are no datasets", async () => {

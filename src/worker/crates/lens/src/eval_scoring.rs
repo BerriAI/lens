@@ -41,7 +41,9 @@ impl ScoreRun for EvalScorer {
                             .map(|trial| Trial {
                                 outcome: if trial.stored.result.error.is_some() {
                                     TrialOutcome::Error
-                                } else if trial.stored.result.trace.is_some() {
+                                } else if trial.stored.result.trace.is_some()
+                                    && input.run.endpoint.is_none()
+                                {
                                     let spans = trial.spans.iter().map(scoring_span).collect();
                                     match &trial.stored.result.output {
                                         Some(output) => TrialOutcome::TraceWithOutput {

@@ -9,6 +9,7 @@ import {
 import { useEffect, useRef } from "react";
 import { Loader2, TriangleAlert } from "lucide-react";
 
+import { useLensHost } from "../../../../host/LensHost";
 import { Inspector } from "../../../shared/Inspector";
 import { InspectorTable } from "../../../shared/InspectorTable";
 import { StateMessage } from "../../../shared/StateMessage";
@@ -25,6 +26,7 @@ export interface RunsTabProps {
   readonly definition: EvalDefinition;
   readonly datasetName: string;
   readonly revision: number;
+  readonly startingEndpoint?: boolean;
   readonly onOpen: (runId: string) => void;
 }
 
@@ -32,18 +34,25 @@ export function RunsTab({
   definition,
   datasetName,
   revision,
+  startingEndpoint = false,
   onOpen,
 }: RunsTabProps) {
   const runs = useEvalRuns({ eval: definition.name, include_ci: true });
+  const { endpointEvals } = useLensHost();
+  const direct = Boolean(endpointEvals && definition.spec.agent_io);
   const waited = useRef(false);
   const first = runs.data?.[0]?.id;
   useEffect(() => {
-    if (runs.data?.length === 0) waited.current = true;
+    if (startingEndpoint) {
+      waited.current = false;
+      return;
+    }
+    if (runs.data?.length === 0 && runs.isFetchedAfterMount) waited.current = true;
     else if (first && waited.current) {
       waited.current = false;
       onOpen(first);
     }
-  }, [runs.data, first, onOpen]);
+  }, [runs.data, runs.isFetchedAfterMount, first, onOpen, startingEndpoint]);
   if (runs.isPending)
     return (
       <StateMessage
@@ -75,13 +84,15 @@ export function RunsTab({
         />
       </div>
     );
+  const github = <RunEval definition={definition} runs={runs.data} onRefresh={runs.refetch} />;
   return (
     <>
-      <RunEval
-        definition={definition}
-        runs={runs.data}
-        onRefresh={runs.refetch}
-      />
+      {direct ? (
+        <details className="shrink-0 border-b text-xs text-muted-foreground">
+          <summary className="cursor-pointer px-6 py-2">GitHub Actions</summary>
+          {github}
+        </details>
+      ) : github}
       <RunTable runs={runs.data} onOpen={onOpen} />
     </>
   );

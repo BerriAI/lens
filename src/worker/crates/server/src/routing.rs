@@ -135,7 +135,12 @@ pub async fn redirect_trailing_slash(request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let normalized = path.trim_end_matches('/');
     let parts: Vec<_> = normalized.split('/').collect();
-    let agent_io_route = normalized == "/lens/evals"
+    let registration_route = matches!(
+        parts.as_slice(),
+        ["", "lens", "agent-endpoints"] | ["", "lens", "agent-endpoints", _, "test-runs"]
+    );
+    let agent_io_route = registration_route
+        || normalized == "/lens/evals"
         || normalized.starts_with("/lens/evals/")
         || (matches!(request.method().as_str(), "GET" | "HEAD")
             && matches!(
@@ -192,7 +197,7 @@ pub async fn redirect_trailing_slash(request: Request, next: Next) -> Response {
             | ["", "model_group", "info"]
             | ["", "auth", "session"]
     );
-    if path != normalized && known {
+    if path != normalized && (known || registration_route) {
         return redirect(request).await;
     }
     next.run(request).await
@@ -262,6 +267,8 @@ mod composed_tests {
 
     #[rstest]
     #[case::eval("POST", "/lens/evals/runs", 204)]
+    #[case::register("POST", "/lens/agent-endpoints", 204)]
+    #[case::test_run("POST", "/lens/agent-endpoints/123/test-runs", 204)]
     #[case::read_cases("GET", "/lens/datasets/one/revisions/1/cases", 204)]
     #[case::admin_read("GET", "/lens/admin/datasets/one", 409)]
     #[case::other_mutation("POST", "/lens/admin/datasets/one", 409)]

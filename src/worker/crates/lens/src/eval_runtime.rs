@@ -49,14 +49,21 @@ fn retryable_trace_error(error: &litellm_traces_clickhouse::Error) -> bool {
 }
 
 pub struct EvalRuntime {
+    endpoints: lens_server::endpoints::Endpoints,
     store: EvalStore,
     traces: EvalTraces,
-    pub(crate) judge: GatewayJudge,
+    judge: GatewayJudge,
 }
 
 impl EvalRuntime {
-    pub fn new(store: EvalStore, traces: EvalTraces, judge: GatewayJudge) -> Self {
+    pub fn new(
+        store: EvalStore,
+        traces: EvalTraces,
+        judge: GatewayJudge,
+        endpoints: lens_server::endpoints::Endpoints,
+    ) -> Self {
         Self {
+            endpoints,
             store,
             traces,
             judge,
@@ -67,16 +74,20 @@ impl EvalRuntime {
         let store = self.store.clone();
         let traces = self.traces.clone();
         let judge = self.judge.clone();
+        let endpoints = self.endpoints.clone();
         tokio::spawn(async move {
-            let closer = EvalCloser::new(store, TraceReader::new(traces), EvalScorer::new(judge));
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                interval.tick().await;
-                if let Err(error) = closer.tick(Utc::now()).await {
-                    tracing::warn!(%error, "Eval closer could not complete its storage scan");
+            tokio::join!(endpoints.serve(), async {
+                let closer =
+                    EvalCloser::new(store, TraceReader::new(traces), EvalScorer::new(judge));
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    interval.tick().await;
+                    if let Err(error) = closer.tick(Utc::now()).await {
+                        tracing::warn!(%error, "Eval closer could not complete its storage scan");
+                    }
                 }
-            }
+            });
         })
     }
 }

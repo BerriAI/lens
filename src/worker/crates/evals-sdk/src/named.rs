@@ -114,7 +114,7 @@ pub async fn evaluate_with_environment(
         .ok_or(Error::Configuration(
             "Configure the saved agent connection in [tool.lens.connections]",
         ))?
-        .resolve(environment)?;
+        .resolve_for(io.base_url.as_deref(), environment)?;
     let executor = Executor::connect(io, connection).await?;
     let timeout = Duration::from_millis(prepared.body.timeout_per_trial_ms);
     engine::evaluate_resolved(

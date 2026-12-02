@@ -26,3 +26,5 @@ pub fn router() -> axum::Router {
 }
 pub mod activity;
 pub mod models;
+
+pub mod endpoints;

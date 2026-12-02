@@ -196,6 +196,9 @@ async fn resolve_trials<T: TraceSource>(
         .iter()
         .map(|trial| async move {
             let trace = match &trial.result.trace {
+                Some(reference) if run.endpoint.is_some() => {
+                    traces.trace(&run.team, reference).await.unwrap_or_default()
+                }
                 Some(reference) => traces.trace(&run.team, reference).await?,
                 None => None,
             };
@@ -218,6 +221,21 @@ fn resolve_trial(
     if trial.result.error.is_some() {
         return Some(ResolvedTrial {
             stored: trial.clone(),
+            spans: Vec::new(),
+        });
+    }
+    if run.endpoint.is_some() && trial.result.output.is_some() {
+        return Some(ResolvedTrial {
+            stored: StoredTrial {
+                result: CaseResult {
+                    cost_usd: trial
+                        .result
+                        .cost_usd
+                        .or_else(|| trace.as_ref().map(|t| t.gateway_cost_usd)),
+                    ..trial.result.clone()
+                },
+                ..trial.clone()
+            },
             spans: Vec::new(),
         });
     }
@@ -368,6 +386,7 @@ mod tests {
             agent_io: None,
         };
         StoredRun {
+            endpoint: None,
             team: "team-a".into(),
             run: EvalRun {
                 id: "run-1".into(),

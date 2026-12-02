@@ -7,7 +7,14 @@ import {
   type ColumnDef,
   type TableOptions,
 } from "@tanstack/react-table";
-import { ChevronRight, Database, Loader2, TriangleAlert } from "lucide-react";
+import {
+  ChevronRight,
+  Database,
+  Loader2,
+  TriangleAlert,
+  Upload,
+} from "lucide-react";
+import { useState } from "react";
 import { useMediaQuery } from "usehooks-ts";
 import { Inspector } from "../../shared/Inspector";
 import { InspectorTable } from "../../shared/InspectorTable";
@@ -19,6 +26,7 @@ import { useDatasetRoute, useLensRoute } from "../route";
 import { LensPageHeader } from "../ui/LensPageHeader";
 import { useDatasets } from "./api";
 import { DatasetDetail } from "./DatasetDetail";
+import { UploadDatasetDialog } from "./UploadDatasetDialog";
 import type { DatasetSummary } from "./types";
 
 export interface DatasetsViewProps {
@@ -27,6 +35,7 @@ export interface DatasetsViewProps {
 
 export function DatasetsView({ readOnly = false }: DatasetsViewProps) {
   const { datasetId, openDataset } = useDatasetRoute();
+  const [uploading, setUploading] = useState(false);
   return (
     <section
       aria-label="Datasets"
@@ -44,10 +53,26 @@ export function DatasetsView({ readOnly = false }: DatasetsViewProps) {
           <LensPageHeader
             page="datasets"
             title="Datasets"
-            description="Save conversations as test cases for your agents"
+            description="Save test cases for your agents"
+            actions={
+              !readOnly && (
+                <Button size="sm" onClick={() => setUploading(true)}>
+                  <Upload aria-hidden="true" /> Upload dataset
+                </Button>
+              )
+            }
           />
+          {!readOnly && uploading && (
+            <UploadDatasetDialog
+              onClose={() => setUploading(false)}
+              onSaved={(id) => {
+                setUploading(false);
+                openDataset(id);
+              }}
+            />
+          )}
           <div className="lens-page-body flex min-h-0 flex-1 flex-col">
-            <DatasetList onOpen={openDataset} />
+            <DatasetList onOpen={openDataset} readOnly={readOnly} />
           </div>
         </>
       )}
@@ -55,7 +80,13 @@ export function DatasetsView({ readOnly = false }: DatasetsViewProps) {
   );
 }
 
-function DatasetList({ onOpen }: { onOpen: (id: string) => void }) {
+function DatasetList({
+  onOpen,
+  readOnly,
+}: {
+  onOpen: (id: string) => void;
+  readOnly: boolean;
+}) {
   const datasets = useDatasets();
   const route = useLensRoute();
   if (datasets.isPending)
@@ -90,7 +121,11 @@ function DatasetList({ onOpen }: { onOpen: (id: string) => void }) {
           role="status"
           icon={<Database className="size-5" />}
           title="Save your first test case"
-          description="A dataset is a collection of examples you can test your agent against. Open a trace, choose Add to dataset, and give the dataset a name."
+          description={
+            readOnly
+              ? "Test cases will appear here when a dataset is shared with you."
+              : "Upload a dataset or choose a trace to save a conversation as a test case."
+          }
         >
           <Button size="sm" onClick={() => route.setTab("traces")}>
             Choose a trace

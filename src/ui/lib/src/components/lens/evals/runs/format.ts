@@ -35,7 +35,7 @@ export const costPerCase = (summary: Summary): string => {
   return `$${each.toFixed(each > 0 && each < 0.01 ? 4 : 2)}`;
 };
 
-export const shortSha = (sha: string): string => sha.slice(0, 7);
+export const shortSha = (sha: string): string => /^[a-f\d]{7,64}$/i.test(sha) ? sha.slice(0, 7) : sha;
 
 export interface RunGroups {
   readonly main: readonly EvalRun[];

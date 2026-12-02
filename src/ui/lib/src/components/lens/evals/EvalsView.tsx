@@ -21,6 +21,15 @@ import { Inspector } from "../../shared/Inspector";
 import { InspectorTable } from "../../shared/InspectorTable";
 import { StateMessage } from "../../shared/StateMessage";
 import { Button } from "../../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../../ui/dialog";
+import { EndpointRunActions } from "./runs/EndpointRunActions";
+import { HttpAgentSetup } from "./runs/HttpAgentSetup";
 import { useDatasets } from "../datasets/api";
 import type { DatasetSummary } from "../datasets/types";
 import { useEvalRunRoute, useLensRoute } from "../route";
@@ -32,11 +41,21 @@ import { RunDetail } from "./runs/RunDetail";
 import { RunsTab } from "./runs/RunsTab";
 import type { EvalDefinition } from "./runs/types";
 import { gateLabel, scorerLabel } from "./labels";
+import { useLensHost } from "../../../host/LensHost";
+import { useLensApi } from "../data/LensServices";
+import { useOptionalOnboarding } from "../onboarding/OnboardingContext";
+import { EndpointEvalDialog, type EndpointStep } from "./EndpointEvalDialog";
 
 export function EvalsView() {
   const { evalName, runId, caseId, openEval, openRun, openCase } =
     useEvalRunRoute();
   const [creating, setCreating] = useState(false);
+  const [step, setStep] = useState<EndpointStep | null>(null);
+  const { agentRegistration } = useLensHost();
+  const { scope } = useLensApi();
+  const onboarding = useOptionalOnboarding();
+  const hasRegistration = agentRegistration === true && scope !== "demo" && !onboarding?.readOnly;
+  const create = () => hasRegistration ? setStep("eval") : setCreating(true);
   if (runId)
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-card">
@@ -75,14 +94,18 @@ export function EvalsView() {
         title="Evals"
         description="Run your agent against saved test cases. Inspect every result and trace"
         actions={
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <Plus /> New eval
-          </Button>
+          <>
+            {hasRegistration && <Button size="sm" variant="outline" onClick={() => setStep("register")}>Register agent endpoint</Button>}
+            <Button size="sm" onClick={create}><Plus /> New eval</Button>
+          </>
         }
       />
       <div className="lens-page-body flex min-h-0 flex-1 flex-col">
-        <EvalList onOpen={openEval} onCreate={() => setCreating(true)} />
+        <EvalList onOpen={openEval} onCreate={create} />
       </div>
+      {hasRegistration && step && <EndpointEvalDialog initial={step} close={() => setStep(null)} manual={() => {
+        setStep(null); setCreating(true);
+      }} />}
     </>
   );
 }
@@ -149,7 +172,7 @@ function EvalList({
           role="status"
           icon={<FlaskConical className="size-5" />}
           title="Test a change before you ship it"
-          description="An eval runs your agent on saved examples and checks the results. Choose a dataset, set what counts as a pass, then run the test in your project. You can inspect each result here."
+          description="An eval runs your agent on saved examples and checks the results. Choose a dataset and set what counts as a pass. Open a result to see the answer and its trace."
         >
           {datasets.isSuccess && datasets.data.length === 0 ? (
             <Button size="sm" onClick={() => route.setTab("datasets")}>
@@ -302,6 +325,8 @@ function EvalPage({
 }) {
   const definition = useEvalDefinition(name);
   const datasets = useDatasets();
+  const [apiSetup, setApiSetup] = useState(false);
+  const [startingEndpoint, setStartingEndpoint] = useState(false);
   if (definition.isPending) return loading("Loading eval…");
   if (definition.error) return failed("Couldn't load eval", definition.error);
   const spec = definition.data.spec;
@@ -310,6 +335,17 @@ function EvalPage({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
       <LensPageHeader
         title={name}
+        actions={
+          spec.agent_io ? (
+            <EndpointRunActions
+              key={definition.data.name}
+              definition={definition.data}
+              onCli={() => setApiSetup(true)}
+              onStarting={setStartingEndpoint}
+              onOpen={onOpenRun}
+            />
+          ) : undefined
+        }
         navigation={
           <Button
             variant="ghost"
@@ -355,10 +391,24 @@ function EvalPage({
       </LensPageHeader>
       <RunsTab
         definition={definition.data}
+        startingEndpoint={startingEndpoint}
         datasetName={dataset?.name ?? spec.dataset_id}
         revision={spec.revision ?? dataset?.revision ?? 1}
         onOpen={onOpenRun}
       />
+      {apiSetup && (
+        <Dialog open onOpenChange={setApiSetup}>
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Run from CLI</DialogTitle>
+              <DialogDescription>
+                Run this saved eval from your machine or CI
+              </DialogDescription>
+            </DialogHeader>
+            <HttpAgentSetup definition={definition.data} />
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

@@ -62,6 +62,8 @@ impl Model {
             Self::Create => &[
                 ("name", true, Kind::String(1, Some(120))),
                 ("agent_name", false, STRING),
+                ("cases", false, Kind::Tuple(&Kind::Record(Self::Case), 0)),
+                ("upload_id", false, Kind::String(1, Some(64))),
             ],
             Self::Build => &[
                 ("sources", true, Kind::Tuple(&Kind::Source, 1)),

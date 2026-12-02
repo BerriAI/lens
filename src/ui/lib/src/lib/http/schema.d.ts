@@ -4,6 +4,20 @@
  */
 
 export interface paths {
+    "/lens/agent-endpoints": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").EndpointCatalog } } } };
+        post: {
+            requestBody: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").RegistrationRequest } };
+            responses: { 200: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").RegisteredEndpoint } } };
+        };
+    };
+    "/lens/agent-endpoints/{id}/test-runs": {
+        post: {
+            parameters: { path: { id: string } };
+            requestBody: { content: { "application/json": { dataset_id: string; revision: number } } };
+            responses: { 202: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").EndpointTestRun } } };
+        };
+    };
     "/lens/admin/reports": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/reports/types").ReportListing } } } };
         post: {
@@ -31841,6 +31855,8 @@ export interface components {
         };
         /** DatasetCreate */
         DatasetCreate: {
+            cases?: components["schemas"]["DatasetCase"][];
+            upload_id?: string;
             /**
              * Agent Name
              * @default

@@ -598,3 +598,51 @@ async fn paged_reads_keep_every_span_once_and_use_the_latest_receipt(
     assert_eq!(trace.version, "sha");
     Ok(())
 }
+
+#[rstest]
+#[tokio::test]
+async fn returned_transport_id_selects_only_that_call_inside_a_grouped_session(
+    #[future] populated: TestResult<Fixture>,
+) -> TestResult {
+    let fixture = populated.await?;
+    let writer = Connection::writer(&fixture.database.url)?;
+    let rows = ["call-one", "call-two"].map(|id| serde_json::from_value::<BTreeMap<String, Value>>(json!({
+        "Timestamp":fixture.now_ms*1_000_000,"TraceId":"grouped-session","SpanId":id,
+        "SpanName":id,"TeamId":"team-a","ApiKeyHash":"key-a","SpanAttributes":{"lens.original_trace_id":id}
+    }))).into_iter().collect::<Result<Vec<_>,_>>()?;
+    insert_rows(
+        &fixture.database.client,
+        &writer,
+        "eval_traces",
+        InsertTable::OtelTraces,
+        rows,
+    )
+    .await?;
+    let reference = TraceRef {
+        attribute: TraceAttribute::TraceId,
+        value: "call-one".into(),
+    };
+    let snapshot = fixture.now_ms + 60_000;
+    let trace = fixture
+        .traces
+        .read("team-a", &reference, snapshot)
+        .await?
+        .unwrap();
+    assert_eq!(trace.traces[0].trace_id, "grouped-session");
+    assert_eq!(
+        trace
+            .spans
+            .iter()
+            .map(|span| span.name.as_str())
+            .collect::<Vec<_>>(),
+        ["call-one"]
+    );
+    assert!(
+        fixture
+            .traces
+            .read("team-b", &reference, snapshot)
+            .await?
+            .is_none()
+    );
+    Ok(())
+}

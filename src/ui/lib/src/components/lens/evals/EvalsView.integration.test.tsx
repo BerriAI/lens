@@ -6,9 +6,10 @@ import { renderWithLens, stubGateway, type GatewayRequest } from "../../../../te
 import { LensServicesProvider } from "../data/LensServices";
 import { createLensDemo } from "../data/demo/createLensDemo";
 import type { Dataset, DatasetSummary } from "../datasets/types";
+import { LensHostProvider } from "../../../host/LensHost";
 import { EvalsView } from "./EvalsView";
 import { RunsTab } from "./runs/RunsTab";
-import { diff, evalRun, runCase, step, summary, trial } from "./runs/testRuns";
+import { diff, evalRun, httpAgentIo, runCase, step, summary, trial } from "./runs/testRuns";
 import type { EvalDefinition, EvalRun, RunCase } from "./runs/types";
 
 vi.mock("../../../lib/http/requests", async (importOriginal) => ({
@@ -146,6 +147,93 @@ async function expectCaseResult() {
 const evalPage = `?tab=evals&eval=${definition.name}`;
 
 describe("Evals", () => {
+  it("saves an endpoint name and optional JSON field mappings after a successful sample", async () => {
+    const user = userEvent.setup();
+    const url = "https://support.example.com/invoke";
+    const mapping = { input_pointer: "/ticket/question", output_pointer: "/reply/text" };
+    proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
+      ? { endpoints: [], datasets: [], suggested_url: url, supports_sample_config: true } : serve(path, request));
+    proxy.post.mockReturnValue({ id: "staging", url, name: "Support staging", mapping,
+      sample_input: "Where is my refund?", sample_output: "Your refund was issued." });
+    renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>, { searchParams: "?tab=evals" });
+    await user.click(screen.getByRole("button", { name: "Register agent endpoint" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(await dialog.findByRole("textbox", { name: /Endpoint name/ }), { target: { value: "Support staging" } });
+    await user.click(dialog.getByText("Advanced configuration"));
+    fireEvent.change(dialog.getByRole("textbox", { name: "Input field in request" }), { target: { value: mapping.input_pointer } });
+    fireEvent.change(dialog.getByRole("textbox", { name: "Output field in response" }), { target: { value: mapping.output_pointer } });
+    await user.click(dialog.getByRole("checkbox", { name: /Include request_id/ }));
+    fireEvent.change(dialog.getByLabelText(/Sample input/), { target: { value: "Where is my refund?" } });
+    await user.click(dialog.getByRole("button", { name: "Test and register" }));
+    expect(await dialog.findByText("Your refund was issued.")).toBeVisible();
+    expect(proxy.post).toHaveBeenCalledExactlyOnceWith("/lens/agent-endpoints", expect.objectContaining({
+      body: { url, name: "Support staging", sample_input: "Where is my refund?", mapping: { ...mapping, include_request_id: false } },
+    }));
+    await user.click(dialog.getByRole("button", { name: "New eval" }));
+    expect(dialog.getByRole("combobox", { name: "Agent" })).toHaveDisplayValue("Support staging");
+  });
+
+  it("prefills only the exact registered endpoint path", async () => {
+    const user = userEvent.setup();
+    const url = "https://support.example.com/invoke";
+    const endpoints = [
+      { id: "one", name: "No slash", url },
+      { id: "two", name: "With slash", url: url + "/" },
+    ];
+    proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
+      ? { endpoints, suggested_url: url, datasets: [] } : serve(path, request));
+    renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>, { searchParams: "?tab=evals" });
+    await user.click(screen.getByRole("button", { name: "Register agent endpoint" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByLabelText(/Endpoint name/)).toHaveValue("No slash");
+    fireEvent.change(dialog.getByLabelText("Agent endpoint URL"), { target: { value: url + "/" } });
+    expect(dialog.getByLabelText(/Endpoint name/)).toHaveValue("With slash");
+  });
+
+  it("registers an endpoint in Evals and runs the selected dataset against it", async () => {
+    const user = userEvent.setup();
+    const onUrlUpdate = vi.fn();
+    const url = "https://support.example.com/invoke";
+    const agent = { id: "support", name: "Support", url, sample_input: "Has my refund cleared?", sample_output: "Your refund was issued." };
+    const first = { id: "other", name: "Other questions", revision: 1, cases: 2 };
+    const tickets = { id: dataset.id, name: dataset.name, revision: 4, cases: 6 };
+    proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
+      ? { endpoints: [{ ...agent, id: "earlier", name: "Earlier build" }], datasets: [first, tickets] } : serve(path, request));
+    proxy.post.mockImplementation((path) => {
+      if (path === "/lens/agent-endpoints") return agent;
+      if (path === "/lens/agent-endpoints/support/test-runs") return { agent: definition.spec.agent, eval: definition.name, run_id: redRun.id };
+      throw new Error("Unexpected endpoint");
+    });
+    renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>, { searchParams: "?tab=evals", onUrlUpdate });
+    await user.click(screen.getByRole("button", { name: "Register agent endpoint" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(await dialog.findByRole("textbox", { name: "Agent endpoint URL" }), { target: { value: url } });
+    await user.click(dialog.getByRole("button", { name: "Test and register" }));
+    expect(await dialog.findByText(agent.sample_output)).toBeVisible();
+    expect(proxy.post).toHaveBeenCalledExactlyOnceWith("/lens/agent-endpoints", expect.objectContaining({ body: { url } }));
+    await user.click(dialog.getByRole("button", { name: "New eval" }));
+    await user.selectOptions(dialog.getByRole("combobox", { name: "Dataset" }), tickets.id);
+    expect(dialog.getByRole("combobox", { name: "Agent" })).toHaveValue(agent.id);
+    await user.click(dialog.getByRole("button", { name: "Run eval" }));
+    await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("eval_run")).toBe(redRun.id));
+    expect(proxy.post).toHaveBeenCalledWith("/lens/agent-endpoints/support/test-runs", expect.objectContaining({
+      body: { dataset_id: tickets.id, revision: tickets.revision },
+    }));
+  });
+
+  it("opens New eval for a returning user and requires a registered endpoint before running", async () => {
+    const user = userEvent.setup();
+    proxy.get.mockImplementation((path, request) => path === "/lens/agent-endpoints"
+      ? { endpoints: [], datasets: [{ id: dataset.id, name: dataset.name, revision: 2, cases: 3 }] } : serve(path, request));
+    renderWithLens(<LensHostProvider host={{ agentRegistration: true }}><EvalsView /></LensHostProvider>, { searchParams: "?tab=evals" });
+    await user.click(screen.getByRole("button", { name: "New eval" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByRole("combobox", { name: "Dataset" })).toHaveValue(dataset.id);
+    expect(dialog.getByRole("button", { name: "Run eval" })).toBeDisabled();
+    await user.click(dialog.getByRole("button", { name: "Register agent endpoint" }));
+    expect(await dialog.findByRole("textbox", { name: "Agent endpoint URL" })).toBeVisible();
+  });
+
   it("should list evals and all cases, then open a case result", async () => {
     const user = userEvent.setup();
     const onUrlUpdate = vi.fn();
@@ -257,6 +345,115 @@ describe("Evals", () => {
     });
     expect(await screen.findByRole("heading", { name: "refund-order" })).toBeInTheDocument();
     expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).get("eval")).toBe("refund-order");
+  });
+
+  it("registers an HTTP API with contract 2 and shows its local runner setup after saving", async () => {
+    const user = userEvent.setup();
+    const created: EvalDefinition = {
+      ...definition,
+      name: "api-regressions",
+      spec: { ...definition.spec, agent_io: { ...httpAgentIo, base_url: "https://staging.example.com", submit: { ...httpAgentIo.submit, path: "/tasks", accepted_status: 202 }, completion: {
+        kind: "poll", id_pointer: "/id", path_template: "/tasks/{id}", status_pointer: "/status",
+        success: ["completed"], failure: ["failed", "cancelled"], interval_ms: 1000, timeout_ms: 600000,
+      } } },
+    };
+    proxy.get.mockImplementation((path: string, request: GatewayRequest) => {
+      if (path === "/lens/evals/api-regressions") return created;
+      if (path === "/lens/evals/runs" && request.query.eval === created.name) return [];
+      return serve(path, request);
+    });
+    proxy.put.mockResolvedValue(created);
+    renderWithLens(<EvalsView />, { searchParams: "?tab=evals" });
+    await user.click(await screen.findByRole("button", { name: "New eval" }));
+    const form = screen.getByRole("form", { name: "New eval" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Name" }), { target: { value: created.name } });
+    await user.click(within(form).getByRole("combobox", { name: "Dataset" }));
+    await user.click(await screen.findByRole("option", { name: "Refund agent regressions@2" }));
+    fireEvent.change(within(form).getByRole("combobox", { name: "Execution type" }), { target: { value: "http" } });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Agent base URL (optional)" }), { target: { value: "https://staging.example.com" } });
+    fireEvent.change(within(form).getByRole("textbox", { name: "POST path" }), { target: { value: "/tasks" } });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Accepted HTTP status" }), { target: { value: "202" } });
+    fireEvent.change(within(form).getByRole("combobox", { name: "Response handling" }), { target: { value: "poll" } });
+    fireEvent.change(within(form).getByRole("textbox", { name: "GET polling path" }), { target: { value: "/tasks/{id}" } });
+    await user.click(within(form).getByRole("button", { name: "Create eval" }));
+    await waitFor(() => expect(proxy.put).toHaveBeenCalledWith("/lens/evals/api-regressions", expect.objectContaining({
+      body: expect.objectContaining({ agent_io: created.spec.agent_io, scorers: [{ kind: "judge", prompt: "Does the answer satisfy the expected outcome for this case?", model: "" }] }),
+    })));
+    const written = vi.mocked(fetch).mock.calls.find(([input, init]) =>
+      (input instanceof Request ? input.method : init?.method) === "PUT");
+    expect(written).toBeDefined();
+    const [input, init] = written!;
+    expect(new Headers(input instanceof Request ? input.headers : init?.headers).get("X-Lens-Contract")).toBe("2");
+    await user.click(screen.getByRole("button", { name: "Run from CLI" }));
+    const setup = await screen.findByRole("region", { name: "HTTP API runner setup" });
+    expect(within(setup).getByText("https://staging.example.com")).toBeVisible();
+    expect(within(setup).getByRole("textbox", { name: "Agent origin" })).toHaveValue("");
+    expect(within(setup).getByText(/uv run lens eval --name 'api-regressions'/)).toBeVisible();
+    fireEvent.change(within(setup).getByRole("textbox", { name: "Agent origin" }), { target: { value: "https://agent.example.com" } });
+    fireEvent.change(within(setup).getByRole("combobox", { name: "Authentication" }), { target: { value: "none" } });
+    expect(within(setup).getByText(/auth = "none"/)).toBeVisible();
+    expect(within(setup).getByText(/export AGENT_BASE_URL='https:\/\/agent.example.com'/)).toBeVisible();
+    expect(proxy.put).toHaveBeenCalledOnce();
+    expect(await screen.findByRole("dialog", { name: "Run from CLI" })).toBeVisible();
+  });
+
+  it("opens the new endpoint run once and lets the user return to run history", async () => {
+    const user = userEvent.setup();
+    const saved = { ...definition, spec: { ...definition.spec, agent_io: httpAgentIo } };
+    const onUrlUpdate = vi.fn();
+    let runs: EvalRun[] = [];
+    proxy.get.mockImplementation((path, request) => {
+      if (path === "/lens/evals/agent-regressions") return saved;
+      if (path.endsWith("/endpoints")) return [{ id: "stable", label: "Stable" }, { id: "candidate", label: "Candidate" }];
+      if (path === "/lens/evals/runs") return runs;
+      return serve(path, request);
+    });
+    proxy.post.mockImplementation((path) => {
+      if (path === "/lens/evals/agent-regressions/invoke") {
+        runs = [redRun];
+        return { run_id: redRun.id };
+      }
+      throw new Error("Unexpected endpoint");
+    });
+    renderWithLens(<LensHostProvider host={{ endpointEvals: true }}><EvalsView /></LensHostProvider>, { searchParams: evalPage, onUrlUpdate });
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Agent deployment" }), "candidate");
+    await user.click(screen.getByRole("button", { name: "Invoke agent endpoint" }));
+    await waitFor(() => expect(onUrlUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      searchParams: expect.any(URLSearchParams),
+    })));
+    expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("eval_run")).toBe(redRun.id);
+    expect(proxy.post).toHaveBeenCalledExactlyOnceWith("/lens/evals/agent-regressions/invoke", expect.objectContaining({
+      body: { deployment: "candidate" },
+    }));
+    await user.click(await screen.findByRole("button", { name: "All runs" }));
+    expect(await screen.findByRole("row", { name: /drop-policy-check/ })).toBeInTheDocument();
+    expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("eval_run")).toBeNull();
+  });
+
+  it.each([
+    { enabled: true, readOnly: true },
+    { enabled: false, readOnly: false },
+  ])("keeps CLI available without requesting deployments when endpointEvals=$enabled and readOnly=$readOnly", async ({ enabled, readOnly }) => {
+    const saved = { ...definition, spec: { ...definition.spec, agent_io: httpAgentIo } };
+    proxy.get.mockImplementation((path, request) => path === "/lens/evals/agent-regressions" ? saved : serve(path, request));
+    renderWithLens(<LensHostProvider host={{ endpointEvals: enabled }}><EvalsView /></LensHostProvider>, {
+      searchParams: evalPage, onboarding: { readOnly },
+    });
+    expect(await screen.findByRole("button", { name: "Run from CLI" })).toBeEnabled();
+    expect(proxy.get.mock.calls.some(([path]) => path.endsWith("/endpoints"))).toBe(false);
+    expect(screen.queryByRole("button", { name: "Invoke agent endpoint" })).not.toBeInTheDocument();
+  });
+
+  it("explains when the runner has no deployment for this eval", async () => {
+    const saved = { ...definition, spec: { ...definition.spec, agent_io: httpAgentIo } };
+    proxy.get.mockImplementation((path, request) => {
+      if (path === "/lens/evals/agent-regressions") return saved;
+      if (path.endsWith("/endpoints")) return [];
+      return serve(path, request);
+    });
+    renderWithLens(<LensHostProvider host={{ endpointEvals: true }}><EvalsView /></LensHostProvider>, { searchParams: evalPage });
+    expect(await screen.findByText("No deployment is connected to this eval.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Run from CLI" })).toBeEnabled();
   });
 
   it("opens GitHub setup for an eval with no runs, then opens the first run once it arrives", async () => {

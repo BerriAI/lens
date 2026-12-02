@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::Bytes,
     extract::State,
     http::{HeaderMap, Method, StatusCode, header},
@@ -27,6 +27,13 @@ pub fn router<R: SessionRepository + 'static>(authentication: Authentication<R>)
 pub fn router_with_auth<R: SessionRepository + 'static>(
     authentication: Arc<Authentication<R>>,
 ) -> Router {
+    router_with_endpoint_registration(authentication, false)
+}
+
+pub fn router_with_endpoint_registration<R: SessionRepository + 'static>(
+    authentication: Arc<Authentication<R>>,
+    enabled: bool,
+) -> Router {
     Router::new()
         .route(
             "/auth/session",
@@ -35,6 +42,7 @@ pub fn router_with_auth<R: SessionRepository + 'static>(
         .route("/lens/auth/session", get(info::<R>))
         .route("/auth/methods", get(methods::<R>))
         .route("/auth/gateway", post(connect_gateway::<R>))
+        .layer(Extension(enabled))
         .with_state(authentication)
 }
 
@@ -93,6 +101,7 @@ async fn connect_gateway<R: SessionRepository>(
 
 async fn sign_in<R: SessionRepository>(
     State(auth): State<Arc<Authentication<R>>>,
+    Extension(registration): Extension<bool>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, SessionError> {
@@ -108,11 +117,16 @@ async fn sign_in<R: SessionRepository>(
         "lens_session={token}; HttpOnly; Max-Age={}; Path=/; SameSite=strict{secure}",
         signed_in.lifetime_seconds
     );
-    Ok(([(header::SET_COOKIE, cookie)], Json(signed_in.view)).into_response())
+    Ok((
+        [(header::SET_COOKIE, cookie)],
+        Json(capabilities(signed_in.view, registration)),
+    )
+        .into_response())
 }
 
 async fn info<R: SessionRepository>(
     State(auth): State<Arc<Authentication<R>>>,
+    Extension(registration): Extension<bool>,
     headers: HeaderMap,
     method: Method,
 ) -> Result<Json<SessionView>, SessionError> {
@@ -123,7 +137,16 @@ async fn info<R: SessionRepository>(
             Utc::now(),
         )
         .await?;
-    Ok(Json(session_view(identity)))
+    Ok(Json(capabilities(session_view(identity), registration)))
+}
+
+fn capabilities(view: SessionView, enabled: bool) -> SessionView {
+    let enabled = enabled && view.user_role == lens_contract::auth::Role::ProxyAdmin;
+    SessionView {
+        agent_registration: enabled,
+        endpoint_evals: enabled,
+        ..view
+    }
 }
 
 async fn sign_out<R: SessionRepository>(

@@ -245,7 +245,7 @@ pub(crate) fn valid_eval_name(name: &str) -> bool {
         })
 }
 
-fn validate_create(request: &CreateEvalRun) -> Result<(), EvalApiError> {
+pub(crate) fn validate_create(request: &CreateEvalRun) -> Result<(), EvalApiError> {
     if let Some(agent_io) = &request.agent_io {
         agent_io
             .validate()
@@ -593,12 +593,16 @@ async fn run_case<R: SessionRepository>(
         .filter(|trial| trial.case_id == case_id)
     {
         let (spans, traces) = match (&state.traces, &trial.result.trace) {
-            (Some(traces), Some(reference)) => traces
-                .read(&team.0, reference, now)
-                .await
-                .map_err(|error| ApiError::Internal(Box::new(error)))?
-                .map(|trace| (trace.spans, trace.traces))
-                .unwrap_or_default(),
+            (Some(traces), Some(reference)) => {
+                let lookup = traces.read(&team.0, reference, now).await;
+                let trace = match lookup {
+                    Err(_) if stored.endpoint.is_some() => None,
+                    result => result.map_err(|error| ApiError::Internal(Box::new(error)))?,
+                };
+                trace
+                    .map(|trace| (trace.spans, trace.traces))
+                    .unwrap_or_default()
+            }
             _ => (Vec::new(), Vec::new()),
         };
         let checks = if spans.is_empty() {

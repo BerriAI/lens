@@ -17,6 +17,10 @@ pub enum InvalidAgentIo {
     )]
     Connection,
     #[error(
+        "agent_io.base_url must be an HTTPS origin or local HTTP origin without credentials, a path, query or fragment"
+    )]
+    BaseUrl,
+    #[error(
         "agent_io.submit.path must be a relative origin path without query, fragment or template syntax"
     )]
     RequestPath,

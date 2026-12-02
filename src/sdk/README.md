@@ -40,7 +40,7 @@ report = lens.evals.run("moyai-coding-regressions")
 report.assert_passed()
 ```
 
-The saved definition supplies the dataset revision, scorers, gates, and agent input/output mapping. Your local connection profile supplies the agent's address and credentials. The Rust SDK executes requests from your machine or CI runner, then Lens scores the returned output and any correlated traces. Saving a definition does not start tasks
+The saved definition supplies the dataset revision, scorers, gates, and agent input/output mapping. The runner connection supplies the default agent address and credentials. An eval can select another address configured for that connection. The Rust SDK executes requests from your machine or CI runner, then Lens scores the returned output and any correlated traces. Saving a definition does not start tasks
 
 For agents that need custom Python orchestration, the existing callback API remains available:
 
@@ -123,7 +123,7 @@ auth = "bearer"
 token_env = "AGENT_API_KEY"
 ```
 
-Set those environment variables through your shell or secret manager. The profile contains variable names, not secret values. The saved definition cannot select environment variables or supply an arbitrary destination URL. `auth = "none"` is also supported for an endpoint that does not require authentication
+Set those environment variables through your shell or secret manager. Leave **Agent base URL (optional)** blank in Lens to use the address in `AGENT_BASE_URL`. To let an eval target another deployment with the same credentials, add `allowed_base_url_envs = ["AGENT_STAGING_BASE_URL"]` to this connection, set that variable on the runner, and enter its agent origin in the eval. The SDK checks the selected origin against the addresses configured for this profile before it loads the agent credential. `auth = "none"` is also supported for an endpoint that does not require authentication
 
 For the built-in Moyai session protocol, use a dedicated eval deployment and a session profile:
 
