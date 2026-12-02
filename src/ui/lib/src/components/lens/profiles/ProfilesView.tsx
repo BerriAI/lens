@@ -26,6 +26,8 @@ import { ContinuousProfiles } from "./ContinuousProfiles";
 import { ProfileSignalFilter } from "./ProfileSignalFilter";
 import { ProfileBreakdown } from "./ProfileBreakdown";
 import { ProfileMap } from "./ProfileMap";
+import { TokenFlow } from "./TokenFlow";
+import { UsageExport } from "./UsageExport";
 import { formatCount, formatUsd, profileColors, selectedProfileId } from "./profilesData";
 import type { ProfilesOverview } from "./schemas";
 
@@ -184,6 +186,9 @@ export function ProfilesView({
                       queryClient.invalidateQueries({
                         queryKey: ["lens", "profile-detail", api.scope, window, agent],
                       }),
+                      queryClient.invalidateQueries({
+                        queryKey: ["lens", "profile-flow", api.scope, window, agent],
+                      }),
                     ])
                   : setRefreshAt(Date.now())
               }
@@ -288,6 +293,8 @@ export function ProfilesView({
                 <TabsList aria-label="Profile view">
                   <TabsTrigger value="breakdown">Breakdown</TabsTrigger>
                   <TabsTrigger value="similarity">Similarity map</TabsTrigger>
+                  <TabsTrigger value="flow">Token flow</TabsTrigger>
+                  <TabsTrigger value="export">Export</TabsTrigger>
                 </TabsList>
               </div>
               <TabsContent value="breakdown">
@@ -305,6 +312,12 @@ export function ProfilesView({
                   selected={selected}
                   onOpenDetails={profile.selectProfile}
                 />
+              </TabsContent>
+              <TabsContent value="flow">
+                <TokenFlow key={agent} agent={agent} window={window} signalId={signalId} taxonomy={taxonomy.data} />
+              </TabsContent>
+              <TabsContent value="export">
+                <UsageExport agent={agent} window={window} generation={taxonomy.data?.active?.revision} />
               </TabsContent>
             </Tabs>
             <section aria-label="Profiles by model deployment" className="lens-panel flex flex-col gap-3 p-4">

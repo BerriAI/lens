@@ -1,8 +1,10 @@
 import { apiClient } from "../../../lib/http/requests";
 import type { TimeWindow } from "../../shared/timeRange/timeRange";
 import type { TraceQueryBody } from "../traces/types";
+import type { ClassifiedUsageSample } from "./enrichedUsage";
 import {
   detailSchema,
+  flowSchema,
   matrixSchema,
   overviewSchema,
   previewSchema,
@@ -14,6 +16,7 @@ import {
   type ProfileDetail,
   type ProfileSettings,
   type ProfileSettingsView,
+  type ProfilesFlow,
   type ProfilesMatrix,
   type ProfilesOverview,
   type TaxonomyView,
@@ -49,14 +52,30 @@ export interface CategoriesInput {
   tasks: TaskDefinition[];
 }
 
+export interface WorkType {
+  name: string;
+  description: string;
+}
+
+export interface WorkTypesInput {
+  agent: string;
+  revision: number;
+  classification: string;
+  start_ms: number;
+  work_types: WorkType[];
+}
+
 export interface ProfilesApi {
   start(input: StartInput): Promise<TaxonomyView>;
+  startWorkTypes(input: WorkTypesInput): Promise<TaxonomyView>;
   categories(input: CategoriesInput): Promise<TaxonomyView>;
   readonly scope: string;
   usage(window: TimeWindow, agent: string, signal?: AbortSignal): Promise<UsageCategory[]>;
   overview(window: TimeWindow, agent: string, signal?: AbortSignal, signalId?: string | null): Promise<ProfilesOverview>;
   matrix(window: TimeWindow, agent: string, signal?: AbortSignal, signalId?: string | null): Promise<ProfilesMatrix>;
-  detail(window: TimeWindow, agent: string, profileId: string, signal?: AbortSignal, signalId?: string | null): Promise<ProfileDetail>;
+  flow(window: TimeWindow, agent: string, signal?: AbortSignal, signalId?: string | null): Promise<ProfilesFlow>;
+  flowSamples?(window: TimeWindow, agent: string): Promise<ClassifiedUsageSample[]>;
+  detail(window: TimeWindow, agent: string, profileId: string, signal?: AbortSignal, signalId?: string | null, flow?: { model?: string; harness?: string }): Promise<ProfileDetail>;
   taxonomy(agent: string, signal?: AbortSignal): Promise<TaxonomyView>;
   settings(agent: string, signal?: AbortSignal): Promise<ProfileSettingsView>;
   saveSettings(update: SettingsUpdate): Promise<ProfileSettings>;
@@ -93,6 +112,13 @@ export function liveProfilesApi(accessToken: string): ProfilesApi {
           body,
         }),
       ),
+    startWorkTypes: async (body) =>
+      taxonomyViewSchema.parse(
+        await apiClient.post<unknown>("/lens/profiles/work-types", {
+          accessToken,
+          body,
+        }),
+      ),
     categories: async (body) =>
       taxonomyViewSchema.parse(
         await apiClient.put<unknown>("/lens/profiles/categories", {
@@ -112,10 +138,16 @@ export function liveProfilesApi(accessToken: string): ProfilesApi {
       get("/lens/profiles/overview", windowQuery(window, agent, signalId), (value) => overviewSchema.parse(value), signal),
     matrix: (window, agent, signal, signalId) =>
       get("/lens/profiles/matrix", windowQuery(window, agent, signalId), (value) => matrixSchema.parse(value), signal),
-    detail: (window, agent, profileId, signal, signalId) =>
+    flow: (window, agent, signal, signalId) =>
+      get("/lens/profiles/flow", windowQuery(window, agent, signalId), (value) => flowSchema.parse(value), signal),
+    detail: (window, agent, profileId, signal, signalId, flow) =>
       get(
         "/lens/profiles/detail",
-        { ...windowQuery(window, agent, signalId), profile_id: profileId },
+        {
+          ...windowQuery(window, agent, signalId), profile_id: profileId,
+          ...(flow?.model === undefined ? {} : { flow_model: flow.model }),
+          ...(flow?.harness === undefined ? {} : { flow_harness: flow.harness }),
+        },
         (value) => detailSchema.parse(value),
         signal,
       ),

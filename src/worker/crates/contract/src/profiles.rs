@@ -160,6 +160,38 @@ pub struct ProfilesMatrix {
     pub other_agent_requests: u64,
 }
 
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, JsonSchema, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowOutcome {
+    Completed,
+    Errored,
+}
+
+/// Tokens of the selected agent's requests that share a profile, a model column and an outcome.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+pub struct FlowPath {
+    pub profile_id: String,
+    pub column_key: String,
+    pub outcome: FlowOutcome,
+    pub harness: Option<String>,
+    pub spend_usd: Option<f64>,
+    pub request_count: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+pub struct ProfilesFlow {
+    pub window: ProfileWindow,
+    pub coverage: ProfileCoverage,
+    pub profiles: Vec<ProfileRef>,
+    pub models: Vec<ModelColumn>,
+    pub paths: Vec<FlowPath>,
+    pub pending_runs: u64,
+}
+
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 pub struct TaskDefinition {
     pub task_id: String,
@@ -338,6 +370,24 @@ pub struct ProfileStartRequest {
     pub revision: u32,
     pub models: DiscoveryModelChoice,
     pub start_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkType {
+    pub name: String,
+    pub description: String,
+}
+
+/// Starts classification into a fixed list of work types, with no discovery step.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkTypesRequest {
+    pub agent: String,
+    pub revision: u32,
+    pub classification: String,
+    pub start_ms: i64,
+    pub work_types: Vec<WorkType>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]

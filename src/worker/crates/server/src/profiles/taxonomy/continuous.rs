@@ -1,11 +1,17 @@
 use std::collections::HashSet;
 
 use lens_contract::profiles::{
-    CategoryUpdate, ClassificationWindow, DiscoveryModelOptions, ProfileAutomation,
-    ProfileSettings, ProfileStartRequest, Taxonomy, TaxonomyStatus,
+    CategoryUpdate, ClassificationWindow, DiscoveryModelChoice, DiscoveryModelOptions,
+    ProfileAutomation, ProfileSettings, ProfileStartRequest, TaskDefinition, Taxonomy,
+    TaxonomyModels, TaxonomyStatus, WorkTypesRequest,
 };
 
-use super::{AgentState, Changes, TransitionError, cleared, next, validate_models};
+use super::{
+    AgentState, Changes, ModelRole, NAME_LIMIT, TEXT_LIMIT, TransitionError, cleared, next,
+    validate_models,
+};
+
+const MAX_TASKS: usize = 254;
 
 pub fn start(
     state: &AgentState,
@@ -44,7 +50,9 @@ pub fn start(
         decision: request.models.classification.clone(),
     };
     if active.is_some_and(|active| {
-        active.models.distill != models.distill || active.models.embedding != models.embedding
+        !active.models.distill.is_empty()
+            && (active.models.distill != models.distill
+                || active.models.embedding != models.embedding)
     }) {
         return Err(TransitionError::ChangedMapModels);
     }
@@ -92,6 +100,114 @@ pub fn start(
     })
 }
 
+/// Classifies new runs into a caller-supplied list of work types. Only the classification model
+/// is needed: there is no discovery sample and no similarity map.
+pub fn start_work_types(
+    state: &AgentState,
+    taxonomy_id: &str,
+    request: &WorkTypesRequest,
+    options: &DiscoveryModelOptions,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Changes, TransitionError> {
+    let settings = state.settings.clone().unwrap_or_default();
+    if settings.revision != request.revision {
+        return Err(TransitionError::Stale);
+    }
+    if state.active().is_some() {
+        return Err(TransitionError::AlreadyActive);
+    }
+    if state
+        .under_review()
+        .is_some_and(|draft| draft.status == TaxonomyStatus::Discovering)
+    {
+        return Err(TransitionError::Running);
+    }
+    let classification = request.classification.trim();
+    if classification.is_empty() {
+        return Err(TransitionError::Unconfigured);
+    }
+    if !options
+        .classification
+        .iter()
+        .any(|alias| alias == classification)
+    {
+        return Err(TransitionError::UnavailableModel(ModelRole::Classification));
+    }
+    if request.start_ms < 0 || request.start_ms > now.timestamp_millis() {
+        return Err(TransitionError::InvalidStart);
+    }
+    let mut names = HashSet::new();
+    let tasks: Vec<TaskDefinition> = request
+        .work_types
+        .iter()
+        .map(|work_type| TaskDefinition {
+            task_id: uuid::Uuid::new_v4().to_string(),
+            name: work_type.name.trim().to_owned(),
+            description: work_type.description.trim().to_owned(),
+            inclusion_criteria: String::new(),
+            exclusion_criteria: String::new(),
+            required_capabilities: Vec::new(),
+            example_trace_ids: Vec::new(),
+        })
+        .collect();
+    if tasks.is_empty()
+        || tasks.len() > MAX_TASKS
+        || tasks.iter().any(|task| {
+            task.name.is_empty()
+                || task.name.chars().count() > NAME_LIMIT
+                || task.description.chars().count() > TEXT_LIMIT
+                || !names.insert(task.name.to_lowercase())
+        })
+    {
+        return Err(TransitionError::InvalidEdit);
+    }
+    Ok(Changes {
+        working: state.under_review().map(cleared),
+        active: Some(Taxonomy {
+            taxonomy_id: taxonomy_id.to_owned(),
+            agent: request.agent.clone(),
+            version: state.generation().saturating_add(1),
+            revision: state
+                .active
+                .as_ref()
+                .map_or(1, |active| active.revision.saturating_add(1)),
+            status: TaxonomyStatus::Frozen,
+            tasks,
+            points: Vec::new(),
+            job: None,
+            discovered_at: None,
+            frozen_at: Some(now),
+            error: None,
+            models: TaxonomyModels {
+                distill: String::new(),
+                embedding: String::new(),
+                synthesis: String::new(),
+                decision: classification.to_owned(),
+            },
+            discovery: None,
+            windows: vec![ClassificationWindow {
+                start_ms: request.start_ms,
+                end_ms: None,
+            }],
+            projection: None,
+            progress: None,
+        }),
+        settings: Some(ProfileSettings {
+            agent: request.agent.clone(),
+            enabled: true,
+            models: DiscoveryModelChoice {
+                classification: classification.to_owned(),
+                ..settings.models
+            },
+            revision: settings.revision.saturating_add(1),
+            updated_at: Some(now),
+            automation: Some(ProfileAutomation {
+                start_ms: request.start_ms,
+            }),
+        }),
+    })
+}
+
 pub fn categories(
     state: &AgentState,
     request: &CategoryUpdate,
@@ -100,7 +216,7 @@ pub fn categories(
     if active.revision != request.revision {
         return Err(TransitionError::Stale);
     }
-    if request.tasks.len() > 254 {
+    if request.tasks.len() > MAX_TASKS {
         return Err(TransitionError::InvalidEdit);
     }
     let mut ids = HashSet::new();
@@ -115,14 +231,14 @@ pub fn categories(
             return Err(TransitionError::MissingTask);
         }
         if task.name.is_empty()
-            || task.name.chars().count() > 80
+            || task.name.chars().count() > NAME_LIMIT
             || [
                 &task.description,
                 &task.inclusion_criteria,
                 &task.exclusion_criteria,
             ]
             .iter()
-            .any(|text| text.chars().count() > 600)
+            .any(|text| text.chars().count() > TEXT_LIMIT)
             || !ids.insert(task.task_id.clone())
             || !names.insert(task.name.to_lowercase())
         {

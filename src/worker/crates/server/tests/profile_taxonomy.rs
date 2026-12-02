@@ -3,11 +3,12 @@ use lens_contract::profiles::{
     ActivationRequest, CategoryUpdate, ClassificationWindow, DiscoveryModelChoice,
     DiscoveryModelOptions, DiscoveryPoint, DiscoveryRequest, DiscoveryRun, ProfileSettings,
     ProfileSettingsUpdate, ProfileStartRequest, ResetRequest, TaskDefinition, TaskEdit, Taxonomy,
-    TaxonomyRevisionRequest, TaxonomyStatus, TaxonomyTarget,
+    TaxonomyRevisionRequest, TaxonomyStatus, TaxonomyTarget, WorkType, WorkTypesRequest,
 };
 use lens_server::profiles::taxonomy::{
     AgentState, Changes, LEASE, ModelRole, TransitionError, activate, claim, complete, edit_task,
-    reset, resume, start_continuous, start_discovery, update_categories, update_settings,
+    reset, resume, start_continuous, start_discovery, start_work_types, update_categories,
+    update_settings,
 };
 use rstest::{fixture, rstest};
 
@@ -1062,4 +1063,163 @@ fn removing_all_categories_keeps_classification_active(active: AgentState) {
     assert!(after.tasks.is_empty());
     assert_eq!(after.windows, before.windows);
     assert_eq!(after.version, before.version + 1);
+}
+
+fn work_type(name: &str) -> WorkType {
+    WorkType {
+        name: name.into(),
+        description: format!("Runs about {name}"),
+    }
+}
+
+fn work_types(state: &AgentState, names: &[&str]) -> WorkTypesRequest {
+    WorkTypesRequest {
+        agent: "agent".into(),
+        revision: state
+            .settings
+            .as_ref()
+            .map_or(0, |settings| settings.revision),
+        classification: " typesafe/jev-latest ".into(),
+        start_ms: 1_000,
+        work_types: names.iter().copied().map(work_type).collect(),
+    }
+}
+
+#[rstest]
+fn work_types_start_classification_with_only_a_classification_model() {
+    let state = AgentState::default();
+    let started = applied(
+        &state,
+        start_work_types(
+            &state,
+            "taxonomy",
+            &work_types(&state, &[" Coding ", "Bug fixes"]),
+            &options(),
+            now(),
+        )
+        .expect("start"),
+    );
+
+    let active = started.active().expect("active");
+    assert!(started.enabled());
+    assert_eq!(
+        active
+            .tasks
+            .iter()
+            .map(|task| (task.name.as_str(), task.description.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("Coding", "Runs about  Coding"),
+            ("Bug fixes", "Runs about Bug fixes")
+        ]
+    );
+    assert_ne!(active.tasks[0].task_id, active.tasks[1].task_id);
+    assert_eq!(active.models.decision, "typesafe/jev-latest");
+    assert_eq!(active.models.distill, "");
+    assert_eq!(
+        active.windows,
+        vec![ClassificationWindow {
+            start_ms: 1_000,
+            end_ms: None
+        }]
+    );
+    assert_eq!(
+        started
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.automation.as_ref())
+            .map(|automation| automation.start_ms),
+        Some(1_000)
+    );
+}
+
+#[rstest]
+fn work_types_do_not_replace_categories_an_agent_already_has(active: AgentState) {
+    assert_eq!(
+        start_work_types(
+            &active,
+            "taxonomy",
+            &work_types(&active, &["Coding"]),
+            &options(),
+            now()
+        ),
+        Err(TransitionError::AlreadyActive)
+    );
+}
+
+#[rstest]
+#[case::no_work_types(&[], "typesafe/jev-latest", 0, TransitionError::InvalidEdit)]
+#[case::blank_name(&["  "], "typesafe/jev-latest", 0, TransitionError::InvalidEdit)]
+#[case::duplicate_name(&["Coding", "coding"], "typesafe/jev-latest", 0, TransitionError::InvalidEdit)]
+#[case::no_model(&["Coding"], " ", 0, TransitionError::Unconfigured)]
+#[case::unknown_model(
+    &["Coding"],
+    "missing",
+    0,
+    TransitionError::UnavailableModel(ModelRole::Classification)
+)]
+#[case::stale_form(&["Coding"], "typesafe/jev-latest", 9, TransitionError::Stale)]
+fn work_types_are_validated_before_anything_is_saved(
+    #[case] names: &[&str],
+    #[case] classification: &str,
+    #[case] revision: u32,
+    #[case] expected: TransitionError,
+) {
+    let state = AgentState::default();
+    let request = WorkTypesRequest {
+        classification: classification.into(),
+        revision,
+        ..work_types(&state, names)
+    };
+
+    assert_eq!(
+        start_work_types(&state, "taxonomy", &request, &options(), now()),
+        Err(expected)
+    );
+}
+
+#[rstest]
+#[case::before_the_epoch(-1)]
+#[case::in_the_future(later(10).timestamp_millis())]
+fn work_types_reject_a_start_that_has_not_passed(#[case] start_ms: i64) {
+    let state = AgentState::default();
+    let request = WorkTypesRequest {
+        start_ms,
+        ..work_types(&state, &["Coding"])
+    };
+
+    assert_eq!(
+        start_work_types(&state, "taxonomy", &request, &options(), now()),
+        Err(TransitionError::InvalidStart)
+    );
+}
+
+#[rstest]
+fn discovery_models_can_be_added_after_starting_from_work_types() {
+    let state = AgentState::default();
+    let started = applied(
+        &state,
+        start_work_types(
+            &state,
+            "taxonomy",
+            &work_types(&state, &["Coding"]),
+            &options(),
+            now(),
+        )
+        .expect("start"),
+    );
+
+    let upgraded = applied(
+        &started,
+        start_continuous(
+            &started,
+            &continuous_request(&started),
+            &options(),
+            later(1),
+        )
+        .expect("add discovery models"),
+    );
+
+    assert_eq!(upgraded.active().expect("active").tasks[0].name, "Coding");
+    assert_eq!(upgraded.models().expect("models").distill, "claude-haiku");
 }

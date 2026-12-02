@@ -76,28 +76,28 @@ export const matrixCellSchema = z.object({
   eval_sample_count: count,
 });
 
+const profileRefSchema = z.object({
+    profile_id: z.string(),
+    name: z.string(),
+    source: z.enum(profileSources),
+    required_capabilities: z.array(z.enum(capabilities)).nullable(),
+  });
+
+const modelColumnSchema = z.object({
+    column_key: z.string(),
+    model_config_id: z.string().nullable(),
+    model_name: z.string(),
+    model_group: z.string(),
+    provider: z.string(),
+    configured: z.boolean(),
+    capabilities: capabilityFlags,
+  });
+
 export const matrixSchema = z.object({
   window: windowSchema,
   coverage: coverageSchema,
-  profiles: z.array(
-    z.object({
-      profile_id: z.string(),
-      name: z.string(),
-      source: z.enum(profileSources),
-      required_capabilities: z.array(z.enum(capabilities)).nullable(),
-    }),
-  ),
-  models: z.array(
-    z.object({
-      column_key: z.string(),
-      model_config_id: z.string().nullable(),
-      model_name: z.string(),
-      model_group: z.string(),
-      provider: z.string(),
-      configured: z.boolean(),
-      capabilities: capabilityFlags,
-    }),
-  ),
+  profiles: z.array(profileRefSchema),
+  models: z.array(modelColumnSchema),
   cells: z.array(matrixCellSchema),
   compatibility: z.array(
     z.object({
@@ -109,6 +109,28 @@ export const matrixSchema = z.object({
     }),
   ),
   other_agent_requests: count,
+});
+
+export const flowOutcomes = ["completed", "errored"] as const;
+
+export const flowSchema = z.object({
+  window: windowSchema,
+  coverage: coverageSchema,
+  profiles: z.array(profileRefSchema),
+  models: z.array(modelColumnSchema),
+  paths: z.array(
+    z.object({
+      profile_id: z.string(),
+      column_key: z.string(),
+      outcome: z.enum(flowOutcomes),
+      harness: z.string().nullish(),
+      spend_usd: money.optional(),
+      request_count: count,
+      input_tokens: count,
+      output_tokens: count,
+    }),
+  ),
+  pending_runs: count,
 });
 
 export const detailSchema = z.object({
@@ -209,6 +231,8 @@ export type ProfileSource = (typeof profileSources)[number];
 export type ProfileSummary = z.infer<typeof profileSummarySchema>;
 export type ProfilesOverview = z.infer<typeof overviewSchema>;
 export type ProfilesMatrix = z.infer<typeof matrixSchema>;
+export type ProfilesFlow = z.infer<typeof flowSchema>;
+export type FlowOutcome = (typeof flowOutcomes)[number];
 export type MatrixCell = z.infer<typeof matrixCellSchema>;
 export type ProfileDetail = z.infer<typeof detailSchema>;
 export type TaskDefinition = z.infer<typeof taskDefinitionSchema>;

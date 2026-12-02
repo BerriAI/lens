@@ -1399,6 +1399,68 @@
       },
       "type": "object"
     },
+    "FlowOutcome": {
+      "enum": [
+        "completed",
+        "errored"
+      ],
+      "type": "string"
+    },
+    "FlowPath": {
+      "description": "Tokens of the selected agent's requests that share a profile, a model column and an outcome.",
+      "properties": {
+        "column_key": {
+          "type": "string"
+        },
+        "harness": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "input_tokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "$ref": "#/definitions/FlowOutcome"
+        },
+        "output_tokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "request_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spend_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "profile_id",
+        "column_key",
+        "outcome",
+        "request_count",
+        "input_tokens",
+        "output_tokens"
+      ],
+      "type": "object"
+    },
     "InFlight": {
       "additionalProperties": false,
       "properties": {
@@ -3256,6 +3318,47 @@
       ],
       "type": "object"
     },
+    "ProfilesFlow": {
+      "properties": {
+        "coverage": {
+          "$ref": "#/definitions/ProfileCoverage"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/definitions/ModelColumn"
+          },
+          "type": "array"
+        },
+        "paths": {
+          "items": {
+            "$ref": "#/definitions/FlowPath"
+          },
+          "type": "array"
+        },
+        "pending_runs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "profiles": {
+          "items": {
+            "$ref": "#/definitions/ProfileRef"
+          },
+          "type": "array"
+        },
+        "window": {
+          "$ref": "#/definitions/ProfileWindow"
+        }
+      },
+      "required": [
+        "window",
+        "coverage",
+        "profiles",
+        "models",
+        "paths",
+        "pending_runs"
+      ],
+      "type": "object"
+    },
     "ProfilesMatrix": {
       "properties": {
         "cells": {
@@ -4608,6 +4711,55 @@
       "required": [
         "trace_id",
         "status"
+      ],
+      "type": "object"
+    },
+    "WorkType": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ],
+      "type": "object"
+    },
+    "WorkTypesRequest": {
+      "additionalProperties": false,
+      "description": "Starts classification into a fixed list of work types, with no discovery step.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "classification": {
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start_ms": {
+          "type": "integer"
+        },
+        "work_types": {
+          "items": {
+            "$ref": "#/definitions/WorkType"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agent",
+        "revision",
+        "classification",
+        "start_ms",
+        "work_types"
       ],
       "type": "object"
     }
