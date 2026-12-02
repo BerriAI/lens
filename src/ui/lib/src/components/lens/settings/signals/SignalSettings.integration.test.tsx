@@ -145,6 +145,30 @@ describe("signal settings", () => {
     );
   });
 
+  it.each([
+    ["Choice", "Add option", "Option 3"],
+    ["Score", "Add level", "Level 2"],
+  ])("scrolls a newly added %s row into view", async (type, addButton, newField) => {
+    const user = userEvent.setup();
+    const scroll = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    try {
+      const { put } = persistSignals(saved);
+      renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+      await user.click(await screen.findByRole("button", { name: "Edit User frustration" }));
+      await user.click(screen.getByRole("radio", { name: type }));
+      expect(scroll).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: addButton }));
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll.mock.contexts[0]).toContainElement(screen.getByRole("textbox", { name: newField }));
+      expect(put).not.toHaveBeenCalled();
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
+  });
+
   it("saves and clears a built-in signal’s model and threshold without changing other signals", async () => {
     const user = userEvent.setup();
     const [builtIn] = SIGNAL_LIBRARY;

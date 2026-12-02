@@ -33,16 +33,22 @@ export function SignalSettings({
 }) {
   const api = useLensApi();
   const config = useQuery(lensQueries.signalConfig(api));
+  const loadingClass = section === "signals" ? "m-6" : undefined;
   if (config.error)
     return (
-      <div role="alert" className="space-y-3 text-sm">
+      <div role="alert" className={section === "signals" ? "m-6 space-y-3 text-sm" : "space-y-3 text-sm"}>
         <p>Could not load signals: {config.error.message}</p>
         <Button size="sm" variant="outline" onClick={() => void config.refetch()}>
           Try again
         </Button>
       </div>
     );
-  if (!config.data) return <Skeleton aria-label="Loading signals" className="h-40 w-full" />;
+  if (!config.data)
+    return (
+      <div className={loadingClass}>
+        <Skeleton aria-label="Loading signals" className="h-40 w-full" />
+      </div>
+    );
   return section === "signals" ? (
     <SignalForm saved={config.data} />
   ) : (
@@ -206,8 +212,8 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
     save.reset();
   };
 
-  return (
-    <div className="mx-auto w-full max-w-4xl space-y-6">
+  const content = (
+    <div className="mx-auto w-full max-w-4xl space-y-6 p-6">
       {savedElsewhere && (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
           <span>Signals were changed elsewhere</span>
@@ -426,8 +432,14 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
           </section>
         </>
       )}
+    </div>
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">{content}</div>
       {showDefaults || editingSignal ? (
-        <div className="sticky bottom-0 z-10 -mx-1 space-y-3 border-t bg-background px-1 pb-1 pt-4">
+        <div className="mx-auto w-full max-w-4xl shrink-0 space-y-3 border-t bg-background px-6 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             {selectedRow?.id ? (
               <Button
@@ -463,7 +475,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
           )}
         </div>
       ) : (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="mx-auto w-full max-w-4xl px-6 text-xs text-muted-foreground">
           {save.isPending ? "Saving…" : save.isSuccess ? "Saved" : ""}
         </p>
       )}

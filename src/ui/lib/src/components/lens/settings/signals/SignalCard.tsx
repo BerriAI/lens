@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDown, ArrowUp, ChevronRight, Plus, X } from "lucide-react";
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { SearchSelect, type SearchSelectOption } from "../../../shared/SearchSelect";
 import { Button } from "../../../ui/button";
 import { Checkbox } from "../../../ui/checkbox";
@@ -28,6 +28,13 @@ function TypedAnswerFields({
 }) {
   const labels = answer.type === "choice" ? answer.options.map(({ label }) => label) : answer.levels;
   const noun = answer.type === "choice" ? "option" : "level";
+  const lastRow = useRef<HTMLDivElement>(null);
+  const addedRowCount = useRef<number>(null);
+  useLayoutEffect(() => {
+    if (addedRowCount.current !== labels.length) return;
+    addedRowCount.current = null;
+    lastRow.current?.scrollIntoView?.({ block: "center" });
+  }, [labels.length]);
   const updateLabel = (index: number, label: string) =>
     onChange(
       answer.type === "choice"
@@ -65,7 +72,11 @@ function TypedAnswerFields({
         {labels.map((label, index) => {
           const name = `${noun === "option" ? "Option" : "Level"} ${noun === "option" ? index + 1 : index}`;
           return (
-            <div key={index} className="flex flex-wrap items-center gap-2">
+            <div
+              key={index}
+              ref={index === labels.length - 1 ? lastRow : undefined}
+              className="flex flex-wrap items-center gap-2"
+            >
               {answer.type === "score" && (
                 <span className="w-4 text-center text-xs tabular-nums text-muted-foreground">{index}</span>
               )}
@@ -129,7 +140,8 @@ function TypedAnswerFields({
         variant="ghost"
         size="sm"
         disabled={labels.length >= ANSWER_LIMITS[answer.type]}
-        onClick={() =>
+        onClick={() => {
+          addedRowCount.current = labels.length + 1;
           onChange(
             answer.type === "choice"
               ? {
@@ -137,8 +149,8 @@ function TypedAnswerFields({
                   options: [...answer.options, { label: "", alert: false }],
                 }
               : { ...answer, levels: [...answer.levels, ""] },
-          )
-        }
+          );
+        }}
       >
         <Plus /> Add {noun}
       </Button>

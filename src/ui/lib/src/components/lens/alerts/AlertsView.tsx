@@ -126,7 +126,7 @@ export function AlertsView({
                   </TabsTrigger>
                 </TabsList>
               </div>
-              <TabsContent value="signals" keepMounted className="min-h-0 overflow-y-auto px-6 py-6">
+              <TabsContent value="signals" keepMounted className="min-h-0 overflow-hidden">
                 <SignalSettings section="signals" onConfigureSignals={() => route.setSettings("signals")} />
               </TabsContent>
               <TabsContent value="rules" keepMounted className="min-h-0 overflow-y-auto px-6 py-6">
