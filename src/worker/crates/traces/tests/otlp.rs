@@ -2502,13 +2502,23 @@ fn opencode_session_capture_separates_sessions_and_joins_turns(
 }
 
 #[rstest]
-#[case::default_key(None, None)]
-#[case::empty_key(Some(""), None)]
-#[case::explicit_key(Some("session.id"), Some("agent-one"))]
-#[case::custom_key(Some("harness.conversation"), None)]
+#[case::default_key(None, None, None, "session-one")]
+#[case::empty_key(Some(""), None, None, "session-one")]
+#[case::explicit_key(Some("session.id"), Some("agent-one"), None, "agent-one")]
+#[case::custom_key(Some("harness.conversation"), None, None, "session-one")]
+#[case::canonical_id(None, None, Some("stable-agent"), "stable-agent")]
+#[case::canonical_precedes_legacy(
+    Some("harness.conversation"),
+    Some("legacy"),
+    Some("stable-agent"),
+    "stable-agent"
+)]
+#[case::empty_canonical_id(None, Some("legacy"), Some(""), "legacy")]
 fn configurable_session_capture_uses_selected_attribute(
     #[case] key: Option<&str>,
     #[case] actor: Option<&str>,
+    #[case] canonical_id: Option<&str>,
+    #[case] expected_id: &str,
 ) {
     let mut body: serde_json::Value =
         serde_json::from_slice(include_bytes!("fixtures/opencode_session.json")).unwrap();
@@ -2530,16 +2540,16 @@ fn configurable_session_capture_uses_selected_attribute(
     if let Some(actor) = actor {
         attributes.push(serde_json::json!({"key":"agent_id","value":{"stringValue":actor}}));
     }
+    if let Some(id) = canonical_id {
+        attributes.push(serde_json::json!({"key":"gen_ai.agent.id","value":{"stringValue":id}}));
+    }
     let spans = decode_otlp(
         &serde_json::to_vec(&body).unwrap(),
         Some("application/json"),
     )
     .unwrap();
     assert_eq!(spans[1].trace_id, "5fddf060372c8501dca4f331b9da882b");
-    assert_eq!(
-        spans[1].attributes["gen_ai.agent.id"],
-        actor.unwrap_or("session-one")
-    );
+    assert_eq!(spans[1].attributes["gen_ai.agent.id"], expected_id);
     assert_eq!(
         spans[1].attributes["lens.original_trace_id"],
         "bdcdc41efc11004216d8d3322d5325a1"
