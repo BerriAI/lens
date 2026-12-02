@@ -698,8 +698,12 @@ impl IntoResponse for FeedbackError {
     }
 }
 #[derive(Debug, thiserror::Error)]
-#[error("Lens activity is temporarily unavailable")]
-pub struct ActivityReadError(#[source] pub Box<dyn std::error::Error + Send + Sync>);
+pub enum ActivityReadError {
+    #[error("Lens activity is temporarily unavailable")]
+    Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("{0}")]
+    Rejected(String),
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ActivityError {
@@ -736,7 +740,8 @@ impl IntoResponse for ActivityError {
                 return (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
                     .into_response();
             }
-            Self::Storage(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Storage(ActivityReadError::Unavailable(_)) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Storage(ActivityReadError::Rejected(_)) => StatusCode::BAD_REQUEST,
             Self::Window => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ExecutionNotFound => StatusCode::NOT_FOUND,
             Self::TracingDisabled => StatusCode::NOT_IMPLEMENTED,

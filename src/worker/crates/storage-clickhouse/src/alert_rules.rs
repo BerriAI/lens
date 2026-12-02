@@ -103,6 +103,7 @@ pub async fn record(
             .await?;
         if previous.value.is_null() {
             let event = signal_alerts::Event {
+                answer: None,
                 generation: notifications.generation,
                 signal_id: format!("rule:{}", matched.rule_id),
                 name: matched.kind.name().into(),

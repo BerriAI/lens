@@ -72,6 +72,24 @@ export type ProfileSource =
   "recorded" | "enhanced" | "pending" | "failed" | "unknown" | "unconfigured" | "unclassified";
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "TypedAnswer".
+ */
+export type TypedAnswer =
+  | {
+      choice: string;
+      confidence: number;
+      type: "choice";
+      [k: string]: unknown;
+    }
+  | {
+      confidence: number;
+      probabilities: number[];
+      score: number;
+      type: "score";
+      [k: string]: unknown;
+    };
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "TraceSignalStatus".
  */
 export type TraceSignalStatus = "unclassified" | "pending" | "classified" | "failed";
@@ -1386,6 +1404,15 @@ export interface SignalAlertView {
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "SignalAnswerView".
+ */
+export interface SignalAnswerView {
+  answer: TypedAnswer;
+  name: string;
+  signal_id: string;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "SignalEvidence".
  */
 export interface SignalEvidence {
@@ -1397,6 +1424,7 @@ export interface SignalEvidence {
  * via the `definition` "SignalFlag".
  */
 export interface SignalFlag {
+  answer?: TypedAnswer | null;
   evidence?: SignalEvidence | null;
   name: string;
   score: number;
@@ -1421,6 +1449,7 @@ export interface SignalOverview {
  * via the `definition` "TraceSignals".
  */
 export interface TraceSignals {
+  answers?: SignalAnswerView[];
   classified_at?: string | null;
   flags?: SignalFlag[];
   model?: string;

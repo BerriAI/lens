@@ -1,6 +1,6 @@
 use chrono::{DateTime, NaiveDateTime, Utc};
 use lens_contract::{
-    signals::{SignalAttempt, SignalAttemptStatus, SignalConfig},
+    signals::{SignalAttempt, SignalAttemptStatus, SignalConfig, TypedAnswer},
     worker::Execution,
 };
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,8 @@ pub struct Event {
     pub signal_id: String,
     pub name: String,
     pub score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<TypedAnswer>,
     pub trace_id: String,
     pub trace_ref: String,
     pub created_at: DateTime<Utc>,
@@ -143,14 +145,10 @@ pub async fn enqueue(
         return Ok(Vec::new());
     }
     let mut changes = Vec::new();
-    for signal in config
-        .enabled_signals()
-        .filter(|signal| !signal.effective_model(config).is_empty())
-    {
-        let Some(score) = attempt
-            .scores
-            .get(&signal.id)
-            .filter(|score| **score >= signal.effective_threshold(config))
+    for signal in config.enabled_signals() {
+        let answer = attempt.answers.get(&signal.id);
+        let Some(score) =
+            signal.matching_score(config, attempt.scores.get(&signal.id).copied(), answer)
         else {
             continue;
         };
@@ -173,7 +171,8 @@ pub async fn enqueue(
             generation: settings.generation.clone(),
             signal_id: signal.id.clone(),
             name: signal.name.clone(),
-            score: *score,
+            score,
+            answer: answer.cloned(),
             trace_id: execution.trace_id.clone(),
             trace_ref: execution.trace_ref.clone(),
             created_at: now,

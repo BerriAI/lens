@@ -459,6 +459,26 @@ impl lens_server::investigations::InvestigationAccess for LocalControl {
         )
     }
 
+    async fn validate_signal(
+        &self,
+        settings: &crate::wire::LensSettings,
+    ) -> Result<(), lens_server::investigations::InvestigationAccessError> {
+        use lens_server::investigations::InvestigationAccessError;
+        if let Some(id) = &settings.signal_id {
+            self.sources
+                .validate_binary_signal(id)
+                .await
+                .map_err(|error| match error {
+                    Error::BinarySignalOnly => InvestigationAccessError::Rejected {
+                        status: error.status(),
+                        reason: error.to_string(),
+                    },
+                    error => InvestigationAccessError::Unavailable(Box::new(error)),
+                })?;
+        }
+        Ok(())
+    }
+
     async fn validate_workers(
         &self,
         settings: &crate::wire::LensSettings,

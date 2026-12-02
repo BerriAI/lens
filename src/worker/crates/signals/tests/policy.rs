@@ -229,6 +229,60 @@ fn projection_keeps_status_model_and_time(
 }
 
 #[rstest]
+#[case::matched(2.0, "classified", json!(["score", "binary"]))]
+#[case::unmatched(0.5, "classified", json!(["binary"]))]
+#[case::partial_failure(0.5, "failed", json!([]))]
+fn projection_includes_unmatched_typed_answers_and_sorts_flags(
+    identity: TraceIdentity,
+    now: DateTime<Utc>,
+    #[case] score: f64,
+    #[case] status: &str,
+    #[case] flags: Value,
+) {
+    let config: SignalConfig = serde_json::from_value(json!({"model":"m","signals":[
+        {"id":"binary","name":"Binary","question":"Did it work?","threshold":0.6},
+        {"id":"score","name":"Score","question":"How complete?","answer":{"type":"score","levels":["A","B","C"],"alert_on":{"min":1.0}}},
+        {"id":"disabled","name":"Disabled","question":"Which option?","enabled":false,"answer":{"type":"choice","options":["A","B"],"alert_on":["A"]}}
+    ]})).unwrap();
+    let answer = json!({"type":"score","score":score,"confidence":0.9,"probabilities":[1.0-score/2.0,0.0,score/2.0]});
+    let row = StoredTraceSignal {
+        trace_id: identity.trace_id.clone(),
+        trace_ref: identity.trace_ref.clone(),
+        config_key: config_key(&config),
+        span_count: 1,
+        claimed_until: None,
+        classified_at: Some(now),
+        data: json!({"status":status,"scores":{"binary":0.7},"answers":{
+            "score":answer, "disabled":{"type":"choice","choice":"A","confidence":0.99}
+        }}),
+    };
+    let result = trace_signals(&identity, Some(&row), &config).unwrap();
+    assert_eq!(
+        json!(result.answers),
+        json!([{"signal_id":"score","name":"Score","answer":answer}])
+    );
+    assert_eq!(
+        json!(
+            result
+                .flags
+                .iter()
+                .map(|flag| &flag.signal_id)
+                .collect::<Vec<_>>()
+        ),
+        flags
+    );
+    if let Some(flag) = result
+        .flags
+        .first()
+        .filter(|flag| flag.signal_id == "score")
+    {
+        assert_eq!(json!(flag.answer), answer);
+        assert_eq!(flag.score, 0.9);
+        assert!(flag.evidence.is_none());
+    }
+}
+
+#[rstest]
 fn projection_sorts_scores_stably_and_uses_current_names(
     config: SignalConfig,
     identity: TraceIdentity,

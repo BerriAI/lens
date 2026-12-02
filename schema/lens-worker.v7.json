@@ -4034,6 +4034,26 @@
       ],
       "type": "object"
     },
+    "SignalAnswerView": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "$ref": "#/definitions/TypedAnswer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "signal_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "signal_id",
+        "name",
+        "answer"
+      ],
+      "type": "object"
+    },
     "SignalEvidence": {
       "additionalProperties": false,
       "properties": {
@@ -4053,6 +4073,16 @@
     "SignalFlag": {
       "additionalProperties": false,
       "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TypedAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "evidence": {
           "anyOf": [
             {
@@ -4569,6 +4599,12 @@
     "TraceSignals": {
       "additionalProperties": false,
       "properties": {
+        "answers": {
+          "items": {
+            "$ref": "#/definitions/SignalAnswerView"
+          },
+          "type": "array"
+        },
         "classified_at": {
           "anyOf": [
             {
@@ -4610,6 +4646,57 @@
         "status"
       ],
       "type": "object"
+    },
+    "TypedAnswer": {
+      "oneOf": [
+        {
+          "properties": {
+            "choice": {
+              "type": "string"
+            },
+            "confidence": {
+              "type": "number"
+            },
+            "type": {
+              "const": "choice",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "choice",
+            "confidence"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "confidence": {
+              "type": "number"
+            },
+            "probabilities": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "score": {
+              "type": "number"
+            },
+            "type": {
+              "const": "score",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "score",
+            "confidence",
+            "probabilities"
+          ],
+          "type": "object"
+        }
+      ]
     }
   },
   "type": "object",

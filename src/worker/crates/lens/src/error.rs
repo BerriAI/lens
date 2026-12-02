@@ -228,6 +228,8 @@ pub enum Error {
     TooLarge,
     #[error("invalid request")]
     InvalidRequest,
+    #[error("Only yes/no signals can be used here")]
+    BinarySignalOnly,
     #[error("trace changed; restart pagination")]
     TraceChanged,
     #[error("trace storage failed")]
@@ -266,7 +268,7 @@ impl Error {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::CredentialsPending => StatusCode::TOO_MANY_REQUESTS,
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::InvalidRequest => StatusCode::BAD_REQUEST,
+            Self::InvalidRequest | Self::BinarySignalOnly => StatusCode::BAD_REQUEST,
             Self::TraceChanged | Self::JobOwnershipLost => StatusCode::CONFLICT,
             Self::Storage(error) => storage_status(error),
             _ => StatusCode::SERVICE_UNAVAILABLE,

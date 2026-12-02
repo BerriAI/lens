@@ -69,15 +69,15 @@ pub enum SignalAnswer {
     #[default]
     YesNo,
     Choice {
-        #[serde(deserialize_with = "labels")]
+        #[serde(deserialize_with = "options")]
         #[schemars(length(min = 2, max = 20))]
         options: Vec<String>,
         #[serde(default, deserialize_with = "alert_options")]
         alert_on: Vec<String>,
     },
     Score {
-        #[serde(deserialize_with = "labels")]
-        #[schemars(length(min = 2, max = 20))]
+        #[serde(deserialize_with = "levels")]
+        #[schemars(length(min = 2, max = 10))]
         levels: Vec<String>,
         #[serde(default)]
         alert_on: ScoreRange,
@@ -175,6 +175,38 @@ impl TypedAnswer {
 }
 
 impl Signal {
+    pub fn matching_score(
+        &self,
+        config: &SignalConfig,
+        binary_score: Option<f64>,
+        answer: Option<&TypedAnswer>,
+    ) -> Option<f64> {
+        if !self.enabled || self.effective_model(config).is_empty() {
+            return None;
+        }
+        match (&self.answer, answer) {
+            (SignalAnswer::YesNo, None) => {
+                binary_score.filter(|score| *score >= self.effective_threshold(config))
+            }
+            (
+                SignalAnswer::Choice { alert_on, .. },
+                Some(TypedAnswer::Choice { choice, confidence }),
+            ) if alert_on.contains(choice) => Some(*confidence),
+            (
+                SignalAnswer::Score { alert_on, .. },
+                Some(TypedAnswer::Score {
+                    score, confidence, ..
+                }),
+            ) if (alert_on.min.is_some() || alert_on.max.is_some())
+                && alert_on.min.is_none_or(|min| *score >= min)
+                && alert_on.max.is_none_or(|max| *score <= max) =>
+            {
+                Some(*confidence)
+            }
+            _ => None,
+        }
+    }
+
     pub fn effective_model<'a>(&'a self, config: &'a SignalConfig) -> &'a str {
         self.model
             .as_deref()
@@ -257,6 +289,8 @@ pub struct SignalFlag {
     pub score: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<SignalEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<TypedAnswer>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
@@ -296,10 +330,20 @@ pub struct TraceSignals {
     pub status: TraceSignalStatus,
     #[serde(default)]
     pub flags: Vec<SignalFlag>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<SignalAnswerView>,
     #[serde(default)]
     pub model: String,
     #[serde(default)]
     pub classified_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SignalAnswerView {
+    pub signal_id: String,
+    pub name: String,
+    pub answer: TypedAnswer,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
@@ -458,12 +502,20 @@ fn optional_threshold<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Opti
         .transpose()
 }
 
-fn labels<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+fn options<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    labels(deserializer, 20)
+}
+
+fn levels<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    labels(deserializer, 10)
+}
+
+fn labels<'de, D: Deserializer<'de>>(deserializer: D, max: usize) -> Result<Vec<String>, D::Error> {
     let values = alert_options(deserializer)?;
-    if !(2..=20).contains(&values.len()) {
-        return Err(D::Error::custom(
-            "Signals need between 2 and 20 options or levels",
-        ));
+    if !(2..=max).contains(&values.len()) {
+        return Err(D::Error::custom(format_args!(
+            "Signals need between 2 and {max} options or levels"
+        )));
     }
     Ok(values)
 }
