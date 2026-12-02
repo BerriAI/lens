@@ -592,10 +592,16 @@ fn decoded_span(
         .find(|value| joins_session && !value.is_empty())
     {
         let trace_id = hex_bytes(&session_trace_id(session));
-        let actor = span_attributes.get("agent_id").unwrap_or(session).clone();
-        budget.consume(original_trace_id.len() + actor.len() + 256)?;
+        budget.consume(original_trace_id.len() + 256)?;
+        if span_attributes
+            .get("gen_ai.agent.id")
+            .is_none_or(String::is_empty)
+        {
+            let actor = span_attributes.get("agent_id").unwrap_or(session);
+            budget.consume(actor.len())?;
+            span_attributes.insert("gen_ai.agent.id".to_owned(), actor.clone());
+        }
         span_attributes.insert("lens.original_trace_id".to_owned(), original_trace_id);
-        span_attributes.insert("gen_ai.agent.id".to_owned(), actor);
         trace_id
     } else {
         original_trace_id
