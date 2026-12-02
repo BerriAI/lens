@@ -41,6 +41,12 @@ export interface paths {
             responses: { 200: { content: { "application/json": import("./worker").ProfilesFlow } } };
         };
     };
+    "/lens/profiles/detail": {
+        get: {
+            parameters: { query: { agent: string; start_ms: string; end_ms: string; profile_id: string; signal_id?: string; flow_model?: string; flow_harness?: string } };
+            responses: { 200: { content: { "application/json": import("./worker").ProfileDetail } } };
+        };
+    };
     "/lens/profiles/categories": {
         put: {
             requestBody: { content: { "application/json": import("./worker").CategoryUpdate } };

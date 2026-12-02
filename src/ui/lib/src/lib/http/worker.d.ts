@@ -806,11 +806,13 @@ export interface Findings {
  */
 export interface FlowPath {
   column_key: string;
+  harness?: string | null;
   input_tokens: number;
   outcome: FlowOutcome;
   output_tokens: number;
   profile_id: string;
   request_count: number;
+  spend_usd?: number | null;
   [k: string]: unknown;
 }
 /**

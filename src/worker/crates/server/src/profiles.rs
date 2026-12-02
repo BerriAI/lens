@@ -117,6 +117,10 @@ struct WindowQuery {
     profile_id: Option<String>,
     #[serde(default)]
     signal_id: Option<String>,
+    #[serde(default)]
+    flow_model: Option<String>,
+    #[serde(default)]
+    flow_harness: Option<String>,
 }
 
 impl WindowQuery {
@@ -476,7 +480,16 @@ async fn detail<R: SessionRepository, S: ProfileStore + taxonomy::TaxonomyStore>
     Ok(Json(ProfileDetail {
         window: query.window(),
         coverage: view.coverage(),
-        runs: view.runs_for(&profile.profile_id, DETAIL_RUNS),
+        runs: if query.flow_model.is_some() || query.flow_harness.is_some() {
+            view.flow_runs_for(
+                &profile.profile_id,
+                DETAIL_RUNS,
+                query.flow_model.as_deref(),
+                query.flow_harness.as_deref(),
+            )
+        } else {
+            view.runs_for(&profile.profile_id, DETAIL_RUNS)
+        },
         models: view
             .cells(Some(&profile.profile_id))
             .into_iter()

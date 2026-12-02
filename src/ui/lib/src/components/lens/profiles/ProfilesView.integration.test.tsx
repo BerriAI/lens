@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { renderWithLens, stubGateway } from "../../../../tests/lens-test-utils";
@@ -188,6 +188,8 @@ function routes(
             profile_id: "recorded:Coding",
             column_key: "id:dep-sonnet",
             outcome: "completed",
+            harness: "claude-code",
+            spend_usd: 2.4,
             request_count: 11,
             input_tokens: 9000,
             output_tokens: 600,
@@ -196,6 +198,8 @@ function routes(
             profile_id: "recorded:Coding",
             column_key: "id:dep-sonnet",
             outcome: "errored",
+            harness: "codex",
+            spend_usd: 0.4,
             request_count: 1,
             input_tokens: 350,
             output_tokens: 50,
@@ -862,4 +866,66 @@ it("deep links to token flow and tells a viewer who cannot enable it to ask an a
   expect(await screen.findByText("A Lens administrator can enable token flow for this agent.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Enable with defaults" })).toBeDisabled();
   expect(screen.getByRole("tab", { name: "Token flow" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("switches to known spend, filters a harness, and requests the corresponding classified runs", async () => {
+  const user = userEvent.setup();
+  const proxy = stubGateway();
+  routes(proxy);
+  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant&profile_view=flow" });
+  const measure = await screen.findByRole("combobox", { name: "Measure" });
+  fireEvent.change(measure, { target: { value: "cost" } });
+  const chart = screen.getByRole("region", { name: "Token flow from total to work type to model to outcome" });
+  expect(within(chart).getByText(/All matching requests: \$2\.80/)).toBeVisible();
+  fireEvent.change(screen.getByRole("combobox", { name: "Harness" }), { target: { value: "h:codex" } });
+  expect(await screen.findByText(/All matching requests: \$0\.40/)).toBeVisible();
+  const table = within(screen.getByRole("table", { name: "Tokens by work type" }));
+  await user.click(table.getByRole("button", { name: "Coding" }));
+  const runs = within(await screen.findByRole("dialog", { name: "Classified runs" }));
+  await user.click(await runs.findByRole("button", { name: /trace-1/ }));
+  const evidence = within(await screen.findByRole("dialog", { name: "Classifier evidence" }));
+  expect(evidence.getByText("Fix the login test")).toBeVisible();
+  expect(proxy.get).toHaveBeenCalledWith("/lens/profiles/detail", expect.objectContaining({
+    query: expect.objectContaining({ profile_id: "recorded:Coding", flow_harness: "codex" }),
+  }));
+});
+
+it("explains an unmatched harness and restores the flow when the filter is cleared", async () => {
+  const user = userEvent.setup();
+  routes(stubGateway());
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant&profile_view=flow&flow_harness=cursor",
+  });
+
+  expect(await screen.findByText("No requests match the Cursor harness filter.")).toBeVisible();
+  expect(screen.queryByText(/No tokens were recorded/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Clear harness filter" }));
+  expect(await screen.findByRole("table", { name: "Tokens by work type" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Harness" })).toHaveValue("all");
+});
+
+it("closes the classified runs sheet when switching to another agent with cached flow data", async () => {
+  const user = userEvent.setup();
+  const proxy = stubGateway();
+  routes(proxy);
+  const otherAgent = {
+    ...agents,
+    agent: "reviewer",
+    list: { ...agents.list, agents: [...agents.list.agents, { ...agents.list.agents[0], name: "reviewer" }] },
+  };
+  const table = () => screen.findByRole("table", { name: "Tokens by work type" });
+  const { rerender } = renderWithLens(<ProfilesView agents={otherAgent} />, {
+    searchParams: "?tab=profiles&agent=reviewer&profile_view=flow",
+  });
+  await table();
+  rerender(<ProfilesView agents={agents} />);
+  await user.click(within(await table()).getByRole("button", { name: "Coding" }));
+  expect(await screen.findByRole("dialog", { name: "Classified runs" })).toBeVisible();
+
+  rerender(<ProfilesView agents={otherAgent} />);
+  expect(await table()).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Classified runs" })).not.toBeInTheDocument();
+  expect(proxy.get).not.toHaveBeenCalledWith("/lens/profiles/detail", expect.objectContaining({
+    query: expect.objectContaining({ agent: "reviewer" }),
+  }));
 });

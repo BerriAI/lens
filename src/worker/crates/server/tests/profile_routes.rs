@@ -279,6 +279,7 @@ fn traffic(state: AgentState) -> Memory {
     let calls = RunCalls::from([(
         run_key(&billed),
         vec![Call {
+            framework: "claude-code".into(),
             span_id: "s1".into(),
             agent: AGENT.into(),
             duration_ms: 1_200.0,
@@ -489,6 +490,8 @@ async fn signal_filter_scopes_aggregates_models_and_detail_runs(
             "profile_id": "task:billing",
             "column_key": "id:dep-vision",
             "outcome": "completed",
+            "harness": "claude-code",
+            "spend_usd": 0.25,
             "request_count": 1,
             "input_tokens": 900,
             "output_tokens": 100,

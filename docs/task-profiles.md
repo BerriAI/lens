@@ -18,7 +18,7 @@ Each request reads at most 5,000 runs and 50,000 spans. When a range holds more,
 
 ## Token flow
 
-The **Token flow** tab answers where an agent's tokens went. It draws the selected time range as a Sankey diagram with three stages read left to right: whether the request completed or errored, the model deployment that served it, and the work type the run was classified as. Each stage lists its largest entry first, and hovering a node or a band highlights every path that runs through it. The width of each band is input plus output tokens, and the table under the chart lists every work type with its share of tokens, input tokens, output tokens, requests and the share of its tokens spent on errored requests. Cached tokens are part of the input figure the gateway reported and are not split out
+The **Token flow** tab reads left to right: total, work type, model deployment, then request outcome. Each column is sorted by the selected measure. Hover over a node or band to highlight the paths that pass through it. Choose **Tokens** for input plus output volume or **Cost** for known spend. Choose a harness to narrow both measures. Select a work type or one of its bands to see matching runs. The table continues to show the token and request breakdown. Cached tokens are already part of input tokens
 
 An agent that has no active categories shows an **Enable with defaults** button instead of the chart. One click starts classifying the agent's runs into eight work types: coding and feature work, troubleshooting, bug fixes, incident remediation, Slack responses, data analysis, presentations and documentation, and admin work. **Customize** opens the same list for editing first, so a name or description can be changed and a work type added or removed before anything is classified. Enabling needs only a decision model on the gateway, picked in the same step and prefilled from `LENS_PROFILE_CLASSIFICATION_MODEL`. It runs no discovery, samples no runs and needs no embedding model, which is the difference from [Enhanced discovery](#enhanced-discovery). Only proxy admins can enable it, for the reason given there, and other callers are told to ask one
 
@@ -26,7 +26,7 @@ Enabling classifies the runs in the selected time range, up to the last 14 days,
 
 Token flow follows the same counting rules as the rest of the Profiles view. A request exported more than once counts once, a request shared with another agent is charged to neither, and a request retried across deployments appears under `multiple deployments`. A request is errored when any of its model calls ended in an error. That is the status of the model call, not a judgment of whether the work succeeded, so a run that completed and produced a wrong answer still counts as completed. The same 5,000 run and 50,000 span limits apply, and a range that exceeds them is labelled as partial
 
-`GET /lens/profiles/flow` returns the same figures for an agent and time range as one row per work type, model and outcome. `POST /lens/profiles/work-types` enables a list of work types with a classification model
+`GET /lens/profiles/flow` returns the same figures for an agent and time range as one row per work type, model, harness and outcome. `POST /lens/profiles/work-types` enables a list of work types with a classification model. For the export prototype and schema, see [Enriched usage events](enriched-usage-demo.md)
 
 ## Enhanced discovery
 
