@@ -29,6 +29,18 @@ export interface paths {
             responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
         };
     };
+    "/lens/profiles/work-types": {
+        post: {
+            requestBody: { content: { "application/json": import("./worker").WorkTypesRequest } };
+            responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
+        };
+    };
+    "/lens/profiles/flow": {
+        get: {
+            parameters: { query: { agent: string; start_ms: string; end_ms: string; signal_id?: string } };
+            responses: { 200: { content: { "application/json": import("./worker").ProfilesFlow } } };
+        };
+    };
     "/lens/profiles/categories": {
         put: {
             requestBody: { content: { "application/json": import("./worker").CategoryUpdate } };

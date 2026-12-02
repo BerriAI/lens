@@ -255,6 +255,9 @@ fn priced(call: ModelCall, ledger: &Ledger) -> Call {
         span_id: call.span_id,
         agent: call.agent,
         duration_ms: call.duration_ns as f64 / NANOS_PER_MS as f64,
+        input_tokens: u64::from(call.input_tokens),
+        output_tokens: u64::from(call.output_tokens),
+        failed: call.failed,
     }
 }
 
@@ -393,6 +396,9 @@ mod tests {
             agent: "agent".into(),
             model: "gpt-5".into(),
             duration_ns: 2_000_000,
+            input_tokens: 120,
+            output_tokens: 30,
+            failed: true,
             state: None,
             requests: Vec::new(),
             spend: None,
@@ -403,5 +409,9 @@ mod tests {
         assert!(priced.charges.is_empty());
         assert_eq!(priced.fallback.key(), "unmatched:gpt-5");
         assert_eq!(priced.duration_ms, 2.0);
+        assert_eq!(
+            (priced.input_tokens, priced.output_tokens, priced.failed),
+            (120, 30, true)
+        );
     }
 }

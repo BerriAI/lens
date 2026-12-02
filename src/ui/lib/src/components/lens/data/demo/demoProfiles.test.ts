@@ -69,19 +69,44 @@ describe("demo profiles", () => {
     );
   });
 
-  it("keeps task discovery off and read-only without contacting a model", async () => {
+  it("keeps task discovery off without contacting a model", async () => {
     const api = profiles();
     const settings = await api.settings("support_agent");
     const window = everything;
 
     expect(settings.settings.enabled).toBe(false);
-    expect(settings.can_write).toBe(false);
-    expect(await api.taxonomy("support_agent")).toEqual({ taxonomy: null, active: null, discovery_available: false, can_write: false });
+    expect(await api.taxonomy("support_agent")).toEqual({ taxonomy: null, active: null, discovery_available: false, can_write: true });
     await expect(api.preview({ agent: "support_agent", window, maxRuns: 20 })).rejects.toThrow("The demo is read-only");
     await expect(api.discover({ agent: "support_agent", window, maxRuns: 20 })).rejects.toThrow("The demo is read-only");
     await expect(
       api.saveSettings({ agent: "support_agent", revision: 0, enabled: true, models: settings.defaults }),
     ).rejects.toThrow("The demo is read-only");
     await expect(api.activate("support_agent", 1, false)).rejects.toThrow("The demo is read-only");
+  });
+
+  it("keeps the token total and regroups it by work type once work types are enabled", async () => {
+    const api = profiles();
+    const window = { startMs: NOW - 86_400_000, endMs: NOW };
+    const total = (flow: Awaited<ReturnType<typeof api.flow>>) =>
+      flow.paths.reduce((sum, path) => sum + path.input_tokens + path.output_tokens, 0);
+    const before = await api.flow(window, "support_agent");
+
+    await api.startWorkTypes({
+      agent: "support_agent",
+      revision: 0,
+      classification: "gpt-6.1-sol",
+      start_ms: window.startMs,
+      work_types: [
+        { name: "Coding", description: "New code" },
+        { name: "Admin work", description: "Chores" },
+      ],
+    });
+    const after = await api.flow(window, "support_agent");
+
+    expect(before.profiles.map((profile) => profile.name)).toEqual(["Unclassified"]);
+    expect(after.profiles.map((profile) => profile.name)).toEqual(["Coding", "Admin work"]);
+    expect(total(after) / total(before)).toBeCloseTo(1, 4);
+    expect((await api.taxonomy("support_agent")).active?.tasks.map((task) => task.name)).toEqual(["Coding", "Admin work"]);
+    expect((await api.taxonomy("research_agent")).active).toBeNull();
   });
 });

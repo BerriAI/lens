@@ -133,7 +133,7 @@ const GITHUB_PARSERS = {
 };
 
 const LIST_PARSERS = { search: parseAsString.withDefault("") };
-export const PROFILE_VIEWS = ["breakdown", "similarity"] as const;
+export const PROFILE_VIEWS = ["breakdown", "similarity", "flow"] as const;
 export type ProfileView = (typeof PROFILE_VIEWS)[number];
 const PROFILE_PARSERS = {
   profile: parseAsString,

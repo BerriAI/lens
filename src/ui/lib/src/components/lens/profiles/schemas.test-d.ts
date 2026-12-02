@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type * as Wire from "../../../lib/http/worker";
 import type {
   detailSchema,
+  flowSchema,
   matrixSchema,
   overviewSchema,
   previewSchema,
@@ -27,6 +28,11 @@ describe("profile response schemas follow the generated Rust contract", () => {
   test("matrix", () => {
     expectTypeOf<z.infer<typeof matrixSchema>>().toExtend<Wire.ProfilesMatrix>();
     expectTypeOf<Shape<z.infer<typeof matrixSchema>>>().toEqualTypeOf<Shape<Wire.ProfilesMatrix>>();
+  });
+
+  test("flow", () => {
+    expectTypeOf<z.infer<typeof flowSchema>>().toExtend<Wire.ProfilesFlow>();
+    expectTypeOf<Shape<z.infer<typeof flowSchema>>>().toEqualTypeOf<Shape<Wire.ProfilesFlow>>();
   });
 
   test("detail", () => {

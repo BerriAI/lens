@@ -282,6 +282,9 @@ fn traffic(state: AgentState) -> Memory {
             span_id: "s1".into(),
             agent: AGENT.into(),
             duration_ms: 1_200.0,
+            input_tokens: 900,
+            output_tokens: 100,
+            failed: false,
             charges: vec![Charge {
                 identity: LedgerRequest {
                     team_id: "team".into(),
@@ -379,7 +382,7 @@ async fn profile_signal_filter_follows_signal_read_access(
     #[case] role: Option<Role>,
     #[case] signal_id: &str,
     #[case] expected: StatusCode,
-    #[values("overview", "matrix", "detail")] endpoint: &str,
+    #[values("overview", "matrix", "flow", "detail")] endpoint: &str,
 ) {
     let store = Memory {
         runs: vec![run("trace", "recorded:billing", "billing")],
@@ -472,6 +475,27 @@ async fn signal_filter_scopes_aggregates_models_and_detail_runs(
     .await;
     assert_eq!(matrix["profiles"].as_array().unwrap().len(), 1);
     assert_eq!(matrix["cells"][0]["request_count"], 1);
+    let (_, flow) = call(
+        &server,
+        Method::GET,
+        &format!("/lens/profiles/flow{query}"),
+        admin,
+        None,
+    )
+    .await;
+    assert_eq!(
+        flow["paths"],
+        serde_json::json!([{
+            "profile_id": "task:billing",
+            "column_key": "id:dep-vision",
+            "outcome": "completed",
+            "request_count": 1,
+            "input_tokens": 900,
+            "output_tokens": 100,
+        }])
+    );
+    assert_eq!(flow["profiles"][0]["profile_id"], "task:billing");
+    assert_eq!(flow["models"][0]["column_key"], "id:dep-vision");
     let (_, detail) = call(
         &server,
         Method::GET,

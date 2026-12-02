@@ -177,6 +177,32 @@ function routes(
           : overview())
       );
     if (path === "/lens/profiles/matrix") return matrix;
+    if (path === "/lens/profiles/flow")
+      return {
+        window: matrix.window,
+        coverage: matrix.coverage,
+        profiles: matrix.profiles,
+        models: matrix.models,
+        paths: [
+          {
+            profile_id: "recorded:Coding",
+            column_key: "id:dep-sonnet",
+            outcome: "completed",
+            request_count: 11,
+            input_tokens: 9000,
+            output_tokens: 600,
+          },
+          {
+            profile_id: "recorded:Coding",
+            column_key: "id:dep-sonnet",
+            outcome: "errored",
+            request_count: 1,
+            input_tokens: 350,
+            output_tokens: 50,
+          },
+        ],
+        pending_runs: 0,
+      };
     if (path === "/lens/profiles/detail") {
       const result = detail(String(request.query.profile_id));
       return request.query.signal_id ? { ...result, profile: { ...result.profile, run_count: 3 } } : result;
@@ -796,4 +822,44 @@ it("keeps recorded category data visible alongside the optional setup bar", asyn
 
   expect(await ranked()).toBeTruthy();
   expect(screen.getByText("Task discovery is disabled")).toBeVisible();
+});
+
+it("opens token flow from its tab and enables the default work types in one click", async () => {
+  const user = userEvent.setup();
+  const proxy = stubGateway();
+  routes(proxy, { admin: true, decisionModels: ["gpt-mini"] });
+  proxy.post.mockResolvedValue({ taxonomy: null, active: null, discovery_available: false, can_write: true });
+  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+
+  await user.click(await screen.findByRole("tab", { name: "Token flow" }));
+
+  expect(await screen.findByText("10K tokens")).toBeVisible();
+  const table = within(screen.getByRole("table", { name: "Tokens by work type" }));
+  const row = within(table.getByRole("row", { name: /Coding/ }));
+  expect(row.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["100%", "9,350", "650", "12", "4.0%"]);
+  await user.click(await screen.findByRole("button", { name: "Enable with defaults" }));
+
+  await waitFor(() =>
+    expect(proxy.post).toHaveBeenCalledWith(
+      "/lens/profiles/work-types",
+      expect.objectContaining({
+        body: expect.objectContaining({
+          agent: "assistant",
+          revision: 0,
+          classification: "gpt-mini",
+          work_types: expect.arrayContaining([expect.objectContaining({ name: "Incident remediation" })]),
+        }),
+      }),
+    ),
+  );
+});
+
+it("deep links to token flow and tells a viewer who cannot enable it to ask an administrator", async () => {
+  const proxy = stubGateway();
+  routes(proxy);
+  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant&profile_view=flow" });
+
+  expect(await screen.findByText("A Lens administrator can enable token flow for this agent.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Enable with defaults" })).toBeDisabled();
+  expect(screen.getByRole("tab", { name: "Token flow" })).toHaveAttribute("aria-selected", "true");
 });

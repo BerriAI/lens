@@ -1,6 +1,6 @@
 import { traceAgentNames } from "../../traces/utils";
 import type { ProfilesApi } from "../../profiles/api";
-import type { MatrixCell, ProfileSummary, ProfilesOverview } from "../../profiles/schemas";
+import type { MatrixCell, ProfileSummary, ProfilesFlow, ProfilesOverview, TaskDefinition, Taxonomy } from "../../profiles/schemas";
 import { usageCategory } from "../../profiles/usageProfile";
 import type { TimeWindow } from "../../../shared/timeRange/timeRange";
 import type { LensDemoData } from "./fixtures";
@@ -31,9 +31,96 @@ const priced = (runs: readonly DemoRun[]) => runs.flatMap((run) => run.calls).fi
 const requests = (runs: readonly DemoRun[]) => runs.reduce((sum, run) => sum + run.calls.length, 0);
 const spendOf = (runs: readonly DemoRun[]) => pricedSpend(runs.flatMap((run) => run.calls));
 
-function demoRuns(data: LensDemoData, window: TimeWindow, agent: string): DemoRun[] {
-  return data.runs.flatMap((run) => {
+const DEMO_CLASSIFIER = "gpt-6.1-sol";
+const DEMO_FLOW_MODELS = ["claude-opus-5-5", "gpt-6.1-sol", "gemini-4-argon"];
+const DEMO_TOKENS_PER_HOUR = 4_200_000;
+/** Share of an agent's demo tokens per work type, then how each splits across DEMO_FLOW_MODELS and how much of it errored. */
+const DEMO_FLOW_SHAPE = [
+  { share: 0.34, models: [0.62, 0.3, 0.08], errored: 0.04 },
+  { share: 0.17, models: [0.45, 0.4, 0.15], errored: 0.09 },
+  { share: 0.13, models: [0.5, 0.42, 0.08], errored: 0.06 },
+  { share: 0.06, models: [0.7, 0.3, 0], errored: 0.14 },
+  { share: 0.09, models: [0, 0.35, 0.65], errored: 0.02 },
+  { share: 0.1, models: [0.2, 0.55, 0.25], errored: 0.05 },
+  { share: 0.07, models: [0.1, 0.3, 0.6], errored: 0.01 },
+  { share: 0.04, models: [0, 0.2, 0.8], errored: 0.03 },
+];
+
+const flowModel = (model: string): ProfilesFlow["models"][number] => ({
+  column_key: `group:${model}`,
+  model_config_id: null,
+  model_name: model,
+  model_group: model,
+  provider: "",
+  configured: false,
+  capabilities: { function_calling: null, vision: null, reasoning: null, structured_output: null },
+});
+
+/** Sample token volumes for the demo: the same total before and after work types are enabled, only the grouping changes. */
+function demoFlow(window: TimeWindow, agent: string, tasks: readonly TaskDefinition[] | undefined): ProfilesFlow {
+  const total = (DEMO_TOKENS_PER_HOUR * Math.max(0, window.endMs - window.startMs)) / 3_600_000;
+  const groups = tasks?.length
+    ? tasks.map((task) => ({ profile_id: `task:${task.task_id}`, name: task.name, source: "enhanced" as const }))
+    : [{ profile_id: "unclassified", name: "Unclassified", source: "unclassified" as const }];
+  const weight = groups.reduce((sum, _, index) => sum + DEMO_FLOW_SHAPE[index % DEMO_FLOW_SHAPE.length].share, 0);
+  const paths = groups.flatMap((group, index) => {
+    const shape = DEMO_FLOW_SHAPE[index % DEMO_FLOW_SHAPE.length];
+    return DEMO_FLOW_MODELS.flatMap((model, at) =>
+      (["completed", "errored"] as const).flatMap((outcome) => {
+        const fraction = outcome === "errored" ? shape.errored : 1 - shape.errored;
+        const tokens = Math.round((total * shape.share * shape.models[at] * fraction) / weight);
+        if (!tokens) return [];
+        return [
+          {
+            profile_id: group.profile_id,
+            column_key: `group:${model}`,
+            outcome,
+            request_count: Math.max(1, Math.round(tokens / 9_000)),
+            input_tokens: Math.round(tokens * 0.86),
+            output_tokens: tokens - Math.round(tokens * 0.86),
+          },
+        ];
+      }),
+    );
+  });
+  return {
+    window: { agent, start_ms: window.startMs, end_ms: window.endMs },
+    coverage: { runs_listed: 0, runs_resolved: 0, truncated: false },
+    profiles: groups.map((group) => ({ ...group, required_capabilities: null })),
+    models: DEMO_FLOW_MODELS.map(flowModel),
+    paths,
+    pending_runs: 0,
+  };
+}
+
+function demoTaxonomy(agent: string, tasks: TaskDefinition[], revision: number): Taxonomy {
+  return {
+    taxonomy_id: `demo-${agent}`,
+    agent,
+    version: 1,
+    revision,
+    status: "frozen",
+    tasks,
+    points: [],
+    job: null,
+    discovered_at: null,
+    frozen_at: null,
+    error: null,
+    models: { distill: "", embedding: "", synthesis: "", decision: DEMO_CLASSIFIER },
+    discovery: null,
+    windows: [{ start_ms: 0, end_ms: null }],
+  };
+}
+
+function demoRuns(
+  data: LensDemoData,
+  window: TimeWindow,
+  agent: string,
+  tasks: readonly TaskDefinition[] | undefined = undefined,
+): DemoRun[] {
+  return data.runs.flatMap((run, index) => {
     const trace = run.trace.summary;
+    const task = tasks?.length ? tasks[index % tasks.length] : undefined;
     const startMs = Date.parse(trace.start_time);
     if (startMs < window.startMs || startMs >= window.endMs) return [];
     if (agent && !traceAgentNames(trace).includes(agent)) return [];
@@ -46,8 +133,8 @@ function demoRuns(data: LensDemoData, window: TimeWindow, agent: string): DemoRu
         traceId: trace.trace_id,
         startMs,
         preview: trace.input_preview,
-        profileId: category ? `recorded:${category}` : "unclassified",
-        name: category ?? "Unclassified",
+        profileId: category ? `recorded:${category}` : task ? `task:${task.task_id}` : "unclassified",
+        name: category ?? task?.name ?? "Unclassified",
         calls,
         spend: pricedSpend(calls),
       },
@@ -63,7 +150,7 @@ function summaries(runs: DemoRun[]): ProfileSummary[] {
     (group): ProfileSummary => ({
       profile_id: group[0].profileId,
       name: group[0].name,
-      source: group[0].profileId === "unclassified" ? "unclassified" : "recorded",
+      source: group[0].profileId === "unclassified" ? "unclassified" : group[0].profileId.startsWith("task:") ? "enhanced" : "recorded",
       run_count: group.length,
       share: group.length / runs.length,
       request_count: requests(group),
@@ -117,12 +204,22 @@ function cells(runs: DemoRun[]): MatrixCell[] {
 }
 
 export function demoProfilesApi(data: LensDemoData, usage: ProfilesApi["usage"]): ProfilesApi {
+  const enabled = new Map<string, { tasks: TaskDefinition[]; revision: number }>();
+  const view = (agent: string) => {
+    const state = enabled.get(agent);
+    return {
+      taxonomy: null,
+      active: state ? demoTaxonomy(agent, state.tasks, state.revision) : null,
+      discovery_available: false,
+      can_write: true,
+    };
+  };
   return {
     scope: "demo",
     usage,
-    overview: async (window, agent) => overview(demoRuns(data, window, agent), window, agent),
+    overview: async (window, agent) => overview(demoRuns(data, window, agent, enabled.get(agent)?.tasks), window, agent),
     matrix: async (window, agent) => {
-      const runs = demoRuns(data, window, agent);
+      const runs = demoRuns(data, window, agent, enabled.get(agent)?.tasks);
       const matrixCells = cells(runs);
       const columns = [...new Set(matrixCells.map((cell) => cell.column_key))].sort();
       return {
@@ -152,7 +249,7 @@ export function demoProfilesApi(data: LensDemoData, usage: ProfilesApi["usage"])
       };
     },
     detail: async (window, agent, profileId) => {
-      const runs = demoRuns(data, window, agent);
+      const runs = demoRuns(data, window, agent, enabled.get(agent)?.tasks);
       const profile = summaries(runs).find((item) => item.profile_id === profileId || item.name === profileId);
       if (!profile) throw new Error("Profile not found in this agent and time range");
       const own = runs.filter((run) => run.profileId === profile.profile_id);
@@ -173,15 +270,40 @@ export function demoProfilesApi(data: LensDemoData, usage: ProfilesApi["usage"])
         models: cells(own),
       };
     },
-    taxonomy: async () => ({ taxonomy: null, active: null, discovery_available: false, can_write: false }),
+    flow: async (window, agent) => demoFlow(window, agent, enabled.get(agent)?.tasks),
+    taxonomy: async (agent) => view(agent),
     settings: async (agent) => ({
-      settings: { agent, enabled: false, models: { discovery: "", embedding: "", classification: "" }, revision: 0, updated_at: null },
-      defaults: { discovery: "", embedding: "", classification: "" },
-      options: { discovery: [], embedding: [], classification: [] },
-      can_write: false,
+      settings: {
+        agent,
+        enabled: enabled.has(agent),
+        models: { discovery: "", embedding: "", classification: enabled.has(agent) ? DEMO_CLASSIFIER : "" },
+        revision: enabled.get(agent)?.revision ?? 0,
+        updated_at: null,
+      },
+      defaults: { discovery: "", embedding: "", classification: DEMO_CLASSIFIER },
+      options: { discovery: [], embedding: [], classification: [DEMO_CLASSIFIER] },
+      can_write: true,
     }),
     start: readOnly,
-    categories: readOnly,
+    startWorkTypes: async ({ agent, work_types }) => {
+      enabled.set(agent, {
+        revision: 1,
+        tasks: work_types.map((item, index) => ({
+          task_id: `demo-${index + 1}`,
+          name: item.name,
+          description: item.description,
+          inclusion_criteria: "",
+          exclusion_criteria: "",
+          required_capabilities: [],
+          example_trace_ids: [],
+        })),
+      });
+      return view(agent);
+    },
+    categories: async ({ agent, tasks }) => {
+      enabled.set(agent, { tasks, revision: (enabled.get(agent)?.revision ?? 0) + 1 });
+      return view(agent);
+    },
     saveSettings: readOnly,
     preview: readOnly,
     discover: readOnly,

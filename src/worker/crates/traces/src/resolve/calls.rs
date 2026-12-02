@@ -11,6 +11,9 @@ pub struct ModelCall {
     pub agent: String,
     pub model: String,
     pub duration_ns: u64,
+    pub input_tokens: u32,
+    pub output_tokens: u32,
+    pub failed: bool,
     pub state: Option<SpendMatch>,
     /// Ledger rows tied to the call; empty unless strict matching settled on them.
     pub requests: Vec<MatchedRequest>,
@@ -52,6 +55,9 @@ pub fn model_calls(rows: &[TraceSpansRow], spend: &[SpendRow]) -> Vec<ModelCall>
                 agent: resolution.agent(*call).to_owned(),
                 model: row.model.clone(),
                 duration_ns: row.duration_ns,
+                input_tokens: row.input_tokens,
+                output_tokens: row.output_tokens,
+                failed: row.status == crate::SpanStatus::Error,
                 state,
                 spend: if requests.is_empty() {
                     None
