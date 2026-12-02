@@ -19,11 +19,13 @@ import {
   cleanWorkTypes,
   DEFAULT_WORK_TYPES,
   flowGraph,
+  flowHighlight,
   flowRows,
   formatShare,
   formatTokens,
   MAX_HISTORY_MS,
   workTypesError,
+  type FlowHover,
   type FlowNode,
 } from "./tokenFlowData";
 
@@ -35,7 +37,19 @@ function nodeColor(node: FlowNode, colors: ReadonlyMap<string, string>) {
   return "var(--muted-foreground)";
 }
 
+interface LinkProps {
+  sourceX: number;
+  sourceY: number;
+  sourceControlX: number;
+  targetX: number;
+  targetY: number;
+  targetControlX: number;
+  linkWidth: number;
+  index: number;
+}
+
 interface NodeProps {
+  index: number;
   x: number;
   y: number;
   width: number;
@@ -47,10 +61,21 @@ function FlowChart({ flow, colors }: { flow: ProfilesFlow; colors: ReadonlyMap<s
   const graph = useMemo(() => flowGraph(flow), [flow]);
   const stages = new Set(graph.nodes.map((node) => node.kind)).size;
   const height = Math.max(280, Math.max(...["profile", "model", "outcome"].map((kind) => graph.nodes.filter((node) => node.kind === kind).length)) * 44);
-  const renderNode = ({ x, y, width, height: nodeHeight, payload }: NodeProps) => {
-    const last = payload.kind === "outcome";
+  const [hover, setHover] = useState<FlowHover | null>(null);
+  const lit = useMemo(() => (hover ? flowHighlight(flow, graph, hover) : null), [flow, graph, hover]);
+  const renderLink = ({ sourceX, sourceY, sourceControlX, targetX, targetY, targetControlX, linkWidth, index }: LinkProps) => (
+    <path
+      d={`M${sourceX},${sourceY} C${sourceControlX},${sourceY} ${targetControlX},${targetY} ${targetX},${targetY}`}
+      fill="none"
+      stroke={lit?.links.has(index) ? "var(--primary)" : "var(--muted-foreground)"}
+      strokeWidth={linkWidth}
+      strokeOpacity={lit ? (lit.links.has(index) ? 0.45 : 0.08) : 0.22}
+    />
+  );
+  const renderNode = ({ x, y, width, height: nodeHeight, payload, index }: NodeProps) => {
+    const last = payload.kind === "profile";
     return (
-      <Layer>
+      <Layer opacity={lit && !lit.nodes.has(index) ? 0.35 : 1}>
         <Rectangle x={x} y={y} width={width} height={nodeHeight} fill={nodeColor(payload, colors)} radius={2} />
         <text
           x={last ? x - 8 : x + width + 8}
@@ -69,11 +94,11 @@ function FlowChart({ flow, colors }: { flow: ProfilesFlow; colors: ReadonlyMap<s
     <div className="overflow-x-auto">
       <div className="min-w-[640px]">
         <div className="grid text-xs text-muted-foreground" style={{ gridTemplateColumns: `repeat(${stages}, 1fr)` }}>
-          <span>Work type</span>
+          <span>Outcome</span>
           <span className="text-center">Model</span>
-          <span className="text-right">Outcome</span>
+          <span className="text-right">Work type</span>
         </div>
-        <div style={{ height }} role="img" aria-label="Token flow from work type to model to outcome">
+        <div style={{ height }} role="img" aria-label="Token flow from outcome to model to work type">
           <ResponsiveContainer width="100%" height="100%">
             <Sankey
               data={graph}
@@ -81,7 +106,9 @@ function FlowChart({ flow, colors }: { flow: ProfilesFlow; colors: ReadonlyMap<s
               nodeWidth={10}
               iterations={0}
               margin={{ top: 8, right: 4, bottom: 8, left: 4 }}
-              link={{ stroke: "var(--muted-foreground)", strokeOpacity: 0.22 }}
+              link={renderLink as never}
+              onMouseEnter={(item: { index: number }, type: "node" | "link") => setHover({ type, index: item.index })}
+              onMouseLeave={() => setHover(null)}
               // recharts passes its own node geometry; the payload is one of our FlowNode entries
               node={renderNode as never}
             >

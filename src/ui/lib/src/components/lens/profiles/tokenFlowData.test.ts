@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProfilesFlow } from "./schemas";
-import { classifierChoice, cleanWorkTypes, DEFAULT_WORK_TYPES, flowGraph, flowRows, workTypesError } from "./tokenFlowData";
+import { classifierChoice, cleanWorkTypes, DEFAULT_WORK_TYPES, flowGraph, flowHighlight, flowRows, workTypesError } from "./tokenFlowData";
 
 const path = (profile_id: string, column_key: string, outcome: "completed" | "errored", input_tokens: number, output_tokens: number) => ({
   profile_id,
@@ -24,7 +24,7 @@ const flow = (paths: ProfilesFlow["paths"]): ProfilesFlow => ({
 });
 
 describe("flowGraph", () => {
-  it("links each work type to its models and each model to its outcomes by input plus output tokens", () => {
+  it("links each outcome to its models and each model to its work types by input plus output tokens, largest first", () => {
     const graph = flowGraph(
       flow([
         path("task:coding", "group:large", "completed", 600, 100),
@@ -38,21 +38,21 @@ describe("flowGraph", () => {
       `${graph.nodes[link.source].name} > ${graph.nodes[link.target].name}: ${link.value}`;
     expect(graph.total).toBe(1100);
     expect(graph.nodes.map((node) => `${node.kind} ${node.name} ${node.tokens}`)).toEqual([
-      "profile Coding 1000",
-      "profile Admin work 100",
-      "model large 800",
-      "model small 300",
       "outcome Completed 1000",
       "outcome Errored 100",
+      "model large 800",
+      "model small 300",
+      "profile Coding 1000",
+      "profile Admin work 100",
     ]);
     expect(graph.links.map(named).toSorted()).toEqual(
       [
-        "Coding > large: 800",
-        "Coding > small: 200",
-        "Admin work > small: 100",
-        "large > Completed: 700",
-        "large > Errored: 100",
-        "small > Completed: 300",
+        "large > Coding: 800",
+        "small > Coding: 200",
+        "small > Admin work: 100",
+        "Completed > large: 700",
+        "Errored > large: 100",
+        "Completed > small: 300",
       ].toSorted(),
     );
   });
@@ -60,7 +60,34 @@ describe("flowGraph", () => {
   it("leaves out paths without tokens so no empty node is drawn", () => {
     const graph = flowGraph(flow([path("task:coding", "group:large", "completed", 10, 0), path("task:admin", "group:small", "errored", 0, 0)]));
 
-    expect(graph.nodes.map((node) => node.name)).toEqual(["Coding", "large", "Completed"]);
+    expect(graph.nodes.map((node) => node.name)).toEqual(["Completed", "large", "Coding"]);
+  });
+});
+
+describe("flowHighlight", () => {
+  const data = flow([
+    path("task:coding", "group:large", "completed", 600, 100),
+    path("task:coding", "group:large", "errored", 80, 20),
+    path("task:admin", "group:small", "completed", 90, 10),
+  ]);
+  const graph = flowGraph(data);
+  const names = (hover: Parameters<typeof flowHighlight>[2]) => {
+    const lit = flowHighlight(data, graph, hover);
+    return {
+      nodes: [...lit.nodes].map((at) => graph.nodes[at].name).toSorted(),
+      links: [...lit.links].map((at) => `${graph.nodes[graph.links[at].source].name} > ${graph.nodes[graph.links[at].target].name}`).toSorted(),
+    };
+  };
+  const node = (name: string) => ({ type: "node" as const, index: graph.nodes.findIndex((item) => item.name === name) });
+
+  it("lights every path through a hovered node and nothing else", () => {
+    expect(names(node("Errored"))).toEqual({ nodes: ["Coding", "Errored", "large"], links: ["Errored > large", "large > Coding"] });
+    expect(names(node("Admin work"))).toEqual({ nodes: ["Admin work", "Completed", "small"], links: ["Completed > small", "small > Admin work"] });
+  });
+
+  it("lights only the paths that cross a hovered link", () => {
+    const index = graph.links.findIndex((link) => graph.nodes[link.source].name === "Completed" && graph.nodes[link.target].name === "large");
+    expect(names({ type: "link", index })).toEqual({ nodes: ["Coding", "Completed", "large"], links: ["Completed > large", "large > Coding"] });
   });
 });
 

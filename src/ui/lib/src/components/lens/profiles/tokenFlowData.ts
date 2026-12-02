@@ -40,18 +40,29 @@ export interface FlowGraph {
 
 const tokens = (path: ProfilesFlow["paths"][number]) => path.input_tokens + path.output_tokens;
 
-/** Two stages of links, work type to model and model to outcome, sized by input plus output tokens. */
+const pathKey: Record<FlowNodeKind, (path: ProfilesFlow["paths"][number]) => string> = {
+  outcome: (path) => path.outcome,
+  model: (path) => path.column_key,
+  profile: (path) => path.profile_id,
+};
+const STAGES = ["outcome", "model", "profile"] as const;
+
+/** Two stages of links, outcome to model and model to work type, sized by input plus output tokens, each stage largest first. */
 export function flowGraph(flow: ProfilesFlow): FlowGraph {
   const paths = flow.paths.filter((path) => tokens(path) > 0);
+  const names: Record<FlowNodeKind, (id: string) => string> = {
+    outcome: (id) => OUTCOME_LABELS[id as FlowOutcome],
+    model: (id) => modelLabel(id, flow.models).name,
+    profile: (id) => flow.profiles.find((profile) => profile.profile_id === id)?.name ?? id,
+  };
   const nodes: FlowNode[] = [];
   const index = new Map<string, number>();
-  const node = (kind: FlowNodeKind, id: string, name: string, value: number) => {
-    const key = `${kind}:${id}`;
-    const at = index.get(key) ?? nodes.push({ id, kind, name, tokens: 0 }) - 1;
-    index.set(key, at);
-    nodes[at].tokens += value;
-    return at;
-  };
+  for (const kind of STAGES) {
+    const totals = new Map<string, number>();
+    for (const path of paths) totals.set(pathKey[kind](path), (totals.get(pathKey[kind](path)) ?? 0) + tokens(path));
+    for (const [id, value] of [...totals].sort((a, b) => b[1] - a[1]))
+      index.set(`${kind}:${id}`, nodes.push({ id, kind, name: names[kind](id), tokens: value }) - 1);
+  }
   const links = new Map<string, FlowLink>();
   const link = (source: number, target: number, value: number) => {
     const key = `${source}:${target}`;
@@ -59,25 +70,32 @@ export function flowGraph(flow: ProfilesFlow): FlowGraph {
     if (existing) existing.value += value;
     else links.set(key, { source, target, value });
   };
-  const order = new Map(flow.profiles.map((profile, position) => [profile.profile_id, position]));
-  const ranked = paths.toSorted(
-    (a, b) => (order.get(a.profile_id) ?? order.size) - (order.get(b.profile_id) ?? order.size),
-  );
-  for (const path of ranked) {
-    const name = flow.profiles.find((profile) => profile.profile_id === path.profile_id)?.name ?? path.profile_id;
-    node("profile", path.profile_id, name, tokens(path));
-  }
-  for (const path of ranked) node("model", path.column_key, modelLabel(path.column_key, flow.models).name, tokens(path));
-  for (const outcome of ["completed", "errored"] as const)
-    for (const path of ranked) if (path.outcome === outcome) node("outcome", outcome, OUTCOME_LABELS[outcome], tokens(path));
-  for (const path of ranked) {
-    const profile = index.get(`profile:${path.profile_id}`)!;
-    const model = index.get(`model:${path.column_key}`)!;
-    const outcome = index.get(`outcome:${path.outcome}`)!;
-    link(profile, model, tokens(path));
-    link(model, outcome, tokens(path));
+  for (const path of paths) {
+    const [outcome, model, profile] = STAGES.map((kind) => index.get(`${kind}:${pathKey[kind](path)}`)!);
+    link(outcome, model, tokens(path));
+    link(model, profile, tokens(path));
   }
   return { nodes, links: [...links.values()], total: paths.reduce((sum, path) => sum + tokens(path), 0) };
+}
+
+export type FlowHover = { type: "node"; index: number } | { type: "link"; index: number };
+
+/** The nodes and links on every path that runs through the hovered node or link. */
+export function flowHighlight(flow: ProfilesFlow, graph: FlowGraph, hover: FlowHover): { nodes: Set<number>; links: Set<number> } {
+  const ends = hover.type === "node" ? [graph.nodes[hover.index]] : [graph.links[hover.index]?.source, graph.links[hover.index]?.target].map((at) => graph.nodes[at ?? -1]);
+  const nodes = new Set<number>();
+  const links = new Set<number>();
+  if (ends.some((node) => !node)) return { nodes, links };
+  const at = (kind: FlowNodeKind, path: ProfilesFlow["paths"][number]) =>
+    graph.nodes.findIndex((node) => node.kind === kind && node.id === pathKey[kind](path));
+  for (const path of flow.paths) {
+    if (tokens(path) <= 0 || !ends.every((node) => pathKey[node.kind](path) === node.id)) continue;
+    const [outcome, model, profile] = STAGES.map((kind) => at(kind, path));
+    for (const node of [outcome, model, profile]) nodes.add(node);
+    for (const [source, target] of [[outcome, model], [model, profile]])
+      links.add(graph.links.findIndex((link) => link.source === source && link.target === target));
+  }
+  return { nodes, links };
 }
 
 export interface FlowRow {
