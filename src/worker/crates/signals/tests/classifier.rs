@@ -530,6 +530,7 @@ impl Decisions for EvidenceCompletion {
                         };
                         json!({"type":"choice","choice":choice,"confidence":0.9})
                     }
+                    Question::Score { .. } => panic!("Unexpected score in evidence lookup"),
                 };
                 (id.clone(), answer)
             })
@@ -632,6 +633,7 @@ impl Decisions for UnlimitedJudge {
                     Question::Choice { .. } => {
                         json!({"type":"choice","choice":"none","confidence":1.0})
                     }
+                    Question::Score { .. } => panic!("Unexpected score in evidence lookup"),
                 };
                 (id.clone(), answer)
             })
@@ -873,6 +875,74 @@ async fn evidence_followup_failure_keeps_completed_scores_and_evidence(
 struct ContextLimited {
     calls: std::sync::Mutex<Vec<DecisionRequest>>,
     state_limit: usize,
+}
+
+struct TypedContextLimited {
+    calls: std::sync::Mutex<Vec<DecisionRequest>>,
+    answers: Value,
+}
+
+impl Decisions for TypedContextLimited {
+    async fn complete(&self, request: &DecisionRequest) -> Result<Value, DecisionsError> {
+        self.calls.lock().unwrap().push(request.clone());
+        if request.questions.contains_key("__evidence_0") {
+            return Err(DecisionsError::Context);
+        }
+        Ok(json!({"answers": self.answers}))
+    }
+}
+
+#[rstest]
+#[case::valid("B", json!([0.25,0.25,0.5]), 1.3, SignalAttemptStatus::Classified)]
+#[case::unoffered_choice("C", json!([0.25,0.25,0.5]), 1.3, SignalAttemptStatus::Failed)]
+#[case::wrong_distribution_size("B", json!([0.25,0.75]), 1.3, SignalAttemptStatus::Failed)]
+#[case::invalid_distribution("B", json!([0.2,0.2,0.3]), 1.3, SignalAttemptStatus::Failed)]
+#[case::score_outside_levels("B", json!([0.25,0.25,0.5]), 8.0, SignalAttemptStatus::Failed)]
+#[tokio::test]
+async fn typed_primary_questions_survive_context_retry(
+    reader: Reader,
+    scope: Scope,
+    execution: Execution,
+    #[case] choice: &str,
+    #[case] probabilities: Value,
+    #[case] score: f64,
+    #[case] status: SignalAttemptStatus,
+) {
+    let config: SignalConfig = serde_json::from_value(json!({"model":"signals","signals":[
+        {"id":"binary","name":"Binary","question":"Did it work?"},
+        {"id":"intent","name":"Intent","question":"What was the intent?","answer":{"type":"choice","options":["A","B"]}},
+        {"id":"quality","name":"Quality","question":"How good was it?","answer":{"type":"score","levels":["Low","Medium","High"]}}
+    ]})).unwrap();
+    let completion = TypedContextLimited {
+        calls: Default::default(),
+        answers: json!({"binary":{"type":"noul","noul":0.9},
+            "intent":{"type":"choice","choice":choice,"confidence":0.75},
+            "quality":{"type":"score","score":score,"confidence":0.8,"probabilities":probabilities}}),
+    };
+    let result = classify(&reader, &completion, &scope, &execution, &config).await;
+    assert_eq!(result.status, status);
+    assert_eq!(result.scores, BTreeMap::from([("binary".into(), 0.9)]));
+    assert!(result.evidence.is_empty());
+    if status == SignalAttemptStatus::Classified {
+        assert_eq!(
+            json!(result.answers),
+            json!({
+                "intent":{"type":"choice","choice":"B","confidence":0.75},
+                "quality":{"type":"score","score":1.25,"confidence":0.8,"probabilities":[0.25,0.25,0.5]}
+            })
+        );
+    }
+    let calls = completion.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].questions.len(), 4);
+    assert_eq!(
+        json!(calls[1].questions),
+        json!({
+            "binary":{"type":"noul","instructions":"Did it work?"},
+            "intent":{"type":"choice","instructions":"What was the intent?","criteria":{"A":null,"B":null}},
+            "quality":{"type":"score","instructions":"How good was it?","criteria":["Low","Medium","High"]}
+        })
+    );
 }
 
 impl Decisions for ContextLimited {

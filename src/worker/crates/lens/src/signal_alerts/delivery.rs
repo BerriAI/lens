@@ -1,4 +1,5 @@
 use super::*;
+use lens_contract::signals::{SignalAnswer, TypedAnswer};
 
 impl SignalAlerts {
     pub async fn serve(self: Arc<Self>) {
@@ -90,22 +91,34 @@ impl SignalAlerts {
                 continue;
             }
             let settings = storage::settings(&self.store).await?;
-            let eligible = if let Some(rule) = &event.rule {
+            let levels = if let Some(rule) = &event.rule {
                 let rules = litellm_storage_clickhouse::alert_rules::settings(&self.store).await?;
-                rules.eligible(rule)
-            } else {
+                rules.eligible(rule).then(Vec::new)
+            } else if settings.signal_ids.contains(&event.signal_id) {
                 let signals = Signals(self.store.clone())
                     .get_config()
                     .await
                     .map_err(|_| Error::Invalid("Signal settings are unavailable"))?;
-                settings.signal_ids.contains(&event.signal_id)
-                    && signals.enabled_signals().any(|signal| {
-                        signal.id == event.signal_id
-                            && !signal.effective_model(&signals).is_empty()
-                            && event.score >= signal.effective_threshold(&signals)
+                signals
+                    .enabled_signals()
+                    .find(|signal| signal.id == event.signal_id)
+                    .and_then(|signal| {
+                        signal.matching_score(
+                            &signals,
+                            Some(event.score),
+                            event.answer.as_ref(),
+                        )?;
+                        Some(match &signal.answer {
+                            SignalAnswer::Score { levels, .. } => levels.clone(),
+                            _ => Vec::new(),
+                        })
                     })
+            } else {
+                None
             };
-            if !settings.enabled || settings.generation != event.generation || !eligible {
+            let Some(levels) =
+                levels.filter(|_| settings.enabled && settings.generation == event.generation)
+            else {
                 event.status = DeliveryStatus::Cancelled;
                 self.store
                     .commit(vec![Change {
@@ -114,7 +127,7 @@ impl SignalAlerts {
                     }])
                     .await?;
                 continue;
-            }
+            };
             let destination = self.webhook(None, &settings)?;
             event.status = DeliveryStatus::Sending;
             event.attempts += 1;
@@ -131,7 +144,7 @@ impl SignalAlerts {
             {
                 continue;
             }
-            let outcome = deliver(destination, message(&self.ui_url, &event)).await;
+            let outcome = deliver(destination, message(&self.ui_url, &event, &levels)).await;
             let status = match outcome {
                 Outcome::Delivered => {
                     event.status = DeliveryStatus::Delivered;
@@ -220,7 +233,7 @@ pub(super) async fn send(client: &reqwest::Client, destination: &Url, body: Valu
     }
 }
 
-fn message(ui_url: &Url, event: &Event) -> Value {
+fn message(ui_url: &Url, event: &Event, levels: &[String]) -> Value {
     let mut link = ui_url.clone();
     link.query_pairs_mut()
         .append_pair("tab", "traces")
@@ -240,11 +253,31 @@ fn message(ui_url: &Url, event: &Event) -> Value {
                 "A model call failed. Review the error in Lens.".into()
             }
         },
-        None => format!(
-            "{}\nSignal score: {:.0}%\nReview the trace to confirm the detection.",
-            event.name.chars().take(200).collect::<String>(),
-            event.score * 100.0
-        ),
+        None => {
+            let name = event.name.chars().take(200).collect::<String>();
+            match &event.answer {
+                Some(TypedAnswer::Choice { choice, confidence }) => format!(
+                    "{name}\nAnswer: {choice} (confidence {:.0}%)",
+                    confidence * 100.0
+                ),
+                Some(TypedAnswer::Score {
+                    score, confidence, ..
+                }) => {
+                    let max = levels.len().saturating_sub(1);
+                    let label = levels
+                        .get((score.round() as usize).min(max))
+                        .map_or("", String::as_str);
+                    format!(
+                        "{name}\nScore: {score:.1} of {max} ({label}), confidence {:.0}%",
+                        confidence * 100.0
+                    )
+                }
+                None => format!(
+                    "{name}\nSignal score: {:.0}%\nReview the trace to confirm the detection.",
+                    event.score * 100.0
+                ),
+            }
+        }
     };
     json!({"text":"Lens raised an alert. Review the trace in Lens.","mrkdwn":false,"unfurl_links":false,"unfurl_media":false,
     "blocks":[
@@ -353,10 +386,15 @@ mod tests {
     }
 
     async fn classify(app: &App) -> String {
+        let result = json!({"status":"classified","model":app.config.model,"scores":{"prompt_injection":0.9}});
+        classify_answer(app, result).await
+    }
+
+    async fn classify_answer(app: &App, result: Value) -> String {
         let now = Utc::now();
         let execution: Execution = serde_json::from_value(json!({"id":"test-trace","source":"traces","trace_id":"trace/one","trace_ref":"ref+one","name":"example","team_id":"example","start_time":(now + TimeDelta::seconds(1)).format("%Y-%m-%d %H:%M:%S%.f").to_string(),"span_count":2})).unwrap();
         let repository = Signals(app.alerts.store.clone());
-        let result: SignalAttempt = serde_json::from_value(json!({"status":"classified","model":app.config.model,"scores":{"prompt_injection":0.9}})).unwrap();
+        let result: SignalAttempt = serde_json::from_value(result).unwrap();
         let lease = now + TimeDelta::minutes(5);
         assert!(
             repository
@@ -376,6 +414,53 @@ mod tests {
             .into_iter()
             .next()
             .unwrap()
+    }
+
+    #[rstest]
+    #[case::choice(json!({"type":"choice","options":["Yes","No"],"alert_on":["Yes"]}), json!({"type":"choice","choice":"Yes","confidence":0.81}), "Prompt injection\nAnswer: Yes (confidence 81%)", false)]
+    #[case::score(json!({"type":"score","levels":["None","Low","Medium","High","Full"],"alert_on":{"min":3.2}}), json!({"type":"score","score":3.2,"confidence":0.8,"probabilities":[0.0,0.0,0.0,0.8,0.2]}), "Prompt injection\nScore: 3.2 of 4 (High), confidence 80%", false)]
+    #[case::changed_bounds(json!({"type":"score","levels":["None","High"],"alert_on":{"min":0.9}}), json!({"type":"score","score":0.9,"confidence":0.9,"probabilities":[0.1,0.9]}), "", true)]
+    #[tokio::test]
+    async fn typed_alerts_are_enqueued_and_rechecked_before_slack(
+        #[future(awt)] mut app: App,
+        #[case] definition: Value,
+        #[case] answer: Value,
+        #[case] detail: &str,
+        #[case] cancel: bool,
+    ) {
+        let repository = Signals(app.alerts.store.clone());
+        app.config.signals[0].answer = serde_json::from_value(definition).unwrap();
+        repository.save_config(&app.config).await.unwrap();
+        let key = classify_answer(&app, json!({"status":"classified","model":app.config.model,"answers":{"prompt_injection":answer}})).await;
+        let queued = app.alerts.store.read(&key).await.unwrap().value;
+        assert_eq!(queued["answer"], answer);
+        assert_eq!(queued["score"], answer["confidence"]);
+        assert_eq!(queued["status"], "pending");
+        if cancel {
+            let SignalAnswer::Score { alert_on, .. } = &mut app.config.signals[0].answer else {
+                unreachable!()
+            };
+            alert_on.min = None;
+            repository.save_config(&app.config).await.unwrap();
+        }
+        app.alerts
+            .tick(&|_: Url, payload: Value| {
+                assert!(!cancel);
+                assert_eq!(payload["blocks"][1]["text"]["text"], detail);
+                std::future::ready(Outcome::Delivered)
+            })
+            .await
+            .unwrap();
+        let event: Event =
+            serde_json::from_value(app.alerts.store.read(&key).await.unwrap().value).unwrap();
+        assert_eq!(
+            event.status,
+            if cancel {
+                DeliveryStatus::Cancelled
+            } else {
+                DeliveryStatus::Delivered
+            }
+        );
     }
 
     #[rstest]
@@ -638,6 +723,7 @@ mod tests {
     fn slack_deep_link_preserves_the_embedded_ui_path() {
         let event = Event {
             rule: None,
+            answer: None,
             generation: "test-generation".into(),
             signal_id: "tool_failure".into(),
             name: "Tool failure".into(),
@@ -650,7 +736,7 @@ mod tests {
             retry_at: Utc::now(),
         };
         let ui_url = Url::parse("https://gateway.example.test/prefix/ui/lens/").unwrap();
-        let payload = message(&ui_url, &event);
+        let payload = message(&ui_url, &event, &[]);
         assert_eq!(
             payload["blocks"][2]["elements"][0]["url"],
             "https://gateway.example.test/prefix/ui/lens/?tab=traces&trace=trace%2Fone&trace_ref=ref%2Bone"

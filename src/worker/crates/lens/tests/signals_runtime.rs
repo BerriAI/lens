@@ -199,6 +199,129 @@ async fn ingested_trace_is_classified_and_durable_without_a_gateway(
 }
 
 #[rstest]
+#[tokio::test]
+async fn typed_answers_from_multiple_models_survive_storage_and_project_flags(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let now = Utc::now() + chrono::TimeDelta::seconds(30);
+    let at = (now - chrono::TimeDelta::minutes(1))
+        .timestamp_nanos_opt()
+        .unwrap();
+    let response = reqwest::Client::new()
+        .post(format!("{}/v1/traces", server.url))
+        .bearer_auth(INGEST)
+        .json(&json!({"resourceSpans":[{"scopeSpans":[{"spans":[{
+            "traceId":"a1112222333344445555666677778888","spanId":"1111222233334444",
+            "name":"Typed run","startTimeUnixNano":at.to_string(),"endTimeUnixNano":(at+1_000_000).to_string(),
+            "attributes":[{"key":"gen_ai.operation.name","value":{"stringValue":"invoke_agent"}},
+                          {"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"content\":\"Please review the completed report\"}]"}}],
+            "status":{"code":1}
+        }]}]}]}))
+        .send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let provider = MockServer::start().await;
+    Mock::given(method("POST")).and(path("/v1/decisions"))
+        .respond_with(|request: &wiremock::Request| {
+            let request: Value = request.body_json().unwrap();
+            let questions = request["questions"].as_object().unwrap();
+            assert_eq!(questions.len(), 1);
+            let answers = if questions.contains_key("intent") {
+                json!({"intent":{"type":"choice","choice":"Review","confidence":0.8}})
+            } else {
+                assert_eq!(questions["quality"]["criteria"], json!(["Low","High"]));
+                json!({"quality":{"type":"score","score":0.9,"confidence":0.9,"probabilities":{"0":0.1,"1":0.9}}})
+            };
+            ResponseTemplate::new(200).set_body_json(json!({"answers":answers}))
+        })
+        .expect(2).mount(&provider).await;
+    let models = EvaluationModels::new(
+        lens_analysis::bundled_catalog().unwrap(),
+        ["choice-model", "score-model"]
+            .map(|name| Deployment {
+                name: name.into(),
+                model: "perplexity/pplx-decider-v1.3".into(),
+                provider: Provider::Perplexity,
+                max_input_tokens: None,
+                api_base: Some(provider.uri().parse().unwrap()),
+                api_key: Some(Secret::new("synthetic-key")),
+            })
+            .into(),
+        TransportLimits {
+            timeout: Duration::from_secs(5),
+            max_response_bytes: 65536,
+        },
+    )
+    .unwrap();
+    let config: SignalConfig = serde_json::from_value(json!({"model":"choice-model","signals":[
+        {"id":"intent","name":"Intent","question":"What did the user want?","answer":{"type":"choice","options":["Review","Write"],"alert_on":["Review"]}},
+        {"id":"quality","name":"Quality","question":"How complete was the report?","model":"score-model","answer":{"type":"score","levels":["Low","High"],"alert_on":{"min":0.8}}}
+    ]})).unwrap();
+    let repository = Signals(server.store.clone());
+    repository.save_config(&config).await.unwrap();
+    assert_eq!(
+        run_signal_tick(
+            &server.sources,
+            Some(&repository),
+            Some(&models),
+            &|| now,
+            true,
+            "",
+            LIVE_SWEEP,
+        )
+        .await
+        .unwrap()
+        .claimed,
+        1
+    );
+    let sample = SignalReader::sample(
+        &server.sources,
+        &Scope {
+            all_teams: true,
+            ..Default::default()
+        },
+        (now - chrono::TimeDelta::minutes(15)).timestamp_millis(),
+        now.timestamp_millis(),
+        10,
+        "",
+    )
+    .await
+    .unwrap();
+    let execution = &sample.executions[0];
+    let identity = TraceIdentity {
+        trace_id: execution.trace_id.clone(),
+        trace_ref: execution.trace_ref.clone(),
+    };
+    let rows = repository
+        .traces(std::slice::from_ref(&identity))
+        .await
+        .unwrap();
+    let stored: SignalData = serde_json::from_value(rows[0].data.clone()).unwrap();
+    assert!(stored.scores.is_empty());
+    assert!(stored.evidence.is_empty());
+    assert_eq!(
+        json!(stored.answers),
+        json!({
+            "intent":{"type":"choice","choice":"Review","confidence":0.8},
+            "quality":{"type":"score","score":0.9,"confidence":0.9,"probabilities":[0.1,0.9]}
+        })
+    );
+    let projection = trace_signals(&identity, rows.first(), &config).unwrap();
+    assert_eq!(projection.status, TraceSignalStatus::Classified);
+    assert!(!projection.partial);
+    assert_eq!(projection.answers.len(), 2);
+    assert_eq!(projection.flags.len(), 2);
+    assert_eq!(
+        projection.flags[0].answer.as_ref(),
+        stored.answers.get("quality")
+    );
+    assert_eq!(
+        projection.flags[1].answer.as_ref(),
+        stored.answers.get("intent")
+    );
+}
+
+#[rstest]
 #[case::provider_refusal(None)]
 #[case::advertised_capacity(std::num::NonZeroU64::new(4096))]
 #[tokio::test]

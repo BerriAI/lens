@@ -20,6 +20,90 @@ fn defaults_match_the_signal_config_fixture() {
 }
 
 #[rstest]
+#[case::choice(json!({"type":"choice","options":[" A ","B"],"alert_on":[" A "]}), json!({"type":"choice","options":["A","B"],"alert_on":["A"]}))]
+#[case::score(json!({"type":"score","levels":["Little","Some","All"],"alert_on":{"max":1.25}}), json!({"type":"score","levels":["Little","Some","All"],"alert_on":{"max":1.25}}))]
+#[case::explicit_yes_no(json!({"type":"yes_no"}), Value::Null)]
+#[case::ten_levels(json!({"type":"score","levels":(0..10).map(|i| i.to_string()).collect::<Vec<_>>()}), json!({"type":"score","levels":(0..10).map(|i| i.to_string()).collect::<Vec<_>>(),"alert_on":{}}))]
+#[case::twenty_options(json!({"type":"choice","options":(0..20).map(|i| i.to_string()).collect::<Vec<_>>()}), json!({"type":"choice","options":(0..20).map(|i| i.to_string()).collect::<Vec<_>>(),"alert_on":[]}))]
+fn typed_signal_config_round_trips(#[case] input: Value, #[case] expected: Value) {
+    let signal: Signal = serde_json::from_value(json!({
+        "id":"custom","name":"Custom","question":"Does it match?", "answer": input
+    }))
+    .unwrap();
+    assert_eq!(serde_json::to_value(signal).unwrap()["answer"], expected);
+}
+
+#[rstest]
+#[case::choice_in(json!({"type":"choice","options":["A","B"],"alert_on":["A"]}), "A", 0.0, Some(0.8))]
+#[case::choice_out(json!({"type":"choice","options":["A","B"],"alert_on":["A"]}), "B", 0.0, None)]
+#[case::choice_empty(json!({"type":"choice","options":["A","B"]}), "A", 0.0, None)]
+#[case::score_at_min(json!({"type":"score","levels":["A","B","C"],"alert_on":{"min":0.5,"max":1.5}}), "", 0.5, Some(0.8))]
+#[case::score_at_max(json!({"type":"score","levels":["A","B","C"],"alert_on":{"min":0.5,"max":1.5}}), "", 1.5, Some(0.8))]
+#[case::score_outside(json!({"type":"score","levels":["A","B","C"],"alert_on":{"max":1.5}}), "", 1.6, None)]
+#[case::score_empty(json!({"type":"score","levels":["A","B","C"]}), "", 0.5, None)]
+fn typed_signal_matching_uses_answer_and_inclusive_bounds(
+    #[case] definition: Value,
+    #[case] choice: &str,
+    #[case] score: f64,
+    #[case] expected: Option<f64>,
+) {
+    let config: SignalConfig = serde_json::from_value(json!({
+        "model":"m","signals":[{"id":"custom","name":"Custom","question":"Does it match?","answer":definition}]
+    })).unwrap();
+    let answer = if choice.is_empty() {
+        json!({"type":"score","score":score,"confidence":0.8,"probabilities":[1.0-score/2.0,0.0,score/2.0]})
+    } else {
+        json!({"type":"choice","choice":choice,"confidence":0.8})
+    };
+    let answer = serde_json::from_value(answer).unwrap();
+    assert_eq!(
+        config.signals[0].matching_score(&config, Some(1.0), Some(&answer)),
+        expected
+    );
+    assert_eq!(
+        config.signals[0].matching_score(&config, Some(1.0), None),
+        None
+    );
+}
+
+#[rstest]
+#[case::too_few(json!({"type":"choice","options":["a"]}), None)]
+#[case::too_many_levels(json!({"type":"score","levels":(0..11).map(|i| i.to_string()).collect::<Vec<_>>()}), None)]
+#[case::too_many_options(json!({"type":"choice","options":(0..21).map(|i| i.to_string()).collect::<Vec<_>>()}), None)]
+#[case::empty(json!({"type":"choice","options":["a"," "]}), None)]
+#[case::long(json!({"type":"score","levels":["a","x".repeat(81)]}), None)]
+#[case::duplicate(json!({"type":"score","levels":["a"," a "]}), None)]
+#[case::unknown_alert_option(json!({"type":"choice","options":["a","b"],"alert_on":["c"]}), None)]
+#[case::descending_range(json!({"type":"score","levels":["a","b"],"alert_on":{"min":1,"max":0}}), None)]
+#[case::upper_bound(json!({"type":"score","levels":["a","b"],"alert_on":{"max":2}}), None)]
+#[case::negative_bound(json!({"type":"score","levels":["a","b"],"alert_on":{"min":-1}}), None)]
+#[case::with_threshold(json!({"type":"score","levels":["a","b"]}), Some(0.8))]
+fn typed_signal_validation_rejects_bad_definitions(
+    #[case] answer: Value,
+    #[case] threshold: Option<f64>,
+) {
+    assert!(serde_json::from_value::<Signal>(json!({
+        "id":"custom","name":"Custom","question":"Does it match?", "answer":answer, "threshold":threshold
+    })).is_err());
+}
+
+#[rstest]
+#[case::legacy(json!({}))]
+#[case::typed(json!({"intent":{"type":"choice","choice":"A","confidence":0.7},"completion":{"type":"score","score":1.5,"confidence":0.8,"probabilities":[0.0,0.5,0.5]}}))]
+fn saved_attempts_can_retain_typed_answers_alongside_binary_probabilities(#[case] answers: Value) {
+    let mut data = json!({"status":"classified","model":"judge","scores":{"old":0.7}});
+    if answers != json!({}) {
+        data["answers"] = answers.clone();
+    }
+    let attempt: SignalAttempt = serde_json::from_value(data).unwrap();
+    let document = serde_json::to_value(attempt).unwrap();
+    let stored: SignalData = serde_json::from_value(document.clone()).unwrap();
+    assert_eq!(stored.scores["old"], 0.7);
+    assert_eq!(json!(stored.answers), answers);
+    assert_eq!(document.get("answers").is_none(), answers == json!({}));
+}
+
+#[rstest]
 #[case::implicit(json!({}), true)]
 #[case::disabled(json!({"enabled": false}), false)]
 fn signal_activation_defaults_on_and_round_trips_off(#[case] fields: Value, #[case] enabled: bool) {
@@ -198,6 +282,7 @@ fn signal_evidence_survives_the_storage_and_public_contract() {
         name: "A".into(),
         score: data.scores["a"],
         evidence: data.evidence.get("a").cloned(),
+        answer: None,
     };
     assert_eq!(flag.evidence, Some(evidence));
     assert_eq!(

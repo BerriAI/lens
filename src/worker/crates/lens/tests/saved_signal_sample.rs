@@ -6,6 +6,10 @@ mod activity {
     pub mod support;
 }
 
+mod datasets {
+    pub mod support;
+}
+
 use activity::support::{ADMIN, Database, database};
 use lens_contract::{
     activity::ActivitySelection,
@@ -362,6 +366,54 @@ async fn preview_uses_the_current_alert_config(
     let result: Sample = response.json().await.unwrap();
     assert_eq!(result.eligible, eligible);
     assert_eq!(result.selected, eligible);
+}
+
+#[rstest]
+#[case::preview("/lens/admin/preview/sample")]
+#[case::report_plan("/lens/admin/reports/plan")]
+#[case::report_run("/lens/admin/reports")]
+#[case::investigation("/lens")]
+#[tokio::test]
+async fn binary_only_routes_reject_typed_signals(
+    #[from(datasets::support::database)]
+    #[future(awt)]
+    database: datasets::support::Database,
+    #[case] route: &str,
+) {
+    let config: SignalConfig = serde_json::from_value(json!({
+        "model":"evaluation","signals":[{
+            "id":"typed","name":"Typed","question":"Which option?",
+            "answer":{"type":"choice","options":["A","B"]}
+        }]
+    }))
+    .unwrap();
+    let server = database.serve(true).await;
+    Signals(server.store.clone())
+        .save_config(&config)
+        .await
+        .unwrap();
+    let end = chrono::Utc::now();
+    let body = match route {
+        "/lens/admin/preview/sample" => json!({"selection":{"signal_id":"typed"},"as_of":end}),
+        "/lens" => {
+            json!({"name":"Research","model":"analysis","context":"Find failed retries","enabled":false,"signal_id":"typed"})
+        }
+        _ => {
+            json!({"template":"cost","start":end - chrono::TimeDelta::hours(1),"end":end,"signal_id":"typed","budget_usd":0.25})
+        }
+    };
+    let response = reqwest::Client::new()
+        .post(format!("{}{route}", server.url))
+        .bearer_auth(datasets::support::ADMIN)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        response.json::<serde_json::Value>().await.unwrap()["detail"],
+        "Only yes/no signals can be used here"
+    );
 }
 
 #[rstest]

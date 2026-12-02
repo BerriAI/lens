@@ -46206,6 +46206,7 @@ export interface components {
         };
         /** Signal */
         Signal: {
+            answer?: components["schemas"]["SignalAnswer"];
             enabled?: boolean;
             /** Id */
             id: string;
@@ -46218,6 +46219,10 @@ export interface components {
             /** Threshold */
             threshold?: number | null;
         };
+        SignalAnswer:
+            | { type: "yes_no" }
+            | { type: "choice"; options: string[]; alert_on?: string[] }
+            | { type: "score"; levels: string[]; alert_on?: { min?: number | null; max?: number | null } };
         /** SignalConfig */
         SignalConfig: {
             /**
@@ -46254,6 +46259,7 @@ export interface components {
         };
         /** SignalFlag */
         SignalFlag: {
+            answer?: import("./worker").TypedAnswer | null;
             /** Name */
             name: string;
             /** Score */
@@ -48590,6 +48596,7 @@ export interface components {
         };
         /** TraceSignals */
         TraceSignals: {
+            answers?: import("./worker").SignalAnswerView[];
             /** Classified At */
             classified_at?: string | null;
             /**

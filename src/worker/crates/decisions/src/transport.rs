@@ -6,8 +6,10 @@ use std::{
     },
 };
 
-use lens_signals::{DecisionRequest, Decisions, DecisionsError};
+use lens_contract::signals::TypedAnswer;
+use lens_signals::{DecisionRequest, Decisions, DecisionsError, Question};
 use litellm_model_catalog::{Catalog, Mode};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
 
@@ -283,7 +285,7 @@ impl EvaluationModels {
                 retry_after_seconds,
             });
         }
-        let response: Value = serde_json::from_slice(&bytes)?;
+        let mut response: Value = serde_json::from_slice(&bytes)?;
         if deployment.config.provider == Provider::DecisionsCompatible {
             return crate::compatible::response(response, request);
         }
@@ -291,10 +293,52 @@ impl EvaluationModels {
             && response.get("answers").is_none()
             && let Some(result) = response.get("result").filter(|result| result.is_object())
         {
-            return Ok(result.clone());
+            response = result.clone();
         }
-        Ok(response)
+        native_response(response, request)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum NativeAnswer {
+    Score {
+        score: Option<f64>,
+        confidence: Option<f64>,
+        probabilities: BTreeMap<String, f64>,
+    },
+}
+
+fn native_response(mut response: Value, request: &DecisionRequest) -> Result<Value, Error> {
+    if let Some(answers) = response.get_mut("answers").and_then(Value::as_object_mut) {
+        for (id, question) in &request.questions {
+            let Question::Score { levels, .. } = question else {
+                continue;
+            };
+            let Some(NativeAnswer::Score {
+                score,
+                confidence,
+                probabilities,
+            }) = answers
+                .remove(id)
+                .and_then(|answer| serde_json::from_value(answer).ok())
+            else {
+                continue;
+            };
+            if probabilities.len() != levels.len() {
+                continue;
+            }
+            let ordered = (0..levels.len())
+                .map(|index| probabilities.get(&index.to_string()).copied())
+                .collect::<Option<Vec<_>>>();
+            if let Some(answer) = ordered.and_then(|probabilities| {
+                TypedAnswer::from_distribution(probabilities, levels.len(), confidence, score)
+            }) {
+                answers.insert(id.clone(), serde_json::to_value(answer)?);
+            }
+        }
+    }
+    Ok(response)
 }
 
 impl Decisions for EvaluationModels {

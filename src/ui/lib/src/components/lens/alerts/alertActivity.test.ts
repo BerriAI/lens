@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SignalOverview } from "../model/types";
-import { alertActivity, HOUR_MS } from "./alertActivity";
+import { alertActivity, alertAnswer, HOUR_MS } from "./alertActivity";
 
 const since = new Date("2026-01-01T00:00:00Z").getTime();
 const timeout = { signal_id: "timeout", name: "Timeout", score: 0.9 };
@@ -16,6 +16,40 @@ const overview = (matches: SignalOverview["matches"]): SignalOverview => ({
 });
 
 describe("alert activity", () => {
+  it("renders typed alert answers instead of their confidence percentages", () => {
+    expect(
+      alertAnswer({
+        ...timeout,
+        answer: { type: "choice", choice: "wrong tool", confidence: 0.9 },
+      }),
+    ).toBe("wrong tool");
+    const levels = ["nothing usable", "started", "partly done", "mostly done", "fully done"];
+    const flag = {
+      signal_id: "completion",
+      name: "Completeness",
+      score: 0.8,
+      answer: {
+        type: "score" as const,
+        score: 3.2,
+        confidence: 0.8,
+        probabilities: [0, 0, 0, 0.8, 0.2],
+      },
+    };
+    expect(
+      alertAnswer(flag, {
+        signals: [
+          {
+            id: flag.signal_id,
+            name: flag.name,
+            question: "How complete?",
+            answer: { type: "score", levels },
+          },
+        ],
+      }),
+    ).toBe("3.2 / 4 · mostly done");
+    expect(alertAnswer(flag)).toBe("3.2 / 4");
+    expect(alertAnswer(timeout)).toBeUndefined();
+  });
   it("keeps separate rules of the same kind distinct in filters and counts", () => {
     const rule = {
       kind: "run_duration" as const,

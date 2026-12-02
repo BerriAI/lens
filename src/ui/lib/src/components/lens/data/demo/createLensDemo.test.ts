@@ -13,7 +13,11 @@ describe("Lens demo data", () => {
       }) }],
     });
     expect(cases).toHaveLength(1);
-    expect(cases[0]).toMatchObject({ expected: "Ask for the order number", source: { trace_id: "" }, reply: "" });
+    expect(cases[0]).toMatchObject({
+      expected: "Ask for the order number",
+      source: { trace_id: "" },
+      reply: "",
+    });
   });
 
   it("opens seeded eval runs after a reload with the same case results", async () => {
@@ -35,6 +39,14 @@ describe("Lens demo data", () => {
       expect(traceSignals[0].flags).toEqual(match.flags);
       const trace = await services.traces.trace(match.trace_id);
       for (const flag of match.flags ?? []) {
+        if (flag.answer) {
+          expect(traceSignals[0].answers).toContainEqual({
+            signal_id: flag.signal_id,
+            name: flag.name,
+            answer: flag.answer,
+          });
+          continue;
+        }
         expect(trace.spans.some((span) => span.span_id === flag.evidence?.span_id)).toBe(true);
         const detail = await services.traces.span(match.trace_id, flag.evidence!.span_id);
         expect(detail.output).toContain(flag.evidence!.quote);
@@ -67,9 +79,9 @@ describe("Lens demo data", () => {
 
     expect((await lens.signalConfig()).signals.find((signal) => signal.id === id)?.enabled).toBe(false);
     expect((await lens.signalOverview()).matches).not.toContainEqual(match);
-    expect(await traces.signals([{ trace_id: match.trace_id, trace_ref: match.trace_ref ?? "" }])).toEqual([
-      expect.objectContaining({ status: "unclassified", flags: [] }),
-    ]);
+    const [result] = await traces.signals([{ trace_id: match.trace_id, trace_ref: match.trace_ref ?? "" }]);
+    expect(result.flags ?? []).not.toContainEqual(expect.objectContaining({ signal_id: id }));
+    expect(result.answers ?? []).not.toContainEqual(expect.objectContaining({ signal_id: id }));
   });
 
   it("links every finding to the quoted original step and assessed run", () => {

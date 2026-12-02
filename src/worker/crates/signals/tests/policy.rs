@@ -32,6 +32,34 @@ fn key_uses_canonical_unicode_json_without_names_or_threshold() {
         )
     );
     assert_eq!(config_key(&config), expected);
+    let mut explicit = json!(config);
+    explicit["signals"][0]["answer"] = json!({"type":"yes_no"});
+    assert_eq!(
+        config_key(&serde_json::from_value(explicit).unwrap()),
+        expected
+    );
+}
+
+#[rstest]
+#[case::choice_alert(json!({"type":"choice","options":["A","B"]}), json!({"type":"choice","options":["A","B"],"alert_on":["B"]}), true)]
+#[case::choice_option(json!({"type":"choice","options":["A","B"]}), json!({"type":"choice","options":["A","C"]}), false)]
+#[case::score_bounds(json!({"type":"score","levels":["A","B"]}), json!({"type":"score","levels":["A","B"],"alert_on":{"max":0.5}}), true)]
+#[case::score_reordered(json!({"type":"score","levels":["A","B"]}), json!({"type":"score","levels":["B","A"]}), false)]
+#[case::type_changed(json!({"type":"choice","options":["A","B"]}), json!({"type":"score","levels":["A","B"]}), false)]
+fn typed_fingerprint_tracks_primary_questions_only(
+    config: SignalConfig,
+    #[case] before: Value,
+    #[case] after: Value,
+    #[case] unchanged: bool,
+) {
+    let mut config = json!(config);
+    config["signals"][0]["answer"] = before;
+    let original = config_key(&serde_json::from_value(config.clone()).unwrap());
+    config["signals"][0]["answer"] = after;
+    assert_eq!(
+        original == config_key(&serde_json::from_value(config).unwrap()),
+        unchanged
+    );
 }
 
 #[rstest]
@@ -198,6 +226,60 @@ fn projection_keeps_status_model_and_time(
     assert!(result.flags.is_empty());
     assert_eq!(result.trace_id, identity.trace_id);
     assert_eq!(result.trace_ref, identity.trace_ref);
+}
+
+#[rstest]
+#[case::matched(2.0, "classified", json!(["score", "binary"]))]
+#[case::unmatched(0.5, "classified", json!(["binary"]))]
+#[case::partial_failure(0.5, "failed", json!([]))]
+fn projection_includes_unmatched_typed_answers_and_sorts_flags(
+    identity: TraceIdentity,
+    now: DateTime<Utc>,
+    #[case] score: f64,
+    #[case] status: &str,
+    #[case] flags: Value,
+) {
+    let config: SignalConfig = serde_json::from_value(json!({"model":"m","signals":[
+        {"id":"binary","name":"Binary","question":"Did it work?","threshold":0.6},
+        {"id":"score","name":"Score","question":"How complete?","answer":{"type":"score","levels":["A","B","C"],"alert_on":{"min":1.0}}},
+        {"id":"disabled","name":"Disabled","question":"Which option?","enabled":false,"answer":{"type":"choice","options":["A","B"],"alert_on":["A"]}}
+    ]})).unwrap();
+    let answer = json!({"type":"score","score":score,"confidence":0.9,"probabilities":[1.0-score/2.0,0.0,score/2.0]});
+    let row = StoredTraceSignal {
+        trace_id: identity.trace_id.clone(),
+        trace_ref: identity.trace_ref.clone(),
+        config_key: config_key(&config),
+        span_count: 1,
+        claimed_until: None,
+        classified_at: Some(now),
+        data: json!({"status":status,"scores":{"binary":0.7},"answers":{
+            "score":answer, "disabled":{"type":"choice","choice":"A","confidence":0.99}
+        }}),
+    };
+    let result = trace_signals(&identity, Some(&row), &config).unwrap();
+    assert_eq!(
+        json!(result.answers),
+        json!([{"signal_id":"score","name":"Score","answer":answer}])
+    );
+    assert_eq!(
+        json!(
+            result
+                .flags
+                .iter()
+                .map(|flag| &flag.signal_id)
+                .collect::<Vec<_>>()
+        ),
+        flags
+    );
+    if let Some(flag) = result
+        .flags
+        .first()
+        .filter(|flag| flag.signal_id == "score")
+    {
+        assert_eq!(json!(flag.answer), answer);
+        assert_eq!(flag.score, 0.9);
+        assert!(flag.evidence.is_none());
+    }
 }
 
 #[rstest]

@@ -3,20 +3,23 @@ import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import { useTraceSignalState } from "../traces/list/useTraceSignals";
 import type { OpenTraceRouting } from "../traces/routing";
-import { ruleDetail, type AlertActivity } from "./alertActivity";
+import type { SignalConfig } from "../model/types";
+import { alertAnswer, ruleDetail, type AlertActivity } from "./alertActivity";
 
 export function AlertEvidence({
   accessToken,
   selected,
+  signalConfig,
   onOpenTrace,
   onOpenSignal,
 }: {
   accessToken: string;
   selected: AlertActivity["hits"][number];
+  signalConfig?: SignalConfig;
   onOpenTrace: OpenTraceRouting["openTrace"];
   onOpenSignal: OpenTraceRouting["openSignal"];
 }) {
-  const result = useTraceSignalState(accessToken, selected.trace, !selected.rule);
+  const result = useTraceSignalState(accessToken, selected.trace, !selected.rule && !selected.flag.answer);
   const current =
     result?.status === "ready"
       ? result.signals.flags?.find((flag) => flag.signal_id === selected.flag.signal_id)
@@ -28,11 +31,14 @@ export function AlertEvidence({
         <span>
           {selected.rule ? (
             "Rule matched"
+          ) : flag.answer ? (
+            alertAnswer(flag, signalConfig)
           ) : (
             <>
-              {new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(
-                flag.score,
-              )}{" "}
+              {new Intl.NumberFormat(undefined, {
+                style: "percent",
+                maximumFractionDigits: 1,
+              }).format(flag.score)}{" "}
               score
             </>
           )}
@@ -52,7 +58,7 @@ export function AlertEvidence({
               : "A model span reported an error. Open the trace to inspect the failed call."}
           </p>
         </div>
-      ) : result?.status === "pending" ? (
+      ) : flag.answer ? null : result?.status === "pending" ? (
         <Skeleton aria-label="Loading alert evidence" className="h-24 w-full" />
       ) : current?.evidence?.quote ? (
         <blockquote className="border-l-2 border-primary bg-muted/30 px-4 py-3 text-sm leading-7 whitespace-pre-wrap wrap-anywhere">
@@ -72,8 +78,12 @@ export function AlertEvidence({
       <div className="mt-6 border-t pt-5">
         <Button
           onClick={() => {
-            const ref = { traceId: selected.trace.trace_id, traceRef: selected.trace.trace_ref };
+            const ref = {
+              traceId: selected.trace.trace_id,
+              traceRef: selected.trace.trace_ref,
+            };
             if (selected.rule) onOpenTrace(ref, selected.rule.span_id ?? undefined);
+            else if (flag.answer) onOpenTrace(ref);
             else onOpenSignal(ref, flag);
           }}
         >

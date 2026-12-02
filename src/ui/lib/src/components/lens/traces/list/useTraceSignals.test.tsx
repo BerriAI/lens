@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { TracesApiContext, type TracesApi } from "../api";
 import type { TraceSignals, TraceSummary } from "../types";
-import { signalPollInterval, useTraceSignals } from "./useTraceSignals";
+import { isFlagged, signalPollInterval, typedSignalAnswers, useTraceSignals } from "./useTraceSignals";
 
 const run = (trace_id: string): TraceSummary => ({ trace_id, trace_ref: "" }) as TraceSummary;
 
@@ -28,6 +28,21 @@ describe("signalPollInterval", () => {
 });
 
 describe("useTraceSignals", () => {
+  it("keeps a stored typed answer visible without marking the trace flagged", () => {
+    const answer = {
+      signal_id: "intent",
+      name: "Intent",
+      answer: { type: "choice" as const, choice: "Review", confidence: 0.9 },
+    };
+    const result = {
+      ...signals("a", "classified"),
+      flags: [],
+      answers: [answer],
+    };
+    expect(typedSignalAnswers(result)).toEqual([answer]);
+    expect(isFlagged({ status: "ready", signals: result })).toBe(false);
+    expect(typedSignalAnswers(signals("legacy", "failed"))).toEqual([]);
+  });
   it("keeps showing known results while a new run is added to the list", async () => {
     const gate = { release: (): void => undefined };
     const api = {
@@ -37,7 +52,9 @@ describe("useTraceSignals", () => {
         return traces.map((trace) => signals(trace.trace_id, "classified"));
       }),
     } as unknown as TracesApi;
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     const wrapper = ({ children }: PropsWithChildren) => (
       <QueryClientProvider client={client}>
         <TracesApiContext.Provider value={api}>{children}</TracesApiContext.Provider>

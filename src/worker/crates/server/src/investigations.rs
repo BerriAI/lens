@@ -56,6 +56,12 @@ pub trait InvestigationAccess: Send + Sync {
         settings: &LensSettings,
         scope: &Scope,
     ) -> impl Future<Output = Result<(), InvestigationAccessError>> + Send;
+    fn validate_signal(
+        &self,
+        _settings: &LensSettings,
+    ) -> impl Future<Output = Result<(), InvestigationAccessError>> + Send {
+        async { Ok(()) }
+    }
 }
 
 struct App<R, D, A> {
@@ -252,6 +258,7 @@ async fn create<R: SessionRepository, D: LensRepository, A: InvestigationAccess>
     )?;
     let scope = investigator_scope(&identity, true)?;
     validate_selection(&settings)?;
+    app.access.validate_signal(&settings).await?;
     app.access.validate_model(&settings, &identity).await?;
     app.access.validate_workers(&settings, &scope).await?;
     let lens = lens_investigations::create_lens(
@@ -291,6 +298,7 @@ async fn update<R: SessionRepository, D: LensRepository, A: InvestigationAccess>
     let scope = scope(&identity, true)?;
     let lens = get_lens(&app.repository, &id, &scope).await?;
     validate_selection(&settings)?;
+    app.access.validate_signal(&settings).await?;
     if settings.model != lens.settings.model || (settings.enabled && !lens.settings.enabled) {
         app.access.validate_model(&settings, &identity).await?;
     }
@@ -333,6 +341,7 @@ async fn run<R: SessionRepository, D: LensRepository, A: InvestigationAccess>(
     let lens = get_lens(&app.repository, &id, &scope).await?;
     let settings = request.settings.as_ref().unwrap_or(&lens.settings);
     validate_selection(settings)?;
+    app.access.validate_signal(settings).await?;
     app.access.validate_model(settings, &identity).await?;
     app.access.validate_workers(settings, &lens.scope).await?;
     let now = Utc::now();
@@ -513,14 +522,13 @@ async fn watch_all<R: SessionRepository, D: LensRepository, A: InvestigationAcce
             enabled: true,
             ..lens.settings.clone()
         };
-        let check = match validate_selection(&settings) {
-            Ok(()) => app
-                .access
-                .validate_model(&settings, &identity)
-                .await
-                .map_err(InvestigationError::from),
-            Err(error) => Err(error),
-        };
+        let check = async {
+            validate_selection(&settings)?;
+            app.access.validate_signal(&settings).await?;
+            app.access.validate_model(&settings, &identity).await?;
+            Ok::<(), InvestigationError>(())
+        }
+        .await;
         match check {
             Ok(()) => ready.push(lens.id),
             Err(error) => skipped.push(WatchSkipped {

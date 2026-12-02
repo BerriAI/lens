@@ -47,6 +47,8 @@ enum Error {
     NotFound,
     #[error("{0}")]
     Invalid(&'static str),
+    #[error(transparent)]
+    SignalSelection(crate::Error),
     #[error("Report storage is unavailable. Try again.")]
     Storage(#[from] litellm_storage_clickhouse::Error),
     #[error("The report could not be read")]
@@ -62,6 +64,7 @@ impl IntoResponse for Error {
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::SignalSelection(error) => error.status(),
             Self::Busy => StatusCode::TOO_MANY_REQUESTS,
             Self::Storage(_) | Self::Json(_) => StatusCode::SERVICE_UNAVAILABLE,
         };
@@ -360,6 +363,7 @@ async fn plan<R: SessionRepository>(
 ) -> Result<Json<Plan>, Error> {
     authorize(&app, &headers, Method::POST).await?;
     request.validate(Utc::now())?;
+    validate_signal(&app.source, &request).await?;
     let _slot = app.slots.plan()?;
     let (plan, _) = prepare(&app, &request).await;
     Ok(Json(plan))
@@ -373,6 +377,7 @@ async fn create<R: SessionRepository + 'static>(
     authorize(&app, &headers, Method::POST).await?;
     let now = Utc::now();
     request.validate(now)?;
+    validate_signal(&app.source, &request).await?;
     let slot = app.slots.run()?;
     let id = Uuid::new_v4();
     let summary = Summary {
@@ -425,6 +430,16 @@ async fn create<R: SessionRepository + 'static>(
         }
     });
     Ok((StatusCode::ACCEPTED, Json(summary)))
+}
+
+async fn validate_signal(source: &SourceReader, request: &Request) -> Result<(), Error> {
+    if let Some(id) = &request.signal_id {
+        source
+            .validate_binary_signal(id)
+            .await
+            .map_err(Error::SignalSelection)?;
+    }
+    Ok(())
 }
 
 async fn with_heartbeat<T>(
@@ -569,6 +584,10 @@ async fn prepare<R: SessionRepository>(
         .await;
     let (metrics, sample) = match data {
         Ok(data) => data,
+        Err(crate::Error::BinarySignalOnly) => {
+            plan.issue = Some("Only yes/no signals can be used here");
+            return (plan, None);
+        }
         Err(crate::Error::InvalidRequest) if request.signal_id.is_some() => {
             plan.issue = Some("That signal is unavailable. Choose an enabled signal.");
             return (plan, None);

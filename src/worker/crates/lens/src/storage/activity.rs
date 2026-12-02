@@ -7,7 +7,10 @@ use lens_contract::{
 use lens_server::activity::{ActivityReadError, ActivityReader, PreviewWindow};
 
 fn failure(error: crate::Error) -> ActivityReadError {
-    ActivityReadError(Box::new(error))
+    match error {
+        crate::Error::BinarySignalOnly => ActivityReadError::Rejected(error.to_string()),
+        error => ActivityReadError::Unavailable(Box::new(error)),
+    }
 }
 
 impl ActivityReader for SourceReader {

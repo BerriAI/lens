@@ -58,14 +58,21 @@ impl SourceReader {
             .get_config()
             .await
             .map_err(|_| Error::Unavailable)?;
-        Ok(config
-            .enabled_signals()
-            .find(|signal| signal.id == signal_id && !signal.effective_model(&config).is_empty())
+        let signal = config.signals.iter().find(|signal| signal.id == signal_id);
+        if signal.is_some_and(|signal| !signal.answer.is_yes_no()) {
+            return Err(Error::BinarySignalOnly);
+        }
+        Ok(signal
+            .filter(|signal| signal.enabled && !signal.effective_model(&config).is_empty())
             .map(|signal| SignalSelection {
                 signal_id: signal_id.to_owned(),
                 signal_config: config_key(&config),
                 signal_threshold: signal.effective_threshold(&config),
             }))
+    }
+
+    pub(crate) async fn validate_binary_signal(&self, signal_id: &str) -> Result<(), Error> {
+        self.signal_selection(signal_id).await.map(|_| ())
     }
 
     pub(super) async fn saved_signal_sample(

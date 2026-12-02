@@ -201,6 +201,45 @@ async fn gateway_selects_evidence_and_scores_in_one_request(mut request: Decisio
 }
 
 #[rstest]
+#[case::out_of_order(json!([{"value":2,"label":"High","probability":0.5},{"value":0,"label":"Low","probability":0.25},{"value":1,"label":"Middle","probability":0.25}]), json!({"type":"score","score":1.25,"confidence":0.7,"probabilities":[0.25,0.25,0.5]}))]
+#[case::duplicate_index(json!([{"value":0,"probability":0.25},{"value":0,"probability":0.25},{"value":2,"probability":0.5}]), Value::Null)]
+#[tokio::test]
+async fn gateway_score_sends_ordered_levels_and_normalizes_indexed_probabilities(
+    mut request: DecisionRequest,
+    #[case] probabilities: Value,
+    #[case] expected: Value,
+) {
+    request.questions.insert(
+        "completion".into(),
+        Question::Score {
+            instructions: "How complete is the task?".into(),
+            levels: vec!["Low".into(), "Middle".into(), "High".into()],
+        },
+    );
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/gateway/v1/decisions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"answers":[
+            {"type":"score","name":"completion","score":1.26,"confidence":0.7,"probabilities":probabilities},
+            {"type":"predicate","name":"frustration","probability":0.9}
+        ]})))
+        .expect(1)
+        .mount(&server).await;
+    let result = client(&server).evaluate(&request).await.unwrap();
+    assert_eq!(result["answers"]["completion"], expected);
+    assert_eq!(result["answers"]["frustration"]["noul"], 0.9);
+    let received = server.received_requests().await.unwrap();
+    let body: Value = received[0].body_json().unwrap();
+    assert_eq!(
+        body["questions"][0],
+        json!({
+            "type":"score","name":"completion","instructions":"How complete is the task?",
+            "levels":[{"label":"Low"},{"label":"Middle"},{"label":"High"}]
+        })
+    );
+}
+
+#[rstest]
 #[case::refusal(json!({"type":"refusal","name":"evidence_frustration"}))]
 #[case::unknown_passage(json!({"type":"choice","name":"evidence_frustration","choice":"made_up","confidence":0.9}))]
 #[case::bad_confidence(json!({"type":"choice","name":"evidence_frustration","choice":"passage_0","confidence":2}))]

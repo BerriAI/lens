@@ -9,8 +9,8 @@ use futures_util::future::join_all;
 use lens_contract::{
     investigations::Scope,
     signals::{
-        NoulAnswer, Signal, SignalAttempt, SignalAttemptStatus, SignalConfig, SignalEvidence,
-        SignalFailure, SignalModelFailure, SignalStep,
+        NoulAnswer, Signal, SignalAnswer, SignalAttempt, SignalAttemptStatus, SignalConfig,
+        SignalEvidence, SignalFailure, SignalModelFailure, SignalStep, TypedAnswer,
     },
     worker::Execution,
 };
@@ -39,6 +39,15 @@ pub enum Question {
         instructions: String,
         criteria: BTreeMap<String, Option<String>>,
     },
+    Score {
+        instructions: String,
+        #[serde(rename = "criteria")]
+        levels: Vec<String>,
+    },
+}
+
+pub fn is_evidence_question(id: &str) -> bool {
+    id.starts_with("__evidence_")
 }
 
 #[derive(Clone, Debug)]
@@ -282,6 +291,50 @@ fn score(value: &Value) -> Option<f64> {
         .map(|NoulAnswer::Noul { noul }| noul)
 }
 
+fn primary_question(signal: &Signal) -> Question {
+    let instructions = signal.question.clone();
+    match &signal.answer {
+        SignalAnswer::YesNo => Question::Noul { instructions },
+        SignalAnswer::Choice { options, .. } => Question::Choice {
+            instructions,
+            criteria: options
+                .iter()
+                .cloned()
+                .map(|option| (option, None))
+                .collect(),
+        },
+        SignalAnswer::Score { levels, .. } => Question::Score {
+            instructions,
+            levels: levels.clone(),
+        },
+    }
+}
+
+fn typed_answer(value: &Value, definition: &SignalAnswer) -> Option<TypedAnswer> {
+    let answer: TypedAnswer = serde_json::from_value(value.clone()).ok()?;
+    match (&answer, definition) {
+        (TypedAnswer::Choice { choice, confidence }, SignalAnswer::Choice { options, .. })
+            if options.contains(choice) && (0.0..=1.0).contains(confidence) =>
+        {
+            Some(answer)
+        }
+        (
+            TypedAnswer::Score {
+                score,
+                confidence,
+                probabilities,
+            },
+            SignalAnswer::Score { levels, .. },
+        ) => TypedAnswer::from_distribution(
+            probabilities.clone(),
+            levels.len(),
+            Some(*confidence),
+            Some(*score),
+        ),
+        _ => None,
+    }
+}
+
 #[derive(Deserialize)]
 struct Output {
     answers: BTreeMap<String, Value>,
@@ -339,15 +392,8 @@ async fn score_response(
         match completion.complete(request).await {
             Ok(value) => return Ok((output(value)?, scores_only, partial)),
             Err(DecisionsError::Context) => {
-                if !scores_only
-                    && request
-                        .questions
-                        .values()
-                        .any(|question| matches!(question, Question::Choice { .. }))
-                {
-                    request
-                        .questions
-                        .retain(|_, question| matches!(question, Question::Noul { .. }));
+                if !scores_only && request.questions.keys().any(|id| is_evidence_question(id)) {
+                    request.questions.retain(|id, _| !is_evidence_question(id));
                     scores_only = true;
                 } else if shrink_state(&mut request.state) {
                     partial = true;
@@ -375,7 +421,7 @@ async fn attempt(
     let mut pending = signals
         .iter()
         .enumerate()
-        .filter(|_| !choices.is_empty())
+        .filter(|(_, signal)| signal.answer.is_yes_no() && !choices.is_empty())
         .map(|(index, _)| (index, choices.clone()))
         .collect::<BTreeMap<_, _>>();
     let mut request = DecisionRequest {
@@ -385,12 +431,7 @@ async fn attempt(
             .iter()
             .enumerate()
             .flat_map(|(index, signal)| {
-                let score = (
-                    signal.id.clone(),
-                    Question::Noul {
-                        instructions: signal.question.clone(),
-                    },
-                );
+                let score = (signal.id.clone(), primary_question(signal));
                 let evidence = pending.get(&index).map(|choices| {
                     (
                         evidence_question_id(index),
@@ -411,6 +452,7 @@ async fn attempt(
     }
     let scores = signals
         .iter()
+        .filter(|signal| signal.answer.is_yes_no())
         .filter_map(|signal| {
             response
                 .answers
@@ -419,7 +461,14 @@ async fn attempt(
                 .map(|score| (signal.id.clone(), score))
         })
         .collect::<BTreeMap<_, _>>();
-    let complete = scores.len() == signals.len();
+    let answers = signals
+        .iter()
+        .filter_map(|signal| {
+            let value = response.answers.get(&signal.id)?;
+            typed_answer(value, &signal.answer).map(|answer| (signal.id.clone(), answer))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let complete = scores.len() + answers.len() == signals.len();
     let mut evidence = BTreeMap::new();
     let mut evidence_error = None;
     while !pending.is_empty() {
@@ -480,12 +529,15 @@ async fn attempt(
             SignalAttemptStatus::Failed
         },
         scores,
+        answers,
         evidence,
         model: model.into(),
         error: if complete {
             String::new()
-        } else {
+        } else if signals.iter().all(|signal| signal.answer.is_yes_no()) {
             "Decisions response omitted a configured noul answer".into()
+        } else {
+            "Decisions response omitted a valid configured signal answer".into()
         },
         failure: evidence_error
             .as_ref()
@@ -534,6 +586,7 @@ fn failed_attempt(model: &str, error: &Error) -> SignalAttempt {
         partial: false,
         status: SignalAttemptStatus::Failed,
         scores: BTreeMap::new(),
+        answers: BTreeMap::new(),
         evidence: BTreeMap::new(),
         model: model.into(),
         error: error.to_string(),
@@ -580,6 +633,7 @@ pub(crate) async fn classify_with_previous(
                     partial: false,
                     status: SignalAttemptStatus::Classified,
                     scores: BTreeMap::new(),
+                    answers: BTreeMap::new(),
                     evidence: BTreeMap::new(),
                     model: model.into(),
                     error: String::new(),
@@ -595,6 +649,7 @@ pub(crate) async fn classify_with_previous(
         partial: false,
         status: SignalAttemptStatus::Failed,
         scores: BTreeMap::new(),
+        answers: BTreeMap::new(),
         evidence: BTreeMap::new(),
         model: model.into(),
         error: String::new(),
@@ -627,6 +682,7 @@ pub(crate) async fn classify_with_previous(
             combined.model_failures.remove(model);
             combined.partial |= result.partial;
             combined.scores.extend(result.scores);
+            combined.answers.extend(result.answers);
             combined.evidence.extend(result.evidence);
         } else {
             tracing::warn!(model, reason = %result.error, "Lens signal model group failed");
@@ -639,7 +695,7 @@ pub(crate) async fn classify_with_previous(
             );
         }
     }
-    combined.status = if combined.scores.is_empty() {
+    combined.status = if combined.scores.is_empty() && combined.answers.is_empty() {
         SignalAttemptStatus::Failed
     } else {
         SignalAttemptStatus::Classified
