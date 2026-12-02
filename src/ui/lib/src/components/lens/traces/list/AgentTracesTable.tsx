@@ -22,7 +22,8 @@ import { copyToClipboard } from "../../../../utils/dataUtils";
 
 import { SpanIcon } from "../ui/SpanIcon";
 import type { TraceFindingState } from "./useTraceFindings";
-import { flaggedSignals, isFlagged, type TraceSignalState } from "./useTraceSignals";
+import { flaggedSignals, isFlagged, typedSignalAnswers, type TraceSignalState } from "./useTraceSignals";
+import type { SignalConfig } from "../../model/types";
 import { LOW_SCORE, isLowFeedback, type TraceFeedbackState } from "./useTraceFeedback";
 import { SignalPills } from "../ui/SignalPills";
 import { FrameworkLogo, traceFramework } from "../ui/TraceFramework";
@@ -38,6 +39,7 @@ interface AgentTracesTableProps {
   feedback?: ReadonlyMap<string, TraceFeedbackState>;
   canViewFindings?: boolean;
   signals?: ReadonlyMap<string, TraceSignalState>;
+  signalConfig?: SignalConfig;
   showSignals?: boolean;
   signalsColumn?: boolean;
   onSetUpSignals?: () => void;
@@ -107,6 +109,7 @@ const SignalsContext = createContext<ReadonlyMap<string, TraceSignalState>>(new 
 const NO_SIGNALS: ReadonlyMap<string, TraceSignalState> = new Map();
 const SignalSetupContext = createContext<{
   configured: boolean;
+  config?: SignalConfig;
   onSetUp?: () => void;
   onOpen?: (run: TraceSummary, flag: SignalFlag) => void;
 }>({ configured: false });
@@ -231,7 +234,7 @@ const mutedCell = (label: string, title: string) => (
 );
 
 function SignalsCell({ run }: { run: TraceSummary }) {
-  const { configured, onOpen } = useContext(SignalSetupContext);
+  const { configured, config, onOpen } = useContext(SignalSetupContext);
   const state = useContext(SignalsContext).get(runKey(run));
   const muted = mutedCell;
   if (!configured) return muted("-", "Signals are not set up");
@@ -242,9 +245,11 @@ function SignalsCell({ run }: { run: TraceSummary }) {
     return <span title="Lens does not check its own model calls" />;
   if (status === "unclassified" || status === "pending")
     return muted("Checking", "The System 1 model is checking this run");
-  if (status === "failed") return muted("Not checked", "The System 1 model could not check this run");
   const flags = flaggedSignals(state.signals);
-  if (!flags.length)
+  const answers = typedSignalAnswers(state.signals);
+  if (!flags.length && !answers.length && status === "failed")
+    return muted("Not checked", "The System 1 model could not check this run");
+  if (!flags.length && !answers.length)
     return state.signals.partial ? (
       muted("Partial check", "Some signal checks could not be completed")
     ) : (
@@ -254,6 +259,8 @@ function SignalsCell({ run }: { run: TraceSummary }) {
     <div title={state.signals.partial ? "Some signal checks could not be completed" : undefined}>
       <SignalPills
         flags={flags}
+        answers={answers}
+        config={config}
         className="overflow-hidden"
         onSelect={onOpen ? (flag) => onOpen(run, flag) : undefined}
       />
@@ -547,6 +554,7 @@ export function AgentTracesTable({
   feedback,
   canViewFindings = true,
   signals = NO_SIGNALS,
+  signalConfig,
   showSignals = false,
   signalsColumn = showSignals,
   onSetUpSignals,
@@ -595,6 +603,7 @@ export function AgentTracesTable({
             <SignalSetupContext.Provider
               value={{
                 configured: showSignals,
+                config: signalConfig,
                 onSetUp: onSetUpSignals,
                 onOpen: onOpenSignal,
               }}

@@ -1,15 +1,77 @@
 import { describe, expect, it } from "vitest";
 
 import { SIGNAL_LIBRARY } from "../../model/signals";
-import { configFrom, draftFrom, draftProblems, newRow, signalIds } from "./signalDraft";
+import { configFrom, draftFrom, draftProblems, newRow, signalIds, type DraftAnswer } from "./signalDraft";
 
 const saved = {
   model: "jev",
   threshold: 0.5,
-  signals: [{ id: "user_frustration", name: "User frustration", question: "Is the user frustrated?" }],
+  signals: [
+    {
+      id: "user_frustration",
+      name: "User frustration",
+      question: "Is the user frustrated?",
+    },
+  ],
 };
 
 describe("signal drafts", () => {
+  it("trims choice labels and keeps alert selections on the edited labels", () => {
+    const draft = draftFrom(saved);
+    const row = {
+      ...draft.rows[0],
+      thresholdPercent: 80,
+      answer: {
+        type: "choice" as const,
+        options: [
+          { label: " A ", alert: true },
+          { label: "B", alert: false },
+        ],
+      },
+    };
+    const next = { ...draft, rows: [row] };
+    expect(draftProblems(next).any).toBe(false);
+    expect(configFrom(next).signals).toEqual([
+      {
+        ...saved.signals[0],
+        answer: { type: "choice", options: ["A", "B"], alert_on: ["A"] },
+      },
+    ]);
+  });
+
+  it.each<[DraftAnswer, string]>([
+    [{ type: "choice", options: [] }, "Use 2 to 20 options"],
+    [
+      {
+        type: "choice",
+        options: Array.from({ length: 21 }, (_, index) => ({
+          label: String(index),
+          alert: false,
+        })),
+      },
+      "Use 2 to 20 options",
+    ],
+    [
+      {
+        type: "score",
+        levels: Array.from({ length: 11 }, (_, index) => String(index)),
+      },
+      "Use 2 to 10 levels",
+    ],
+    [{ type: "score", levels: ["A", " A "] }, "Use unique labels of 1 to 80 characters"],
+    [{ type: "score", levels: ["A", " "] }, "Use unique labels of 1 to 80 characters"],
+    [{ type: "score", levels: ["A", "界".repeat(81)] }, "Use unique labels of 1 to 80 characters"],
+    [{ type: "score", levels: ["A", "B"], min: 1, max: 0 }, "Use an ordered range from 0 to 1"],
+    [{ type: "score", levels: ["A", "B"], max: 1.5 }, "Use an ordered range from 0 to 1"],
+  ])("rejects invalid typed answers: %j", (answer, message) => {
+    const draft = draftFrom(saved);
+    expect(
+      draftProblems({
+        ...draft,
+        rows: [{ ...draft.rows[0], answer }],
+      }).rows.get("user_frustration")?.answer,
+    ).toBe(message);
+  });
   it("preserves signal counts and text beyond the former limits", () => {
     const config = {
       model: "jev",
@@ -30,11 +92,17 @@ describe("signal drafts", () => {
   });
 
   it("round-trips an override and validates its threshold independently of the default", () => {
-    const customized = { ...saved, signals: [{ ...saved.signals[0], model: "judge", threshold: 0.645 }] };
+    const customized = {
+      ...saved,
+      signals: [{ ...saved.signals[0], model: "judge", threshold: 0.645 }],
+    };
     const draft = draftFrom(customized);
     expect(configFrom(draft)).toEqual(customized);
     expect(draftProblems(draft).any).toBe(false);
-    const invalid = draftProblems({ ...draft, rows: [{ ...draft.rows[0], thresholdPercent: 96 }] });
+    const invalid = draftProblems({
+      ...draft,
+      rows: [{ ...draft.rows[0], thresholdPercent: 96 }],
+    });
     expect(invalid.threshold).toBeUndefined();
     expect(invalid.any).toBe(true);
     expect(invalid.rows.get("user_frustration")?.threshold).toBe("Use a number from 5 to 95");

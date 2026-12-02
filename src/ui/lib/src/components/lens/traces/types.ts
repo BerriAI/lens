@@ -40,6 +40,7 @@ export type TraceFindingsRequest =
 export type TraceFindingCount = components["schemas"]["TraceFindingCount"];
 export type TraceSignals = WorkerTraceSignals;
 export type SignalFlag = NonNullable<TraceSignals["flags"]>[number];
+export type SignalAnswerView = NonNullable<TraceSignals["answers"]>[number];
 export type TraceFeedback = components["schemas"]["TraceFeedback"];
 export type Feedback = components["schemas"]["Feedback"];
 export type TraceFeedbackRequest =

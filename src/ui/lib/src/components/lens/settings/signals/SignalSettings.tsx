@@ -183,9 +183,9 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   const addingSignal = Boolean(selectedRow && !selectedRow.id);
   const saveRows = (rows: readonly SignalRow[]) => save.mutate(configFrom({ ...draft, rows }));
   const pick = (signal: (typeof SIGNAL_LIBRARY)[number], selected: boolean) => {
-    const existing = draft.rows.find((row) => row.question === signal.question);
+    const existing = draft.rows.find((row) => !row.answer && row.question === signal.question);
     if (!selected) {
-      saveRows(draft.rows.filter((row) => row.question !== signal.question));
+      saveRows(draft.rows.filter((row) => row.answer || row.question !== signal.question));
       return;
     }
     if (existing) return;
@@ -339,14 +339,14 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
           <SignalEditor
             row={selectedRow}
             defaults={draft}
-            custom={!LIBRARY_QUESTIONS.has(selectedRow.question)}
+            custom={!!selectedRow.answer || !LIBRARY_QUESTIONS.has(selectedRow.question)}
             options={options}
             loading={details.isPending || save.isPending}
             unavailable={Boolean(selectedRow.model) && details.isSuccess && !knownModels.has(selectedRow.model ?? "")}
             problems={problems.rows.get(selectedRow.key)}
             onChange={changeRow}
           />
-          {selectedSignal && (
+          {selectedSignal && !selectedRow.answer && (
             <SignalGuardrailExport
               key={selectedSignal.id}
               signal={selectedSignal}
@@ -383,7 +383,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
                 >
                   <Checkbox
                     disabled={save.isPending}
-                    checked={draft.rows.some((row) => row.question === signal.question)}
+                    checked={draft.rows.some((row) => !row.answer && row.question === signal.question)}
                     onCheckedChange={(selected) => pick(signal, selected)}
                   />
                   {signal.name}

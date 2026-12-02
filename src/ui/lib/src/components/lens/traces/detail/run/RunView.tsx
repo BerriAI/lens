@@ -33,10 +33,8 @@ import { PagingBanner } from "./PagingBanner";
 import { RunBody } from "./RunBody";
 import { RunHeader } from "./RunHeader";
 import { FeedbackPanel } from "../feedback/FeedbackPanel";
-import {
-  flaggedSignals,
-  useTraceSignalState,
-} from "../../list/useTraceSignals";
+import { flaggedSignals, useTraceSignalState, typedSignalAnswers } from "../../list/useTraceSignals";
+import type { SignalConfig } from "../../../model/types";
 import { SignalEvidence } from "../../ui/SignalEvidence";
 import {
   EarlierConversationNotice,
@@ -52,6 +50,7 @@ interface RunViewProps {
   /** Rendered inside the side drawer: the drawer owns closing and sizing. */
   embedded?: boolean;
   showSignals?: boolean;
+  signalConfig?: SignalConfig;
   logRange?: { startMs: number; endMs: number };
 }
 
@@ -142,6 +141,7 @@ function LoadedRun({
   onBack,
   embedded = false,
   showSignals = false,
+  signalConfig,
   logRange,
   switching,
 }: RunViewProps & { switching: boolean }) {
@@ -187,7 +187,7 @@ function LoadedRun({
       defaultSignalPending.current = false;
       return;
     }
-    const signal = signals.find((flag) => flag.evidence) ?? signals[0];
+    const signal = signals.find((flag) => flag.evidence) ?? signals.find((flag) => !flag.answer);
     if (signal) {
       defaultSignalPending.current = false;
       selection.selectSignal(signal);
@@ -200,9 +200,7 @@ function LoadedRun({
     return () =>
       document.removeEventListener("keydown", cancelDefaultSignal, true);
   }, [selection, showSignals, signals, switching]);
-  const selectedSignal = signals.find(
-    (signal) => signal.signal_id === selection.signalId,
-  );
+  const selectedSignal = signals.find((signal) => !signal.answer && signal.signal_id === selection.signalId);
   const focusedSelection = selection.signalId
     ? { ...selection, spanId: selectedSignal?.evidence?.span_id ?? null }
     : selection;
@@ -306,6 +304,8 @@ function LoadedRun({
         canLive={traces.live}
         onLiveChange={toggleLive}
         signals={signals}
+        answers={typedSignalAnswers(signalState?.status === "ready" ? signalState.signals : undefined)}
+        signalConfig={signalConfig}
         onSelectSignal={selection.selectSignal}
       />
       {signalState?.status === "ready" && signalState.signals.partial && (

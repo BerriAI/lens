@@ -2,7 +2,7 @@ import { ApiError } from "../../../../lib/http/client";
 import type { TracesApi } from "../../traces/api";
 import { traceAgentNames } from "../../traces/utils";
 import { rollUpAgents } from "../../agents/agentRollup";
-import type { Feedback, TraceSummary } from "../../traces/types";
+import type { Feedback, SignalAnswerView, SignalFlag, TraceSummary } from "../../traces/types";
 import type { LensServices } from "../LensServices";
 import type { LensApi } from "../service";
 import { demoDatasetsApi } from "./demoDatasets";
@@ -38,9 +38,32 @@ const DEMO_SIGNALS = [
   },
 ];
 
+const TYPED_SIGNALS: NonNullable<SignalConfig["signals"]> = [
+  {
+    id: "failure_reason",
+    name: "Failure reason",
+    question: "What is the primary reason the run failed, if it failed?",
+    answer: {
+      type: "choice",
+      options: ["wrong tool", "missing information", "gave up early", "environment error", "did not fail"],
+      alert_on: ["wrong tool"],
+    },
+  },
+  {
+    id: "completeness",
+    name: "Completeness",
+    question: "How much of the user's request did the agent complete?",
+    answer: {
+      type: "score",
+      levels: ["nothing usable", "started", "partly done", "mostly done", "fully done"],
+      alert_on: { max: 1 },
+    },
+  },
+];
+
 function demoSignals(data: LensDemoData, config: SignalConfig): SignalOverview["matches"] {
-  const enabled = new Set(enabledSignals(config).map((signal) => signal.id));
-  return data.runs.flatMap(({ trace, details }) => {
+  const enabled = enabledSignals(config);
+  return data.runs.flatMap(({ trace, details }, index) => {
     const responseId = trace.spans.find((span) => span.type === "llm")?.span_id;
     const response = details.find((span) => span.span_id === responseId);
     const signal = response?.output.includes("I will check that for you.")
@@ -48,7 +71,62 @@ function demoSignals(data: LensDemoData, config: SignalConfig): SignalOverview["
       : response?.output.includes("40% faster")
         ? DEMO_SIGNALS[1]
         : null;
-    if (!signal || !response || !enabled.has(signal.id)) return [];
+    const binary = enabled.find(({ id, answer }) => id === signal?.id && (!answer || answer.type === "yes_no"));
+    const flags: SignalFlag[] =
+      binary && response && 0.98 >= (binary.threshold ?? config.threshold ?? DEFAULT_SIGNAL_THRESHOLD)
+        ? [
+            {
+              signal_id: binary.id,
+              name: binary.name,
+              score: 0.98,
+              evidence: { span_id: response.span_id, quote: response.output },
+            },
+          ]
+        : [];
+    const answers: SignalAnswerView[] =
+      signal || index < 3
+        ? enabled.flatMap<SignalAnswerView>(({ id, name, answer }) => {
+            if (id === "failure_reason" && answer?.type === "choice") {
+              const choice =
+                signal?.id === "unsupported_claim" ? "wrong tool" : signal ? "missing information" : "did not fail";
+              if (!answer.options.includes(choice)) return [];
+              const value = {
+                type: "choice" as const,
+                choice,
+                confidence: 0.91,
+              };
+              if (answer.alert_on?.includes(choice))
+                flags.push({
+                  signal_id: id,
+                  name,
+                  score: value.confidence,
+                  answer: value,
+                });
+              return [{ signal_id: id, name, answer: value }];
+            }
+            if (id === "completeness" && answer?.type === "score" && answer.levels.length === 5) {
+              const early = signal?.id === "unresolved_lookup";
+              const score = early ? 0.8 : 3.2;
+              const value = {
+                type: "score" as const,
+                score,
+                confidence: 0.8,
+                probabilities: early ? [0.2, 0.8, 0, 0, 0] : [0, 0, 0, 0.8, 0.2],
+              };
+              const { min, max } = answer.alert_on ?? {};
+              if ((min != null || max != null) && (min == null || score >= min) && (max == null || score <= max))
+                flags.push({
+                  signal_id: id,
+                  name,
+                  score: value.confidence,
+                  answer: value,
+                });
+              return [{ signal_id: id, name, answer: value }];
+            }
+            return [];
+          })
+        : [];
+    if (!flags.length && !answers.length) return [];
     return [
       {
         trace_id: trace.summary.trace_id,
@@ -56,14 +134,8 @@ function demoSignals(data: LensDemoData, config: SignalConfig): SignalOverview["
         status: "classified" as const,
         classified_at: trace.summary.start_time,
         model: "gpt-6-luna",
-        flags: [
-          {
-            signal_id: signal.id,
-            name: signal.name,
-            score: 0.98,
-            evidence: { span_id: response.span_id, quote: response.output },
-          },
-        ],
+        flags: flags.toSorted((left, right) => right.score - left.score),
+        answers,
       },
     ];
   });
@@ -75,7 +147,7 @@ function demoLensApi(data: LensDemoData, storage?: DemoStorage): LensApi {
   let signalConfig: SignalConfig = {
     model: "gpt-6-luna",
     threshold: DEFAULT_SIGNAL_THRESHOLD,
-    signals: DEMO_SIGNALS,
+    signals: [...DEMO_SIGNALS, ...TYPED_SIGNALS],
   };
   let slack: SignalAlertView = {
     revision: 0,
@@ -201,15 +273,15 @@ function demoLensApi(data: LensDemoData, storage?: DemoStorage): LensApi {
       matches: [],
     }),
     signalOverview: async () => {
-      const matches = demoSignals(data, signalConfig);
+      const results = demoSignals(data, signalConfig);
       return {
         since: new Date(Date.now() - 86_400_000).toISOString(),
         limit: 500,
         truncated: false,
-        evaluated: matches.length,
+        evaluated: results.length,
         failed: 0,
         partial: 0,
-        matches,
+        matches: results.filter((trace) => trace.flags?.length),
       };
     },
     saveSignalConfig: async (config) => {

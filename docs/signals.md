@@ -2,7 +2,7 @@
 
 Alerts combines deterministic rules and model signals in one feed. Rules check run duration and model error status without inference. Model signals answer questions about captured traces using your configured judge and also appear in **Traces**. Both can send notifications through the same Slack connection
 
-Open **Alerts** to see matches from the last 24 hours. Select an alert type to filter the results, or open a trace to inspect its evidence. Model signal counts cover the latest 500 results for the current questions and judge, using the current threshold. Failed or partial evaluations do not establish that a trace is clear. Admin viewers can read activity, and proxy administrators can change rules, model signals and Slack delivery
+Open **Alerts** to see matches from the last 24 hours. Select an alert type to filter the results, or open a trace to inspect its evidence. Model signal counts cover the latest 500 results for the current questions and judge, using the current match conditions. Failed or partial evaluations do not establish that a trace is clear. Admin viewers can read activity, and proxy administrators can change rules, model signals and Slack delivery
 
 Signals and Slack work in standalone Lens. An optional Gateway can provide traces and judge models. A Signal about a provider error or fallback can only match if the relevant attempt is present in the captured trace. An uncaptured or still-running request is not ruled out by an empty dashboard
 
@@ -66,15 +66,23 @@ docker compose -f deploy/lens/compose.yaml up -d --wait
 
 Open **Alerts > Configure alerts > Model signals**, choose `signals`, select the questions to evaluate and save. Run your agent and open its trace to check the resulting flags. Provider calls can incur charges and include captured trace content
 
-Expand a selected signal to set its evaluation model and match threshold. Leave either field unset to inherit the corresponding value under **Defaults for signals**. Existing signals inherit their saved model and threshold unless you set an override. The default threshold for new configurations is 95%. Check known matching and non-matching traces with your own judge before enabling Slack delivery
+Expand a signal to set its evaluation model. Leave the model unset to use the one under **Defaults for signals**. For a custom signal, choose an answer type:
 
-Lens evaluates signals that share a model together. Selecting different models sends the trace to each of those models and can increase provider costs. Changing a threshold updates which saved scores appear as flags without sending the trace again
+- **Yes/No** checks whether one condition applies. It flags a run at or above its match threshold, which defaults to 95% for new configurations. Built-in signals use this type
+- **Choice** picks one of 2–20 options. Check **Alert when answer is** next to any option that should flag a run. In the API, `answer.alert_on` lists those options
+- **Score** rates the run against 2–10 ordered levels. The first level is 0. Lens weights each level index by its probability, so a five-level score can be 3.2 out of 4. Set either or both inclusive alert bounds in `answer.alert_on` using `min` and `max`. For example, `{"max": 1}` flags scores at or below 1
+
+Choice options and score levels must be unique after trimming and contain 1–80 characters each. Leaving all choice options unchecked or both score bounds blank means no alerts. Traces still show the recorded answers, with matching answers highlighted. Check known matching and non-matching traces with your judge before enabling Slack delivery
+
+Saved-signal filters in reports and investigations, quoted evidence, and exporting a signal as a LiteLLM guardrail are yes/no only. Profiles filters use flags and can include all three types
+
+Lens evaluates signals that share a model together. Selecting different models sends the trace to each of those models and can increase provider costs. Changing a threshold, alert options, or score bounds updates flags from saved answers without sending the trace again
 
 Saved questions and thresholds do not change on upgrade. To adopt a revised built-in question, remove the previous question, select the built-in again, and save. When writing a custom question, ask for one observable condition and say which near misses to exclude
 
 Click a signal in the trace list or run header to open the step containing its supporting text. Lens highlights the exact captured passage as a **Flagged excerpt**, so you can inspect what the classifier used to locate the issue
 
-Evidence selection starts alongside classification in the same Decisions request. Each signal keeps its yes/no score and adds a Choice question over identified passages, including a no-evidence option. Each question contains at most 255 options. For more than 254 passages, Lens asks the model to choose a range, then narrows only the selected ranges until it identifies individual passages. Later passages remain selectable. Large traces can require additional model calls, sharing the original 60-second inference deadline. If a later evidence lookup fails, Lens keeps the completed scores and any passages already found. Lens accepts only passages from the trace content supplied to the model
+Evidence selection starts alongside yes/no classification in the same Decisions request. Lens keeps the yes/no score and adds a separate question over identified passages, including a no-evidence option. That evidence question contains at most 255 options. For more than 254 passages, Lens asks the model to choose a range, then narrows only the selected ranges until it identifies individual passages. Later passages remain selectable. Large traces can require additional model calls, sharing the original 60-second inference deadline. If a later evidence lookup fails, Lens keeps the completed scores and any passages already found. Lens accepts only passages from the trace content supplied to the model
 
 Signals inspect bounded excerpts, so a highlighted passage is a location to investigate rather than proof of a root cause. Captured text can differ from rendered Markdown or JSON; Lens shows the original excerpt without inventing line numbers for the formatted output. Older classifications and results without a usable passage show an evidence-unavailable message
 
@@ -82,7 +90,7 @@ Signals inspect bounded excerpts, so a highlighted passage is a location to inve
 
 Decisions models are fast and cheap, but their input window is small for long, tool-heavy runs. When a trace does not fit, Lens first drops evidence selection and then shortens steps, so the part that shows the failure can be cut. A long-context chat model reads the whole trace instead
 
-Any model available for analysis can be the judge. Configure it as described in [Configure analysis models](analysis.md), then choose it in **Alerts > Configure alerts > Model signals**. Chat models are listed after the System 1 models and are marked **Chat judge**. Nothing else changes: each signal keeps its question, its score from 0 to 1, the threshold and the flagged excerpt
+Any model available for analysis can be the judge. Configure it as described in [Configure analysis models](analysis.md), then choose it in **Alerts > Configure alerts > Model signals**. Chat models are listed after the System 1 models and are marked **Chat judge**. Chat judges support the same answer types and alert conditions
 
 Lens sends the judge the same labeled trace content and questions in one request and asks for every score and supporting excerpt at once. It accepts only scores between 0 and 1 and excerpts that were part of the request. A trace that is still too long for the chat model is reduced the same way as for a Decisions model, and the result is marked partial. A reply Lens cannot use, such as one cut off at the output limit, fails that trace until the trace or the signal configuration changes, so a long trace is not sent again every half hour
 
@@ -112,7 +120,7 @@ Select the signals, choose **Send test alert**, and check the Slack channel. A s
 
 Alert links open the standalone Lens UI at `/ui/` on `LENS_PUBLIC_URL` by default. To open Lens inside the Gateway instead, set `LENS_SIGNAL_ALERTS_UI_URL` on the Lens service to the full page URL, for example `https://gateway.example.com/ui/lens/`, and restart Lens. This changes alert links only; recipients still need permission to view the trace
 
-Model alerts use each signal's effective threshold across all agents and teams. Each message includes the alert, its measured result or model score, and a link to the trace, without captured prompts or responses. Inspect the trace to confirm a detection. A prompt injection signal reports a model judgment after classification; it does not block the original request
+Model alerts use each signal's match conditions across all agents and teams. Each message includes the alert, its measured result or model answer, and a link to the trace, without captured prompts or responses. Inspect the trace to confirm a detection. A prompt injection signal reports a model judgment after classification; it does not block the original request
 
 Only traces started after alerts are enabled are eligible. Lens records each signal and trace once, so later trace updates do not normally repeat an alert. Changing the webhook or re-enabling alerts starts a new activation window and skips queued alerts from the previous window. Uncheck **Enable Slack notifications** and save to pause delivery while keeping the connection
 
@@ -126,6 +134,6 @@ If the model does not appear, confirm that the Lens process received `LENS_EVALU
 
 If Lens cannot load signal settings, check the service and ClickHouse logs. A failed settings request does not establish that the evaluation model is missing
 
-If a trace is unflagged, inspect the configured questions and threshold, confirm that the trace has captured content, and check the service logs for provider failures. An unflagged trace is not proof that every question was successfully evaluated
+If a trace is unflagged, inspect the configured questions and alert conditions, confirm that the trace has captured content, and check the service logs for provider failures. An unflagged trace is not proof that every question was successfully evaluated
 
 Provider outages, rate limits, and timeouts pause new work for the same signal configuration across workers. The pause starts at one minute and doubles after repeated failures, up to 30 minutes; a longer provider `Retry-After` is honored. Requests already in flight can finish, and a successful recovery resets the pause. Invalid-request and request-size refusals (HTTP 400, 413, or 422) are not retried for an unchanged trace and configuration. Those refusals and incomplete model answers do not start a shared pause. Correct the request or change the signal configuration before retrying permanently refused traces. Authentication and endpoint failures use the shared cooldown so workers can recover after their provider configuration is repaired

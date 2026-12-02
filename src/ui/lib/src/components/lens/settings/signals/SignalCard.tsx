@@ -1,13 +1,180 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Plus, X } from "lucide-react";
 import { useId } from "react";
 import { SearchSelect, type SearchSelectOption } from "../../../shared/SearchSelect";
+import { Button } from "../../../ui/button";
 import { Checkbox } from "../../../ui/checkbox";
 import { Input } from "../../../ui/input";
 import { Switch } from "../../../ui/switch";
 import { Textarea } from "../../../ui/textarea";
-import type { RowProblems, SignalDraft, SignalRow } from "./signalDraft";
+import { SegmentedControl } from "../../profiles/SegmentedControl";
+import { ANSWER_LIMITS, type DraftAnswer, type RowProblems, type SignalDraft, type SignalRow } from "./signalDraft";
+
+const ANSWER_TYPES = [
+  { value: "yes_no", label: "Yes/No" },
+  { value: "choice", label: "Choice" },
+  { value: "score", label: "Score" },
+] as const;
+
+function TypedAnswerFields({
+  answer,
+  problem,
+  onChange,
+}: {
+  answer: DraftAnswer;
+  problem?: string;
+  onChange: (answer: DraftAnswer) => void;
+}) {
+  const labels = answer.type === "choice" ? answer.options.map(({ label }) => label) : answer.levels;
+  const noun = answer.type === "choice" ? "option" : "level";
+  const updateLabel = (index: number, label: string) =>
+    onChange(
+      answer.type === "choice"
+        ? {
+            ...answer,
+            options: answer.options.map((option, i) => (i === index ? { ...option, label } : option)),
+          }
+        : {
+            ...answer,
+            levels: answer.levels.map((level, i) => (i === index ? label : level)),
+          },
+    );
+  const remove = (index: number) =>
+    onChange(
+      answer.type === "choice"
+        ? { ...answer, options: answer.options.filter((_, i) => i !== index) }
+        : { ...answer, levels: answer.levels.filter((_, i) => i !== index) },
+    );
+  const move = (index: number, offset: number) => {
+    if (answer.type !== "score") return;
+    const target = index + offset;
+    onChange({
+      ...answer,
+      levels: answer.levels.map((level, i) =>
+        i === index ? answer.levels[target] : i === target ? answer.levels[index] : level,
+      ),
+    });
+  };
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">
+        {answer.type === "choice" ? "Choose one option for each run." : "Order levels from lowest to highest."}
+      </p>
+      <div className="space-y-2">
+        {labels.map((label, index) => {
+          const name = `${noun === "option" ? "Option" : "Level"} ${noun === "option" ? index + 1 : index}`;
+          return (
+            <div key={index} className="flex flex-wrap items-center gap-2">
+              {answer.type === "score" && (
+                <span className="w-4 text-center text-xs tabular-nums text-muted-foreground">{index}</span>
+              )}
+              <Input
+                className="min-w-24 flex-1"
+                aria-label={name}
+                placeholder={name}
+                value={label}
+                onChange={(event) => updateLabel(index, event.target.value)}
+              />
+              {answer.type === "choice" ? (
+                <label className="flex items-center gap-2 text-xs">
+                  <Checkbox
+                    aria-label={`Alert when answer is ${label || name.toLowerCase()}`}
+                    checked={answer.options[index].alert}
+                    onCheckedChange={(alert) =>
+                      onChange({
+                        ...answer,
+                        options: answer.options.map((option, i) => (i === index ? { ...option, alert } : option)),
+                      })
+                    }
+                  />
+                  <span aria-hidden="true">Alert when answer is</span>
+                </label>
+              ) : (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Move ${name.toLowerCase()} up`}
+                    disabled={index === 0}
+                    onClick={() => move(index, -1)}
+                  >
+                    <ArrowUp />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Move ${name.toLowerCase()} down`}
+                    disabled={index === labels.length - 1}
+                    onClick={() => move(index, 1)}
+                  >
+                    <ArrowDown />
+                  </Button>
+                </>
+              )}
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Remove ${name.toLowerCase()}`}
+                disabled={labels.length <= 2}
+                onClick={() => remove(index)}
+              >
+                <X />
+              </Button>
+            </div>
+          );
+        })}
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={labels.length >= ANSWER_LIMITS[answer.type]}
+        onClick={() =>
+          onChange(
+            answer.type === "choice"
+              ? {
+                  ...answer,
+                  options: [...answer.options, { label: "", alert: false }],
+                }
+              : { ...answer, levels: [...answer.levels, ""] },
+          )
+        }
+      >
+        <Plus /> Add {noun}
+      </Button>
+      {answer.type === "score" && (
+        <fieldset className="space-y-2">
+          <legend className="text-xs font-medium">Alert when score is between min and max</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {(["min", "max"] as const).map((bound) => (
+              <Input
+                key={bound}
+                aria-label={bound === "min" ? "Minimum alert score" : "Maximum alert score"}
+                placeholder={bound === "min" ? "No minimum" : "No maximum"}
+                type="number"
+                min={0}
+                max={labels.length - 1}
+                step="any"
+                value={Number.isNaN(answer[bound]) ? "" : (answer[bound] ?? "")}
+                onChange={(event) =>
+                  onChange({
+                    ...answer,
+                    [bound]:
+                      event.target.value === "" && !event.target.validity.badInput
+                        ? undefined
+                        : event.target.valueAsNumber,
+                  })
+                }
+              />
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">Leave both blank to turn off alerts for this signal.</p>
+        </fieldset>
+      )}
+      {problem && <p className="text-xs text-destructive">{problem}</p>}
+    </div>
+  );
+}
 
 export function SignalCard({
   row,
@@ -46,7 +213,15 @@ export function SignalCard({
           </span>
           <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span className="break-all">{model || "No model selected"}</span>
-            <span>{Number.isFinite(threshold) ? `${threshold}% threshold` : "Set a threshold"}</span>
+            <span>
+              {row.answer
+                ? row.answer.type === "choice"
+                  ? "Choice"
+                  : "Score"
+                : Number.isFinite(threshold)
+                  ? `${threshold}% threshold`
+                  : "Set a threshold"}
+            </span>
             {inherited && <span>Default</span>}
           </span>
         </button>
@@ -121,6 +296,42 @@ export function SignalEditor({
         />
         {problems?.question && row.question && <p className="text-xs text-destructive">{problems.question}</p>}
       </div>
+      {custom && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium">Answer type</p>
+          <SegmentedControl
+            label="Answer type"
+            options={ANSWER_TYPES}
+            value={row.answer?.type ?? "yes_no"}
+            onChange={(type) => {
+              if (type === (row.answer?.type ?? "yes_no")) return;
+              onChange({
+                ...row,
+                answer:
+                  type === "choice"
+                    ? {
+                        type,
+                        options: [
+                          { label: "", alert: false },
+                          { label: "", alert: false },
+                        ],
+                      }
+                    : type === "score"
+                      ? { type, levels: ["", ""] }
+                      : undefined,
+                thresholdPercent: undefined,
+              });
+            }}
+          />
+          {row.answer && (
+            <TypedAnswerFields
+              answer={row.answer}
+              problem={problems?.answer}
+              onChange={(answer) => onChange({ ...row, answer })}
+            />
+          )}
+        </div>
+      )}
       <div className="space-y-3">
         <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
           <Checkbox
@@ -129,15 +340,16 @@ export function SignalEditor({
               onChange({
                 ...row,
                 model: checked ? undefined : model,
-                thresholdPercent: checked ? undefined : threshold,
+                thresholdPercent: checked || row.answer ? undefined : threshold,
               })
             }
           />
-          <span>Use default model and threshold</span>
+          <span>{row.answer ? "Use default model" : "Use default model and threshold"}</span>
         </label>
         {inherited && (
           <p className="pl-6 text-xs text-muted-foreground">
-            {model || "No default model"} · {threshold}% threshold
+            {model || "No default model"}
+            {!row.answer && ` · ${threshold}% threshold`}
           </p>
         )}
         {!inherited && (
@@ -159,36 +371,38 @@ export function SignalEditor({
                 <p className="text-xs text-muted-foreground">This model is unavailable. Your selection is kept.</p>
               )}
             </div>
-            <div className="space-y-1.5">
-              <label htmlFor={`${id}-threshold`} className="text-xs font-medium">
-                Match threshold
-              </label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id={`${id}-threshold`}
-                  aria-label={`Match threshold for ${label}`}
-                  type="number"
-                  inputMode="decimal"
-                  min={5}
-                  max={95}
-                  step="any"
-                  value={Number.isNaN(row.thresholdPercent) ? "" : (row.thresholdPercent ?? "")}
-                  placeholder={String(defaults.thresholdPercent)}
-                  aria-invalid={Boolean(problems?.threshold)}
-                  onChange={(event) =>
-                    onChange({
-                      ...row,
-                      thresholdPercent:
-                        event.target.value === "" && !event.target.validity.badInput
-                          ? undefined
-                          : event.target.valueAsNumber,
-                    })
-                  }
-                />
-                <span className="text-sm text-muted-foreground">%</span>
+            {!row.answer && (
+              <div className="space-y-1.5">
+                <label htmlFor={`${id}-threshold`} className="text-xs font-medium">
+                  Match threshold
+                </label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={`${id}-threshold`}
+                    aria-label={`Match threshold for ${label}`}
+                    type="number"
+                    inputMode="decimal"
+                    min={5}
+                    max={95}
+                    step="any"
+                    value={Number.isNaN(row.thresholdPercent) ? "" : (row.thresholdPercent ?? "")}
+                    placeholder={String(defaults.thresholdPercent)}
+                    aria-invalid={Boolean(problems?.threshold)}
+                    onChange={(event) =>
+                      onChange({
+                        ...row,
+                        thresholdPercent:
+                          event.target.value === "" && !event.target.validity.badInput
+                            ? undefined
+                            : event.target.valueAsNumber,
+                      })
+                    }
+                  />
+                  <span className="text-sm text-muted-foreground">%</span>
+                </div>
+                {problems?.threshold && <p className="text-xs text-destructive">{problems.threshold}</p>}
               </div>
-              {problems?.threshold && <p className="text-xs text-destructive">{problems.threshold}</p>}
-            </div>
+            )}
           </div>
         )}
       </div>

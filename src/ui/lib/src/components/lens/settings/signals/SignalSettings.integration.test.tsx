@@ -74,6 +74,77 @@ describe("signal settings", () => {
     vi.stubGlobal("fetch", network);
   });
 
+  it("saves choice labels and selected alerts without a threshold", async () => {
+    const user = userEvent.setup();
+    const initial = {
+      ...saved,
+      signals: [{ ...saved.signals[0], threshold: 0.7 }],
+    };
+    const { put } = persistSignals(initial);
+    renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Edit User frustration" }));
+    await user.click(screen.getByRole("radio", { name: "Choice" }));
+    expect(screen.queryByRole("spinbutton", { name: /match threshold/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Option 1" }), {
+      target: { value: "Wrong tool" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Option 2" }), {
+      target: { value: "No failure" },
+    });
+    await user.click(screen.getByRole("button", { name: "Add option" }));
+    await user.click(screen.getByRole("button", { name: "Remove option 3" }));
+    await user.click(screen.getByRole("checkbox", { name: "Alert when answer is Wrong tool" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith({
+        ...saved,
+        signals: [
+          {
+            ...saved.signals[0],
+            answer: {
+              type: "choice",
+              options: ["Wrong tool", "No failure"],
+              alert_on: ["Wrong tool"],
+            },
+          },
+        ],
+      }),
+    );
+  });
+
+  it("reorders score levels and saves a one-sided alert range", async () => {
+    const user = userEvent.setup();
+    const { put } = persistSignals(saved);
+    renderWithLens(<SignalSettings section="signals" onConfigureSignals={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Edit User frustration" }));
+    await user.click(screen.getByRole("radio", { name: "Score" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Level 0" }), {
+      target: { value: "Complete" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Level 1" }), {
+      target: { value: "Started" },
+    });
+    await user.click(screen.getByRole("button", { name: "Move level 1 up" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Maximum alert score" }), { target: { value: "0" } });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith({
+        ...saved,
+        signals: [
+          {
+            ...saved.signals[0],
+            answer: {
+              type: "score",
+              levels: ["Started", "Complete"],
+              alert_on: { max: 0 },
+            },
+          },
+        ],
+      }),
+    );
+  });
+
   it("saves and clears a built-in signal’s model and threshold without changing other signals", async () => {
     const user = userEvent.setup();
     const [builtIn] = SIGNAL_LIBRARY;

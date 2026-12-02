@@ -19,7 +19,7 @@ import {
 import { Textarea } from "../../ui/textarea";
 import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { lensQueries } from "../data/queries";
-import { configuredSignals } from "../model/signals";
+import { configuredSignals, isYesNoSignal } from "../model/signals";
 import { money } from "./ReportDocument";
 import type { ReportPreset } from "./templates";
 import type { ReportRequest } from "./types";
@@ -251,7 +251,9 @@ export function ReportForm({
   const signalOptions = {
     "": "All traces",
     ...Object.fromEntries(
-      configuredSignals(signals.data).map(({ id, name }) => [id, name]),
+      configuredSignals(signals.data)
+        .filter(isYesNoSignal)
+        .map(({ id, name }) => [id, name]),
     ),
   };
   return (

@@ -18,6 +18,7 @@ import {
 } from "../../../ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../ui/tooltip";
 import type { Signal, SignalConfig } from "../../model/types";
+import { isYesNoSignal } from "../../model/signals";
 
 export function SignalGuardrailExport({
   signal,
@@ -33,7 +34,8 @@ export function SignalGuardrailExport({
   const [skipSystemMessages, setSkipSystemMessages] = useState(true);
   const [failOpen, setFailOpen] = useState(false);
   const host = useLensHost();
-  const gateway = host.surface === "embedded" ? host.signalGuardrails : undefined;
+  const binary = isYesNoSignal(signal);
+  const gateway = binary && host.surface === "embedded" ? host.signalGuardrails : undefined;
   const decisionModels = useQuery({
     queryKey: ["gateway-guardrail-models"],
     queryFn: gateway ? ({ signal }) => gateway.listDecisionModels(signal) : skipToken,
@@ -77,6 +79,7 @@ export function SignalGuardrailExport({
   });
   const label = `Export ${signal.name} as guardrail`;
 
+  if (!binary) return null;
   return (
     <Dialog open={open} onOpenChange={(next) => !create.isPending && setOpen(next)}>
       <section aria-label="Export as guardrail" className="space-y-2 border-t pt-4">

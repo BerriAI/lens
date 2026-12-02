@@ -2,7 +2,7 @@ import { useQueries, useQuery, useQueryClient, type Query, type QueryClient } fr
 import { chunk } from "es-toolkit";
 
 import { useTracesApi } from "../api";
-import type { SignalFlag, TraceSignals, TraceSummary } from "../types";
+import type { SignalAnswerView, SignalFlag, TraceSignals, TraceSummary } from "../types";
 
 export type TraceSignalState = { status: "ready"; signals: TraceSignals } | { status: "pending" } | { status: "error" };
 
@@ -29,13 +29,17 @@ const signalKey = (result: { trace_id: string; trace_ref?: string | null }): str
 const cachedSignals = (client: QueryClient, accessToken: string): Map<string, TraceSignals> =>
   new Map(
     client
-      .getQueriesData<TraceSignals[]>({ queryKey: ["traceSignals", accessToken] })
+      .getQueriesData<TraceSignals[]>({
+        queryKey: ["traceSignals", accessToken],
+      })
       .flatMap(([, data]) => data ?? [])
       .map((result) => [signalKey(result), result]),
   );
 
 export const flaggedSignals = (signals?: TraceSignals): SignalFlag[] =>
   signals?.status === "classified" ? signals.flags ?? [] : [];
+
+export const typedSignalAnswers = (signals?: TraceSignals): SignalAnswerView[] => signals?.answers ?? [];
 
 export const isFlagged = (state?: TraceSignalState): boolean =>
   state?.status === "ready" && flaggedSignals(state.signals).length > 0;
