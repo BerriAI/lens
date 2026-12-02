@@ -106,6 +106,9 @@ describe("demo profiles", () => {
     expect(before.profiles.map((profile) => profile.name)).toEqual(["Unclassified"]);
     expect(after.profiles.map((profile) => profile.name)).toEqual(["Coding", "Admin work"]);
     expect(total(after) / total(before)).toBeCloseTo(1, 4);
+    expect(after.paths.reduce((sum, path) => sum + path.request_count, 0)).toBe(
+      (await api.overview(window, "support_agent")).totals.requests,
+    );
     expect((await api.taxonomy("support_agent")).active?.tasks.map((task) => task.name)).toEqual(["Coding", "Admin work"]);
     expect((await api.taxonomy("research_agent")).active).toBeNull();
   });
