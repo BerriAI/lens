@@ -156,6 +156,14 @@ impl Application {
             control.sources.clone(),
             models.clone(),
         ));
+        let mcp_reads = lens_server::tracing::AdminTools(Arc::new(crate::mcp::Reads {
+            store: self.authentication.sessions.0.clone(),
+            investigations: control.repository.clone(),
+            signals: litellm_storage_clickhouse::signals::Signals(
+                self.authentication.sessions.0.clone(),
+            ),
+            models: models.clone(),
+        }));
         let wake = control.wake.clone();
         self.router = self
             .router
@@ -192,7 +200,8 @@ impl Application {
                 self.authentication.clone(),
                 signals.repository.uncached(),
                 models,
-            ));
+            ))
+            .layer(axum::Extension(mcp_reads));
         self.local_worker = Some(control);
         self.signals_worker = Some(signals);
         Ok(self)

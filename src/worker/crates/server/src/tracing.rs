@@ -23,6 +23,8 @@ use serde::Serialize;
 pub use crate::error::TraceReadError;
 use crate::{auth, error::TraceHttpError};
 mod mcp;
+pub use crate::error::McpAnalysisError;
+pub use mcp::{AdminRead, AdminReads, AdminTools};
 mod validation;
 
 #[derive(Clone, Debug, Serialize)]

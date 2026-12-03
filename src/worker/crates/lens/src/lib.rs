@@ -17,6 +17,7 @@ mod ingest;
 pub mod journal;
 pub mod local;
 pub mod local_credentials;
+mod mcp;
 pub mod model;
 pub mod optimizations;
 pub mod pipeline;

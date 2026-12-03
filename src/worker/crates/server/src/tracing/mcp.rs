@@ -1,19 +1,21 @@
 use std::sync::Arc;
 
 use axum::{
-    Json,
+    Extension, Json,
     body::Bytes,
     extract::{Path, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use chrono::Utc;
+use futures_util::future::BoxFuture;
 use lens_auth::{
     McpError, SessionRepository,
     mcp::{self, McpRepository, StoredConnection},
 };
 use lens_contract::{
-    auth::Identity,
+    auth::{Identity, Role},
+    feedback::TraceIdentity,
     mcp::{McpAuthentication, McpCall, McpConnection, McpOutcome},
 };
 use litellm_traces::request::{
@@ -23,7 +25,7 @@ use litellm_traces::request::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use super::{App, TraceReader, scope};
+use super::{App, McpAnalysisError, TraceReader, scope};
 use crate::{
     auth,
     error::{McpHttpError, McpToolError as ToolError},
@@ -36,7 +38,60 @@ const DEFAULT_HOURS: u32 = 24;
 const TRACE_PAGE_SIZE_DEFAULT: u16 = 50;
 const INSTRUCTIONS: &str = "Read only access to the agent traces this credential may see in Lens. \
 Start with list_traces to find a run, then get_trace for its steps and cost, \
-get_trace_conversation for the session's earlier turns and get_span for one step's full input and output.";
+get_trace_conversation for the session's earlier turns and get_span for one step's full input and output. \
+Admin credentials can also read findings, trace signals and reports.";
+
+pub enum AdminRead {
+    ListFindings {
+        investigation_id: Option<String>,
+    },
+    Finding {
+        investigation_id: String,
+        finding_id: String,
+    },
+    TraceSignals(TraceIdentity),
+    ListReports,
+    Report {
+        report_id: String,
+    },
+}
+
+pub trait AdminReads: Send + Sync {
+    fn read(&self, request: AdminRead) -> BoxFuture<'_, Result<Value, McpAnalysisError>>;
+}
+
+#[derive(Clone)]
+pub struct AdminTools(pub Arc<dyn AdminReads>);
+
+fn admin_tools_allowed(identity: &Identity, connection: Option<&McpConnection>) -> bool {
+    matches!(
+        identity.user_role,
+        Role::ProxyAdmin | Role::ProxyAdminViewer
+    ) && !connection.is_some_and(|connection| connection.authentication == McpAuthentication::Token)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListFindings {
+    investigation_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GetFinding {
+    investigation_id: String,
+    finding_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GetReport {
+    report_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoArguments {}
 
 #[derive(Deserialize)]
 struct Call {
@@ -95,19 +150,19 @@ struct GetSpan {
     trace_ref: String,
 }
 
-fn tools() -> Value {
+fn tools(admin: bool) -> Vec<Value> {
     let hours = json!({"type":"integer","minimum":1,"description":"How many hours back to look. Defaults to 24 and is capped at the Lens retention window."});
     let cursor = json!({"type":"string","maxLength":512,"description":"next_cursor from the previous page."});
     let trace_id = json!({"type":"string","description":"trace_id from list_traces."});
     let trace_ref = json!({"type":"string","description":"trace_ref from list_traces. Pass it when present so the same run is read."});
-    json!([
-        {
+    let mut tools = vec![
+        json!({
             "name":"list_agents",
             "description":"List the agents that sent traces to Lens, with run and failure counts.",
             "inputSchema":{"type":"object","properties":{"hours":hours},"additionalProperties":false},
             "annotations":{"readOnlyHint":true}
-        },
-        {
+        }),
+        json!({
             "name":"list_traces",
             "description":"List recent traces, newest first, with input preview, status, models, token counts and cost (spend, in USD, when the gateway priced the calls).",
             "inputSchema":{"type":"object","properties":{
@@ -117,8 +172,8 @@ fn tools() -> Value {
                 "include_internal":{"type":"boolean","description":"Also return traces of Lens's own analysis calls."}
             },"additionalProperties":false},
             "annotations":{"readOnlyHint":true}
-        },
-        {
+        }),
+        json!({
             "name":"get_trace",
             "description":"Open one trace: its summary with total cost, its agents and its spans (LLM calls, tool calls and errors) in order.",
             "inputSchema":{"type":"object","properties":{
@@ -128,8 +183,8 @@ fn tools() -> Value {
                 "page_size":{"type":"integer","minimum":1,"maximum":TRACE_PAGE_SIZE_MAX,"description":"Spans per page. Defaults to 50."}
             },"required":["trace_id"],"additionalProperties":false},
             "annotations":{"readOnlyHint":true}
-        },
-        {
+        }),
+        json!({
             "name":"get_trace_conversation",
             "description":"Read the earlier turns of the session a trace belongs to: each previous user input with the agent's answer, oldest first. The trace's own input and output are in get_trace and get_span.",
             "inputSchema":{"type":"object","properties":{
@@ -139,8 +194,8 @@ fn tools() -> Value {
                 "page_size":{"type":"integer","minimum":1,"maximum":CONVERSATION_PAGE_SIZE_MAX,"description":"Turns per page. Defaults to 10."}
             },"required":["trace_id"],"additionalProperties":false},
             "annotations":{"readOnlyHint":true}
-        },
-        {
+        }),
+        json!({
             "name":"get_span",
             "description":"Read one span of a trace with its full input, output and attributes. Its cost is on the span in get_trace.",
             "inputSchema":{"type":"object","properties":{
@@ -149,8 +204,86 @@ fn tools() -> Value {
                 "trace_ref":trace_ref
             },"required":["trace_id","span_id"],"additionalProperties":false},
             "annotations":{"readOnlyHint":true}
+        }),
+    ];
+    if admin {
+        tools.extend([
+            admin_tool(
+                "list_findings",
+                "List finding summaries, optionally for one investigation.",
+                json!({"investigation_id":{"type":"string"}}),
+                &[],
+            ),
+            admin_tool(
+                "get_finding",
+                "Read a finding with its evidence. Use IDs from list_findings.",
+                json!({"investigation_id":{"type":"string"},"finding_id":{"type":"string"}}),
+                &["investigation_id", "finding_id"],
+            ),
+            admin_tool(
+                "get_trace_signals",
+                "Read the configured signals and classification status for one trace.",
+                json!({"trace_id":trace_id,"trace_ref":trace_ref}),
+                &["trace_id"],
+            ),
+            admin_tool(
+                "list_reports",
+                "List Lens report summaries.",
+                json!({}),
+                &[],
+            ),
+            admin_tool(
+                "get_report",
+                "Read a report with its results and citations. Use the ID from list_reports.",
+                json!({"report_id":{"type":"string"}}),
+                &["report_id"],
+            ),
+        ]);
+    }
+    tools
+}
+
+fn admin_tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({"name":name,"description":description,
+        "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
+        "annotations":{"readOnlyHint":true}})
+}
+
+fn admin_request(tool: ToolCall) -> Result<AdminRead, ToolError> {
+    Ok(match tool.name.as_str() {
+        "list_findings" => {
+            let request: ListFindings = arguments(tool.arguments)?;
+            AdminRead::ListFindings {
+                investigation_id: request.investigation_id,
+            }
         }
-    ])
+        "get_finding" => {
+            let request: GetFinding = arguments(tool.arguments)?;
+            AdminRead::Finding {
+                investigation_id: request.investigation_id,
+                finding_id: request.finding_id,
+            }
+        }
+        "get_trace_signals" => AdminRead::TraceSignals(arguments(tool.arguments)?),
+        "list_reports" => {
+            let _: NoArguments = arguments(tool.arguments)?;
+            AdminRead::ListReports
+        }
+        "get_report" => {
+            let request: GetReport = arguments(tool.arguments)?;
+            AdminRead::Report {
+                report_id: request.report_id,
+            }
+        }
+        _ => return Err(ToolError::UnknownTool(tool.name)),
+    })
+}
+
+fn is_admin_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "list_findings" | "get_finding" | "get_trace_signals" | "list_reports" | "get_report"
+    )
 }
 
 fn arguments<T: DeserializeOwned>(value: Option<Value>) -> Result<T, ToolError> {
@@ -298,6 +431,7 @@ async fn answer<R: SessionRepository, B: TraceReader>(
     app: &App<R, B>,
     scope: litellm_traces::query::named::ReadAccessParams,
     message: Value,
+    admin: Option<&AdminTools>,
 ) -> Option<Value> {
     let Ok(call) = serde_json::from_value::<Call>(message) else {
         return Some(failure(Value::Null, -32600, "Invalid JSON-RPC request"));
@@ -306,10 +440,26 @@ async fn answer<R: SessionRepository, B: TraceReader>(
     Some(match call.method.as_str() {
         "initialize" => success(id, initialize(&call.params)),
         "ping" => success(id, json!({})),
-        "tools/list" => success(id, json!({"tools":tools()})),
+        "tools/list" => success(id, json!({"tools":tools(admin.is_some())})),
         "tools/call" => match serde_json::from_value::<ToolCall>(call.params) {
             Ok(tool) => {
-                let (text, failed) = match self::call(app, scope, tool).await {
+                let result = if is_admin_tool(&tool.name) {
+                    match admin {
+                        Some(admin) => match admin_request(tool) {
+                            Ok(request) => admin
+                                .0
+                                .read(request)
+                                .await
+                                .map_err(ToolError::Analysis)
+                                .and_then(|value| text(&value)),
+                            Err(error) => Err(error),
+                        },
+                        None => Err(ToolError::Forbidden),
+                    }
+                } else {
+                    self::call(app, scope, tool).await
+                };
+                let (text, failed) = match result {
                     Ok(text) => (text, false),
                     Err(error) => (error.to_string(), true),
                 };
@@ -333,21 +483,39 @@ fn respond(answer: Option<Value>) -> Response {
 
 pub(super) async fn handle<R: SessionRepository + McpRepository, B: TraceReader>(
     State(app): State<Arc<App<R, B>>>,
+    admin: Option<Extension<AdminTools>>,
     headers: HeaderMap,
     method: Method,
     body: Bytes,
 ) -> Result<Response, McpHttpError> {
-    handle_request(app, headers, method, body, None).await
+    handle_request(
+        app,
+        headers,
+        method,
+        body,
+        None,
+        admin.map(|Extension(admin)| admin),
+    )
+    .await
 }
 
 pub(super) async fn handle_named<R: SessionRepository + McpRepository, B: TraceReader>(
     State(app): State<Arc<App<R, B>>>,
     Path(id): Path<String>,
+    admin: Option<Extension<AdminTools>>,
     headers: HeaderMap,
     method: Method,
     body: Bytes,
 ) -> Result<Response, McpHttpError> {
-    handle_request(app, headers, method, body, Some(id)).await
+    handle_request(
+        app,
+        headers,
+        method,
+        body,
+        Some(id),
+        admin.map(|Extension(admin)| admin),
+    )
+    .await
 }
 
 fn metadata(
@@ -368,6 +536,7 @@ fn metadata(
             "list_agents" | "list_traces" | "get_trace" | "get_trace_conversation" | "get_span" => {
                 Some(name.to_owned())
             }
+            name if is_admin_tool(name) => Some(name.to_owned()),
             _ => None,
         });
     McpCall {
@@ -488,10 +657,11 @@ async fn recorded_answer<R: SessionRepository + McpRepository, B: TraceReader>(
     identity: &Identity,
     connection: Option<&McpConnection>,
     message: Value,
+    admin: Option<&AdminTools>,
 ) -> Result<Option<Value>, McpHttpError> {
     let mut record = metadata(connection, Some(identity), &message);
     let started = std::time::Instant::now();
-    let result = answer(app, scope(identity)?, message).await;
+    let result = answer(app, scope(identity)?, message, admin).await;
     let Some(response) = &result else {
         return Ok(None);
     };
@@ -513,6 +683,7 @@ async fn handle_request<R: SessionRepository + McpRepository, B: TraceReader>(
     method: Method,
     body: Bytes,
     named: Option<String>,
+    admin: Option<AdminTools>,
 ) -> Result<Response, McpHttpError> {
     let parsed = serde_json::from_slice::<Value>(&body);
     let (identity, connection) = authenticate(
@@ -523,6 +694,9 @@ async fn handle_request<R: SessionRepository + McpRepository, B: TraceReader>(
         parsed.as_ref().unwrap_or(&Value::Null),
     )
     .await?;
+    let admin = admin
+        .as_ref()
+        .filter(|_| admin_tools_allowed(&identity, connection.as_ref()));
     if let Err(error) = scope(&identity) {
         let mut record = metadata(
             connection.as_ref(),
@@ -538,7 +712,7 @@ async fn handle_request<R: SessionRepository + McpRepository, B: TraceReader>(
             let mut answers = Vec::new();
             for message in messages {
                 if let Some(answer) =
-                    recorded_answer(&app, &identity, connection.as_ref(), message).await?
+                    recorded_answer(&app, &identity, connection.as_ref(), message, admin).await?
                 {
                     answers.push(answer);
                 }
@@ -546,7 +720,7 @@ async fn handle_request<R: SessionRepository + McpRepository, B: TraceReader>(
             respond((!answers.is_empty()).then(|| Value::Array(answers)))
         }
         Ok(message @ Value::Object(_)) => {
-            respond(recorded_answer(&app, &identity, connection.as_ref(), message).await?)
+            respond(recorded_answer(&app, &identity, connection.as_ref(), message, admin).await?)
         }
         _ => {
             let mut record = metadata(connection.as_ref(), Some(&identity), &Value::Null);

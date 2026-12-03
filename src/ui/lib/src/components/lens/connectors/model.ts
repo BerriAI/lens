@@ -108,3 +108,14 @@ export const TOOLS = [
   ["get_trace_conversation", "Read earlier turns in a run’s conversation"],
   ["get_span", "Read one step’s input, output, and attributes"],
 ] as const;
+
+export const ADMIN_TOOLS = [
+  ["list_findings", "Find recorded findings and their investigation IDs"],
+  ["get_finding", "Read one finding and its evidence"],
+  [
+    "get_trace_signals",
+    "Read a trace’s stored signal flags and classification status",
+  ],
+  ["list_reports", "List saved report summaries"],
+  ["get_report", "Read one saved report and its citations"],
+] as const;
