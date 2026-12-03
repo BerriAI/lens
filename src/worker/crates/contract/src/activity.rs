@@ -58,7 +58,7 @@ impl From<&LensSettings> for ActivitySelection {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Preview {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exclude_internal: bool,
     #[serde(default)]
     pub as_of: Option<DateTime<Utc>>,

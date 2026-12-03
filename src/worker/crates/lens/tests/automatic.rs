@@ -72,13 +72,14 @@ async fn automatic_analysis_waits_for_ten_traces_and_preserves_pauses(
     }
     worker.reconcile_automatic().await.unwrap();
     assert!(worker.claim().await.unwrap().is_none());
-    seed_traces(&server, 1..=9).await;
+    seed_traces(&server, 1..=9, "llm").await;
+    seed_traces(&server, 11..=11, "span").await;
     worker.reconcile_automatic().await.unwrap();
     assert!(
         worker.claim().await.unwrap().is_none(),
-        "nine traces must wait"
+        "nine eligible traces must wait even with an internal trace"
     );
-    seed_traces(&server, 10..=10).await;
+    seed_traces(&server, 10..=10, "llm").await;
     let list: LensList = client
         .get(format!("{}/lens", server.url))
         .bearer_auth(ADMIN)
@@ -162,12 +163,17 @@ async fn automatic_analysis_waits_for_ten_traces_and_preserves_pauses(
     );
 }
 
-async fn seed_traces(server: &datasets::support::Server, numbers: std::ops::RangeInclusive<u64>) {
+async fn seed_traces(
+    server: &datasets::support::Server,
+    numbers: std::ops::RangeInclusive<u64>,
+    observation_type: &str,
+) {
     let at = chrono::Utc::now() - chrono::TimeDelta::minutes(5);
     let rows = numbers.map(|number| json!({
         "Timestamp": at.to_rfc3339_opts(chrono::SecondsFormat::Nanos,true),
         "TraceId": format!("{number:032x}"), "SpanId": format!("{number:016x}"),
         "SpanName": "automatic fixture", "ServiceName": "automatic-test", "AgentName": "automatic-test",
+        "ObservationType": observation_type,
         "TeamId": "fixture-team", "ApiKeyHash": "fixture-key-hash", "Duration": 1_000_000_u64,
         "EngineReceivedMs": at.timestamp_millis() + 1
     }).to_string()).collect::<Vec<_>>().join("\n");
