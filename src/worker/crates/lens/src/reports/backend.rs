@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    num::NonZeroU64,
     sync::{Arc, Mutex as StdMutex},
     time::Duration,
 };
@@ -464,6 +465,24 @@ impl ReportBackend {
         request: &wire::ModelRequest,
         schema: Option<ResponseSchema<'_>>,
     ) -> Result<wire::ModelResult, Error> {
+        let mut minimum_output_tokens = None;
+        loop {
+            let (result, larger) = self
+                .complete(request, schema, minimum_output_tokens)
+                .await?;
+            let Some(minimum) = larger else {
+                return Ok(result);
+            };
+            minimum_output_tokens = Some(minimum);
+        }
+    }
+
+    async fn complete(
+        &self,
+        request: &wire::ModelRequest,
+        schema: Option<ResponseSchema<'_>>,
+        minimum_output_tokens: Option<NonZeroU64>,
+    ) -> Result<(wire::ModelResult, Option<NonZeroU64>), Error> {
         let prepared = self
             .models
             .prepare_with(
@@ -471,19 +490,22 @@ impl ReportBackend {
                 request,
                 PrepareOptions {
                     response_schema: schema,
-                    minimum_output_tokens: None,
+                    minimum_output_tokens,
                 },
             )
             .await
             .map_err(provider_error)?;
         if prepared.context_exceeded {
-            return Ok(wire::ModelResult {
-                content: String::new(),
-                context_exceeded: true,
-                cost: 0.0,
-                finish_reason: None,
-                refusal: None,
-            });
+            return Ok((
+                wire::ModelResult {
+                    content: String::new(),
+                    context_exceeded: true,
+                    cost: 0.0,
+                    finish_reason: None,
+                    refusal: None,
+                },
+                None,
+            ));
         }
         let reservation = self.budget.reserve(prepared.estimate).await?;
         {
@@ -500,7 +522,11 @@ impl ReportBackend {
                 state.progress.cost_usd = state.progress.cost_usd.max(spent);
                 state.progress.cost_is_estimate |= completion.cost_is_estimate;
                 state.progress.updated_at = Utc::now();
-                Ok(completion.result)
+                let larger = (completion.result.finish_reason
+                    == Some(wire::ModelResultFinishReason::Length))
+                .then(|| prepared.larger_output())
+                .flatten();
+                Ok((completion.result, larger))
             }
             Err(error) => {
                 drop(reservation);
@@ -932,6 +958,117 @@ mod tests {
             .find(|task| task.role == TaskRole::Main)
             .unwrap();
         assert_eq!(main.status, TaskStatus::Running);
+    }
+
+    #[rstest]
+    #[case::room_to_retry(1.0, true)]
+    #[case::cannot_reserve_retry(0.02, false)]
+    #[tokio::test]
+    async fn truncated_report_turn_grows_output_within_budget(
+        #[future(awt)] backend: (ReportBackend, MockServer),
+        #[case] limit: f64,
+        #[case] can_retry: bool,
+    ) {
+        use sha2::{Digest, Sha256};
+        let (mut backend, storage) = backend;
+        let original = json!({"status":"running"}).to_string();
+        let digest = format!("{:x}", Sha256::digest(original.as_bytes()));
+        let head = json!({"key":"report/test","revision":1,"digest":digest});
+        let blob = json!({"key":"report/test","revision":1,"digest":digest,"data":original});
+        Mock::given(method("POST"))
+            .respond_with(move |request: &wiremock::Request| {
+                let query = request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "query")
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap_or_default();
+                if query.starts_with("SELECT") && query.contains("FROM lens_state_heads") {
+                    return ResponseTemplate::new(200).set_body_string(format!("{head}\n"));
+                }
+                if query.starts_with("SELECT") && query.contains("FROM lens_state_blobs") {
+                    return ResponseTemplate::new(200).set_body_string(format!("{blob}\n"));
+                }
+                ResponseTemplate::new(200)
+            })
+            .mount(&storage)
+            .await;
+        let provider = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(|request: &wiremock::Request| {
+                let request: Value = request.body_json().unwrap();
+                let (text, stop, tokens) = if request["max_tokens"] == 64 {
+                    ("{\"findings\":[", "max_tokens", 64)
+                } else {
+                    ("{\"findings\":[]}", "end_turn", 20)
+                };
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "model":"report-fixture-model", "stop_reason":stop,
+                    "content":[{"type":"text","text":text}],
+                    "usage":{"input_tokens":40,"output_tokens":tokens}
+                }))
+            })
+            .mount(&provider)
+            .await;
+        backend.models = Arc::new(
+            AnalysisModels::new(
+                lens_analysis::bundled_catalog().unwrap(),
+                vec![lens_analysis::Deployment {
+                    name: "analysis".into(),
+                    model: "report-fixture-model".into(),
+                    provider: lens_analysis::Provider::Anthropic,
+                    api_base: Some(provider.uri().parse().unwrap()),
+                    api_key: lens_analysis::Secret::new("fixture"),
+                    input_cost_per_token: Some(1e-6),
+                    output_cost_per_token: Some(1e-4),
+                    cache_rates: Default::default(),
+                    capacity: lens_inference::ModelCapacity {
+                        max_input_tokens: std::num::NonZeroU64::new(64000),
+                        max_output_tokens: std::num::NonZeroU64::new(256),
+                    },
+                    output_limits: lens_inference::OutputLimits {
+                        max_tokens: std::num::NonZeroU64::new(64),
+                        ..Default::default()
+                    },
+                }],
+                Default::default(),
+            )
+            .unwrap(),
+        );
+        backend.budget = Arc::new(Budget::new(limit));
+        backend.reserve_finalization(0.001).await.unwrap();
+        let request = crate::model::request(
+            wire::ModelRequestPurpose::Investigate,
+            json!({"task":"Return the evidence findings"}),
+        )
+        .unwrap();
+
+        let result = backend.analyze(&request, None).await;
+
+        let expected_allowances = if can_retry { vec![64, 256] } else { vec![64] };
+        let allowances: Vec<_> = provider
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| {
+                request.body_json::<Value>().unwrap()["max_tokens"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(allowances, expected_allowances);
+        if can_retry {
+            let result = result.unwrap();
+            assert_eq!(result.content, "{\"findings\":[]}");
+            assert_eq!(result.finish_reason, None);
+        } else {
+            assert!(matches!(result, Err(Error::ReportBudgetExceeded)));
+        }
+        let progress = backend.snapshot().await;
+        assert_eq!(progress.model_calls, allowances.len() as u64);
+        let cost = if can_retry { 0.00848 } else { 0.00644 };
+        assert!((progress.cost_usd - cost).abs() < 1e-10);
     }
 
     #[rstest]
