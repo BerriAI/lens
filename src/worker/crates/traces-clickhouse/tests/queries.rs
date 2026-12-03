@@ -76,7 +76,7 @@ async fn trace_activity_filter_applies_to_both_samples_and_eligibility(
         rows,
     )
     .await?;
-    let connection = Connection::configured(&fixture.database.url, DATABASE, "default", "")?;
+    let connection = Connection::reader(&fixture.database.url, DATABASE)?;
     let parameters = LensSampleParams {
         access: LensAccessParams {
             all_teams: false,
