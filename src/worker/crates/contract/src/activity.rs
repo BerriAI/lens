@@ -59,6 +59,8 @@ impl From<&LensSettings> for ActivitySelection {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Preview {
     #[serde(default)]
+    pub exclude_internal: bool,
+    #[serde(default)]
     pub as_of: Option<DateTime<Utc>>,
     #[serde(default)]
     pub offset: u64,

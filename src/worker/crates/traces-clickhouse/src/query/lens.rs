@@ -209,6 +209,12 @@ pub struct LensSampleParams {
     pub execution_ids: Vec<String>,
     #[serde(deserialize_with = "super::number::deserialize")]
     pub sample_cap: u64,
+    #[serde(default, deserialize_with = "super::number::flag")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::wire_schema::flag_number")
+    )]
+    pub exclude_internal: u8,
     #[serde(deserialize_with = "super::number::percent")]
     #[cfg_attr(feature = "schema", schemars(range(min = 0, max = 100)))]
     pub sample_percent: f64,

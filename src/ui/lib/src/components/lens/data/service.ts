@@ -41,7 +41,7 @@ export interface LensApi {
   findingHistory(lensId: string): Promise<FindingHistory>;
   reviews(lensId: string, jobId: string, after: number): Promise<ReviewPage>;
   execution(lensId: string, executionId: string, offset: number): Promise<ExecutionContent>;
-  sample(selection: ActivitySelection, offset: number, asOf: string): Promise<Sample>;
+  sample(selection: ActivitySelection, offset: number, asOf: string, excludeInternal?: boolean): Promise<Sample>;
   agents(): Promise<string[]>;
   models(): Promise<{ data: { id: string }[] }>;
   modelDetails(): Promise<{ data: AnalysisModelInfo[] }>;
@@ -115,13 +115,14 @@ export function liveLensApi(client: LensClient, apiClient: ApiClient, accessToke
           params: { path: { lens_id: lensId, execution_id: executionId }, query: { offset } },
         }),
       ),
-    sample: (selection, offset, asOf) =>
+    sample: (selection, offset, asOf, excludeInternal) =>
       required(
         client.POST("/lens/admin/preview/sample", {
           headers,
           body: {
             offset,
             as_of: asOf,
+            ...(excludeInternal ? { exclude_internal: true } : {}),
             selection: {
               source: selection.source,
               service: selection.service ?? "",

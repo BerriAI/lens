@@ -37,6 +37,7 @@ sample_candidates AS (
     GROUP BY TeamId,ApiKeyHash,TraceId
     HAVING max(EngineReceivedMs) < {end:UInt64}
        AND max(toUnixTimestamp64Milli(Timestamp)+toInt64(intDiv(Duration,1000000))) < {end:UInt64}
+       AND ({exclude_internal:UInt8} = 0 OR countIf(ObservationType IN ('llm','tool')) > 0)
        AND ({agent_name:String}='' OR countIf(AgentName={agent_name:String}) > 0)
        AND countIf(AgentName='lens-signals') = 0
        AND countIf((empty({filter_keys:Array(String)}) OR arrayAll((k,v) -> ResourceAttributes[k]=v OR SpanAttributes[k]=v,

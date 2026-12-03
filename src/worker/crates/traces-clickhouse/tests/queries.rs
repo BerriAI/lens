@@ -6,6 +6,9 @@ use litellm_traces_cache::TraceStore;
 use litellm_traces_clickhouse::{
     Connection, InsertTable, Parameter, QueryScope, ReadQuery, execute_named_read, insert_rows,
     insert_shared_rows,
+    query::lens::{
+        ExecutionSource, LensAccessParams, LensSample, LensSampleEligibility, LensSampleParams,
+    },
     query::named::{
         ListTraces, ListTracesParams, SpanDetail, SpanDetailParams, TraceSpans, TraceSpansParams,
     },
@@ -24,6 +27,100 @@ use fixtures::{
     seed_runs_with_and_without_calls, seeded_database,
 };
 use support::TestResult;
+
+#[rstest]
+#[case::ordinary_preview(0, ["auth", "model-root", "tool"], 3)]
+#[case::automatic_analysis(1, ["model-root", "tool", ""], 2)]
+#[tokio::test]
+async fn trace_activity_filter_applies_to_both_samples_and_eligibility(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+    #[case] exclude_internal: u8,
+    #[case] expected: [&str; 3],
+    #[case] eligible: u64,
+) -> TestResult {
+    let fixture = migrated_database?;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64 * 1000;
+    let rows = [
+        ("auth", "auth", "", "span"),
+        ("model", "model-root", "", "agent"),
+        ("model", "chat", "model-root", "llm"),
+        ("tool", "tool", "", "tool"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (trace, span, parent, kind))| {
+        BTreeMap::from([
+            (
+                "Timestamp".into(),
+                serde_json::json!((now + index as u64) * 1_000_000),
+            ),
+            ("TraceId".into(), serde_json::json!(trace)),
+            ("SpanId".into(), serde_json::json!(span)),
+            ("ParentSpanId".into(), serde_json::json!(parent)),
+            ("SpanName".into(), serde_json::json!(span)),
+            ("ObservationType".into(), serde_json::json!(kind)),
+            (
+                "AgentName".into(),
+                serde_json::json!(if parent.is_empty() { "codex-cli" } else { "" }),
+            ),
+            ("TeamId".into(), serde_json::json!("team-lens")),
+        ])
+    })
+    .collect();
+    let writer = Connection::writer(&fixture.database.url)?;
+    insert_rows(
+        &fixture.database.client,
+        &writer,
+        DATABASE,
+        InsertTable::OtelTraces,
+        rows,
+    )
+    .await?;
+    let connection = Connection::configured(&fixture.database.url, DATABASE, "default", "")?;
+    let parameters = LensSampleParams {
+        access: LensAccessParams {
+            all_teams: false,
+            team: "team-lens".into(),
+            key_hash: String::new(),
+        },
+        source: ExecutionSource::Traces,
+        start: now,
+        end: now + 60_000,
+        agent_name: "codex-cli".into(),
+        sample_percent: 100.0,
+        sample_cap: 10,
+        exclude_internal,
+        preview: 0,
+        limit: 10,
+        offset: 0,
+        after: String::new(),
+        taxonomy: Default::default(),
+        profile: String::new(),
+        service: String::new(),
+        filter_keys: vec![],
+        filter_values: vec![],
+        selected_team: String::new(),
+        execution_ids: vec![],
+    };
+    let sample = fetch::<LensSample>(&fixture.database.client, &connection, &parameters).await?;
+    let count = fetch::<LensSampleEligibility>(
+        &fixture.database.client,
+        &connection,
+        &LensSampleParams {
+            preview: 1,
+            limit: 1,
+            ..parameters
+        },
+    )
+    .await?;
+    let mut names: Vec<_> = sample.iter().map(|row| row.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, &expected[..eligible as usize]);
+    assert_eq!(sample[0].eligible, eligible);
+    assert_eq!(sample[0].selected, eligible as f64);
+    assert_eq!(count[0].eligible, eligible);
+    Ok(())
+}
 
 #[rstest]
 #[tokio::test]
@@ -142,6 +239,7 @@ async fn run_start_times_match_the_trace_list_whatever_the_server_timezone(
         key_hash: String::new(),
     };
     let sample = |source| LensSampleParams {
+        exclude_internal: 0,
         taxonomy: Default::default(),
         profile: String::new(),
         access: access(),
@@ -1174,6 +1272,7 @@ async fn eval_traces_stay_out_of_production_sampling_and_dashboards(
         &fixture.database.client,
         &connection,
         &LensSampleParams {
+            exclude_internal: 0,
             taxonomy: Default::default(),
             profile: String::new(),
             access: LensAccessParams {

@@ -179,6 +179,7 @@ impl Reviewed {
                     offset: 0,
                     page_size: 500,
                     preview: false,
+                    exclude_internal: false,
                     cursor: "",
                 },
             )

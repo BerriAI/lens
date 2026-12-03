@@ -15,8 +15,12 @@ fn uncovered(agent: &str, lenses: &[Lens]) -> bool {
         .any(|lens| lens.settings.agent_name.is_empty() || lens.settings.agent_name == agent)
 }
 
+pub(super) fn is_automatic(lens: &Lens) -> bool {
+    lens.id.starts_with("auto-agent-")
+}
+
 fn initial(lens: &Lens) -> bool {
-    lens.id.starts_with("auto-agent-") && lens.jobs.is_empty() && lens.last_scan_at.is_none()
+    is_automatic(lens) && lens.jobs.is_empty() && lens.last_scan_at.is_none()
 }
 
 fn new_analysis(
@@ -109,6 +113,7 @@ impl LocalControl {
                     offset: 0,
                     page_size: 1,
                     preview: true,
+                    exclude_internal: true,
                     cursor: "",
                 },
             )

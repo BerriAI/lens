@@ -203,7 +203,7 @@ function AgentAnalysis({
   const first = !job && !lens.last_scan_at && lens.id.startsWith("auto-agent-");
   const sample = useQuery({
     queryKey: ["lens", "automatic-sample", api.scope, lens.id, lens.revision],
-    queryFn: () => api.sample(lens.settings, 0, new Date().toISOString()),
+    queryFn: () => api.sample(lens.settings, 0, new Date().toISOString(), true),
     enabled: !investigator && first && lens.settings.enabled && ready && !modelUnavailable,
     refetchInterval: 30_000,
   });
