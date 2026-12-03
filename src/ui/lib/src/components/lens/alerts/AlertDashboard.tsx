@@ -8,10 +8,10 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { useNow } from "../../../hooks/useNow";
 import { agoLabel } from "../model/format";
-import type { AlertRuleOverview, SignalOverview } from "../model/types";
+import type { AlertRuleOverview, SignalConfig, SignalOverview } from "../model/types";
 import { useAlertsRoute } from "../route";
 import type { OpenTraceRouting } from "../traces/routing";
-import { alertActivity, ruleDetail, type AlertActivity } from "./alertActivity";
+import { alertActivity, alertAnswer, ruleDetail, type AlertActivity } from "./alertActivity";
 import { AlertEvidence } from "./AlertEvidence";
 import styles from "./Alerts.module.css";
 
@@ -100,6 +100,7 @@ function ActivityChart({
 export function AlertDashboard({
   accessToken,
   data,
+  signalConfig,
   rules,
   onOpenTrace,
   onOpenSignal,
@@ -109,6 +110,7 @@ export function AlertDashboard({
 }: {
   accessToken: string;
   data: SignalOverview;
+  signalConfig?: SignalConfig;
   rules?: AlertRuleOverview;
   onOpenTrace: OpenTraceRouting["openTrace"];
   onOpenSignal: OpenTraceRouting["openSignal"];
@@ -316,7 +318,9 @@ export function AlertDashboard({
                         {agoLabel(Date.parse(trace.classified_at), now)}
                       </time>
                     )}
-                    <span>{rule ? ruleDetail(rule) : score.format(flag.score)}</span>
+                    <span>
+                      {rule ? ruleDetail(rule) : (alertAnswer(flag, signalConfig) ?? score.format(flag.score))}
+                    </span>
                   </span>
                   <ChevronRight aria-hidden="true" size={15} />
                 </button>
@@ -369,6 +373,7 @@ export function AlertDashboard({
           </SheetHeader>
           {selected && (
             <AlertEvidence
+              signalConfig={signalConfig}
               accessToken={accessToken}
               selected={selected}
               onOpenTrace={onOpenTrace}

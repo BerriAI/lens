@@ -9,8 +9,8 @@ use axum::{
 use lens_auth::{Authentication, ReadScope, SessionRepository, trace_read_scope};
 use lens_contract::profiles::{
     ClassificationWindow, DiscoveryModelChoice, ModelCapabilities, ModelColumn, ProfileDetail,
-    ProfileRef, ProfileSource, ProfileSummary, ProfileWindow, ProfilesMatrix, ProfilesOverview,
-    Taxonomy, TaxonomyStatus, TaxonomyView,
+    ProfileRef, ProfileSource, ProfileSummary, ProfileWindow, ProfilesFlow, ProfilesMatrix,
+    ProfilesOverview, Taxonomy, TaxonomyStatus, TaxonomyView,
 };
 use litellm_traces::query::named::ReadAccessParams;
 use serde::Deserialize;
@@ -96,6 +96,7 @@ pub fn router<
     Router::new()
         .public_route("/lens/profiles/overview", get(overview::<R, S>))
         .public_route("/lens/profiles/matrix", get(matrix::<R, S>))
+        .public_route("/lens/profiles/flow", get(flow::<R, S>))
         .public_route("/lens/profiles/detail", get(detail::<R, S>))
         .public_route("/lens/profiles/taxonomy", get(taxonomy_view::<R, S>))
         .merge(taxonomy::router::<R, S>())
@@ -116,6 +117,10 @@ struct WindowQuery {
     profile_id: Option<String>,
     #[serde(default)]
     signal_id: Option<String>,
+    #[serde(default)]
+    flow_model: Option<String>,
+    #[serde(default)]
+    flow_harness: Option<String>,
 }
 
 impl WindowQuery {
@@ -403,6 +408,42 @@ async fn matrix<R: SessionRepository, S: ProfileStore + taxonomy::TaxonomyStore>
     }))
 }
 
+async fn flow<R: SessionRepository, S: ProfileStore + taxonomy::TaxonomyStore>(
+    State(app): State<Arc<App<R, S>>>,
+    headers: HeaderMap,
+    method: Method,
+    Query(query): Query<WindowQuery>,
+) -> Result<Json<ProfilesFlow>, ProfileHttpError> {
+    let identity = auth::identity(&app.authentication, &headers, &method).await?;
+    let scope = scope(&identity)?;
+    let query = query.validate(&identity)?;
+    let loaded = load(&app.store, &scope, &query).await?;
+    let view = loaded.view(&query.agent);
+    let paths = view.flow();
+    let profiles = loaded
+        .ranked(&query.agent)
+        .into_iter()
+        .map(|(profile_id, _)| ProfileRef {
+            name: loaded.name(&profile_id),
+            source: source(&profile_id),
+            required_capabilities: None,
+            profile_id,
+        })
+        .collect();
+    Ok(Json(ProfilesFlow {
+        window: query.window(),
+        coverage: view.coverage(),
+        models: columns(&[], paths.iter().map(|(column, _)| column)),
+        paths: paths.into_iter().map(|(_, path)| path).collect(),
+        profiles,
+        pending_runs: loaded
+            .runs
+            .iter()
+            .filter(|run| run.classification_pending)
+            .count() as u64,
+    }))
+}
+
 async fn detail<R: SessionRepository, S: ProfileStore + taxonomy::TaxonomyStore>(
     State(app): State<Arc<App<R, S>>>,
     headers: HeaderMap,
@@ -439,7 +480,16 @@ async fn detail<R: SessionRepository, S: ProfileStore + taxonomy::TaxonomyStore>
     Ok(Json(ProfileDetail {
         window: query.window(),
         coverage: view.coverage(),
-        runs: view.runs_for(&profile.profile_id, DETAIL_RUNS),
+        runs: if query.flow_model.is_some() || query.flow_harness.is_some() {
+            view.flow_runs_for(
+                &profile.profile_id,
+                DETAIL_RUNS,
+                query.flow_model.as_deref(),
+                query.flow_harness.as_deref(),
+            )
+        } else {
+            view.runs_for(&profile.profile_id, DETAIL_RUNS)
+        },
         models: view
             .cells(Some(&profile.profile_id))
             .into_iter()

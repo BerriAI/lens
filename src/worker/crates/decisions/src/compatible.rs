@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use lens_contract::signals::NoulAnswer;
+use lens_contract::signals::{NoulAnswer, TypedAnswer};
 use lens_signals::{DecisionRequest, Question};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +27,16 @@ enum GatewayQuestion<'a> {
         instructions: &'a str,
         choices: Vec<Choice<'a>>,
     },
+    Score {
+        name: &'a str,
+        instructions: &'a str,
+        levels: Vec<Level<'a>>,
+    },
+}
+
+#[derive(Serialize)]
+struct Level<'a> {
+    label: &'a str,
 }
 
 #[derive(Serialize)]
@@ -56,9 +66,25 @@ struct NamedAnswer {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Answer {
-    Predicate { probability: f64 },
-    Choice { choice: String, confidence: f64 },
+    Predicate {
+        probability: f64,
+    },
+    Choice {
+        choice: String,
+        confidence: f64,
+    },
+    Score {
+        score: Option<f64>,
+        confidence: Option<f64>,
+        probabilities: Vec<LevelProbability>,
+    },
     Refusal,
+}
+
+#[derive(Deserialize)]
+struct LevelProbability {
+    value: usize,
+    probability: f64,
 }
 
 pub(crate) fn request(model: &str, request: &DecisionRequest) -> Result<Value, Error> {
@@ -86,6 +112,14 @@ pub(crate) fn request(model: &str, request: &DecisionRequest) -> Result<Value, E
                         })
                         .collect(),
                 },
+                Question::Score {
+                    instructions,
+                    levels,
+                } => GatewayQuestion::Score {
+                    name,
+                    instructions,
+                    levels: levels.iter().map(|label| Level { label }).collect(),
+                },
             })
             .collect(),
         metadata: Metadata {
@@ -107,7 +141,9 @@ pub(crate) fn response(mut response: Value, request: &DecisionRequest) -> Result
         }
         let answer = match serde_json::from_value::<Answer>(content) {
             Ok(answer) => answer,
-            Err(_) if matches!(question, Question::Choice { .. }) => continue,
+            Err(_) if matches!(question, Question::Choice { .. } | Question::Score { .. }) => {
+                continue;
+            }
             Err(error) => return Err(error.into()),
         };
         match (question, answer) {
@@ -125,10 +161,44 @@ pub(crate) fn response(mut response: Value, request: &DecisionRequest) -> Result
                     answers.insert(name, serde_json::json!({"type":"choice","choice":choice,"confidence":confidence}));
                 }
             }
-            (_, Answer::Refusal) | (Question::Choice { .. }, _) => {}
+            (
+                Question::Score { levels, .. },
+                Answer::Score {
+                    score,
+                    confidence,
+                    probabilities,
+                },
+            ) => {
+                if probabilities.len() != levels.len() {
+                    continue;
+                }
+                let entries = probabilities
+                    .into_iter()
+                    .map(|value| (value.value, value.probability))
+                    .collect();
+                if let Some(answer) = indexed_score(entries, levels.len(), confidence, score) {
+                    answers.insert(name, serde_json::to_value(answer)?);
+                }
+            }
+            (_, Answer::Refusal) | (Question::Choice { .. } | Question::Score { .. }, _) => {}
             _ => return Err(Error::InvalidAnswers),
         }
     }
     response["answers"] = serde_json::to_value(answers)?;
     Ok(response)
+}
+
+fn indexed_score(
+    probabilities: BTreeMap<usize, f64>,
+    level_count: usize,
+    confidence: Option<f64>,
+    score: Option<f64>,
+) -> Option<TypedAnswer> {
+    if probabilities.len() != level_count {
+        return None;
+    }
+    let ordered = (0..level_count)
+        .map(|index| probabilities.get(&index).copied())
+        .collect::<Option<Vec<_>>>()?;
+    TypedAnswer::from_distribution(ordered, level_count, confidence, score)
 }

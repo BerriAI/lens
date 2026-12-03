@@ -7,7 +7,7 @@ import type { DotColumn } from "../../../shared/dotField/dots";
 
 import { when } from "../../model/format";
 import type { Job } from "../../model/types";
-import { runStatus } from "../../model/status";
+import { assessableRuns, runStatus } from "../../model/status";
 
 const UNSUCCESSFUL_OPACITY = 0.35;
 
@@ -32,7 +32,7 @@ export function checkColumns(jobs: readonly Job[], slots: number): readonly Chec
   const checks = recent.map(
     (job): CheckColumn => ({
       job,
-      total: job.coverage.screened,
+      total: assessableRuns(job.coverage),
       failed: affectedRuns(job),
       series: [],
       opacity: job.status === "failed" || job.status === "cancelled" ? UNSUCCESSFUL_OPACITY : 1,
@@ -84,6 +84,7 @@ export function HistoryTimeline({ jobs, slots, onOpen }: HistoryTimelineProps) {
           <div>{when(hovered.job.created_at)}</div>
           <div>
             {hovered.total} reviewed, {hovered.failed} affected
+            {!!hovered.job.coverage.unassessable && `, ${hovered.job.coverage.unassessable} unreadable`}
           </div>
           {(hovered.job.status !== "completed" || hovered.job.error) && <div>{runStatus(hovered.job)}</div>}
         </div>

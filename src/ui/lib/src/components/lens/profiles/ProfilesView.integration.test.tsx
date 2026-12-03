@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { renderWithLens, stubGateway } from "../../../../tests/lens-test-utils";
@@ -131,6 +131,7 @@ function routes(
   data: {
     overview?: ProfilesOverview;
     admin?: boolean;
+    draft?: unknown;
     decisionModels?: string[];
   } = {},
 ) {
@@ -177,13 +178,43 @@ function routes(
           : overview())
       );
     if (path === "/lens/profiles/matrix") return matrix;
+    if (path === "/lens/profiles/flow")
+      return {
+        window: matrix.window,
+        coverage: matrix.coverage,
+        profiles: matrix.profiles,
+        models: matrix.models,
+        paths: [
+          {
+            profile_id: "recorded:Coding",
+            column_key: "id:dep-sonnet",
+            outcome: "completed",
+            harness: "claude-code",
+            spend_usd: 2.4,
+            request_count: 11,
+            input_tokens: 9000,
+            output_tokens: 600,
+          },
+          {
+            profile_id: "recorded:Coding",
+            column_key: "id:dep-sonnet",
+            outcome: "errored",
+            harness: "codex",
+            spend_usd: 0.4,
+            request_count: 1,
+            input_tokens: 350,
+            output_tokens: 50,
+          },
+        ],
+        pending_runs: 0,
+      };
     if (path === "/lens/profiles/detail") {
       const result = detail(String(request.query.profile_id));
       return request.query.signal_id ? { ...result, profile: { ...result.profile, run_count: 3 } } : result;
     }
     if (path === "/lens/profiles/taxonomy")
       return {
-        taxonomy: null,
+        taxonomy: data.draft ?? null,
         active: null,
         discovery_available: false,
         can_write: data.admin ?? false,
@@ -796,4 +827,132 @@ it("keeps recorded category data visible alongside the optional setup bar", asyn
 
   expect(await ranked()).toBeTruthy();
   expect(screen.getByText("Task discovery is disabled")).toBeVisible();
+});
+
+it("opens token flow from its tab and enables the default work types in one click", async () => {
+  const user = userEvent.setup();
+  const proxy = stubGateway();
+  routes(proxy, { admin: true, decisionModels: ["gpt-mini"] });
+  proxy.post.mockResolvedValue({ taxonomy: null, active: null, discovery_available: false, can_write: true });
+  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant" });
+
+  await user.click(await screen.findByRole("tab", { name: "Token flow" }));
+
+  expect(await screen.findByText("10K tokens")).toBeVisible();
+  const table = within(screen.getByRole("table", { name: "Tokens by work type" }));
+  const row = within(table.getByRole("row", { name: /Coding/ }));
+  expect(row.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["100%", "9,350", "650", "12", "4.0%"]);
+  await user.click(await screen.findByRole("button", { name: "Enable with defaults" }));
+
+  await waitFor(() =>
+    expect(proxy.post).toHaveBeenCalledWith(
+      "/lens/profiles/work-types",
+      expect.objectContaining({
+        body: expect.objectContaining({
+          agent: "assistant",
+          revision: 0,
+          classification: "gpt-mini",
+          work_types: expect.arrayContaining([expect.objectContaining({ name: "Incident remediation" })]),
+        }),
+      }),
+    ),
+  );
+});
+
+it("still offers work type setup when the agent's only discovery failed", async () => {
+  const proxy = stubGateway();
+  routes(proxy, {
+    admin: true,
+    draft: {
+      taxonomy_id: "tax",
+      agent: "assistant",
+      version: 1,
+      revision: 1,
+      status: "failed",
+      tasks: [],
+      points: [],
+      job: null,
+      discovered_at: null,
+      frozen_at: null,
+      error: "The discovery model returned no categories",
+      models: { distill: "", embedding: "", synthesis: "", decision: "" },
+      discovery: null,
+      windows: [],
+    },
+  });
+  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant&profile_view=flow" });
+
+  expect(await screen.findByRole("button", { name: "Enable with defaults" })).toBeVisible();
+});
+
+it("deep links to token flow and tells a viewer who cannot enable it to ask an administrator", async () => {
+  const proxy = stubGateway();
+  routes(proxy);
+  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant&profile_view=flow" });
+
+  expect(await screen.findByText("A Lens administrator can enable token flow for this agent.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Enable with defaults" })).toBeDisabled();
+  expect(screen.getByRole("tab", { name: "Token flow" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("switches to known spend, filters a harness, and requests the corresponding classified runs", async () => {
+  const user = userEvent.setup();
+  const proxy = stubGateway();
+  routes(proxy);
+  renderWithLens(<ProfilesView agents={agents} />, { searchParams: "?tab=profiles&agent=assistant&profile_view=flow" });
+  const measure = await screen.findByRole("combobox", { name: "Measure" });
+  fireEvent.change(measure, { target: { value: "cost" } });
+  const chart = screen.getByRole("region", { name: "Token flow from total to work type to model to outcome" });
+  expect(within(chart).getByText(/All matching requests: \$2\.80/)).toBeVisible();
+  fireEvent.change(screen.getByRole("combobox", { name: "Harness" }), { target: { value: "h:codex" } });
+  expect(await screen.findByText(/All matching requests: \$0\.40/)).toBeVisible();
+  const table = within(screen.getByRole("table", { name: "Tokens by work type" }));
+  await user.click(table.getByRole("button", { name: "Coding" }));
+  const runs = within(await screen.findByRole("dialog", { name: "Classified runs" }));
+  await user.click(await runs.findByRole("button", { name: /trace-1/ }));
+  const evidence = within(await screen.findByRole("dialog", { name: "Classifier evidence" }));
+  expect(evidence.getByText("Fix the login test")).toBeVisible();
+  expect(proxy.get).toHaveBeenCalledWith("/lens/profiles/detail", expect.objectContaining({
+    query: expect.objectContaining({ profile_id: "recorded:Coding", flow_harness: "codex" }),
+  }));
+});
+
+it("explains an unmatched harness and restores the flow when the filter is cleared", async () => {
+  const user = userEvent.setup();
+  routes(stubGateway());
+  renderWithLens(<ProfilesView agents={agents} />, {
+    searchParams: "?tab=profiles&agent=assistant&profile_view=flow&flow_harness=cursor",
+  });
+
+  expect(await screen.findByText("No requests match the Cursor harness filter.")).toBeVisible();
+  expect(screen.queryByText(/No tokens were recorded/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Clear harness filter" }));
+  expect(await screen.findByRole("table", { name: "Tokens by work type" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Harness" })).toHaveValue("all");
+});
+
+it("closes the classified runs sheet when switching to another agent with cached flow data", async () => {
+  const user = userEvent.setup();
+  const proxy = stubGateway();
+  routes(proxy);
+  const otherAgent = {
+    ...agents,
+    agent: "reviewer",
+    list: { ...agents.list, agents: [...agents.list.agents, { ...agents.list.agents[0], name: "reviewer" }] },
+  };
+  const table = () => screen.findByRole("table", { name: "Tokens by work type" });
+  const { rerender } = renderWithLens(<ProfilesView agents={otherAgent} />, {
+    searchParams: "?tab=profiles&agent=reviewer&profile_view=flow",
+  });
+  await table();
+  rerender(<ProfilesView agents={agents} />);
+  await user.click(within(await table()).getByRole("button", { name: "Coding" }));
+  expect(await screen.findByRole("dialog", { name: "Classified runs" })).toBeVisible();
+
+  rerender(<ProfilesView agents={otherAgent} />);
+  expect(await table()).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Classified runs" })).not.toBeInTheDocument();
+  expect(proxy.get).not.toHaveBeenCalledWith("/lens/profiles/detail", expect.objectContaining({
+    query: expect.objectContaining({ agent: "reviewer" }),
+  }));
 });

@@ -1,4 +1,17 @@
 import type { AnalysisModelInfo, Signal, SignalConfig } from "./types";
+import type { SignalFlag } from "../traces/types";
+
+export const isYesNoSignal = (signal: Signal): boolean => !signal.answer || signal.answer.type === "yes_no";
+
+export function answerLabel(answer: NonNullable<SignalFlag["answer"]>, definition?: Signal["answer"]): string {
+  if (answer.type === "choice") return answer.choice;
+  const max = answer.probabilities.length - 1;
+  const label =
+    definition?.type === "score" && definition.levels.length === answer.probabilities.length
+      ? definition.levels[Math.round(answer.score)]
+      : undefined;
+  return `${Number(answer.score.toFixed(1))} / ${max}${label ? ` · ${label}` : ""}`;
+}
 
 export const isDecisionsMode = (mode: string | null | undefined): boolean =>
   mode === "decisions" || mode === "evaluation";

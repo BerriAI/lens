@@ -43,6 +43,24 @@ export interface paths {
             responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
         };
     };
+    "/lens/profiles/work-types": {
+        post: {
+            requestBody: { content: { "application/json": import("./worker").WorkTypesRequest } };
+            responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
+        };
+    };
+    "/lens/profiles/flow": {
+        get: {
+            parameters: { query: { agent: string; start_ms: string; end_ms: string; signal_id?: string } };
+            responses: { 200: { content: { "application/json": import("./worker").ProfilesFlow } } };
+        };
+    };
+    "/lens/profiles/detail": {
+        get: {
+            parameters: { query: { agent: string; start_ms: string; end_ms: string; profile_id: string; signal_id?: string; flow_model?: string; flow_harness?: string } };
+            responses: { 200: { content: { "application/json": import("./worker").ProfileDetail } } };
+        };
+    };
     "/lens/profiles/categories": {
         put: {
             requestBody: { content: { "application/json": import("./worker").CategoryUpdate } };
@@ -46188,6 +46206,7 @@ export interface components {
         };
         /** Signal */
         Signal: {
+            answer?: components["schemas"]["SignalAnswer"];
             enabled?: boolean;
             /** Id */
             id: string;
@@ -46200,6 +46219,10 @@ export interface components {
             /** Threshold */
             threshold?: number | null;
         };
+        SignalAnswer:
+            | { type: "yes_no" }
+            | { type: "choice"; options: string[]; alert_on?: string[] }
+            | { type: "score"; levels: string[]; alert_on?: { min?: number | null; max?: number | null } };
         /** SignalConfig */
         SignalConfig: {
             /**
@@ -46236,6 +46259,7 @@ export interface components {
         };
         /** SignalFlag */
         SignalFlag: {
+            answer?: import("./worker").TypedAnswer | null;
             /** Name */
             name: string;
             /** Score */
@@ -48572,6 +48596,7 @@ export interface components {
         };
         /** TraceSignals */
         TraceSignals: {
+            answers?: import("./worker").SignalAnswerView[];
             /** Classified At */
             classified_at?: string | null;
             /**

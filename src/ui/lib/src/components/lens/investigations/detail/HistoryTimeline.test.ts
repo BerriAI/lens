@@ -90,6 +90,11 @@ describe("checkColumns", () => {
     expect(checkColumns([newest], 1)[0]).toMatchObject({ total: 3, failed: 2, opacity: 1 });
   });
 
+  it("does not plot unreadable traces as reviewed", () => {
+    const unavailable = { ...newest, coverage: { ...newest.coverage, screened: 5, unassessable: 2 } };
+    expect(checkColumns([unavailable], 1)[0]).toMatchObject({ total: 3, failed: 2 });
+  });
+
   it("fades checks that did not complete", () => {
     const [failed] = checkColumns([oldest], 1);
     const [cancelled] = checkColumns([{ ...oldest, status: "cancelled" }], 1);

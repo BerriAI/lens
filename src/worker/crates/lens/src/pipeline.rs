@@ -148,6 +148,7 @@ async fn review(
     {
         let mut progress = progress.lock().await;
         progress.coverage.screened += 1;
+        progress.coverage.unassessable += i64::from(review.cannot_assess);
         progress.coverage.reused += u64::from(previous.is_some());
         progress.coverage.reusable += u64::from(previous.is_some());
         progress.reading.retain(|r| r.execution_id != execution.id);

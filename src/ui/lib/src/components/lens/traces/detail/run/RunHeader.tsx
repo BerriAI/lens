@@ -32,7 +32,8 @@ import { IdChip } from "../../ui/IdChip";
 import { RunKey, RunSourceLink, RunUser } from "../../ui/RunSource";
 import { SpanIcon } from "../../ui/SpanIcon";
 import { FrameworkLogo, traceFramework } from "../../ui/TraceFramework";
-import type { SignalFlag, Trace } from "../../types";
+import type { SignalAnswerView, SignalFlag, Trace } from "../../types";
+import type { SignalConfig } from "../../../model/types";
 import { SignalPills } from "../../ui/SignalPills";
 import { fmtMs, fmtTok, traceAgentNames, traceDisplayName } from "../../utils";
 import styles from "../../TraceAppearance.module.css";
@@ -205,6 +206,8 @@ interface RunHeaderProps {
   canLive: boolean;
   onLiveChange: () => void;
   signals?: readonly SignalFlag[];
+  answers?: readonly SignalAnswerView[];
+  signalConfig?: SignalConfig;
   onSelectSignal?: (signal: SignalFlag) => void;
 }
 
@@ -220,6 +223,8 @@ export function RunHeader({
   canLive,
   onLiveChange,
   signals = [],
+  answers = [],
+  signalConfig,
   onSelectSignal,
 }: RunHeaderProps) {
   const { summary } = trace;
@@ -273,8 +278,15 @@ export function RunHeader({
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
         <StatusPill summary={summary} />
-        {signals.length > 0 && (
-          <SignalPills flags={signals} showScore className="flex-wrap" onSelect={onSelectSignal} />
+        {(signals.length > 0 || answers.length > 0) && (
+          <SignalPills
+            flags={signals}
+            answers={answers}
+            config={signalConfig}
+            showScore
+            className="flex-wrap"
+            onSelect={onSelectSignal}
+          />
         )}
         <Totals summary={summary} />
         <CacheTotals cache={trace.prompt_cache} />

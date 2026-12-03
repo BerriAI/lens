@@ -1,4 +1,5 @@
-import type { AlertRuleMatch, AlertRuleOverview, SignalOverview } from "../model/types";
+import type { AlertRuleMatch, AlertRuleOverview, SignalConfig, SignalOverview } from "../model/types";
+import { answerLabel } from "../model/signals";
 import { durationText } from "../model/format";
 
 export const HOUR_MS = 3_600_000;
@@ -11,7 +12,17 @@ const COLORS = [
 ];
 
 type Trace = SignalOverview["matches"][number];
-export type AlertHit = { trace: Trace; flag: NonNullable<Trace["flags"]>[number]; rule?: AlertRuleMatch };
+export type AlertHit = {
+  trace: Trace;
+  flag: NonNullable<Trace["flags"]>[number];
+  rule?: AlertRuleMatch;
+};
+
+export function alertAnswer(flag: AlertHit["flag"], config?: SignalConfig): string | undefined {
+  return flag.answer
+    ? answerLabel(flag.answer, config?.signals?.find((signal) => signal.id === flag.signal_id)?.answer)
+    : undefined;
+}
 
 export function ruleName(rule: AlertRuleMatch) {
   return rule.kind === "run_duration" ? `Run exceeds ${rule.threshold_minutes} min` : "Model error";

@@ -29,6 +29,11 @@ export type Capability = "function_calling" | "vision" | "reasoning" | "structur
 export type CompatibilityStatus = "compatible" | "incompatible" | "unknown";
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "FlowOutcome".
+ */
+export type FlowOutcome = "completed" | "errored";
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "InvestigatorState".
  */
 export type InvestigatorState =
@@ -70,6 +75,24 @@ export type OptimizationStatus = "running" | "paused" | "completed";
  */
 export type ProfileSource =
   "recorded" | "enhanced" | "pending" | "failed" | "unknown" | "unconfigured" | "unclassified";
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "TypedAnswer".
+ */
+export type TypedAnswer =
+  | {
+      choice: string;
+      confidence: number;
+      type: "choice";
+      [k: string]: unknown;
+    }
+  | {
+      confidence: number;
+      probabilities: number[];
+      score: number;
+      type: "score";
+      [k: string]: unknown;
+    };
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "TraceSignalStatus".
@@ -794,6 +817,23 @@ export interface Findings {
   findings?: FindingDraft[];
 }
 /**
+ * Tokens of the selected agent's requests that share a profile, a model column and an outcome.
+ *
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "FlowPath".
+ */
+export interface FlowPath {
+  column_key: string;
+  harness?: string | null;
+  input_tokens: number;
+  outcome: FlowOutcome;
+  output_tokens: number;
+  profile_id: string;
+  request_count: number;
+  spend_usd?: number | null;
+  [k: string]: unknown;
+}
+/**
  * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "InvestigatorStatus".
  */
@@ -1245,6 +1285,19 @@ export interface ProfileTotals {
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "ProfilesFlow".
+ */
+export interface ProfilesFlow {
+  coverage: ProfileCoverage;
+  models: ModelColumn[];
+  paths: FlowPath[];
+  pending_runs: number;
+  profiles: ProfileRef[];
+  window: ProfileWindow;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "ProfilesMatrix".
  */
 export interface ProfilesMatrix {
@@ -1386,6 +1439,15 @@ export interface SignalAlertView {
 }
 /**
  * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "SignalAnswerView".
+ */
+export interface SignalAnswerView {
+  answer: TypedAnswer;
+  name: string;
+  signal_id: string;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
  * via the `definition` "SignalEvidence".
  */
 export interface SignalEvidence {
@@ -1397,6 +1459,7 @@ export interface SignalEvidence {
  * via the `definition` "SignalFlag".
  */
 export interface SignalFlag {
+  answer?: TypedAnswer | null;
   evidence?: SignalEvidence | null;
   name: string;
   score: number;
@@ -1421,6 +1484,7 @@ export interface SignalOverview {
  * via the `definition` "TraceSignals".
  */
 export interface TraceSignals {
+  answers?: SignalAnswerView[];
   classified_at?: string | null;
   flags?: SignalFlag[];
   model?: string;
@@ -1509,4 +1573,25 @@ export interface TaxonomyView {
    */
   taxonomy?: Taxonomy | null;
   [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "WorkType".
+ */
+export interface WorkType {
+  description: string;
+  name: string;
+}
+/**
+ * Starts classification into a fixed list of work types, with no discovery step.
+ *
+ * This interface was referenced by `LensWorker`'s JSON-Schema
+ * via the `definition` "WorkTypesRequest".
+ */
+export interface WorkTypesRequest {
+  agent: string;
+  classification: string;
+  revision: number;
+  start_ms: number;
+  work_types: WorkType[];
 }

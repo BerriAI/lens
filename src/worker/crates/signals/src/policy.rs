@@ -2,8 +2,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use lens_contract::{
     feedback::TraceIdentity,
     signals::{
-        SignalConfig, SignalData, SignalFlag, SignalStatus, StoredTraceSignal, TraceSignalStatus,
-        TraceSignals,
+        SignalAnswer, SignalAnswerView, SignalConfig, SignalData, SignalFlag, SignalStatus,
+        StoredTraceSignal, TraceSignalStatus, TraceSignals,
     },
     worker::Execution,
 };
@@ -17,6 +17,15 @@ pub fn config_key(config: &SignalConfig) -> String {
         .enabled_signals()
         .map(|signal| {
             let mut value = serde_json::json!({"id":signal.id,"question":signal.question});
+            match &signal.answer {
+                SignalAnswer::YesNo => {}
+                SignalAnswer::Choice { options, .. } => {
+                    value["answer"] = serde_json::json!({"type":"choice","options":options});
+                }
+                SignalAnswer::Score { levels, .. } => {
+                    value["answer"] = serde_json::json!({"type":"score","levels":levels});
+                }
+            }
             if single_model.is_none() {
                 value["model"] = serde_json::json!(signal.effective_model(config));
             }
@@ -143,6 +152,7 @@ pub fn trace_signals(
         trace_ref: trace.trace_ref.clone(),
         status: TraceSignalStatus::Unclassified,
         flags: Vec::new(),
+        answers: Vec::new(),
         model: String::new(),
         classified_at: None,
     };
@@ -159,26 +169,43 @@ pub fn trace_signals(
         return Ok(result);
     }
     result.classified_at = existing.classified_at;
+    result.answers = config
+        .enabled_signals()
+        .filter(|signal| !signal.answer.is_yes_no())
+        .filter_map(|signal| {
+            Some(SignalAnswerView {
+                signal_id: signal.id.clone(),
+                name: signal.name.clone(),
+                answer: data.answers.get(&signal.id)?.clone(),
+            })
+        })
+        .collect();
     if data.status == SignalStatus::Failed || !data.error.is_empty() {
         result.status = TraceSignalStatus::Failed;
         return Ok(result);
     }
     result.status = TraceSignalStatus::Classified;
-    result.flags = config
-        .enabled_signals()
-        .filter(|signal| !signal.effective_model(config).is_empty())
-        .filter_map(|signal| {
-            data.scores
-                .get(&signal.id)
-                .filter(|score| **score >= signal.effective_threshold(config))
-                .map(|score| SignalFlag {
-                    signal_id: signal.id.clone(),
-                    name: signal.name.clone(),
-                    score: *score,
-                    evidence: data.evidence.get(&signal.id).cloned(),
-                })
-        })
-        .collect();
+    for signal in config.enabled_signals() {
+        let answer = data
+            .answers
+            .get(&signal.id)
+            .filter(|_| !signal.answer.is_yes_no());
+        if let Some(score) =
+            signal.matching_score(config, data.scores.get(&signal.id).copied(), answer)
+        {
+            result.flags.push(SignalFlag {
+                signal_id: signal.id.clone(),
+                name: signal.name.clone(),
+                score,
+                evidence: if answer.is_none() {
+                    data.evidence.get(&signal.id).cloned()
+                } else {
+                    None
+                },
+                answer: answer.cloned(),
+            });
+        }
+    }
     result
         .flags
         .sort_by(|left, right| right.score.total_cmp(&left.score));

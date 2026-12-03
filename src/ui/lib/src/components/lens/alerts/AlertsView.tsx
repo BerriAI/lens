@@ -28,6 +28,7 @@ export function AlertsView({
 }) {
   const api = useLensApi();
   const route = useAlertsRoute();
+  const config = useQuery(lensQueries.signalConfig(api));
   const overview = useQuery({
     ...lensQueries.signalOverview(api),
     refetchInterval: 30_000,
@@ -82,6 +83,7 @@ export function AlertsView({
           <AlertDashboard
             accessToken={accessToken}
             data={overview.data}
+            signalConfig={config.data}
             rules={rules.data}
             onOpenTrace={onOpenTrace}
             onOpenSignal={onOpenSignal}
@@ -124,7 +126,7 @@ export function AlertsView({
                   </TabsTrigger>
                 </TabsList>
               </div>
-              <TabsContent value="signals" keepMounted className="min-h-0 overflow-y-auto px-6 py-6">
+              <TabsContent value="signals" keepMounted className="min-h-0 overflow-hidden">
                 <SignalSettings section="signals" onConfigureSignals={() => route.setSettings("signals")} />
               </TabsContent>
               <TabsContent value="rules" keepMounted className="min-h-0 overflow-y-auto px-6 py-6">

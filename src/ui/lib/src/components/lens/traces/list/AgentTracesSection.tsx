@@ -91,6 +91,7 @@ function useSignalSetup(enabled: boolean) {
   });
   const loaded = enabled && config.data !== undefined;
   return {
+    config: config.data,
     on: loaded && signalsConfigured(config.data),
     missing: loaded && !signalsConfigured(config.data),
   };
@@ -319,6 +320,7 @@ export function AgentTracesSection({
               onBack={() => openRun(null)}
               embedded
               showSignals={signalSetup.on}
+              signalConfig={signalSetup.config}
             />
           )}
         </Inspector.Panel>
@@ -434,6 +436,7 @@ export function AgentTracesSection({
           feedback={feedback}
           canViewFindings={canViewFindings}
           signals={signals}
+          signalConfig={signalSetup.config}
           showSignals={signalSetup.on}
           signalsColumn={signalSetup.on || signalSetup.missing}
           onSetUpSignals={onSetUpSignals}

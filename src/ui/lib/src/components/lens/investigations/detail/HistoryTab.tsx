@@ -13,7 +13,7 @@ import type { Lens } from "../../model/types";
 import { useRunRoute } from "../../route";
 
 import { money, when } from "../../model/format";
-import { failedTaskSummary, isPartial, runStatus } from "../../model/status";
+import { assessableRuns, failedTaskSummary, isPartial, runStatus } from "../../model/status";
 
 const PAGE = 50;
 
@@ -63,7 +63,8 @@ export function RunHistory({ lens, onOpen }: HistoryTabProps & { onOpen?: (id: s
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">{when(j.created_at)}</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                {j.coverage?.screened ?? 0} runs reviewed
+                {assessableRuns(j.coverage)} runs reviewed
+                {!!j.coverage?.unassessable && <> · {j.coverage.unassessable} unreadable</>}
                 {j.findings != null && <> · {j.findings.length} findings</>}
                 <ScanDuration job={j} />
               </p>
