@@ -2,13 +2,13 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lens_contract::{
     investigations::Lens,
-    worker::{Job, JobStatus, Progress, Sample},
+    worker::{Job, JobStatus, JobTrigger, Progress, Sample},
 };
 use lens_investigations::{
     LensRepository, WorkerRepository, analysis_checks, can_access, current_job, replace_job,
 };
 
-use super::{LocalControl, rejected};
+use super::{LocalControl, automatic::is_automatic, rejected};
 use crate::{Error, SampleRequest, control::JobBackend, wire};
 
 #[derive(Clone)]
@@ -101,6 +101,8 @@ impl LocalJob {
                         offset: 0,
                         page_size: sizes[size],
                         preview: false,
+                        exclude_internal: is_automatic(&lens)
+                            && job.trigger == JobTrigger::Schedule,
                         cursor: &cursor,
                     },
                 )

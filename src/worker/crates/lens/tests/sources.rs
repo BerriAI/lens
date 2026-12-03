@@ -138,6 +138,7 @@ async fn source_sampling_and_evidence_preserve_scopes(
                 offset: 0,
                 page_size: 100,
                 preview: false,
+                exclude_internal: false,
                 cursor: "",
             },
         )
@@ -258,6 +259,7 @@ async fn traces_of_lens_own_model_calls_are_never_offered_for_analysis(
                 offset: 0,
                 page_size: 100,
                 preview: false,
+                exclude_internal: false,
                 cursor: "",
             },
         )

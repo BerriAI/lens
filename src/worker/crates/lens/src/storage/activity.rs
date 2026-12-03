@@ -43,6 +43,7 @@ impl ActivityReader for SourceReader {
                 offset: window.offset,
                 page_size: 100,
                 preview: true,
+                exclude_internal: window.exclude_internal,
                 cursor: "",
             },
         )

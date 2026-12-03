@@ -35,6 +35,7 @@ pub struct SampleRequest<'a> {
     pub offset: u64,
     pub page_size: u32,
     pub preview: bool,
+    pub exclude_internal: bool,
     pub cursor: &'a str,
 }
 
@@ -379,6 +380,7 @@ fn sample_parameters(
             })
             .collect::<Result<_, _>>()?,
         sample_cap: settings.sample_size.map_or(0, |size| size.get()),
+        exclude_internal: u8::from(request.exclude_internal),
         sample_percent: settings.sample_percent,
         preview: u8::from(request.preview),
         after: request.cursor.into(),
@@ -531,6 +533,7 @@ mod tests {
                 offset,
                 page_size,
                 preview,
+                exclude_internal: false,
                 cursor: "",
             },
         )
@@ -568,6 +571,7 @@ mod tests {
                     offset: 0,
                     page_size: 100,
                     preview: false,
+                    exclude_internal: false,
                     cursor: ""
                 }
             )
@@ -598,6 +602,7 @@ mod tests {
                 offset: 0,
                 page_size: 40,
                 preview: false,
+                exclude_internal: false,
                 cursor: "",
             },
         )
@@ -630,13 +635,14 @@ mod tests {
                 offset: 30,
                 page_size: 40,
                 preview: true,
+                exclude_internal: false,
                 cursor: "after",
             },
         )
         .unwrap();
         assert_eq!(
             serde_json::to_value(parameters).unwrap(),
-            json!({"profile":"Coding","taxonomy_id":"","taxonomy_version":0,"window_starts":[],"window_ends":[],"all_teams":0,"team":"scope-team","key_hash":"scope-key","source":"traces","start":10,"end":20,"agent_name":"agent","service":"service","filter_keys":["version"],"filter_values":["v1"],"selected_team":"selected-team","execution_ids":["traces\0team\0ref"],"sample_cap":5,"sample_percent":25.0,"preview":1,"after":"after","limit":40,"offset":30})
+            json!({"profile":"Coding","taxonomy_id":"","taxonomy_version":0,"window_starts":[],"window_ends":[],"all_teams":0,"team":"scope-team","key_hash":"scope-key","source":"traces","start":10,"end":20,"agent_name":"agent","service":"service","filter_keys":["version"],"filter_values":["v1"],"selected_team":"selected-team","execution_ids":["traces\0team\0ref"],"sample_cap":5,"sample_percent":25.0,"exclude_internal":0,"preview":1,"after":"after","limit":40,"offset":30})
         );
     }
 

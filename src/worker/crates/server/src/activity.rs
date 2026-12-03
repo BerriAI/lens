@@ -27,6 +27,7 @@ pub struct PreviewWindow {
     pub start: u64,
     pub end: u64,
     pub offset: u64,
+    pub exclude_internal: bool,
 }
 
 pub trait ActivityReader: Send + Sync {
@@ -176,6 +177,7 @@ fn window(request: &Preview, now: DateTime<Utc>) -> Result<PreviewWindow, Activi
         start: u64::try_from(start.timestamp_millis()).map_err(|_| ActivityError::Transport)?,
         end: u64::try_from(end.timestamp_millis()).map_err(|_| ActivityError::Transport)?,
         offset: request.offset,
+        exclude_internal: request.exclude_internal,
     })
 }
 

@@ -179,6 +179,7 @@ fn access() -> LensAccessParams {
 }
 fn parameters(profile: &str, preview: u8) -> LensSampleParams {
     LensSampleParams {
+        exclude_internal: 0,
         taxonomy: Default::default(),
         profile: profile.into(),
         access: access(),
