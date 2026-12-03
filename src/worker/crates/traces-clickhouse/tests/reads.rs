@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use litellm_http::Client;
-use litellm_traces::query::named::ReadAccessParams;
+use litellm_traces::{TracePromptCache, query::named::ReadAccessParams};
 use litellm_traces_cache::{ReadError, TraceReader};
 use litellm_traces_clickhouse::{ClickHouseTraces, Connection, InsertTable, insert_rows};
 use rstest::rstest;
@@ -21,22 +21,23 @@ fn make_reader(client: &Client, connection: Connection) -> (TraceReader, ClickHo
     )
 }
 
-#[rstest]
-#[tokio::test]
-async fn prompt_cache_separates_trace_and_session_and_scopes_them_to_the_owner(
-    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
-) -> TestResult {
-    let fixture = migrated_database?;
+type SpendCall = (&'static str, &'static str, &'static str, i64, u32, u32);
+
+const START_MS: i64 = 1_790_000_000_000;
+
+async fn read_prompt_cache(
+    fixture: &SeededDatabase,
+    spend: &[SpendCall],
+) -> TestResult<TracePromptCache> {
     let client = &fixture.database.client;
     let writer = Connection::writer(&fixture.database.url)?;
-    let start_ms = 1_790_000_000_000_i64;
     insert_rows(
         client,
         &writer,
         DATABASE,
         InsertTable::OtelTraces,
         vec![BTreeMap::from([
-            ("Timestamp".into(), json!(start_ms * 1_000_000)),
+            ("Timestamp".into(), json!(START_MS * 1_000_000)),
             ("TraceId".into(), json!("current")),
             ("SpanId".into(), json!("model")),
             ("ObservationType".into(), json!("llm")),
@@ -45,35 +46,14 @@ async fn prompt_cache_separates_trace_and_session_and_scopes_them_to_the_owner(
         ])],
     )
     .await?;
-    let spend = [
-        ("first", "current", "key-a", start_ms, 0, 20),
-        ("first", "current", "key-a", start_ms, 0, 20),
-        (
-            "earlier",
-            "earlier-trace",
-            "key-a",
-            start_ms - 86_400_000,
-            60,
-            0,
-        ),
-        (
-            "expired",
-            "old-trace",
-            "key-a",
-            start_ms - 8 * 86_400_000,
-            90,
-            0,
-        ),
-        ("unrelated", "current", "other-key", start_ms, 90, 0),
-    ];
     insert_rows(
         client,
         &writer,
         DATABASE,
         InsertTable::SpendLogs,
         spend
-            .into_iter()
-            .map(|(id, trace, key, time, read, write)| {
+            .iter()
+            .map(|&(id, trace, key, time, read, write)| {
                 BTreeMap::from([
                     ("request_id".into(), json!(id)),
                     ("team_id".into(), json!("team-a")),
@@ -101,12 +81,45 @@ async fn prompt_cache_separates_trace_and_session_and_scopes_them_to_the_owner(
         .get_trace_page(&store, &access, "current", "", None, 10)
         .await?
         .ok_or("missing trace")?;
-    let cache = trace.prompt_cache.ok_or("missing prompt cache")?;
+    Ok(trace.prompt_cache.unwrap_or_default())
+}
+
+#[rstest]
+#[tokio::test]
+async fn prompt_cache_separates_trace_and_session_and_scopes_them_to_the_owner(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+) -> TestResult {
+    let cache = read_prompt_cache(
+        &migrated_database?,
+        &[
+            ("first", "current", "key-a", START_MS, 0, 20),
+            ("first", "current", "key-a", START_MS, 0, 20),
+            ("miss", "current", "key-a", START_MS, 0, 0),
+            (
+                "earlier",
+                "earlier-trace",
+                "key-a",
+                START_MS - 86_400_000,
+                60,
+                0,
+            ),
+            (
+                "expired",
+                "old-trace",
+                "key-a",
+                START_MS - 8 * 86_400_000,
+                90,
+                0,
+            ),
+            ("unrelated", "current", "other-key", START_MS, 90, 0),
+        ],
+    )
+    .await?;
     let trace = cache.trace.ok_or("missing trace usage")?;
     let session = cache.session.ok_or("missing session usage")?;
     assert_eq!(
         (trace.input_tokens, trace.read_tokens, trace.write_tokens),
-        (100, 0, 20)
+        (200, 0, 20)
     );
     assert_eq!(
         (
@@ -114,8 +127,25 @@ async fn prompt_cache_separates_trace_and_session_and_scopes_them_to_the_owner(
             session.read_tokens,
             session.write_tokens
         ),
-        (200, 60, 20)
+        (300, 60, 20)
     );
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test]
+async fn prompt_cache_is_unavailable_when_no_call_reports_cache_data(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+) -> TestResult {
+    let cache = read_prompt_cache(
+        &migrated_database?,
+        &[
+            ("first", "current", "key-a", START_MS, 0, 0),
+            ("second", "current", "key-a", START_MS, 0, 0),
+        ],
+    )
+    .await?;
+    assert_eq!((cache.trace, cache.session), (None, None));
     Ok(())
 }
 
