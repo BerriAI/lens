@@ -9,6 +9,7 @@ use litellm_storage_clickhouse::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
@@ -53,6 +54,11 @@ const PARALLEL: usize = 8;
 const LEASE: &str = "company/worker";
 const LEASE_MS: i64 = 300_000;
 const MAX_TRACKED_FAILURES: usize = 10_000;
+
+fn batch_token(revision: u64, versions: &[(&str, i64)]) -> String {
+    let digest = Sha256::digest(json!([revision, versions]).to_string());
+    format!("company:{digest:x}")
+}
 
 fn next_cursor(full: bool, last: Option<(i64, String)>) -> (i64, String) {
     if full {
@@ -194,7 +200,7 @@ impl CompanyWorker {
                 match result {
                     Ok(row) => {
                         progress.failures.remove(&candidate.reference);
-                        analyzed.push(row);
+                        analyzed.push(((candidate.reference.as_str(), candidate.updated), row));
                     }
                     Err(_) => {
                         tracing::warn!(
@@ -214,18 +220,14 @@ impl CompanyWorker {
             }
             self.check_current(revision, &lease).await?;
             let storage = self.state.storage.config.storage();
+            let (versions, rows): (Vec<_>, Vec<_>) = analyzed.into_iter().unzip();
             insert_encoded_rows(
                 &self.state.storage.client,
                 storage.writer(),
                 storage.database(),
                 "lens_company_work",
-                &format!(
-                    "company:{}:{}:{revision}:{}",
-                    chunk[0].reference,
-                    chunk[0].updated,
-                    analyzed.len()
-                ),
-                &analyzed.join("\n"),
+                &batch_token(revision, &versions),
+                &rows.join("\n"),
             )
             .await?;
         }
@@ -367,6 +369,20 @@ struct Hint {
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::same_successes(1, &[("a", 10), ("b", 20)], true)]
+    #[case::different_successes_same_size(1, &[("a", 10), ("c", 20)], false)]
+    #[case::updated_trace(1, &[("a", 10), ("b", 21)], false)]
+    #[case::new_analysis_revision(2, &[("a", 10), ("b", 20)], false)]
+    fn deduplicates_only_the_same_batch_of_completed_trace_versions(
+        #[case] revision: u64,
+        #[case] versions: &[(&str, i64)],
+        #[case] same: bool,
+    ) {
+        let original = batch_token(1, &[("a", 10), ("b", 20)]);
+        assert_eq!(original == batch_token(revision, versions), same);
+    }
 
     #[rstest]
     #[case::short_page_restarts_so_failures_retry(false, Some((7, "b".to_owned())), (0, String::new()))]

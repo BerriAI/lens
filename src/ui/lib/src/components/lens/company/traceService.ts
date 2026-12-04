@@ -1,3 +1,4 @@
+import { ApiError } from "../../../lib/http/client";
 import { apiClient } from "../../../lib/http/requests";
 import type { TracesApi } from "../traces/api";
 import type { Trace, TracePage, TraceConversationPage, SpanErrorPage, SpanDetail } from "../traces/types";
@@ -38,8 +39,8 @@ export function companyTraces(
     try {
       return (await request<Trace>(path(r.trace_id), { trace_ref: r.trace_ref, page_size: 1 }, abort)).summary;
     } catch (error) {
-      if (abort?.aborted) throw error;
-      return null;
+      if (!abort?.aborted && error instanceof ApiError && error.status === 404) return null;
+      throw error;
     }
   };
   return {
@@ -57,13 +58,18 @@ export function companyTraces(
         };
       }
       if (match) {
-        const page = await request<MatchPage>(
-          "/lens/company/matches",
-          { ...window, match, cursor: w.cursor ?? undefined },
-          abort,
-        );
-        const found = await Promise.all(page.data.map((r) => summary(r, abort)));
-        return { data: found.filter((s) => s !== null), next_cursor: page.next_cursor };
+        let cursor = w.cursor;
+        for (;;) {
+          const page: MatchPage = await request<MatchPage>(
+            "/lens/company/matches",
+            { ...window, match, cursor: cursor ?? undefined },
+            abort,
+          );
+          const found = await Promise.all(page.data.map((r) => summary(r, abort)));
+          const data = found.filter((s) => s !== null);
+          if (data.length || page.next_cursor === null) return { data, next_cursor: page.next_cursor };
+          cursor = page.next_cursor;
+        }
       }
       return request<TracePage>(
         "/v1/traces",

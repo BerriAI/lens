@@ -47,6 +47,28 @@ it("lists a filtered view from the server's matches and skips traces that can no
   expect(requested().some((url) => url.pathname.endsWith("/v1/traces"))).toBe(false);
 });
 
+it.each([403, 503])("keeps the filtered page retryable when a trace read returns %i", async (status) => {
+  network
+    .mockResolvedValueOnce(reply({ data: [{ trace_id: "one", trace_ref: "REF-ONE" }], next_cursor: "50" }))
+    .mockResolvedValueOnce(reply({ detail: "Could not read this trace" }, status));
+  const api = companyTraces(base, "token", { ...period, match: "work:Research" }, null, defaultConfig);
+
+  await expect(api.list(window, { sort: "start" })).rejects.toMatchObject({ status });
+});
+
+it("continues past a page of deleted traces to the next readable match", async () => {
+  const kept = { trace_id: "kept", trace_ref: "REF-KEPT" };
+  network
+    .mockResolvedValueOnce(reply({ data: [{ trace_id: "gone", trace_ref: "REF-GONE" }], next_cursor: "50" }))
+    .mockResolvedValueOnce(reply({ detail: "Trace not found" }, 404))
+    .mockResolvedValueOnce(reply({ data: [kept], next_cursor: null }))
+    .mockResolvedValueOnce(reply({ summary: kept }));
+  const api = companyTraces(base, "token", { ...period, match: "work:Research" }, null, defaultConfig);
+
+  await expect(api.list(window, { sort: "start" })).resolves.toEqual({ data: [kept], next_cursor: null });
+  expect(requested()[2].searchParams.get("cursor")).toBe("50");
+});
+
 it("reads signal flags for the listed traces from the server", async () => {
   network.mockImplementation(async () => reply({ "REF-A": { "tool-errors": 1 } }));
   const api = companyTraces(base, "token", { ...period, match: null }, null, defaultConfig);
