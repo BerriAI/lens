@@ -58,6 +58,7 @@ impl Classified {
                     offset: 0,
                     page_size: 1,
                     preview,
+                    exclude_internal: false,
                     cursor,
                 },
             )
@@ -171,6 +172,7 @@ async fn classified(#[future(awt)] database: Database) -> Classified {
                 offset: 0,
                 page_size: 100,
                 preview: true,
+                exclude_internal: false,
                 cursor: "",
             },
         )

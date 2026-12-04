@@ -42130,6 +42130,7 @@ export interface components {
         };
         /** Preview */
         Preview: {
+            exclude_internal?: boolean;
             /** As Of */
             as_of?: string | null;
             /**

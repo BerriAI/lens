@@ -15,6 +15,7 @@ impl Model {
             Self::Preview => &[
                 ("as_of", false, Kind::AwareDatetime),
                 ("offset", false, Kind::Unsigned),
+                ("exclude_internal", false, Kind::Boolean),
                 (
                     "selection",
                     true,

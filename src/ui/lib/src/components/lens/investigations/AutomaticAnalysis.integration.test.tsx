@@ -53,6 +53,7 @@ it("should show the first-run trace threshold with the actual received count", a
     "/lens/admin/preview/sample",
     expect.objectContaining({
       body: expect.objectContaining({
+        exclude_internal: true,
         selection: expect.objectContaining({
           agent_name: initial.settings.agent_name,
         }),
