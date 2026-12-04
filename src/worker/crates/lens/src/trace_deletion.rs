@@ -35,7 +35,7 @@ struct Job {
     status: Status,
     step: usize,
     lease_until_ms: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     cleared_at_ms: Option<i64>,
 }
 

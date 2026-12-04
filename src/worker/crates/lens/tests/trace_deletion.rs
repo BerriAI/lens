@@ -159,7 +159,9 @@ async fn resumes_a_partially_applied_job_on_another_server(
     )
     .await;
     call(&server, &path, Some(json!({}))).await;
-    assert_eq!(wait_for_job(&server, &path).await["status"], "failed");
+    let failed = wait_for_job(&server, &path).await;
+    assert_eq!(failed["status"], "failed");
+    assert!(failed.get("cleared_at_ms").is_none());
     assert_eq!(
         count(&server, "SELECT toUInt32(count()) AS n FROM otel_traces").await,
         0
@@ -173,6 +175,7 @@ async fn resumes_a_partially_applied_job_on_another_server(
     write(&server, "INSERT INTO otel_traces (Timestamp, TraceId, ServiceName) VALUES (now64(),'later','example')").await;
     drop(server);
     let restarted = database.serve(true).await;
+    assert_eq!(call(&restarted, &path, None).await, failed);
     call(&restarted, &path, Some(json!({}))).await;
     let done = wait_for_job(&restarted, &path).await;
     assert_eq!(done["status"], "completed");
