@@ -81,11 +81,7 @@ export function GatewayFrameNavigation({
           label: name,
         })),
       ];
-  const currentAgent = company
-    ? undefined
-    : agents?.all
-      ? ALL_AGENTS
-      : agents?.agent;
+  const currentAgent = agents?.all ? ALL_AGENTS : (agents?.agent ?? null);
   const publish = useEffectEvent(() => {
     window.parent.postMessage(
       {
@@ -96,7 +92,7 @@ export function GatewayFrameNavigation({
           tabs: visibleTabs,
           currentAgent,
           agents: agentOptions,
-          ...(company ? { agentLabel: "User" } : {}),
+          agentLabel: company?.label ?? "Agent",
           bookCallLabel: "Book a call",
         },
       },

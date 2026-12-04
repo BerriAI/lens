@@ -1701,6 +1701,7 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
         navigation: expect.objectContaining({
           activeTab: "traces",
           currentAgent: "support_agent",
+          agentLabel: "Agent",
           tabs: expect.arrayContaining([expect.objectContaining({ value: "findings" })]),
         }),
       }),
@@ -1958,6 +1959,34 @@ it("preserves a report draft through model setup and refreshes readiness on retu
   expect(screen.getByRole("textbox", { name: "What to look for" })).toHaveValue("Check permission failures.");
   expect(await screen.findByText("12 matching traces · 8 selected for analysis")).toBeVisible();
   expect(screen.getByRole("button", { name: "Generate report" })).toBeEnabled();
+});
+
+it("publishes company tabs to the gateway while keeping the user picker in the workspace", async () => {
+  const postMessage = vi.spyOn(window.parent, "postMessage");
+  try {
+    renderWithProviders(
+      <LensHostProvider host={{ surface: "embedded", gatewayFrameNavigation: true }}>
+        <LensWorkspace accessToken="" userRole="Admin" readOnly={false} />
+      </LensHostProvider>,
+      { searchParams: "?demo=true&experience=company" },
+    );
+    expect(await screen.findByRole("button", { name: "Filter users: All users" })).toBeVisible();
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "navigation",
+        navigation: expect.objectContaining({
+          activeTab: "overview",
+          tabs: expect.arrayContaining([expect.objectContaining({ value: "work" })]),
+          currentAgent: null,
+          agents: [],
+          agentLabel: "User",
+        }),
+      }),
+      window.location.origin,
+    );
+  } finally {
+    postMessage.mockRestore();
+  }
 });
 
 it("keeps company demo browsing local while selecting a team, date range, and lightweight model", async () => {
