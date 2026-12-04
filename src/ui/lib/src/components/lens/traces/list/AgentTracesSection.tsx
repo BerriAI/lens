@@ -455,6 +455,7 @@ export function AgentTracesSection({
           isLoading={traces.isLoading || (checkHistory && history.isLoading)}
           error={traces.error}
           hasMore={traces.hasMore}
+          lastPageEmpty={traces.lastPageEmpty}
           isFetching={traces.isFetching}
           isPlaceholder={traces.isPlaceholder}
           onRetry={traces.hasMore ? traces.loadMore : traces.refetch}
