@@ -168,6 +168,7 @@ impl SignalReader for SourceReader {
                 offset: 0,
                 page_size,
                 preview: false,
+                exclude_internal: false,
                 cursor,
             },
         )

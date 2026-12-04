@@ -587,6 +587,7 @@ async fn prepare<R: SessionRepository>(
                 offset: 0,
                 page_size: request.sample_size(),
                 preview: false,
+                exclude_internal: false,
                 cursor: "",
             },
             &request.agents,
