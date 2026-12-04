@@ -97,12 +97,12 @@ fn scope(identity: &Identity, requested: &str) -> Result<(String, String), Failu
             .clone()
             .filter(|id| !id.is_empty())
             .ok_or_else(forbidden)?;
-        if requested != "self" && requested != "" && requested != format!("user:{user}") {
+        if requested != "self" && !requested.is_empty() && requested != format!("user:{user}") {
             return Err(forbidden());
         }
         return Ok((user, String::new()));
     }
-    if requested == "" || requested == "all" {
+    if requested.is_empty() || requested == "all" {
         return Ok(Default::default());
     }
     if let Some(user) = requested.strip_prefix("user:").filter(|s| !s.is_empty()) {
