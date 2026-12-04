@@ -260,6 +260,9 @@ fn query_scope(
     identity: &lens_contract::auth::Identity,
     headers: &HeaderMap,
 ) -> Result<QueryScope, TraceHttpError> {
+    if trace_read_scope(identity).is_none() {
+        return Err(TraceHttpError::Forbidden("Not allowed to view logs"));
+    }
     let scope = selected_scope(identity, headers)?;
     Ok(if scope.all_teams {
         QueryScope::All
