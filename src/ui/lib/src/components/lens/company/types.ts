@@ -36,8 +36,8 @@ export interface Metrics {
 }
 export interface Opportunity {
   dollars: number;
-  traces: string[];
-  users: string[];
+  traces: number;
+  users: number;
   teams: Record<string, number>;
 }
 export type Dimension = "days" | "users" | "teams" | "models" | "work";
@@ -52,16 +52,19 @@ export interface TopSession {
 export interface Dashboard {
   top_sessions: TopSession[];
   user_teams: Record<string, string[]>;
-  model_traces: Record<string, string[]>;
   totals: Metrics;
   groups: Partial<Record<Dimension, Record<string, Metrics>>>;
   opportunities: Record<string, Opportunity>;
-  scores: Record<string, Record<string, number>>;
-  signals: Record<string, string[]>;
-  work_traces: Record<string, string[]>;
+  signals: Record<string, number>;
   updated: number;
   savings: number;
+  metadata_savings: number;
 }
+export interface MatchPage {
+  data: { trace_id: string; trace_ref: string }[];
+  next_cursor: string | null;
+}
+export type TraceFlags = Record<string, Record<string, number>>;
 export const emptyMetrics = (): Metrics => ({
   spend: 0,
   sessions: 0,

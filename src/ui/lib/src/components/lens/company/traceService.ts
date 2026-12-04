@@ -1,17 +1,25 @@
 import { apiClient } from "../../../lib/http/requests";
 import type { TracesApi } from "../traces/api";
 import type { Trace, TracePage, TraceConversationPage, SpanErrorPage, SpanDetail } from "../traces/types";
-import { demoRun, demoSummary, includesOwner, type DemoEntry } from "./demo";
-import type { Config, Dashboard } from "./types";
+import { demoRun, demoSummary, includesOwner, type DemoEntry, type DemoIndex } from "./demo";
+import type { Config, MatchPage, TraceFlags } from "./types";
+export interface CompanyTraceScope {
+  scope: string;
+  start: string;
+  end: string;
+  match: string | null;
+  updated: number;
+}
 export function companyTraces(
   base: TracesApi,
   token: string,
-  scope: string,
-  rows: DemoEntry[] | null,
-  data: Dashboard,
+  { scope, start, end, match, updated }: CompanyTraceScope,
+  demo: { rows: DemoEntry[]; index: DemoIndex } | null,
   config: Config,
-  selection: Set<string> | null,
 ): TracesApi {
+  const rows = demo?.rows;
+  const selection = demo && match ? new Set(demo.index.matches[match] ?? []) : null;
+  const window = { scope, start, end };
   const headers = { "x-lens-company-scope": encodeURIComponent(scope) };
   const request = <T>(
     path: string,
@@ -26,8 +34,14 @@ export function companyTraces(
     return demoRun(e);
   };
   const path = (id: string) => "/v1/traces/" + encodeURIComponent(id);
-  const allowed = (r: { trace_ref?: string | null; trace_id: string }) =>
-    !selection || selection.has(r.trace_ref || r.trace_id);
+  const summary = async (r: MatchPage["data"][number], abort?: AbortSignal) => {
+    try {
+      return (await request<Trace>(path(r.trace_id), { trace_ref: r.trace_ref, page_size: 1 }, abort)).summary;
+    } catch (error) {
+      if (abort?.aborted) throw error;
+      return null;
+    }
+  };
   return {
     ...base,
     live: !rows,
@@ -42,43 +56,55 @@ export function companyTraces(
           next_cursor: start + 50 < matches.length ? String(start + 50) : null,
         };
       }
-      let cursor = w.cursor ?? undefined;
-      do {
-        const page: TracePage = await request(
-          "/v1/traces",
-          {
-            start_ms: w.startMs,
-            end_ms: w.endMs,
-            cursor,
-            sort: f.sort,
-            include_internal: false,
-          },
+      if (match) {
+        const page = await request<MatchPage>(
+          "/lens/company/matches",
+          { ...window, match, cursor: w.cursor ?? undefined },
           abort,
         );
-        const items = page.data.filter(allowed);
-        if (items.length || !page.next_cursor) return { ...page, data: items };
-        cursor = page.next_cursor;
-      } while (cursor);
-      return { data: [], next_cursor: null };
+        const found = await Promise.all(page.data.map((r) => summary(r, abort)));
+        return { data: found.filter((s) => s !== null), next_cursor: page.next_cursor };
+      }
+      return request<TracePage>(
+        "/v1/traces",
+        {
+          start_ms: w.startMs,
+          end_ms: w.endMs,
+          cursor: w.cursor ?? undefined,
+          sort: f.sort,
+          include_internal: false,
+        },
+        abort,
+      );
     },
     agents: async () => [],
     findings: async () => [],
     anyRecorded: async () =>
       scoped ? scoped.length > 0 : (await request<TracePage>("/v1/traces", { start_ms: 0 })).data.length > 0,
-    signals: async (refs) =>
-      refs.map((r) => ({
+    signals: async (refs) => {
+      const known = refs.map((r) => r.trace_ref).filter((r): r is string => !!r);
+      const pages = demo
+        ? [demo.index.scores]
+        : await Promise.all(
+            Array.from({ length: Math.ceil(known.length / 100) }, (_, i) =>
+              request<TraceFlags>("/lens/company/flags", {
+                ...window,
+                refs: known.slice(i * 100, i * 100 + 100).join(","),
+              }),
+            ),
+          );
+      const scores: TraceFlags = Object.assign({}, ...pages);
+      return refs.map((r) => ({
         ...r,
         status: "classified",
-        flags: config.signals
-          .filter((s) => data.signals[s.id]?.includes(r.trace_ref || r.trace_id))
-          .map((s) => ({
-            signal_id: s.id,
-            name: s.name,
-            score: s.kind === "metadata" ? 1 : data.scores[r.trace_ref || r.trace_id][s.id],
-          })),
+        flags: config.signals.flatMap((s) => {
+          const score = scores[r.trace_ref || r.trace_id]?.[s.id];
+          return score === undefined ? [] : [{ signal_id: s.id, name: s.name, score }];
+        }),
         model: config.model,
-        classified_at: data.updated ? new Date(data.updated).toISOString() : null,
-      })),
+        classified_at: updated ? new Date(updated).toISOString() : null,
+      }));
+    },
     trace: async (id, ref, cursor) => {
       if (!scoped)
         return request<Trace>(path(id), {

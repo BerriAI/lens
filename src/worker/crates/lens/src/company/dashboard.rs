@@ -4,41 +4,26 @@ use litellm_storage_clickhouse::Parameter;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{Arc, OnceLock},
 };
 
-#[derive(Debug, Deserialize)]
-struct Usage {
-    id: String,
-    title: String,
-    trace_input: u64,
-    trace_output: u64,
-    team: String,
-    user: String,
-    day: String,
-    model: String,
-    #[serde(rename = "ref")]
-    trace_ref: String,
-    session: String,
-    calls: u64,
-    priced: u64,
-    spend: f64,
-    input: u64,
-    output: u64,
-    cached: u64,
-    failed_cost: f64,
-    tools: u64,
-    errors: u64,
-    work: String,
-    scores: BTreeMap<String, f64>,
-    cache_candidate: u64,
-    page_candidate: u64,
-    routine: bool,
-    offline: bool,
-    analyzed: i64,
+#[derive(Deserialize)]
+struct Facet {
+    dim: String,
+    label: String,
+    #[serde(flatten)]
+    metrics: Metrics,
+    traces: u64,
+    users: u64,
+    dollars: f64,
+    team_dollars: (Vec<String>, Vec<f64>),
+    teams: Vec<String>,
+    updated: i64,
+    savings: f64,
+    metadata_savings: f64,
 }
-#[derive(Default, Serialize)]
+#[derive(Deserialize, Serialize)]
 struct Metrics {
     spend: f64,
     input: u64,
@@ -46,30 +31,46 @@ struct Metrics {
     cached: u64,
     calls: u64,
     priced: u64,
-    sessions: usize,
-    #[serde(skip)]
-    ids: BTreeSet<String>,
+    sessions: u64,
 }
-impl Metrics {
-    fn add(&mut self, row: &Usage) {
-        self.spend += row.spend;
-        self.input += row.input;
-        self.output += row.output;
-        self.cached += row.cached;
-        self.calls += row.calls;
-        self.priced += row.priced;
-        if self.ids.insert(row.session.clone()) {
-            self.sessions += 1
-        }
-    }
+#[derive(Deserialize)]
+struct Top {
+    #[serde(rename = "ref")]
+    trace_ref: String,
+    id: String,
+    title: String,
+    work: String,
+    model: String,
+    #[serde(flatten)]
+    metrics: Metrics,
 }
-#[derive(Default, Serialize)]
-struct Opportunity {
-    dollars: f64,
-    traces: BTreeSet<String>,
-    users: BTreeSet<String>,
-    teams: BTreeMap<String, f64>,
+#[derive(Deserialize)]
+struct Named {
+    model: String,
 }
+#[derive(Deserialize)]
+struct Match {
+    #[serde(rename = "ref")]
+    trace_ref: String,
+    id: String,
+}
+#[derive(Deserialize)]
+struct Flagged {
+    #[serde(rename = "ref")]
+    trace_ref: String,
+    tools: u64,
+    errors: u64,
+    trace_input: u64,
+    trace_output: u64,
+    scores: BTreeMap<String, f64>,
+}
+pub(super) struct Window<'a> {
+    pub user: &'a str,
+    pub team: &'a str,
+    pub start: chrono::NaiveDate,
+    pub end: chrono::NaiveDate,
+}
+pub(super) const MATCH_PAGE: u64 = 50;
 fn price(model: &str, key: &str) -> Option<f64> {
     static CATALOG: OnceLock<Option<Arc<lens_analysis::Catalog>>> = OnceLock::new();
     let catalog = CATALOG
@@ -85,194 +86,327 @@ fn price(model: &str, key: &str) -> Option<f64> {
         .entry;
     entry.fields().get(key)?.as_f64()
 }
-fn suggestions(r: &Usage) -> Vec<(String, f64)> {
-    if r.spend <= 0. || r.trace_ref.is_empty() {
-        return Vec::new();
+fn alternative(model: &str) -> &'static str {
+    if model.contains("claude") {
+        "claude-haiku-4-5"
+    } else if model.contains("gpt-6") {
+        "gpt-6-luna"
+    } else if model.contains("gpt") {
+        "gpt-5-nano"
+    } else {
+        ""
     }
-    let mut items = Vec::new();
-    if r.failed_cost > 0. {
-        items.push(("failures".into(), r.failed_cost))
-    }
-    if r.priced != r.calls {
-        return items;
-    }
-    let cost = |model: &str, batch: bool| -> Option<f64> {
-        let (i, o) = if batch {
-            (
-                "input_cost_per_token_batches",
-                "output_cost_per_token_batches",
-            )
-        } else {
-            ("input_cost_per_token", "output_cost_per_token")
-        };
-        let input = price(model, i)?;
-        let cache = if batch || r.cached == 0 {
-            input
-        } else {
-            price(model, "cache_read_input_token_cost")?
-        };
-        Some(
-            r.input.saturating_sub(r.cached) as f64 * input
-                + r.cached as f64 * cache
-                + r.output as f64 * price(model, o)?,
-        )
-    };
-    if let Some(unit) = price(&r.model, "input_cost_per_token") {
-        if r.page_candidate > 0 {
-            items.push((
-                "pages".into(),
-                (unit * r.page_candidate as f64).min(r.spend),
-            ));
-        }
-        if r.cache_candidate > 0
-            && r.model.contains("gpt")
-            && let Some(read) = price(&r.model, "cache_read_input_token_cost")
-            && unit > read
-        {
-            items.push((
-                "cache".into(),
-                ((unit - read) * r.cache_candidate as f64).min(r.spend),
-            ));
-        }
-    }
-    if r.offline
-        && let Some(batch) = cost(&r.model, true)
-        && batch < r.spend
-    {
-        items.push(("batch".into(), r.spend - batch));
-    }
-    if r.routine {
-        let alternative = if r.model.contains("claude") {
-            "claude-haiku-4-5"
-        } else if r.model.contains("gpt-6") {
-            "gpt-6-luna"
-        } else if r.model.contains("gpt") {
-            "gpt-5-nano"
-        } else {
-            return items;
-        };
-        if alternative != r.model
-            && let Some(trial) = cost(alternative, false)
-            && trial < r.spend
-        {
-            items.push((format!("model:{alternative}"), r.spend - trial));
-        }
-    }
-    items
 }
-pub(super) async fn read(
-    state: &State,
-    user: &str,
-    team: &str,
-    start: chrono::NaiveDate,
-    end: chrono::NaiveDate,
-    config: &super::Config,
-) -> Result<Value, Error> {
-    let params = BTreeMap::from([
+fn prices(models: &[String]) -> String {
+    let rows: Vec<Value> = models
+        .iter()
+        .map(|model| {
+            let alt = alternative(model);
+            json!([
+                model,
+                price(model, "input_cost_per_token"),
+                price(model, "cache_read_input_token_cost"),
+                price(model, "input_cost_per_token_batches"),
+                price(model, "output_cost_per_token_batches"),
+                alt,
+                price(alt, "input_cost_per_token"),
+                price(alt, "output_cost_per_token"),
+                price(alt, "cache_read_input_token_cost"),
+            ])
+        })
+        .collect();
+    Value::Array(rows).to_string()
+}
+fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+fn flags_sql(config: &super::Config) -> String {
+    let rules: Vec<String> = config
+        .signals
+        .iter()
+        .filter(|signal| safe_id(&signal.id))
+        .map(|signal| {
+            let id = &signal.id;
+            match signal.rule {
+                super::Rule::Decision { .. } => {
+                    format!("if(notEmpty(ref) AND mapContains(scores,'{id}'),'{id}','')")
+                }
+                super::Rule::Metadata { field, minimum } => {
+                    let column = match field {
+                        super::Field::ToolCalls => "tools",
+                        super::Field::ToolErrors => "errors",
+                        super::Field::InputTokens => "trace_input",
+                        super::Field::OutputTokens => "trace_output",
+                    };
+                    format!("if(notEmpty(ref) AND {column}>={minimum},'{id}','')")
+                }
+            }
+        })
+        .collect();
+    if rules.is_empty() {
+        return "emptyArrayString()".into();
+    }
+    format!("arrayFilter(x -> notEmpty(x), [{}])", rules.join(","))
+}
+fn window_params(window: &Window<'_>, config: &super::Config) -> BTreeMap<String, Parameter> {
+    BTreeMap::from([
         (
             "revision".into(),
             Parameter::Unsigned(config.analysis_revision()),
         ),
-        ("user".into(), Parameter::Text(user.into())),
-        ("team".into(), Parameter::Text(team.into())),
-        ("start".into(), Parameter::Text(start.to_string())),
-        ("end".into(), Parameter::Text(end.to_string())),
-    ]);
-    let source = rows::<Usage>(state, include_str!("usage.sql"), &params).await?;
-    let mut totals = Metrics::default();
-    let mut groups: BTreeMap<&str, BTreeMap<&str, Metrics>> = BTreeMap::new();
-    let mut opportunities: BTreeMap<String, Opportunity> = BTreeMap::new();
-    let mut scores: BTreeMap<&str, &BTreeMap<String, f64>> = BTreeMap::new();
-    let mut matches: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    let mut user_teams: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    let mut model_traces: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    let mut top: BTreeMap<&str, (&Usage, Metrics, BTreeSet<&str>)> = BTreeMap::new();
-    let mut work_traces: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    let mut updated = 0;
-    let mut savings = 0.;
-    for row in &source {
-        totals.add(row);
-        if !row.user.is_empty() && !row.team.is_empty() {
-            user_teams.entry(&row.user).or_default().insert(&row.team);
-        }
-        if !row.trace_ref.is_empty() {
-            let session = top
-                .entry(&row.trace_ref)
-                .or_insert_with(|| (row, Metrics::default(), BTreeSet::new()));
-            session.1.add(row);
-            session.2.insert(&row.model);
-            model_traces
-                .entry(&row.model)
-                .or_default()
-                .insert(&row.trace_ref);
-        }
-        let work = if row.work.is_empty() {
-            if row.trace_ref.is_empty() {
-                "Gateway only"
-            } else {
-                "Awaiting analysis"
+        ("user".into(), Parameter::Text(window.user.into())),
+        ("team".into(), Parameter::Text(window.team.into())),
+        ("start".into(), Parameter::Text(window.start.to_string())),
+        ("end".into(), Parameter::Text(window.end.to_string())),
+    ])
+}
+async fn scored_params(
+    state: &State,
+    window: &Window<'_>,
+    config: &super::Config,
+) -> Result<BTreeMap<String, Parameter>, Error> {
+    let mut params = window_params(window, config);
+    let models: Vec<String> = rows::<Named>(state, include_str!("models.sql"), &params)
+        .await?
+        .into_iter()
+        .map(|row| row.model)
+        .collect();
+    params.insert("prices".into(), Parameter::Text(prices(&models)));
+    params.insert(
+        "modeled".into(),
+        Parameter::Unsigned(u64::from(!config.model.is_empty())),
+    );
+    Ok(params)
+}
+fn scored_sql(config: &super::Config, tail: &str) -> String {
+    format!(
+        "{}{tail}",
+        include_str!("usage.sql").replace("/*FLAGS*/", &flags_sql(config))
+    )
+}
+pub(super) async fn read(
+    state: &State,
+    window: &Window<'_>,
+    config: &super::Config,
+) -> Result<Value, Error> {
+    let params = scored_params(state, window, config).await?;
+    let summary = scored_sql(config, include_str!("summary.sql"));
+    let top = scored_sql(config, include_str!("top.sql"));
+    let facets = rows::<Facet>(state, &summary, &params).await?;
+    let top = rows::<Top>(state, &top, &params).await?;
+    let mut totals =
+        json!({"spend":0.0,"input":0,"output":0,"cached":0,"calls":0,"priced":0,"sessions":0});
+    let mut groups: BTreeMap<String, BTreeMap<String, Metrics>> = BTreeMap::new();
+    let mut opportunities = BTreeMap::new();
+    let mut signals = BTreeMap::new();
+    let mut user_teams = BTreeMap::new();
+    let (mut updated, mut savings, mut metadata_savings) = (0, 0., 0.);
+    for facet in facets {
+        match facet.dim.as_str() {
+            "totals" => {
+                updated = facet.updated;
+                savings = facet.savings;
+                metadata_savings = facet.metadata_savings;
+                totals = json!(facet.metrics);
             }
-        } else {
-            &row.work
-        };
-        for (dimension, label) in [
-            ("teams", row.team.as_str()),
-            ("users", &row.user),
-            ("models", &row.model),
-            ("work", work),
-            ("days", &row.day),
-        ] {
-            groups
-                .entry(dimension)
-                .or_default()
-                .entry(if label.is_empty() {
-                    "Unattributed"
-                } else {
-                    label
-                })
-                .or_default()
-                .add(row);
-        }
-        if !row.trace_ref.is_empty() {
-            work_traces.entry(work).or_default().insert(&row.trace_ref);
-        }
-        for signal in &config.signals {
-            let active = match signal.rule {
-                super::Rule::Decision { .. } => row.scores.contains_key(&signal.id),
-                super::Rule::Metadata { field, minimum } => {
-                    (match field {
-                        super::Field::ToolCalls => row.tools,
-                        super::Field::ToolErrors => row.errors,
-                        super::Field::InputTokens => row.trace_input,
-                        super::Field::OutputTokens => row.trace_output,
-                    }) >= minimum
+            "opportunities" => {
+                let teams: BTreeMap<_, _> = facet
+                    .team_dollars
+                    .0
+                    .into_iter()
+                    .zip(facet.team_dollars.1)
+                    .collect();
+                opportunities.insert(
+                    facet.label,
+                    json!({"dollars":facet.dollars,"traces":facet.traces,"users":facet.users,"teams":teams}),
+                );
+            }
+            "signals" => {
+                signals.insert(facet.label, facet.traces);
+            }
+            _ => {
+                if facet.dim == "users" && !facet.teams.is_empty() && facet.label != "Unattributed"
+                {
+                    let mut teams = facet.teams;
+                    teams.sort_unstable();
+                    user_teams.insert(facet.label.clone(), teams);
                 }
-            };
-            if active && !row.trace_ref.is_empty() {
-                matches
-                    .entry(&signal.id)
+                groups
+                    .entry(facet.dim)
                     .or_default()
-                    .insert(&row.trace_ref);
+                    .insert(facet.label, facet.metrics);
             }
-        }
-        if !row.scores.is_empty() && !row.trace_ref.is_empty() {
-            scores.insert(&row.trace_ref, &row.scores);
-        }
-        updated = updated.max(row.analyzed);
-        let scenarios = suggestions(row);
-        savings += scenarios.iter().map(|(_, s)| *s).fold(0., f64::max);
-        for (key, amount) in scenarios {
-            let entry = opportunities.entry(key).or_default();
-            entry.dollars += amount;
-            entry.traces.insert(row.trace_ref.clone());
-            entry.users.insert(row.user.clone());
-            *entry.teams.entry(row.team.clone()).or_default() += amount;
         }
     }
-    let mut top: Vec<_> = top.into_values().collect();
-    top.sort_unstable_by(|a, b| b.1.spend.total_cmp(&a.1.spend));
-    let top_sessions:Vec<_>=top.into_iter().take(4).map(|(r,m,models)|json!({"id":r.id,"ref":r.trace_ref,"title":r.title,"work":r.work,"model":models.into_iter().collect::<Vec<_>>().join(", "),"metrics":m})).collect();
+    let top_sessions: Vec<_> = top
+        .into_iter()
+        .map(|t| json!({"id":t.id,"ref":t.trace_ref,"title":t.title,"work":t.work,"model":t.model,"metrics":t.metrics}))
+        .collect();
     Ok(
-        json!({"top_sessions":top_sessions,"user_teams":user_teams,"model_traces":model_traces,"totals":totals,"groups":groups,"opportunities":opportunities,"signals":matches,"scores":scores,"work_traces":work_traces,"updated":updated,"savings":savings}),
+        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings}),
     )
+}
+pub(super) async fn matches(
+    state: &State,
+    window: &Window<'_>,
+    config: &super::Config,
+    kind: &str,
+    key: &str,
+    offset: u64,
+) -> Result<Value, Error> {
+    let mut params = scored_params(state, window, config).await?;
+    params.insert("kind".into(), Parameter::Text(kind.into()));
+    params.insert("key".into(), Parameter::Text(key.into()));
+    params.insert("limit".into(), Parameter::Unsigned(MATCH_PAGE + 1));
+    params.insert("offset".into(), Parameter::Unsigned(offset));
+    let sql = scored_sql(config, include_str!("matches.sql"));
+    let mut found = rows::<Match>(state, &sql, &params).await?;
+    let next = (found.len() as u64 > MATCH_PAGE).then(|| (offset + MATCH_PAGE).to_string());
+    found.truncate(MATCH_PAGE as usize);
+    let data: Vec<_> = found
+        .into_iter()
+        .map(|m| json!({"trace_id":m.id,"trace_ref":m.trace_ref}))
+        .collect();
+    Ok(json!({"data":data,"next_cursor":next}))
+}
+fn flagged(row: &Flagged, config: &super::Config) -> BTreeMap<String, f64> {
+    config
+        .signals
+        .iter()
+        .filter_map(|signal| match signal.rule {
+            super::Rule::Decision { .. } => row
+                .scores
+                .get(&signal.id)
+                .map(|score| (signal.id.clone(), *score)),
+            super::Rule::Metadata { field, minimum } => ((match field {
+                super::Field::ToolCalls => row.tools,
+                super::Field::ToolErrors => row.errors,
+                super::Field::InputTokens => row.trace_input,
+                super::Field::OutputTokens => row.trace_output,
+            }) >= minimum)
+                .then(|| (signal.id.clone(), 1.)),
+        })
+        .collect()
+}
+pub(super) async fn flags(
+    state: &State,
+    window: &Window<'_>,
+    config: &super::Config,
+    refs: Vec<String>,
+) -> Result<Value, Error> {
+    let mut params = window_params(window, config);
+    params.insert("refs".into(), Parameter::Strings(refs));
+    let found = rows::<Flagged>(state, include_str!("flags.sql"), &params).await?;
+    let flags: BTreeMap<_, _> = found
+        .iter()
+        .map(|row| (row.trace_ref.clone(), flagged(row, config)))
+        .collect();
+    Ok(json!(flags))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::company::{Config, Field, Rule, Signal};
+    use rstest::rstest;
+
+    fn config(signals: Vec<Signal>) -> Config {
+        Config {
+            signals,
+            ..Config::default()
+        }
+    }
+    fn signal(id: &str, rule: Rule) -> Signal {
+        Signal {
+            id: id.into(),
+            name: id.into(),
+            rule,
+        }
+    }
+
+    #[rstest]
+    #[case::claude("anthropic/claude-sonnet-4-5", "claude-haiku-4-5")]
+    #[case::gpt_six("gpt-6", "gpt-6-luna")]
+    #[case::gpt("openai/gpt-5", "gpt-5-nano")]
+    #[case::unknown("gemini-pro", "")]
+    fn routine_work_is_trialed_on_the_family_small_model(
+        #[case] model: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(alternative(model), expected);
+    }
+
+    #[rstest]
+    fn flag_rules_skip_ids_that_could_change_the_query() {
+        let sql = flags_sql(&config(vec![
+            signal(
+                "quote'",
+                Rule::Decision {
+                    question: "q".into(),
+                },
+            ),
+            signal(
+                "calls",
+                Rule::Metadata {
+                    field: Field::ToolCalls,
+                    minimum: 3,
+                },
+            ),
+            signal(
+                "judged",
+                Rule::Decision {
+                    question: "q".into(),
+                },
+            ),
+        ]));
+        assert_eq!(
+            sql,
+            "arrayFilter(x -> notEmpty(x), [if(notEmpty(ref) AND tools>=3,'calls',''),if(notEmpty(ref) AND mapContains(scores,'judged'),'judged','')])"
+        );
+    }
+
+    #[rstest]
+    fn no_signals_yield_an_empty_flag_list() {
+        assert_eq!(flags_sql(&config(Vec::new())), "emptyArrayString()");
+    }
+
+    #[rstest]
+    #[case::threshold_met(2, &[("errors", 1.0), ("judged", 0.95)])]
+    #[case::threshold_missed(1, &[("judged", 0.95)])]
+    fn a_trace_reports_metadata_and_decision_flags(
+        #[case] errors: u64,
+        #[case] expected: &[(&str, f64)],
+    ) {
+        let row = Flagged {
+            trace_ref: "r".into(),
+            tools: 0,
+            errors,
+            trace_input: 0,
+            trace_output: 0,
+            scores: BTreeMap::from([("judged".to_owned(), 0.95), ("removed".to_owned(), 0.99)]),
+        };
+        let config = config(vec![
+            signal(
+                "errors",
+                Rule::Metadata {
+                    field: Field::ToolErrors,
+                    minimum: 2,
+                },
+            ),
+            signal(
+                "judged",
+                Rule::Decision {
+                    question: "q".into(),
+                },
+            ),
+        ]);
+        let expected: BTreeMap<String, f64> = expected
+            .iter()
+            .map(|(id, score)| ((*id).to_owned(), *score))
+            .collect();
+        assert_eq!(flagged(&row, &config), expected);
+    }
 }

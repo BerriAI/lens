@@ -9,7 +9,11 @@ use litellm_storage_clickhouse::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+    time::Duration,
+};
 
 #[derive(Clone)]
 pub struct CompanyWorker {
@@ -44,12 +48,53 @@ pub(super) async fn rows<T: serde::de::DeserializeOwned>(
     }
     Ok(serde_json::from_str::<Records<T>>(&raw)?.data)
 }
+const PAGE: usize = 48;
+const PARALLEL: usize = 8;
+const LEASE: &str = "company/worker";
+const LEASE_MS: i64 = 300_000;
+const MAX_TRACKED_FAILURES: usize = 10_000;
+
+fn next_cursor(full: bool, last: Option<(i64, String)>) -> (i64, String) {
+    if full {
+        last.unwrap_or_default()
+    } else {
+        Default::default()
+    }
+}
+
+fn unread_category(modeled: bool, evidence: bool) -> &'static str {
+    if modeled && evidence { "Other" } else { "" }
+}
+
+fn claimable(lease: &serde_json::Value, owner: &str, now: i64) -> bool {
+    lease["owner"] == owner || lease["until"].as_i64().unwrap_or(0) <= now
+}
+
+fn retry_delay_ms(attempts: u32) -> i64 {
+    (60_000_i64 << attempts.min(9)).min(21_600_000)
+}
+
+#[derive(Default)]
+struct Retry {
+    attempts: u32,
+    after: i64,
+}
+
+#[derive(Default)]
+struct Progress {
+    cursor: (i64, String),
+    revision: u64,
+    failures: HashMap<String, Retry>,
+    lease: Option<Snapshot>,
+}
+
 impl CompanyWorker {
     pub async fn serve(self) {
-        let mut cursor = (0, String::new());
+        let owner = uuid::Uuid::new_v4().to_string();
+        let mut progress = Progress::default();
         loop {
-            let delay = match self.tick(&mut cursor).await {
-                Ok(true) => Duration::from_secs(1),
+            let delay = match self.tick(&owner, &mut progress).await {
+                Ok(true) => Duration::from_millis(100),
                 Ok(false) => Duration::from_secs(60),
                 Err(_) => {
                     tracing::warn!("Company work analysis will retry");
@@ -60,7 +105,35 @@ impl CompanyWorker {
         }
     }
 
-    async fn tick(&self, cursor: &mut (i64, String)) -> Result<bool, Error> {
+    async fn lead(&self, owner: &str, held: Option<Snapshot>) -> Result<Option<Snapshot>, Error> {
+        let now = Utc::now().timestamp_millis();
+        if let Some(lease) = held
+            && lease.value["until"].as_i64().unwrap_or(0) - now > LEASE_MS / 2
+            && self.store.read(LEASE).await?.head == lease.head
+        {
+            return Ok(Some(lease));
+        }
+        let previous = self.store.read(LEASE).await?;
+        if !claimable(&previous.value, owner, now) {
+            return Ok(None);
+        }
+        let value = json!({"owner":owner,"until":now+LEASE_MS});
+        match self
+            .store
+            .commit(vec![Change {
+                previous,
+                value: value.clone(),
+            }])
+            .await
+        {
+            Err(litellm_storage_clickhouse::Error::StateConflict) => return Ok(None),
+            outcome => outcome?,
+        }
+        let snapshot = self.store.read(LEASE).await?;
+        Ok((snapshot.value == value).then_some(snapshot))
+    }
+
+    async fn tick(&self, owner: &str, progress: &mut Progress) -> Result<bool, Error> {
         let setting = policy(&self.store).await?;
         if !setting.mode.company() {
             return Ok(false);
@@ -73,74 +146,91 @@ impl CompanyWorker {
         {
             return Ok(false);
         }
+        if progress.revision != revision || progress.failures.len() > MAX_TRACKED_FAILURES {
+            progress.failures.clear();
+            progress.cursor = Default::default();
+            progress.revision = revision;
+        }
         let params = BTreeMap::from([
             ("since".into(), Parameter::Integer(setting.company_since_ms)),
             ("revision".into(), Parameter::Unsigned(revision)),
-            ("after_ms".into(), Parameter::Integer(cursor.0)),
-            ("after_ref".into(), Parameter::Text(cursor.1.clone())),
+            ("after_ms".into(), Parameter::Integer(progress.cursor.0)),
+            (
+                "after_ref".into(),
+                Parameter::Text(progress.cursor.1.clone()),
+            ),
         ]);
         let sql = format!(
             "{} SETTINGS output_format_json_quote_64bit_integers=0",
             include_str!("candidates.sql")
         );
         let candidates = rows::<Candidate>(&self.state, &sql, &params).await?;
-        let mut worked = candidates.len() == 48;
-        if candidates.is_empty() {
-            *cursor = Default::default();
-        }
-        for candidate in candidates {
-            *cursor = (candidate.updated, candidate.reference.clone());
-            let key = format!("company/lease/{}", candidate.reference);
-            let previous = self.store.read(&key).await?;
-            let now = Utc::now().timestamp_millis();
-            if previous.value["until"].as_i64().unwrap_or(0) > now {
-                continue;
-            }
-            // Recheck after the query: a concurrent worker may already have completed this revision.
-            if previous.value["updated"] == candidate.updated
-                && previous.value["revision"] == revision
-                && previous.value["done"] == true
-            {
-                continue;
-            }
-            let lease = json!({"until":now+600_000,"updated":candidate.updated,"revision":revision,"done":false});
-            match self
-                .store
-                .commit(vec![Change {
-                    previous,
-                    value: lease.clone(),
-                }])
-                .await
-            {
-                Err(litellm_storage_clickhouse::Error::StateConflict) => continue,
-                outcome => {
-                    outcome?;
+        let full = candidates.len() == PAGE;
+        let last = candidates.last().map(|c| (c.updated, c.reference.clone()));
+        let now = Utc::now().timestamp_millis();
+        let due: Vec<_> = candidates
+            .into_iter()
+            .filter(|c| {
+                progress
+                    .failures
+                    .get(&c.reference)
+                    .is_none_or(|retry| retry.after <= now)
+            })
+            .collect();
+        for chunk in due.chunks(PARALLEL) {
+            let Some(lease) = self.lead(owner, progress.lease.take()).await? else {
+                return Ok(false);
+            };
+            progress.lease = Some(lease.clone());
+            self.check_current(revision, &lease).await?;
+            let results = futures_util::future::join_all(
+                chunk
+                    .iter()
+                    .map(|c| self.analyze(c, revision, &config, &lease)),
+            )
+            .await;
+            let mut analyzed = Vec::new();
+            for (candidate, result) in chunk.iter().zip(results) {
+                match result {
+                    Ok(row) => {
+                        progress.failures.remove(&candidate.reference);
+                        analyzed.push(row);
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            "Company analysis did not complete; the trace will be retried"
+                        );
+                        let retry = progress
+                            .failures
+                            .entry(candidate.reference.clone())
+                            .or_default();
+                        retry.attempts += 1;
+                        retry.after = now + retry_delay_ms(retry.attempts);
+                    }
                 }
             }
-            if !policy(&self.store).await?.mode.company() {
-                return Ok(worked);
-            }
-            let snapshot = self.store.read(&key).await?;
-            if snapshot.value != lease {
+            if analyzed.is_empty() {
                 continue;
             }
-            if self
-                .analyze(&candidate, revision, &config, &snapshot)
-                .await
-                .is_ok()
-            {
-                self.store
-                    .commit(vec![Change {
-                        previous: snapshot,
-                        value: json!({"updated":candidate.updated,"revision":revision,"done":true}),
-                    }])
-                    .await?;
-                worked = true;
-            } else {
-                tracing::warn!("Company analysis did not complete; the trace will be retried");
-            }
+            self.check_current(revision, &lease).await?;
+            let storage = self.state.storage.config.storage();
+            insert_encoded_rows(
+                &self.state.storage.client,
+                storage.writer(),
+                storage.database(),
+                "lens_company_work",
+                &format!(
+                    "company:{}:{}:{revision}:{}",
+                    chunk[0].reference,
+                    chunk[0].updated,
+                    analyzed.len()
+                ),
+                &analyzed.join("\n"),
+            )
+            .await?;
         }
-        Ok(worked)
+        progress.cursor = next_cursor(full, last);
+        Ok(full)
     }
 
     async fn check_current(&self, revision: u64, lease: &Snapshot) -> Result<(), Error> {
@@ -159,7 +249,7 @@ impl CompanyWorker {
         revision: u64,
         config: &Config,
         lease: &Snapshot,
-    ) -> Result<(), Error> {
+    ) -> Result<String, Error> {
         let params = BTreeMap::from([
             ("id".into(), Parameter::Text(c.id.clone())),
             ("team".into(), Parameter::Text(c.team.clone())),
@@ -176,11 +266,8 @@ impl CompanyWorker {
             rows::<Excerpt>(&self.state, include_str!("excerpts.sql"), &params).await?
         };
         let mut scores = BTreeMap::new();
-        let mut category = if config.model.is_empty() {
-            String::new()
-        } else {
-            "Other".to_owned()
-        };
+        let mut category =
+            unread_category(!config.model.is_empty(), !evidence.is_empty()).to_owned();
         let mut routine = false;
         let mut offline = false;
         if !evidence.is_empty() {
@@ -255,23 +342,11 @@ impl CompanyWorker {
                 }
             }
         }
-        self.check_current(revision, lease).await?;
-        let storage = self.state.storage.config.storage();
         let date = |ms| {
             chrono::DateTime::from_timestamp_millis(ms)
                 .map(|d| d.format("%Y-%m-%d %H:%M:%S%.3f").to_string())
         };
-        let row = json!({"TraceRef":c.reference,"StartTs":date(c.started),"LastActivityMs":c.updated,"Revision":revision,"Category":category,"Scores":scores,"InputHints":hints,"Routine":routine,"Offline":offline,"AnalyzedAt":date(Utc::now().timestamp_millis())});
-        insert_encoded_rows(
-            &self.state.storage.client,
-            storage.writer(),
-            storage.database(),
-            "lens_company_work",
-            &format!("company:{}:{}:{revision}", c.reference, c.updated),
-            &row.to_string(),
-        )
-        .await?;
-        Ok(())
+        Ok(json!({"TraceRef":c.reference,"StartTs":date(c.started),"LastActivityMs":c.updated,"Revision":revision,"Category":category,"Scores":scores,"InputHints":hints,"Routine":routine,"Offline":offline,"AnalyzedAt":date(Utc::now().timestamp_millis())}).to_string())
     }
 }
 #[derive(Deserialize)]
@@ -286,4 +361,55 @@ struct Hint {
     request: String,
     prefix_tokens: u64,
     page_tokens: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::short_page_restarts_so_failures_retry(false, Some((7, "b".to_owned())), (0, String::new()))]
+    #[case::full_page_continues_after_last(true, Some((7, "b".to_owned())), (7, "b".to_owned()))]
+    #[case::empty_page_restarts(false, None, (0, String::new()))]
+    fn cursor_restarts_at_the_end_of_the_queue(
+        #[case] full: bool,
+        #[case] last: Option<(i64, String)>,
+        #[case] expected: (i64, String),
+    ) {
+        assert_eq!(next_cursor(full, last), expected);
+    }
+
+    #[rstest]
+    #[case::no_model(false, true, "")]
+    #[case::model_without_content(true, false, "")]
+    #[case::model_with_content(true, true, "Other")]
+    fn sessions_without_readable_content_stay_unclassified(
+        #[case] modeled: bool,
+        #[case] evidence: bool,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(unread_category(modeled, evidence), expected);
+    }
+
+    #[rstest]
+    #[case::unclaimed(json!(null), 100, true)]
+    #[case::own_unexpired(json!({"owner":"me","until":200}), 100, true)]
+    #[case::other_unexpired(json!({"owner":"other","until":200}), 100, false)]
+    #[case::other_expired(json!({"owner":"other","until":100}), 100, true)]
+    fn only_one_worker_holds_an_unexpired_lease(
+        #[case] lease: serde_json::Value,
+        #[case] now: i64,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(claimable(&lease, "me", now), expected);
+    }
+
+    #[rstest]
+    #[case::first(1, 120_000)]
+    #[case::second(2, 240_000)]
+    #[case::capped(30, 21_600_000)]
+    fn failed_sessions_back_off_up_to_six_hours(#[case] attempts: u32, #[case] expected: i64) {
+        assert_eq!(retry_delay_ms(attempts), expected);
+    }
 }

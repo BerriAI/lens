@@ -28,6 +28,10 @@ const roster: Record<string, string[]> = {
   "Customer success": ["Lena Cole", "Owen Hart", "Sam Ellis"],
   Operations: ["Tess Ward", "Noah Park", "Ada Shah"],
 };
+export interface DemoIndex {
+  matches: Record<string, string[]>;
+  scores: Record<string, Record<string, number>>;
+}
 export interface DemoEntry {
   id: string;
   time: number;
@@ -206,19 +210,20 @@ export function demoDashboard(
   config: Config,
   modeled: boolean,
   now: number,
-): Dashboard {
+): { dashboard: Dashboard; index: DemoIndex } {
+  const index: DemoIndex = { matches: {}, scores: {} };
+  const users: Record<string, Set<string>> = {};
+  const note = (kind: string, key: string, id: string) => (index.matches[kind + ":" + key] ??= []).push(id);
   const result: Dashboard = {
-    scores: {},
     top_sessions: [],
-    model_traces: {},
     user_teams: {},
     totals: emptyMetrics(),
     groups: {},
     opportunities: {},
     signals: {},
-    work_traces: {},
     updated: modeled ? now - 1800000 : 0,
     savings: 0,
+    metadata_savings: 0,
   };
 
   for (const e of entries.filter((e) => includesOwner(e, scope) && e.time >= startMs && e.time < endMs)) {
@@ -240,7 +245,7 @@ export function demoDashboard(
     }
     const teams = (result.user_teams[e.person] ??= []);
     if (!teams.includes(e.team)) teams.push(e.team);
-    (result.model_traces[e.model] ??= []).push(e.id);
+    note("model", e.model, e.id);
     result.top_sessions.push({
       id: e.id,
       ref: e.id,
@@ -249,7 +254,7 @@ export function demoDashboard(
       work,
       metrics: m,
     });
-    (result.work_traces[work] ??= []).push(e.id);
+    note("work", work, e.id);
     for (const s of config.signals) {
       const vals = {
         input_tokens: m.input,
@@ -262,8 +267,9 @@ export function demoDashboard(
           ? vals[s.field] >= s.minimum
           : modeled && s.id === "routine" && s.question === "Is the work routine and bounded?" && e.routine
       ) {
-        (result.signals[s.id] ??= []).push(e.id);
-        if (s.kind === "decision") (result.scores[e.id] ??= {})[s.id] = 1;
+        result.signals[s.id] = (result.signals[s.id] ?? 0) + 1;
+        note("signal", s.id, e.id);
+        (index.scores[e.id] ??= {})[s.id] = 1;
       }
     }
     const estimates = modeled
@@ -272,20 +278,22 @@ export function demoDashboard(
           Object.entries(e.estimates).filter(([k]) => k === "cache" || k === "pages" || k === "failures"),
         );
     result.savings += Math.max(0, ...Object.values(estimates));
+    result.metadata_savings += Math.max(0, estimates.cache ?? 0, estimates.pages ?? 0, estimates.failures ?? 0);
     for (const [id, usd] of Object.entries(estimates)) {
       const o = (result.opportunities[id] ??= {
         dollars: 0,
-        traces: [],
-        users: [],
+        traces: 0,
+        users: 0,
         teams: {},
       });
       o.dollars += usd;
-      o.traces.push(e.id);
-      if (!o.users.includes(e.person)) o.users.push(e.person);
+      o.traces += 1;
+      note("opportunity", id, e.id);
+      o.users = (users[id] ??= new Set()).add(e.person).size;
       o.teams[e.team] = (o.teams[e.team] ?? 0) + usd;
     }
   }
   result.top_sessions.sort((a, b) => b.metrics.spend - a.metrics.spend);
   result.top_sessions = result.top_sessions.slice(0, 4);
-  return result;
+  return { dashboard: result, index };
 }

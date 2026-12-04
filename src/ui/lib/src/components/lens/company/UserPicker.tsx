@@ -4,6 +4,7 @@ import { Check, ChevronsUpDown, Search, UserRound, UsersRound } from "lucide-rea
 import { Input } from "../../ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 
+const SHOWN = 100;
 export interface ScopeOption {
   value: string;
   label: string;
@@ -87,7 +88,12 @@ export function UserPicker({
               rows.length > 0 && (
                 <section className="org-option-group" aria-label={group} key={group}>
                   <h3>{group}</h3>
-                  {rows.map(item)}
+                  {rows.slice(0, SHOWN).map(item)}
+                  {rows.length > SHOWN && (
+                    <p className="px-2 py-1 text-xs text-muted-foreground">
+                      {(rows.length - SHOWN).toLocaleString()} more. Search to narrow the list.
+                    </p>
+                  )}
                 </section>
               )
             );

@@ -491,7 +491,7 @@ function DeveloperContent({
                         {experienceSettings}
                       </div>
                     )}
-                    {workers && list && (
+                    {canConfigure && workers && list && (
                       <LensSettings
                         list={list}
                         workerReadyAction={

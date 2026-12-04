@@ -193,7 +193,7 @@ export function Opportunities({
   data: Dashboard;
   modeled: boolean;
   openSetup: () => void;
-  openTraces: (ids: string[], label: string) => void;
+  openTraces: (key: string) => void;
   summary?: boolean;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -213,7 +213,7 @@ export function Opportunities({
       <div className="flex items-baseline justify-between gap-2 px-4 py-3">
         {!summary && <h2 className="text-sm font-semibold">Opportunities</h2>}
         <span className="text-sm tabular-nums text-muted-foreground">
-          Potential savings <b className="text-foreground">{usd(data.savings)}</b>
+          Potential savings <b className="text-foreground">{usd(modeled ? data.savings : data.metadata_savings)}</b>
         </span>
       </div>
       {!ops.length && (
@@ -234,7 +234,7 @@ export function Opportunities({
             <span className="text-right">
               <strong className="block text-sm tabular-nums">{dollars(op.dollars)}</strong>
               <small className="text-muted-foreground">
-                {op.users.length} users · {op.traces.length} sessions
+                {op.users.toLocaleString()} users · {op.traces.toLocaleString()} sessions
               </small>
             </span>
             <ChevronRight className="size-4 text-muted-foreground" />
@@ -254,7 +254,7 @@ export function Opportunities({
                     </span>
                   ))}
               </div>
-              <Button size="sm" variant="outline" onClick={() => openTraces(op.traces, opName(id))}>
+              <Button size="sm" variant="outline" onClick={() => openTraces(id)}>
                 View supporting traces
               </Button>
             </div>
@@ -283,7 +283,7 @@ interface ChartProps {
   onModel: (s: string) => void;
   navigate: (s: "work" | "traces" | "opportunities") => void;
   onTrace: (s: TopSession) => void;
-  openTraces: (ids: string[], label: string) => void;
+  openTraces: (key: string) => void;
   onEdit?: () => void;
 }
 export function UsageCharts({

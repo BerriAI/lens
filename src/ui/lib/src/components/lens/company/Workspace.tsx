@@ -133,7 +133,7 @@ export function CompanyWorkspace({
     () => (sample && conf ? demoDashboard(sample, scope, startMs, endMs, conf, modeled, now) : null),
     [sample, scope, startMs, endMs, conf, modeled, now],
   );
-  const data = demo ?? live.data;
+  const data = demo?.dashboard ?? live.data;
   const active = trace.trace
     ? "traces"
     : route.tab && companyTabs.includes(route.tab)
@@ -215,34 +215,31 @@ export function CompanyWorkspace({
   };
   const [kind, ...rest] = (params.match ?? "").split(":");
   const filter = rest.join(":");
-  const ids =
-    !data || !kind
-      ? null
-      : kind === "work"
-        ? (data.work_traces[filter] ?? [])
-        : kind === "model"
-          ? (data.model_traces[filter] ?? [])
-          : kind === "signal"
-            ? (data.signals[filter] ?? [])
-            : (data.opportunities[filter]?.traces ?? []);
   const openMatches = (kind: string, key: string) => {
     trace.openTrace(null);
     void setParams({ match: kind + ":" + key, from: null, to: null });
     route.setTab("traces");
   };
   const base = useTracesApi(token);
+  const updated = data?.updated ?? 0;
+  const ready = !!data;
   const traceApi = useMemo(
     () =>
-      data && conf ? companyTraces(base, token, scope, sample, data, conf, ids ? new Set(ids) : null) : null,
-    [base, token, scope, sample, data, conf, ids],
+      ready && conf
+        ? companyTraces(
+            base,
+            token,
+            { scope, start: period.start, end: period.end, match: params.match, updated },
+            sample && demo ? { rows: sample, index: demo.index } : null,
+            conf,
+          )
+        : null,
+    [base, token, scope, period.start, period.end, params.match, updated, sample, demo, conf, ready],
   );
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null);
   const refresh = () => void Promise.all([live.refetch(), liveConfig.refetch(), models.refetch()]);
   const showModels = () => setModelDialog(true);
-  const openOp = (refs: string[]) => {
-    const key = Object.keys(data?.opportunities ?? {}).find((k) => data?.opportunities[k].traces === refs);
-    if (key) openMatches("opportunity", key);
-  };
+  const openOp = (key: string) => openMatches("opportunity", key);
   const traceCache = useMemo(
     () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
     [token, scope, params.match, route.demo],

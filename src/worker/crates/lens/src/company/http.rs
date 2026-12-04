@@ -36,6 +36,8 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
     Router::new()
         .route("/lens/workspace/experience", get(experience).put(select))
         .route("/lens/company/dashboard", get(usage))
+        .route("/lens/company/matches", get(matched))
+        .route("/lens/company/flags", get(flagged))
         .route("/lens/company/config", get(config))
         .with_state(Arc::new(App { auth, worker }))
 }
@@ -250,34 +252,114 @@ struct Filter {
     days: Option<u32>,
     start: Option<chrono::NaiveDate>,
     end: Option<chrono::NaiveDate>,
+    #[serde(default, rename = "match")]
+    matching: String,
+    #[serde(default)]
+    cursor: Option<u64>,
+    #[serde(default)]
+    refs: String,
+}
+fn period(
+    query: &Filter,
+    today: chrono::NaiveDate,
+) -> Result<(chrono::NaiveDate, chrono::NaiveDate), Failure> {
+    match (query.start, query.end, query.days.unwrap_or(30)) {
+        (Some(a), Some(b), _)
+            if a <= b && b <= today && a >= chrono::DateTime::UNIX_EPOCH.date_naive() =>
+        {
+            Ok((a, b))
+        }
+        (None, None, days @ 1..=90) => {
+            Ok((today - chrono::Duration::days(i64::from(days) - 1), today))
+        }
+        _ => Err(Failure(
+            StatusCode::BAD_REQUEST,
+            "Choose a valid start and end date through today (UTC)",
+        )),
+    }
+}
+fn invalid(detail: &'static str) -> Failure {
+    Failure(StatusCode::BAD_REQUEST, detail)
+}
+fn selection(matching: &str) -> Result<(&str, &str), Failure> {
+    matching
+        .split_once(':')
+        .filter(|(kind, key)| {
+            matches!(*kind, "work" | "model" | "signal" | "opportunity")
+                && !key.is_empty()
+                && key.len() <= 256
+        })
+        .ok_or_else(|| invalid("Choose a work type, model, signal or opportunity"))
+}
+fn references(refs: &str) -> Result<Vec<String>, Failure> {
+    let refs: Vec<String> = refs
+        .split(',')
+        .filter(|r| !r.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if refs.len() > MAX_REFS
+        || refs
+            .iter()
+            .any(|r| r.len() != 64 || !r.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(invalid("Send up to 100 trace references"));
+    }
+    Ok(refs)
+}
+const MAX_REFS: usize = 100;
+#[derive(Clone, Copy)]
+enum View {
+    Dashboard,
+    Matches,
+    Flags,
+}
+async fn view(
+    app: &App,
+    headers: &HeaderMap,
+    query: &Filter,
+    view: View,
+) -> Result<Json<Value>, Failure> {
+    let who = identity(app, headers, Method::GET).await?;
+    let (user, team) = scope(&who, &query.scope)?;
+    let (start, end) = period(query, chrono::Utc::now().date_naive())?;
+    let window = dashboard::Window {
+        user: &user,
+        team: &team,
+        start,
+        end,
+    };
+    let (_, config) = configuration(&app.auth.sessions.0).await?;
+    let state = &app.worker;
+    Ok(Json(match view {
+        View::Dashboard => dashboard::read(state, &window, &config).await?,
+        View::Matches => {
+            let (kind, key) = selection(&query.matching)?;
+            let offset = query.cursor.unwrap_or(0);
+            dashboard::matches(state, &window, &config, kind, key, offset).await?
+        }
+        View::Flags => dashboard::flags(state, &window, &config, references(&query.refs)?).await?,
+    }))
 }
 async fn usage(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filter>,
 ) -> Result<Json<Value>, Failure> {
-    let who = identity(&app, &headers, Method::GET).await?;
-    let (user, team) = scope(&who, &query.scope)?;
-    let today = chrono::Utc::now().date_naive();
-    let (start, end) = match (query.start, query.end, query.days.unwrap_or(30)) {
-        (Some(a), Some(b), _)
-            if a <= b && b <= today && a >= chrono::DateTime::UNIX_EPOCH.date_naive() =>
-        {
-            (a, b)
-        }
-        (None, None, days @ 1..=90) => (today - chrono::Duration::days(i64::from(days) - 1), today),
-        _ => {
-            return Err(Failure(
-                StatusCode::BAD_REQUEST,
-                "Choose a valid start and end date through today (UTC)",
-            ));
-        }
-    };
-    let (_, config) = configuration(&app.auth.sessions.0).await?;
-    dashboard::read(&app.worker, &user, &team, start, end, &config)
-        .await
-        .map(Json)
-        .map_err(Into::into)
+    view(&app, &headers, &query, View::Dashboard).await
+}
+async fn matched(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Json<Value>, Failure> {
+    view(&app, &headers, &query, View::Matches).await
+}
+async fn flagged(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Json<Value>, Failure> {
+    view(&app, &headers, &query, View::Flags).await
 }
 
 pub(crate) async fn analysis_policy(
@@ -337,4 +419,67 @@ pub(crate) async fn analysis_policy(
         }
     }
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    fn filter(start: Option<&str>, end: Option<&str>, days: Option<u32>) -> Filter {
+        Filter {
+            scope: String::new(),
+            days,
+            start: start.map(|d| d.parse().unwrap()),
+            end: end.map(|d| d.parse().unwrap()),
+            matching: String::new(),
+            cursor: None,
+            refs: String::new(),
+        }
+    }
+
+    #[rstest]
+    #[case::default_is_thirty_utc_dates(None, None, None, Some(("2026-05-02", "2026-05-31")))]
+    #[case::trailing_week(None, None, Some(7), Some(("2026-05-25", "2026-05-31")))]
+    #[case::custom_single_day(Some("2026-05-31"), Some("2026-05-31"), None, Some(("2026-05-31", "2026-05-31")))]
+    #[case::future_end(Some("2026-05-30"), Some("2026-06-01"), None, None)]
+    #[case::reversed(Some("2026-05-31"), Some("2026-05-30"), None, None)]
+    #[case::start_without_end(Some("2026-05-30"), None, None, None)]
+    #[case::zero_days(None, None, Some(0), None)]
+    #[case::too_many_days(None, None, Some(91), None)]
+    fn period_accepts_only_bounded_past_ranges(
+        #[case] start: Option<&str>,
+        #[case] end: Option<&str>,
+        #[case] days: Option<u32>,
+        #[case] expected: Option<(&str, &str)>,
+    ) {
+        let today = "2026-05-31".parse().unwrap();
+        let actual = period(&filter(start, end, days), today)
+            .ok()
+            .map(|(a, b)| (a.to_string(), b.to_string()));
+        assert_eq!(actual, expected.map(|(a, b)| (a.to_owned(), b.to_owned())));
+    }
+
+    #[rstest]
+    #[case::work("work:Code review", Some(("work", "Code review")))]
+    #[case::model_alternative("opportunity:model:gpt-5-nano", Some(("opportunity", "model:gpt-5-nano")))]
+    #[case::unknown_kind("team:alpha", None)]
+    #[case::missing_key("signal:", None)]
+    #[case::empty("", None)]
+    fn selection_names_a_supported_filter(
+        #[case] input: &str,
+        #[case] expected: Option<(&str, &str)>,
+    ) {
+        assert_eq!(selection(input).ok(), expected);
+    }
+
+    #[rstest]
+    #[case::none("", Some(0))]
+    #[case::one(&"a".repeat(64), Some(1))]
+    #[case::not_hex(&"z".repeat(64), None)]
+    #[case::short("abc", None)]
+    #[case::too_many(&vec!["b".repeat(64); 101].join(","), None)]
+    fn references_are_bounded_trace_hashes(#[case] input: &str, #[case] expected: Option<usize>) {
+        assert_eq!(references(input).ok().map(|refs| refs.len()), expected);
+    }
 }
