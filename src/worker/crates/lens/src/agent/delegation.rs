@@ -302,6 +302,7 @@ mod tests {
         population_guidance: Mutex<BTreeSet<String>>,
         history_test: AtomicBool,
         provisional_tool_result: AtomicBool,
+        direct_report: AtomicBool,
         child_failure: AtomicUsize,
         history_pages: AtomicUsize,
         history_text: Mutex<String>,
@@ -412,6 +413,21 @@ mod tests {
                         .any(|message| message.content.contains("tool_results"))
                 {
                     json!({"malformed": "repair sentinel"})
+                } else if self.direct_report.load(Ordering::SeqCst) {
+                    let parts: Vec<wire::TracePart> =
+                        serde_json::from_value(latest["initial_evidence"].clone()).unwrap();
+                    let executions: BTreeSet<_> = parts
+                        .iter()
+                        .map(|part| part.execution_id.as_str())
+                        .collect();
+                    assert_eq!(executions, BTreeSet::from(["a", "b"]));
+                    let mut result = findings("a");
+                    result["findings"][0]["evidence"] =
+                        json!(parts.iter().map(|part| {
+                        json!({"execution_id": part.execution_id, "span_id": part.span_id,
+                            "quote": part.content, "role": "support"})
+                    }).collect::<Vec<_>>());
+                    json!({"tools": [], "checkpoint": null, "result": result})
                 } else if self.history_test.load(Ordering::SeqCst) {
                     self.history_turn(&prompt, &latest)?
                 } else if prompt["stage"] == "report_subagent" {
@@ -560,6 +576,7 @@ mod tests {
             population_guidance: Mutex::default(),
             history_test: AtomicBool::new(false),
             provisional_tool_result: AtomicBool::new(false),
+            direct_report: AtomicBool::new(false),
             child_failure: AtomicUsize::new(0),
             history_pages: AtomicUsize::new(0),
             history_text: Mutex::default(),
@@ -808,6 +825,50 @@ mod tests {
                 .map(|executions| executions.len()),
             count
         );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn compact_report_can_finish_with_verified_citations_from_both_traces(
+        backend: Arc<Backend>,
+    ) {
+        backend.direct_report.store(true, Ordering::SeqCst);
+        let workspace = workspace(backend.clone());
+        let claim: wire::Claim = serde_json::from_value(json!({"lens_id":"report", "findings":[], "job":{
+            "id":"report", "created_at":"2026-11-30T00:00:00Z", "start":"2026-11-29T00:00:00Z",
+            "end":"2026-11-30T00:00:00Z", "revision":0, "settings":{"name":"Report", "model":"fixture",
+                "checks":[{"id":"report", "instruction":"Review the selected traces."}]}
+        }})).unwrap();
+        let tracker = Tracker::start(
+            &workspace.client,
+            "parent".into(),
+            wire::ActivityPhase::Investigate,
+            "Report".into(),
+            vec!["a".into(), "b".into()],
+        )
+        .await
+        .unwrap();
+        let result = super::super::run_delegating(
+            &claim,
+            &workspace,
+            super::super::Assignment {
+                stage: "report",
+                task: "Review both traces and quote the original evidence.".into(),
+                purpose: wire::ModelRequestPurpose::Investigate,
+                supplied: json!({}),
+            },
+            &tracker,
+        )
+        .await
+        .unwrap();
+        assert!(result.incomplete_reason.is_none());
+        assert_eq!(backend.models.load(Ordering::SeqCst), 1);
+        let cited: BTreeSet<_> = result.findings.findings[0]
+            .evidence
+            .iter()
+            .map(|quote| quote.execution_id.as_str())
+            .collect();
+        assert_eq!(cited, BTreeSet::from(["a", "b"]));
     }
 
     #[rstest]

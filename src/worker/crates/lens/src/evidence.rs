@@ -133,6 +133,39 @@ impl Workspace {
         Ok(page)
     }
 
+    pub(crate) async fn compact_evidence(&self) -> Result<Vec<wire::TracePart>, Error> {
+        const MAX_SPANS: i64 = 8;
+        const MAX_BYTES: usize = 16 * 1024;
+        let count = self.executions.iter().try_fold(0i64, |count, execution| {
+            (execution.root_seen && execution.span_count > 0)
+                .then(|| count.checked_add(execution.span_count))
+                .flatten()
+                .filter(|count| *count <= MAX_SPANS)
+        });
+        let Some(count) = count else {
+            return Ok(Vec::new());
+        };
+        let mut parts = Vec::with_capacity(count as usize);
+        let mut bytes = 0;
+        for execution in &self.executions {
+            let page = self.page(execution, "", 1).await?;
+            if page.partial
+                || page.next_cursor.is_some()
+                || page.parts.len() != execution.span_count as usize
+            {
+                return Ok(Vec::new());
+            }
+            for part in page.parts {
+                bytes += serde_json::to_vec(&part)?.len();
+                if bytes > MAX_BYTES {
+                    return Ok(Vec::new());
+                }
+                parts.push(part);
+            }
+        }
+        Ok(parts)
+    }
+
     fn sources<'a>(
         &'a self,
         execution: &'a wire::Execution,
