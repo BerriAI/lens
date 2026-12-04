@@ -415,7 +415,7 @@ export function UsageCharts({
             label="Group usage"
             options={{ work: "Work type", models: "Model" }}
           />
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {measure}
             {onEdit && (
               <Button size="sm" variant="outline" onClick={onEdit}>
