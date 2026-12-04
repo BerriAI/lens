@@ -241,7 +241,9 @@ export function Signals({
                   : s.question}
               </span>
             </button>
-            <span className="text-xs text-muted-foreground">{(counts[s.id] ?? 0).toLocaleString()} matches</span>
+            <span className="text-xs text-muted-foreground">
+              {(counts[s.id] ?? 0).toLocaleString()} {counts[s.id] === 1 ? "match" : "matches"}
+            </span>
             <Button variant="ghost" size="sm" onClick={() => openTraces(s.id)}>
               View traces <ChevronRight />
             </Button>
