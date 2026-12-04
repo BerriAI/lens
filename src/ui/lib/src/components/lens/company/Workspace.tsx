@@ -419,6 +419,7 @@ export function CompanyWorkspace({
                         {active === "settings" && (
                           <>
                             {settings}
+                            {(experience.can_manage || route.demo) && (
                             <section className="space-y-3 rounded-lg border p-5">
                               <h2 className="font-semibold">Analysis models</h2>
                               <p className="text-sm text-muted-foreground">
@@ -433,6 +434,7 @@ export function CompanyWorkspace({
                                 </Button>
                               )}
                             </section>
+                            )}
                           </>
                         )}
                       </div>

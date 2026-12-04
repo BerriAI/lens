@@ -18,6 +18,7 @@ const compact = (n: number) =>
   }).format(n);
 type Metric = "spend" | "sessions" | "tokens";
 const value = (m: Metrics, k: Metric) => (k === "tokens" ? m.input + m.output : m[k]);
+const counted = (n: number, noun: string) => n.toLocaleString() + " " + noun + (n === 1 ? "" : "s");
 const fmt = (n: number, k: Metric) => (k === "spend" ? usd(n) : compact(n));
 export function Locked({ title, reason, open }: { title: string; reason: string; open: () => void }) {
   return (
@@ -234,7 +235,7 @@ export function Opportunities({
             <span className="text-right">
               <strong className="block text-sm tabular-nums">{dollars(op.dollars)}</strong>
               <small className="text-muted-foreground">
-                {op.users.toLocaleString()} users · {op.traces.toLocaleString()} sessions
+                {counted(op.users, "user")} · {counted(op.traces, "session")}
               </small>
             </span>
             <ChevronRight className="size-4 text-muted-foreground" />
@@ -370,7 +371,7 @@ export function UsageCharts({
                   {dim === "users" && <small>{data.user_teams?.[name]?.join(", ")}</small>}
                   {dim === "teams" && (
                     <small>
-                      {Object.values(data.user_teams ?? {}).filter((t) => t.includes(name)).length} users
+                      {counted(Object.values(data.user_teams ?? {}).filter((t) => t.includes(name)).length, "user")}
                     </small>
                   )}
                 </td>
@@ -432,7 +433,7 @@ export function UsageCharts({
     );
   const stats = [
     ["Recorded spend", m.priced ? dollars(m.spend) : "—", m.priced.toLocaleString() + " priced responses"],
-    ["Sessions", m.sessions.toLocaleString(), Object.keys(data.groups.users ?? {}).length + " users"],
+    ["Sessions", m.sessions.toLocaleString(), counted(Object.keys(data.groups.users ?? {}).length, "user")],
     ["Total tokens", compact(m.input + m.output), m.calls.toLocaleString() + " model responses"],
     ["Cached input share", percent(m.cached, m.input), "Weighted by input tokens"],
   ];
