@@ -108,7 +108,7 @@ impl Workspace {
         error
     }
 
-    async fn page(
+    async fn fetch_page(
         &self,
         execution: &wire::Execution,
         cursor: &str,
@@ -118,12 +118,25 @@ impl Workspace {
             .client
             .content(&execution.id, cursor, offset)
             .await
-            .map_err(|_| self.incomplete(execution, Error::EvidenceUnavailable))?;
+            .map_err(|_| Error::EvidenceUnavailable)?;
         if page.execution.id != execution.id
             || page.parts.iter().any(|p| p.execution_id != execution.id)
         {
-            return Err(self.incomplete(execution, Error::EvidenceExecutionChanged));
+            return Err(Error::EvidenceExecutionChanged);
         }
+        Ok(page)
+    }
+
+    async fn page(
+        &self,
+        execution: &wire::Execution,
+        cursor: &str,
+        offset: usize,
+    ) -> Result<wire::ExecutionContent, Error> {
+        let page = self
+            .fetch_page(execution, cursor, offset)
+            .await
+            .map_err(|error| self.incomplete(execution, error))?;
         if page.partial
             && !page.parts.iter().any(|p| p.truncated)
             && let Ok(mut partial) = self.partial.lock()
@@ -148,10 +161,13 @@ impl Workspace {
         let mut parts = Vec::with_capacity(count as usize);
         let mut bytes = 0;
         for execution in &self.executions {
-            let page = self.page(execution, "", 1).await?;
+            let Ok(page) = self.fetch_page(execution, "", 1).await else {
+                return Ok(Vec::new());
+            };
             if page.partial
                 || page.next_cursor.is_some()
                 || page.parts.len() != execution.span_count as usize
+                || page.parts.iter().any(|part| part.truncated)
             {
                 return Ok(Vec::new());
             }

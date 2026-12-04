@@ -292,6 +292,14 @@ mod tests {
     };
     use tokio::sync::Semaphore;
 
+    #[derive(Clone, Copy, Default)]
+    enum Preload {
+        #[default]
+        Complete,
+        Truncated,
+        Unavailable,
+    }
+
     struct Backend {
         sample: wire::Sample,
         models: AtomicUsize,
@@ -303,6 +311,7 @@ mod tests {
         history_test: AtomicBool,
         provisional_tool_result: AtomicBool,
         direct_report: AtomicBool,
+        preload: Preload,
         child_failure: AtomicUsize,
         history_pages: AtomicUsize,
         history_text: Mutex<String>,
@@ -354,10 +363,21 @@ mod tests {
             &'a self,
             id: &'a str,
             _cursor: &'a str,
-            _offset: usize,
+            offset: usize,
         ) -> BoxFuture<'a, Result<wire::ExecutionContent, Error>> {
             Box::pin(async move {
-                self.reads.fetch_add(1, Ordering::SeqCst);
+                let read = self.reads.fetch_add(1, Ordering::SeqCst);
+                if matches!(self.preload, Preload::Unavailable) && id == "b" && read == 1 {
+                    return Err(Error::EvidenceUnavailable);
+                }
+                let truncated =
+                    matches!(self.preload, Preload::Truncated) && id == "b" && offset == 1;
+                let quote = "Command failed before recovery.";
+                let content = if truncated {
+                    format!("{quote:8000}")
+                } else {
+                    quote.into()
+                };
                 let execution = self
                     .sample
                     .executions
@@ -377,8 +397,8 @@ mod tests {
                         kind: "tool".into(),
                         start_time: String::new(),
                         end_time: String::new(),
-                        content: "Command failed before recovery.".into(),
-                        truncated: false,
+                        content,
+                        truncated,
                     }],
                 })
             })
@@ -451,6 +471,9 @@ mod tests {
                         json!({"tools": [], "checkpoint": null, "result": findings(id)})
                     }
                 } else if latest.get("tool_results").is_none() {
+                    if !matches!(self.preload, Preload::Complete) {
+                        assert_eq!(latest["initial_evidence"], json!([]));
+                    }
                     let result = if self.provisional_tool_result.load(Ordering::SeqCst) {
                         findings("b")
                     } else {
@@ -577,6 +600,7 @@ mod tests {
             history_test: AtomicBool::new(false),
             provisional_tool_result: AtomicBool::new(false),
             direct_report: AtomicBool::new(false),
+            preload: Preload::default(),
             child_failure: AtomicUsize::new(0),
             history_pages: AtomicUsize::new(0),
             history_text: Mutex::default(),
@@ -872,18 +896,22 @@ mod tests {
     }
 
     #[rstest]
-    #[case::complete(usize::MAX, false, 2, false)]
-    #[case::provisional_tool_result(usize::MAX, false, 2, true)]
-    #[case::budget_after_children(5, true, 2, false)]
-    #[case::budget_before_findings(0, true, 0, false)]
+    #[case::complete(usize::MAX, false, 2, false, Preload::Complete)]
+    #[case::provisional_tool_result(usize::MAX, false, 2, true, Preload::Complete)]
+    #[case::budget_after_children(5, true, 2, false, Preload::Complete)]
+    #[case::budget_before_findings(0, true, 0, false, Preload::Complete)]
+    #[case::truncated_preload(usize::MAX, false, 2, false, Preload::Truncated)]
+    #[case::unavailable_preload(usize::MAX, false, 2, false, Preload::Unavailable)]
     #[tokio::test]
     async fn parent_receives_verified_results_from_independently_instructed_subagents(
-        backend: Arc<Backend>,
+        mut backend: Arc<Backend>,
         #[case] budget_after: usize,
         #[case] incomplete: bool,
         #[case] expected: usize,
         #[case] provisional_tool_result: bool,
+        #[case] preload: Preload,
     ) {
+        Arc::get_mut(&mut backend).unwrap().preload = preload;
         backend.budget_after.store(budget_after, Ordering::SeqCst);
         backend
             .provisional_tool_result
@@ -920,6 +948,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result.findings.findings.len(), expected);
+        assert!(workspace.errors().is_empty());
         assert_eq!(result.incomplete_reason.is_some(), incomplete);
         let references: BTreeSet<_> = result
             .findings
