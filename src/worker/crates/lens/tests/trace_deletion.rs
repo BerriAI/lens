@@ -2,7 +2,7 @@ mod datasets {
     pub mod support;
 }
 use datasets::support::{ADMIN, Database, Server, database};
-use litellm_storage_clickhouse::execute_statement;
+use litellm_storage_clickhouse::{execute_statement, state::Change};
 use rstest::rstest;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -138,8 +138,17 @@ async fn gateway_roles_without_admin_write_cannot_preview_or_confirm(
 }
 
 #[rstest]
+#[case::span_and_rollup(
+    "INSERT INTO otel_traces (Timestamp, TraceId, ServiceName) VALUES (now64(),'earlier','example')"
+)]
+#[case::rollup_only(
+    "INSERT INTO agent_traces_by_key (StartTs, EndTs, TraceId, ServiceName, SpanCount) VALUES (now64(),now64(),'earlier','example',1)"
+)]
 #[tokio::test]
-async fn resumes_a_partially_applied_job_on_another_server(#[future(awt)] database: Database) {
+async fn resumes_a_partially_applied_job_on_another_server(
+    #[future(awt)] database: Database,
+    #[case] late_arrival: &str,
+) {
     let server = database.serve(true).await;
     write(&server, "INSERT INTO otel_traces (Timestamp, TraceId, ServiceName) VALUES (now64(),'earlier','example')").await;
     let snap = call(&server, "/preview", Some(json!({"scope":"all"}))).await;
@@ -160,11 +169,30 @@ async fn resumes_a_partially_applied_job_on_another_server(#[future(awt)] databa
         "RENAME TABLE summaries_unavailable TO lens_trace_summaries",
     )
     .await;
+    write(&server, late_arrival).await;
     write(&server, "INSERT INTO otel_traces (Timestamp, TraceId, ServiceName) VALUES (now64(),'later','example')").await;
     drop(server);
     let restarted = database.serve(true).await;
     call(&restarted, &path, Some(json!({}))).await;
-    assert_eq!(wait_for_job(&restarted, &path).await["status"], "completed");
+    let done = wait_for_job(&restarted, &path).await;
+    assert_eq!(done["status"], "completed");
+    assert!(done["cleared_at_ms"].is_i64());
+    assert_eq!(
+        count(
+            &restarted,
+            "SELECT toUInt32(count()) AS n FROM otel_traces WHERE TraceId='earlier'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &restarted,
+            "SELECT toUInt32(count()) AS n FROM agent_traces_by_key WHERE TraceId='earlier'"
+        )
+        .await,
+        0
+    );
     assert_eq!(
         count(
             &restarted,
@@ -172,6 +200,94 @@ async fn resumes_a_partially_applied_job_on_another_server(#[future(awt)] databa
         )
         .await,
         1
+    );
+    write(&restarted, "INSERT INTO otel_traces (Timestamp, TraceId, SpanId) VALUES (now64(),'earlier','after-completion')").await;
+    assert_eq!(call(&restarted, &path, Some(json!({}))).await, done);
+    assert_eq!(
+        count(
+            &restarted,
+            "SELECT toUInt32(count()) AS n FROM otel_traces WHERE SpanId='after-completion'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &restarted,
+            "SELECT toUInt32(sum(SpanCount)) AS n FROM agent_traces_by_key WHERE TraceId='earlier'"
+        )
+        .await,
+        1
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn resumes_after_partition_cleanup_before_completion_is_saved(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(true).await;
+    write(
+        &server,
+        "INSERT INTO otel_traces (Timestamp, TraceId) VALUES (now64(),'first')",
+    )
+    .await;
+    let preview = call(&server, "/preview", Some(json!({"scope":"all"}))).await;
+    let id = preview["id"].as_str().unwrap();
+    let path = format!("/{id}");
+    call(&server, &path, Some(json!({}))).await;
+    let mut checkpoint = wait_for_job(&server, &path).await;
+    assert_eq!(checkpoint["status"], "completed");
+    write(
+        &server,
+        &format!("ALTER TABLE lens_trace_deletion_targets DROP PARTITION '{id}'"),
+    )
+    .await;
+    assert_eq!(
+        count(
+            &server,
+            "SELECT toUInt32(count()) AS n FROM lens_trace_deletion_targets"
+        )
+        .await,
+        0
+    );
+    checkpoint["status"] = json!("running");
+    checkpoint.as_object_mut().unwrap().remove("cleared_at_ms");
+    let current = server.store.read("trace-deletion/current").await.unwrap();
+    let receipt = server
+        .store
+        .read(&format!("trace-deletion/completed/{id}"))
+        .await
+        .unwrap();
+    server
+        .store
+        .commit(vec![
+            Change {
+                previous: current,
+                value: checkpoint,
+            },
+            Change {
+                previous: receipt,
+                value: Value::Null,
+            },
+        ])
+        .await
+        .unwrap();
+    drop(server);
+    let restarted = database.serve(true).await;
+    assert_eq!(wait_for_job(&restarted, &path).await["status"], "completed");
+    write(
+        &restarted,
+        "INSERT INTO otel_traces (Timestamp, TraceId) VALUES (now64(),'second')",
+    )
+    .await;
+    let next = call(&restarted, "/preview", Some(json!({"scope":"all"}))).await;
+    assert_eq!(next["count"], 1);
+    let next_path = format!("/{}", next["id"].as_str().unwrap());
+    call(&restarted, &next_path, Some(json!({}))).await;
+    assert_eq!(
+        wait_for_job(&restarted, &next_path).await["status"],
+        "completed"
     );
 }
 

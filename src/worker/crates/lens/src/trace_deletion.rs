@@ -12,7 +12,7 @@ use litellm_storage_clickhouse::{
     sessions::Sessions,
     state::{Change, ClickHouseState, Snapshot},
 };
-use litellm_traces_clickhouse::deletion::{Deletions, Preview};
+use litellm_traces_clickhouse::deletion::{Deletions, Preview, Progress};
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Mutex;
@@ -35,6 +35,8 @@ struct Job {
     status: Status,
     step: usize,
     lease_until_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cleared_at_ms: Option<i64>,
 }
 
 struct App {
@@ -135,7 +137,11 @@ impl App {
         let (previous, Some(mut job)) = self.current().await? else {
             return Ok(None);
         };
-        if job.status != Status::Running {
+        if job.status == Status::Completed {
+            self.traces.release(&job.preview.id).await?;
+            return Ok(None);
+        }
+        if job.status == Status::Failed {
             return Ok(None);
         }
         let now = Utc::now().timestamp_millis();
@@ -150,18 +156,11 @@ impl App {
         if claimed.value != serde_json::to_value(&job)? {
             return Ok(Some(Duration::ZERO));
         }
-        // Each mutation is idempotent against an immutable partition. A new process
-        // may repeat the last step if the previous one exited before its checkpoint.
-        let step = if job.step == 0 {
-            self.traces.preserve(&job.preview).await.map(|()| true)
-        } else {
-            self.traces.delete_step(&job.preview.id, job.step - 1).await
-        };
-        match step {
-            Ok(true) => job.step += 1,
-            Ok(false) => {
-                self.traces.release(&job.preview.id).await?;
+        match self.traces.advance(&job.preview, job.step).await {
+            Ok(Progress::NextStep(step)) => job.step = step,
+            Ok(Progress::ClearedAt(at)) => {
                 self.state.storage.invalidate_trace_cache();
+                job.cleared_at_ms = Some(at);
                 job.status = Status::Completed;
             }
             Err(error) => {
@@ -233,18 +232,22 @@ async fn confirm(
         {
             return Err(Error::Busy);
         }
-        _ => {
+        previous_job => {
             let preview = app
                 .traces
                 .lookup(&id, false)
                 .await?
                 .filter(|p| Utc::now().timestamp_millis() - p.cutoff_ms < 3_600_000)
                 .ok_or(Error::Expired)?;
+            if let Some(done) = previous_job.filter(|job| job.status == Status::Completed) {
+                app.traces.release(&done.preview.id).await?;
+            }
             Job {
                 preview,
                 status: Status::Running,
                 step: 0,
                 lease_until_ms: 0,
+                cleared_at_ms: None,
             }
         }
     };

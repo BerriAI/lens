@@ -18,6 +18,11 @@ pub struct Preview {
     pub count: u64,
 }
 
+pub enum Progress {
+    NextStep(usize),
+    ClearedAt(i64),
+}
+
 const TRACE_TABLES: &[&str] = &[
     "otel_traces",
     "agent_traces_by_key",
@@ -28,6 +33,14 @@ const TRACE_TABLES: &[&str] = &[
     "lens_task_profile_assignments_monthly",
     "lens_company_work",
 ];
+
+fn target_predicate(table: &str) -> &'static str {
+    if table == "lens_company_work" {
+        "TraceRef IN (SELECT hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) FROM lens_trace_deletion_targets WHERE JobId={job:UUID})"
+    } else {
+        "(TeamId, ApiKeyHash, TraceId) IN (SELECT TeamId, ApiKeyHash, TraceId FROM lens_trace_deletion_targets WHERE JobId={job:UUID})"
+    }
+}
 
 impl Deletions {
     async fn write(&self, sql: &str, parameters: &[(&str, Parameter)]) -> Result<(), Error> {
@@ -107,7 +120,7 @@ impl Deletions {
             .next())
     }
 
-    pub async fn preserve(&self, preview: &Preview) -> Result<(), Error> {
+    async fn preserve(&self, preview: &Preview) -> Result<(), Error> {
         if self.lookup(&preview.id, true).await?.as_ref() != Some(preview) {
             self.write("ALTER TABLE lens_trace_deletion_previews MOVE PARTITION {job:UUID} TO TABLE lens_trace_deletion_targets",
                 &[("job", Parameter::Text(preview.id.clone()))]).await?;
@@ -118,18 +131,53 @@ impl Deletions {
         Ok(())
     }
 
-    pub async fn delete_step(&self, id: &str, step: usize) -> Result<bool, Error> {
-        let Some(table) = TRACE_TABLES.get(step) else {
-            return Ok(false);
+    pub async fn advance(&self, preview: &Preview, step: usize) -> Result<Progress, Error> {
+        if step == 0 {
+            self.preserve(preview).await?;
+            return Ok(Progress::NextStep(1));
+        }
+        let Some(table) = TRACE_TABLES.get(step - 1) else {
+            return self.verify(&preview.id).await;
         };
-        let predicate = if *table == "lens_company_work" {
-            "TraceRef IN (SELECT hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) FROM lens_trace_deletion_targets WHERE JobId={job:UUID})"
-        } else {
-            "(TeamId, ApiKeyHash, TraceId) IN (SELECT TeamId, ApiKeyHash, TraceId FROM lens_trace_deletion_targets WHERE JobId={job:UUID})"
-        };
+        let predicate = target_predicate(table);
         self.write(&format!("ALTER TABLE {{table:Identifier}} DELETE WHERE {predicate} SETTINGS mutations_sync=2"),
-            &[("job", Parameter::Text(id.into())), ("table", Parameter::Text((*table).into()))]).await?;
-        Ok(true)
+            &[("job", Parameter::Text(preview.id.clone())), ("table", Parameter::Text((*table).into()))]).await?;
+        Ok(Progress::NextStep(step + 1))
+    }
+
+    async fn verify(&self, id: &str) -> Result<Progress, Error> {
+        #[derive(Deserialize)]
+        struct Check {
+            next_step: Option<usize>,
+            checked_at_ms: i64,
+        }
+        #[derive(Deserialize)]
+        struct Rows {
+            data: [Check; 1],
+        }
+        let checks = TRACE_TABLES
+            .iter()
+            .enumerate()
+            .map(|(index, table)| {
+                let step = index + 1;
+                let predicate = target_predicate(table);
+                format!("(SELECT {step} AS step FROM {table} WHERE {predicate} LIMIT 1)")
+            })
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        let sql = format!(
+            "SELECT minOrNull(step) AS next_step, toUnixTimestamp64Milli(now64(3)) AS checked_at_ms
+             FROM ({checks}) SETTINGS output_format_json_quote_64bit_integers=0"
+        );
+        let params = BTreeMap::from([("job".into(), Parameter::Text(id.into()))]);
+        let json = execute_read(&self.client, &self.connection, &sql, &params).await?;
+        let [check] = serde_json::from_str::<Rows>(&json)
+            .map_err(|_| Error::InvalidResponse)?
+            .data;
+        Ok(match check.next_step {
+            Some(step) => Progress::NextStep(step),
+            None => Progress::ClearedAt(check.checked_at_ms),
+        })
     }
 
     pub async fn release(&self, id: &str) -> Result<(), Error> {
