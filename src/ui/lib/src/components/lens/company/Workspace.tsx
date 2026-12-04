@@ -351,6 +351,7 @@ export function CompanyWorkspace({
                           <TracesApiContext.Provider value={traceApi}>
                             <AgentTracesPage
                               accessToken={token}
+                              canDeleteTraces={!route.demo && experience.can_manage && scope === "all"}
                               companyRange={{
                                 hours: days * 24,
                                 anchorMs: endMs,

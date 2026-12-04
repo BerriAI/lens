@@ -169,6 +169,11 @@ impl SnapshotCache {
         }
     }
 
+    pub(crate) fn invalidate_all(&self) {
+        self.pinned.invalidate_all();
+        self.latest.invalidate_all();
+    }
+
     pub async fn get(&self, key: &SnapshotKey) -> Option<Arc<Snapshot>> {
         self.pinned.get(key).await
     }

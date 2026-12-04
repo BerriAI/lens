@@ -5,4 +5,5 @@ WHERE TraceId = {trace_id:String}
        OR ({user_id:String} != '' AND UserId = {user_id:String})
        OR has({team_ids:Array(String)}, TeamId))
 GROUP BY TeamId, ApiKeyHash, TraceId
+HAVING {wanted_ref:String} = '' OR trace_ref = {wanted_ref:String}
 LIMIT 2

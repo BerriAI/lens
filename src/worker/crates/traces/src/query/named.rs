@@ -295,6 +295,8 @@ pub struct TraceIdentityParams {
     #[serde(flatten)]
     pub access: ReadAccessParams,
     pub trace_id: String,
+    #[serde(default)]
+    pub wanted_ref: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

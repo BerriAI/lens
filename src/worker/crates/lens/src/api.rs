@@ -397,6 +397,10 @@ pub async fn initialize(
                 authentication.clone(),
                 state.clone(),
             ))
+            .merge(crate::trace_deletion::router(
+                authentication.clone(),
+                state.clone(),
+            ))
             .merge(endpoint_api)
             .merge(lens_server::datasets::router(
                 authentication.clone(),

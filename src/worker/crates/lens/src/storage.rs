@@ -78,6 +78,10 @@ fn encode(value: impl serde::Serialize) -> Result<Value, Error> {
 }
 
 impl Storage {
+    pub(crate) fn invalidate_trace_cache(&self) {
+        self.reader.invalidate_all();
+    }
+
     pub fn dataset_reader(
         &self,
         state: litellm_storage_clickhouse::state::ClickHouseState,

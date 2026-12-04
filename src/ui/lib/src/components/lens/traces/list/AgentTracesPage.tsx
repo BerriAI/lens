@@ -6,11 +6,14 @@ import { AgentTracesSection } from "./AgentTracesSection";
 import { useTracesLive } from "../api";
 import { LensPageHeader } from "../../ui/LensPageHeader";
 
+import { DeleteTraces } from "./DeleteTraces";
+
 export default function AgentTracesPage({
   accessToken,
   isActive = true,
   readOnly = false,
   canMintTracingKey = false,
+  canDeleteTraces = false,
   companySignals,
   companyRange,
   canViewFindings = true,
@@ -21,6 +24,7 @@ export default function AgentTracesPage({
   isActive?: boolean;
   readOnly?: boolean;
   canMintTracingKey?: boolean;
+  canDeleteTraces?: boolean;
   companyRange?: import("../../../shared/timeRange/timeRange").RelativeRange;
   companySignals?: import("../../model/types").SignalConfig;
   canViewFindings?: boolean;
@@ -33,6 +37,11 @@ export default function AgentTracesPage({
       <LensPageHeader
         page="traces"
         title="Traces"
+        actions={
+          canDeleteTraces ? (
+            <DeleteTraces key={accessToken} accessToken={accessToken} />
+          ) : undefined
+        }
         description="A trace records one agent run, including its prompts, replies, tool calls, cost and timing. Open a run to read the thread or inspect each step."
       />
       <AgentTracesSection

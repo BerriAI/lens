@@ -30,6 +30,7 @@ pub mod signals;
 pub mod slack;
 mod storage;
 pub mod task_profiles;
+mod trace_deletion;
 pub mod wake;
 pub mod worker;
 
