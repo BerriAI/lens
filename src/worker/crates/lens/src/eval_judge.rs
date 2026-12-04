@@ -12,6 +12,7 @@ pub(crate) const INSTRUCTIONS: &str = "Evaluate the agent's output and recorded 
 
 #[derive(Clone)]
 pub struct GatewayJudge {
+    state: Option<litellm_storage_clickhouse::state::ClickHouseState>,
     models: Option<crate::gateway::AnalysisSource>,
     control: Option<Control>,
     default_model: Option<String>,
@@ -26,6 +27,7 @@ impl GatewayJudge {
     ) -> Self {
         Self {
             models: None,
+            state: None,
             control: api_key
                 .filter(|key| !key.trim().is_empty())
                 .map(|key| Control::new(client, base, key)),
@@ -33,6 +35,10 @@ impl GatewayJudge {
         }
     }
 
+    pub fn scoped(mut self, state: litellm_storage_clickhouse::state::ClickHouseState) -> Self {
+        self.state = Some(state);
+        self
+    }
     pub fn with_models(mut self, models: impl Into<crate::gateway::AnalysisSource>) -> Self {
         self.models = Some(models.into());
         self
@@ -57,6 +63,7 @@ impl GatewayJudge {
     pub fn unconfigured() -> Self {
         Self {
             models: None,
+            state: None,
             control: None,
             default_model: None,
         }
@@ -146,6 +153,11 @@ pub(crate) fn score(reply: &str) -> Option<f64> {
 
 impl Judge for RunJudge<'_> {
     async fn score(&self, request: JudgeRequest<'_>) -> Result<f64, JudgeError> {
+        if let Some(store) = &self.judge.state
+            && !crate::company::developer(store).await
+        {
+            return Err(Error::Unavailable.into());
+        }
         let case = self
             .input
             .run

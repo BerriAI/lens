@@ -1,0 +1,172 @@
+mod analysis;
+mod dashboard;
+mod http;
+
+pub use analysis::CompanyWorker;
+pub(crate) use http::analysis_policy;
+pub use http::{models_router, router};
+
+use chrono::Utc;
+use litellm_storage_clickhouse::state::{Change, ClickHouseState};
+use serde::{Deserialize, Serialize};
+
+pub use litellm_storage_clickhouse::workspace::{Mode, POLICY, Policy, developer, policy};
+
+pub async fn initialize(
+    store: &ClickHouseState,
+    sources: &crate::SourceReader,
+) -> Result<(), crate::Error> {
+    let previous = store.read(POLICY).await?;
+    if !previous.value.is_null() {
+        return Ok(());
+    }
+    let settings = store
+        .heads(&["auth/gateway", "ingestion-keys/catalog", "signals/config"])
+        .await?;
+    let existing = settings.iter().any(|head| head.revision > 0)
+        || !store.keys("lens/", "", 1).await?.is_empty()
+        || {
+            let storage = &sources.0.storage;
+            let raw=litellm_storage_clickhouse::execute_read(&storage.client,storage.config.storage().reader(),
+                "SELECT (EXISTS(SELECT 1 FROM agent_traces_by_key) OR EXISTS(SELECT 1 FROM spend_logs)) AS configured",
+                &Default::default()).await?;
+            {
+                let rows = serde_json::from_str::<serde_json::Value>(&raw)?;
+                let flag = &rows["data"][0]["configured"];
+                flag == 1 || flag == true
+            }
+        };
+    let mode = if existing {
+        Mode::Developer
+    } else {
+        Mode::Unconfigured
+    };
+    let value = serde_json::to_value(Policy {
+        mode,
+        company_since_ms: 0,
+    })?;
+    match store.commit(vec![Change { previous, value }]).await {
+        Ok(_) | Err(litellm_storage_clickhouse::Error::StateConflict) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn switched(old: &Policy, mode: Mode, backfill: bool) -> Policy {
+    let company_since_ms = if backfill {
+        0
+    } else if mode.company() && !old.mode.company() {
+        Utc::now().timestamp_millis()
+    } else {
+        old.company_since_ms
+    };
+    Policy {
+        mode,
+        company_since_ms,
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Signal {
+    id: String,
+    name: String,
+    #[serde(flatten)]
+    rule: Rule,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Rule {
+    Metadata { field: Field, minimum: u64 },
+    Decision { question: String },
+}
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Field {
+    ToolErrors,
+    ToolCalls,
+    InputTokens,
+    OutputTokens,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    categories: Vec<String>,
+    #[serde(default)]
+    disabled_categories: Vec<String>,
+    signals: Vec<Signal>,
+    #[serde(default)]
+    model: String,
+}
+impl Config {
+    fn analysis_revision(&self) -> u64 {
+        use sha2::{Digest, Sha256};
+        let questions: std::collections::BTreeMap<_, _> = self
+            .signals
+            .iter()
+            .filter_map(|s| match &s.rule {
+                Rule::Decision { question } => Some((&s.id, question)),
+                _ => None,
+            })
+            .collect();
+        let hash =
+            Sha256::digest(serde_json::json!([self.model, self.categories, questions]).to_string());
+        u64::from_be_bytes(hash[..8].try_into().expect("SHA256 has 32 bytes"))
+    }
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            categories: [
+                "Implementation",
+                "Debugging",
+                "Code review",
+                "Testing & evaluation",
+                "Research",
+                "Product design",
+                "Product strategy",
+                "Writing & editing",
+                "Technical documentation",
+                "Customer support",
+                "Summarization",
+                "Classification & tagging",
+                "Data analysis",
+                "Spreadsheets",
+                "Data extraction",
+                "Planning",
+                "Operations",
+                "Translation",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            disabled_categories: Vec::new(),
+            signals: vec![
+                Signal {
+                    id: "tool-errors".into(),
+                    name: "Repeated step errors".into(),
+                    rule: Rule::Metadata {
+                        field: Field::ToolErrors,
+                        minimum: 2,
+                    },
+                },
+                Signal {
+                    id: "large-context".into(),
+                    name: "Large input context".into(),
+                    rule: Rule::Metadata {
+                        field: Field::InputTokens,
+                        minimum: 100_000,
+                    },
+                },
+            ],
+            model: String::new(),
+        }
+    }
+}
+const CONFIG: &str = "company/config";
+async fn configuration(store: &ClickHouseState) -> Result<(u64, Config), crate::Error> {
+    let snapshot = store.read(CONFIG).await?;
+    let config = if snapshot.value.is_null() {
+        Config::default()
+    } else {
+        serde_json::from_value(snapshot.value)?
+    };
+    Ok((snapshot.head.revision, config))
+}

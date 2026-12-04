@@ -29,6 +29,18 @@ export const traceShareUrl = (ref: TraceRef, location: Pick<Location, "origin" |
     trace: ref.traceId,
     ...(ref.traceRef ? { trace_ref: ref.traceRef } : {}),
   });
+  const current = new URLSearchParams(location.search);
+  if (
+    current.get("experience") === "company" ||
+    (demo &&
+      (current.get("demo_mode") === "company" ||
+        current.get("demo_view") === "company"))
+  ) {
+    params.set("experience", "company");
+    if (demo) params.set("demo_mode", "company");
+    const scope = current.get("company_scope");
+    if (scope) params.set("company_scope", scope);
+  }
   return `${location.origin}${location.pathname}?${params}`;
 };
 

@@ -34,6 +34,7 @@ pub struct Application {
     pub signals_worker: Option<crate::signals::SignalsWorker>,
     pub alert_rules: Option<crate::alert_rules::AlertRules>,
     pub signal_alerts: Option<Arc<crate::signal_alerts::SignalAlerts>>,
+    pub company_worker: Option<crate::company::CompanyWorker>,
     pub profiles_worker: Option<crate::task_profiles::ProfilesWorker>,
     pub evals: EvalRuntime,
     pub optimizations: crate::optimizations::Optimizations,
@@ -110,6 +111,15 @@ impl Application {
             crate::gateway::GatewayConfig::new(&base, key).ok()
         });
         models.refresh().await;
+        self.router = self.router.merge(crate::company::models_router(
+            self.authentication.clone(),
+            models.clone(),
+        ));
+        self.company_worker = Some(crate::company::CompanyWorker {
+            state: state.clone(),
+            store: self.authentication.sessions.0.clone(),
+            models: models.clone(),
+        });
         tokio::spawn(reconnect(models.clone()));
         self.optimizations.configure(&models)?;
         let signals = crate::signals::SignalsWorker {
@@ -260,6 +270,10 @@ impl Application {
                 },
             },
         ));
+        let router = router.layer(axum::middleware::from_fn_with_state(
+            self.authentication.clone(),
+            crate::company::analysis_policy,
+        ));
         Self { router, ..self }
     }
 }
@@ -351,6 +365,7 @@ pub async fn initialize(
     store
         .initialize(&format!("/lens/{}", connection.database()))
         .await?;
+    crate::company::initialize(&store, &crate::SourceReader(state.clone())).await?;
     let authentication = Arc::new(Authentication {
         settings,
         sessions: Sessions(store.clone()),
@@ -371,7 +386,7 @@ pub async fn initialize(
     let eval_runtime = EvalRuntime::new(
         EvalStore::new(store.clone()),
         traces_reader.clone(),
-        evals.judge,
+        evals.judge.scoped(store.clone()),
         endpoints,
     );
     let (eval_api, eval_cases) = lens_server::evals::split_router_with_traces(
@@ -387,6 +402,10 @@ pub async fn initialize(
     ));
     let router =
         lens_server::sessions::router_with_endpoint_registration(authentication.clone(), true)
+            .merge(crate::company::router(
+                authentication.clone(),
+                state.clone(),
+            ))
             .merge(endpoint_api)
             .merge(lens_server::datasets::router(
                 authentication.clone(),
@@ -421,6 +440,7 @@ pub async fn initialize(
         signals_worker: None,
         alert_rules: None,
         signal_alerts: None,
+        company_worker: None,
         profiles_worker: None,
         evals: eval_runtime,
         optimizations,

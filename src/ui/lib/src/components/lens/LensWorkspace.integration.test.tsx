@@ -19,7 +19,9 @@ const expectUrl = (onUrlUpdate: ReturnType<typeof vi.fn>, check: (params: URLSea
 
 const defaultResponse = (path: string, connected: boolean) =>
   Response.json(
-    path === "/lens/admin/alerts/rules/overview"
+    path === "/lens/workspace/experience"
+      ? {mode:"developer", revision:1, can_manage:true, can_scope:true, user_id:"example", name:"Example"}
+      : path === "/lens/admin/alerts/rules/overview"
       ? {
           since: new Date().toISOString(),
           limit: 500,
@@ -802,7 +804,7 @@ describe("Lens interactive demo", () => {
         name: /Preview sample|Explore with sample data/,
       }),
     ).not.toBeInTheDocument();
-    const tabs = within(screen.getByRole("tablist", { name: "Lens" }));
+    const tabs = within(await screen.findByRole("tablist", { name: "Lens" }));
     await user.click(tabs.getByRole("tab", { name: "Findings" }));
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Preview sample" })).not.toBeInTheDocument();
@@ -832,7 +834,7 @@ describe("Lens interactive demo", () => {
       return defaultResponse(path, false);
     });
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />);
-    const tab = within(screen.getByRole("tablist", { name: "Lens" })).getByRole("tab", { name: "Findings" });
+    const tab = within(await screen.findByRole("tablist", { name: "Lens" })).getByRole("tab", { name: "Findings" });
     await waitFor(() => expect(tab).toHaveAccessibleDescription(/Analysis is running/));
     lenses.mockReturnValue([withJob("completed")]);
     await testQueryClient.refetchQueries({ queryKey: lensKeys.lists() });
@@ -861,7 +863,7 @@ describe("Lens interactive demo", () => {
     renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />, {
       searchParams: `?tab=findings&dialog=new&agent=${saved.settings.agent_name}`,
     });
-    const tabs = within(screen.getByRole("tablist", { name: "Lens" }));
+    const tabs = within(await screen.findByRole("tablist", { name: "Lens" }));
     expect(await screen.findByRole("region", { name: "New investigation" })).toBeVisible();
     expect(tabs.getByRole("tab", { name: "Findings" })).toHaveAttribute("aria-selected", "true");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -913,9 +915,9 @@ describe("Lens interactive demo", () => {
       </LensHostProvider>,
       { onUrlUpdate },
     );
-    const tabs = within(screen.getByRole("tablist", { name: "Lens" }));
+    const tabs = within(await screen.findByRole("tablist", { name: "Lens" }));
     const settings = await tabs.findByRole("tab", { name: "Settings" });
-    expect(settings).toHaveAttribute("title", "Analysis configured");
+    await waitFor(() => expect(settings).toHaveAttribute("title", "Analysis configured"));
     await user.click(settings);
     await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("settings"));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -1022,7 +1024,7 @@ describe("Lens interactive demo", () => {
     await user.click(panel.getByRole("button", { name: "Check configuration" }));
     expect(await panel.findByText("Models are configured; waiting for the analysis worker")).toBeVisible();
     expect(panel.queryByRole("button", { name: "New investigation" })).not.toBeInTheDocument();
-    const tabs = within(screen.getByRole("tablist", { name: "Lens" }));
+    const tabs = within(await screen.findByRole("tablist", { name: "Lens" }));
     await user.click(tabs.getByRole("tab", { name: "Traces" }));
     expect(await screen.findByRole("table", { name: "Agent runs" })).toBeVisible();
     await user.click(tabs.getByRole("tab", { name: "Settings" }));
@@ -1081,9 +1083,9 @@ describe("Lens interactive demo", () => {
         return defaultResponse(path, true);
       });
       renderWithProviders(<LensWorkspace accessToken="live-token" userRole="Admin" readOnly={false} />);
-      const tabs = within(screen.getByRole("tablist", { name: "Lens" }));
+      const tabs = within(await screen.findByRole("tablist", { name: "Lens" }));
       const settings = await tabs.findByRole("tab", { name: "Settings" });
-      expect(settings).toHaveAttribute("title", "Analysis configured");
+      await waitFor(() => expect(settings).toHaveAttribute("title", "Analysis configured"));
       await vi.advanceTimersByTimeAsync(130000);
       await waitFor(() => expect(settings).toHaveAttribute("title", "Configure analysis"));
     } finally {
@@ -1796,7 +1798,7 @@ it.each(["standalone", "embedded"] as const)(
       </LensHostProvider>,
       { searchParams: "?tab=evals" },
     );
-    const actions = within(screen.getByRole("group", { name: "Page actions" }));
+    const actions = within(await screen.findByRole("group", { name: "Page actions" }));
     await user.click(await actions.findByRole("button", { name: "New eval" }));
     const form = await screen.findByRole("form", { name: "New eval" });
     fireEvent.change(within(form).getByRole("textbox", { name: "Name", exact: true }), {
@@ -1892,7 +1894,7 @@ it("caps only unread Findings at 9+ and remembers opening one across a reload", 
   const first = renderWithProviders(<LensWorkspace {...props} />, {
     searchParams: "?tab=findings",
   });
-  const tab = screen.getByRole("tab", { name: "Findings" });
+  const tab = await screen.findByRole("tab", { name: "Findings" });
   await waitFor(() => expect(tab).toHaveAccessibleDescription("10 unread findings"));
   expect(within(tab).getByText("9+")).toBeVisible();
   expect(screen.getByRole("tab", { name: "Alerts" })).not.toHaveAccessibleDescription();
@@ -1956,4 +1958,57 @@ it("preserves a report draft through model setup and refreshes readiness on retu
   expect(screen.getByRole("textbox", { name: "What to look for" })).toHaveValue("Check permission failures.");
   expect(await screen.findByText("12 matching traces · 8 selected for analysis")).toBeVisible();
   expect(screen.getByRole("button", { name: "Generate report" })).toBeEnabled();
+});
+
+it("keeps company demo browsing local while selecting a team, date range, and lightweight model", async () => {
+  const user = userEvent.setup();
+  const onUrlUpdate = vi.fn();
+  renderWithProviders(
+    <LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />,
+    {
+      searchParams: "?demo=true&experience=company&demo_models=off",
+      onUrlUpdate,
+    },
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Filter users: All users" }),
+  );
+  const teams = screen.getByRole("region", { name: "Teams" });
+  expect(
+    within(screen.getByRole("region", { name: "Users" })).getByRole("button", {
+      name: /Alex Morgan/,
+    }),
+  ).toBeVisible();
+  await user.click(within(teams).getByRole("button", { name: "Engineering" }));
+  await expectUrl(onUrlUpdate, (params) =>
+    expect(params.get("company_scope")).toBe("team:Engineering"),
+  );
+  await user.click(screen.getByRole("button", { name: /Usage date range/ }));
+  const start = screen.getByLabelText("Start date") as HTMLInputElement;
+  const end = screen.getByLabelText("End date") as HTMLInputElement;
+  expect((Date.parse(end.value) - Date.parse(start.value)) / 86400000 + 1).toBe(
+    30,
+  );
+  await user.click(screen.getByRole("button", { name: "Last 7 days" }));
+  await expectUrl(onUrlUpdate, (params) =>
+    expect(
+      Date.parse(params.get("end")!) - Date.parse(params.get("start")!),
+    ).toBe(6 * 86400000),
+  );
+  expect(
+    screen.getByText("Work breakdown requires a decision model."),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Configure models" }));
+  expect(
+    within(screen.getByRole("dialog")).getByRole("combobox", {
+      name: "Decision model",
+    }),
+  ).toHaveTextContent("GPT Luna");
+  await user.click(screen.getByRole("button", { name: "Save model" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByText("Work breakdown requires a decision model."),
+    ).not.toBeInTheDocument(),
+  );
+  expect(network).not.toHaveBeenCalled();
 });

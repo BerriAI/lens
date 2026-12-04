@@ -29,9 +29,18 @@ import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
 import type { LensTab } from "./route";
 
+export interface CompanyNavigation {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onSelect: (value: string) => void;
+  picker: React.ReactNode;
+}
 interface LensSidebarProps {
+  readonly company?: CompanyNavigation;
+  readonly showSettings?: boolean;
   readonly counts?: Partial<Record<LensTab, number>>;
-  readonly agents: LensAgents;
+  readonly agents?: LensAgents;
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
   readonly canViewAlerts: boolean;
@@ -56,7 +65,7 @@ export function LensSidebar(props: LensSidebarProps) {
       collapsed={compact}
       onNavigate={navigate}
       onSelectAgent={(agent) => {
-        props.agents.select(agent);
+        props.agents?.select(agent);
         setMobileOpen(false);
         host.navigation?.onNavigate();
       }}
@@ -95,7 +104,7 @@ export function LensSidebar(props: LensSidebarProps) {
             variant="ghost"
             className="mb-5 h-12 w-fit px-2 hover:bg-transparent dark:hover:bg-transparent"
             aria-label="Lens home"
-            onClick={() => navigate("traces")}
+            onClick={() => navigate(props.company ? "overview" : "traces")}
           >
             <LensBrand />
           </Button>
@@ -117,7 +126,7 @@ export function LensSidebar(props: LensSidebarProps) {
             variant="ghost"
             className="h-auto min-w-0 p-0 hover:bg-transparent dark:hover:bg-transparent"
             aria-label="Lens home"
-            onClick={() => navigate("traces")}
+            onClick={() => navigate(props.company ? "overview" : "traces")}
           >
             <LensBrand />
           </Button>
@@ -139,6 +148,8 @@ export function LensSidebar(props: LensSidebarProps) {
 }
 
 function SidebarNavigation({
+  company,
+  showSettings,
   agents,
   counts,
   activity,
@@ -155,12 +166,15 @@ function SidebarNavigation({
   const host = useLensHost();
   return (
     <>
-      {!collapsed && (agents.agent || agents.all) && (
+      {company && <div className={collapsed ? "mb-4 [&_.org-picker]:justify-center [&_.org-picker]:px-0 [&_.org-picker_span]:sr-only [&_.org-picker_svg:last-child:not(:first-child)]:hidden" : "mb-4"}>{company.picker}</div>}
+      {!collapsed && agents && (agents.agent || agents.all) && (
         <div className="mb-4 min-w-0 [&>button]:h-10 [&>button]:w-full [&>button]:max-w-none [&>button]:justify-start [&>button]:border-0 [&>button]:bg-muted/50 [&>button]:px-2.5 [&>button]:text-[13px] [&>button>svg:last-child]:ml-auto">
           <AgentPicker agent={agents.agent ?? ALL_AGENTS} agents={agents.list.agents} onSelect={onSelectAgent} />
         </div>
       )}
       <LensTabs
+        company={!!company}
+        showSettings={showSettings}
         counts={counts}
         orientation="vertical"
         activity={activity}

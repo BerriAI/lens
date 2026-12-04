@@ -181,11 +181,37 @@ fn unfinished(full: bool, cursor: &str) -> bool {
     full || !cursor.is_empty()
 }
 
+struct DeveloperSignals<'a> {
+    store: &'a litellm_storage_clickhouse::state::ClickHouseState,
+    models: SignalModels,
+}
+impl lens_signals::Decisions for DeveloperSignals<'_> {
+    fn limits(&self, model: &str) -> lens_signals::DecisionLimits {
+        self.models.limits(model)
+    }
+    async fn complete(
+        &self,
+        request: &lens_signals::DecisionRequest,
+    ) -> Result<serde_json::Value, lens_signals::DecisionsError> {
+        if !crate::company::developer(self.store).await {
+            return Err(lens_signals::DecisionsError::Unavailable(
+                "Developer analysis is paused".into(),
+            ));
+        }
+        self.models.complete(request).await
+    }
+}
 impl SignalsWorker {
     async fn tick(&self, sweep: SignalSweep, cursor: &mut String) -> bool {
-        let models = SignalModels {
-            evaluation: self.models.evaluation(),
-            analysis: self.models.analysis(),
+        if !crate::company::developer(&self.repository.store.0).await {
+            return false;
+        }
+        let models = DeveloperSignals {
+            store: &self.repository.store.0,
+            models: SignalModels {
+                evaluation: self.models.evaluation(),
+                analysis: self.models.analysis(),
+            },
         };
         let ready = self.sources.0.schema_ready.load(Ordering::Acquire);
         match lens_signals::run_signal_tick(

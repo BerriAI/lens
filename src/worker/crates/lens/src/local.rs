@@ -88,6 +88,9 @@ impl LocalControl {
     }
 
     async fn claim_until(&self, stop: &watch::Receiver<bool>) -> Result<Option<Claim>, Error> {
+        if !crate::company::developer(&self.repository.0).await {
+            return Ok(None);
+        }
         let worker = self.worker().await?;
         if worker.analysis_key_id.is_none() {
             return Ok(None);

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub(super) struct Gateway {
+    state: Option<litellm_storage_clickhouse::state::ClickHouseState>,
     config: GatewayConfig,
     identity: Option<lens_inference::GatewayBase>,
     client: reqwest::Client,
@@ -55,11 +56,16 @@ pub(super) struct JudgeEvidence<'a> {
 }
 
 impl Gateway {
+    pub fn scoped(mut self, state: litellm_storage_clickhouse::state::ClickHouseState) -> Self {
+        self.state = Some(state);
+        self
+    }
     pub fn new(
         config: GatewayConfig,
         identity: Option<lens_inference::GatewayBase>,
     ) -> Result<Self, Error> {
         Ok(Self {
+            state: None,
             config,
             identity,
             client: reqwest::Client::builder()
@@ -77,6 +83,12 @@ impl Gateway {
         path: &str,
         body: Option<&Value>,
     ) -> Result<(T, Option<f64>), Error> {
+        if body.is_some()
+            && let Some(state) = &self.state
+            && !crate::company::developer(state).await
+        {
+            return Err(Error::Invalid("Developer analysis is paused"));
+        }
         let url = format!(
             "{}/{}",
             self.config.base.as_str().trim_end_matches('/'),

@@ -227,7 +227,12 @@ impl StateSource for ClickHouseState {
         &'s self,
         taxonomy_id: &'s str,
     ) -> BoxFuture<'s, Result<AgentState, ProfileStoreError>> {
-        Box::pin(async move { load_state(self, taxonomy_id).await.map(|(state, _)| state) })
+        Box::pin(async move {
+            if !crate::company::developer(self).await {
+                return Err(ProfileStoreError::Conflict);
+            }
+            load_state(self, taxonomy_id).await.map(|(state, _)| state)
+        })
     }
 }
 
@@ -383,6 +388,10 @@ impl ProfilesWorker {
 
     pub async fn serve(self) {
         loop {
+            if !crate::company::developer(&self.store).await {
+                tokio::time::sleep(IDLE).await;
+                continue;
+            }
             let worked = match self.tick().await {
                 Ok(worked) => worked,
                 Err(error) => {
@@ -766,6 +775,9 @@ impl ProfilesWorker {
     }
 
     async fn still_current(&self, snapshot: &Taxonomy) -> bool {
+        if !crate::company::developer(&self.store).await {
+            return false;
+        }
         matches!(
             load_state(&self.store, &snapshot.taxonomy_id).await,
             Ok((state, _)) if classification_current(&state, snapshot)

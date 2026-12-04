@@ -8,6 +8,9 @@ impl SignalAlerts {
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
+            if !crate::company::developer(&self.store).await {
+                continue;
+            }
             if self
                 .tick(&|url, body| async move { send(client, &url, body).await })
                 .await

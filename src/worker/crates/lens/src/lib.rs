@@ -3,6 +3,7 @@ pub mod agent;
 pub mod alert_rules;
 pub mod api;
 pub mod auth;
+pub mod company;
 mod completions;
 pub mod config;
 pub mod control;

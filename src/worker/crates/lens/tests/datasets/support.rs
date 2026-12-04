@@ -6,7 +6,11 @@ use litellm_lens::{
     auth::{Credential, Snapshot, unix_seconds},
     config::http_client,
 };
-use litellm_storage_clickhouse::{Connection, execute_statement, state::ClickHouseState};
+use litellm_storage_clickhouse::{
+    Connection, execute_statement,
+    state::{Change, ClickHouseState},
+    workspace::{Mode, POLICY, Policy},
+};
 use litellm_traces::Tenant;
 use litellm_traces_clickhouse::Config;
 use rstest::fixture;
@@ -162,6 +166,18 @@ impl Database {
         .await
         .unwrap()
         .with_service(state.clone(), url.clone(), "standalone-test".into());
+        let previous = store.read(POLICY).await.unwrap();
+        if previous.value["mode"] == "unconfigured" {
+            let value = serde_json::to_value(Policy {
+                mode: Mode::Developer,
+                company_since_ms: 0,
+            })
+            .unwrap();
+            store
+                .commit(vec![Change { previous, value }])
+                .await
+                .unwrap();
+        }
         let application = if standalone {
             application
                 .with_models(state.clone(), models, ADMIN)

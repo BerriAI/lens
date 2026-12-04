@@ -28,6 +28,7 @@ describe("Lens navigation", () => {
       "fetch",
       vi.fn(async (input) => {
         const path = requestPath(input);
+        if (path === "/lens/workspace/experience") return Response.json({mode:"developer",revision:1,can_manage:true,can_scope:true,user_id:"example",name:"Example"});
         if (path === "/lens/admin/signals/overview")
           return Response.json({
             since: new Date().toISOString(),
@@ -64,7 +65,7 @@ describe("Lens navigation", () => {
     renderWithProviders(<LensWorkspace {...admin} />, {
       searchParams: "?tab=traces",
     });
-    const booking = screen.getByRole("link", { name: "Book a call" });
+    const booking = await screen.findByRole("link", { name: "Book a call" });
     expect(booking).toHaveAttribute("href", "https://calendly.com/d/dtr8-nnr-3yy/litellm-product-team-feedback");
     expect(booking).toHaveAttribute("target", "_blank");
     expect(booking).toHaveAttribute("rel", "noopener noreferrer");
@@ -125,12 +126,12 @@ describe("Lens navigation", () => {
       onUrlUpdate,
       searchParams: "?tab=traces",
     });
-    expect(screen.getByRole("tab", { name: "Traces" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Traces" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Trace polling active")).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "Findings" }));
     await user.click(await screen.findByRole("button", { name: "View all investigations" }));
     expect(await screen.findByText("Manage investigations")).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Findings", selected: true })).toBeVisible();
+    expect(await screen.findByRole("tab", { name: "Findings", selected: true })).toBeVisible();
     await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("tab")).toBe("investigations"));
     await user.click(screen.getByRole("tab", { name: "Findings" }));
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
@@ -144,7 +145,7 @@ describe("Lens navigation", () => {
     renderWithProviders(<LensWorkspace {...admin} />, {
       searchParams: "?lens=saved-lens",
     });
-    expect(screen.getByRole("tab", { name: "Findings", selected: true })).toBeVisible();
+    expect(await screen.findByRole("tab", { name: "Findings", selected: true })).toBeVisible();
     expect(await screen.findByText("Manage investigations")).toBeVisible();
   });
 
@@ -154,7 +155,7 @@ describe("Lens navigation", () => {
       searchParams: "?tab=findings&findings_view=investigations",
     });
     expect(await screen.findByText("Manage investigations")).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Findings", selected: true })).toBeVisible();
+    expect(await screen.findByRole("tab", { name: "Findings", selected: true })).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "Findings" }));
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
   });
@@ -171,6 +172,7 @@ describe("Lens navigation", () => {
         </LensHostProvider>,
         { searchParams: "?tab=traces" },
       );
+      await waitFor(() => expect(parent.postMessage).toHaveBeenCalled());
       expect(parent.postMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           type: "navigation",
@@ -217,14 +219,14 @@ describe("Lens navigation", () => {
     expect(await screen.findByText("Connect an analysis model to start receiving findings.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Connect model" }));
     expect(await screen.findByRole("region", { name: "Settings" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("honors an explicit traces tab even when a saved investigation is in the URL", async () => {
     renderWithProviders(<LensWorkspace {...admin} />, {
       searchParams: "?tab=traces&lens=saved-lens",
     });
-    expect(screen.getByRole("tab", { name: "Traces" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Traces" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Trace polling active")).toBeVisible();
   });
 
@@ -307,7 +309,7 @@ describe("Lens navigation", () => {
       searchParams: "?tab=traces",
       onUrlUpdate,
     });
-    await user.click(screen.getByRole("tab", { name: "Alerts" }));
+    await user.click(await screen.findByRole("tab", { name: "Alerts" }));
     expect(
       await screen.findByText("Model signal counts cover only the latest 500 results in this window."),
     ).toBeVisible();
@@ -338,12 +340,12 @@ describe("Lens navigation", () => {
     const modelSettings = within(screen.getByRole("tabpanel", { name: "Model signals" }));
     await user.click(await modelSettings.findByRole("button", { name: "Model settings" }));
     expect(await modelSettings.findByRole("spinbutton", { name: "Match threshold" })).toHaveValue(70);
-    expect(screen.getByRole("tab", { name: "Model signals" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Model signals" })).toHaveAttribute("aria-selected", "true");
     fireEvent.change(modelSettings.getByRole("spinbutton", { name: "Match threshold" }), {
       target: { value: "80" },
     });
     await user.click(screen.getByRole("tab", { name: "Rules", exact: true }));
-    expect(screen.getByRole("tab", { name: "Rules", exact: true })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Rules", exact: true })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("tabpanel", { name: "Model signals" })).not.toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Add rule" }));
     await user.click(await screen.findByRole("menuitem", { name: "Run duration" }));
@@ -405,7 +407,7 @@ describe("Lens navigation", () => {
     renderWithProviders(<LensWorkspace {...admin} />, {
       searchParams: "?tab=alerts&alert_settings=rules",
     });
-    expect(screen.getByRole("tab", { name: "Rules", exact: true })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Rules", exact: true })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("button", { name: "Add rule" })).toBeVisible();
   });
 
@@ -561,7 +563,7 @@ describe("Lens navigation", () => {
       searchParams: "?tab=investigations",
     });
     expect(await screen.findByText("Read-only investigations")).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Findings", selected: true })).toBeVisible();
+    expect(await screen.findByRole("tab", { name: "Findings", selected: true })).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "Findings" }));
     expect(await screen.findByRole("region", { name: "Findings settings" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Findings settings" })).not.toBeInTheDocument();

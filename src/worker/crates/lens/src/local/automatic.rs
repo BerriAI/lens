@@ -61,6 +61,9 @@ fn new_analysis(
 
 impl LocalControl {
     pub async fn reconcile_automatic(&self) -> Result<(), Error> {
+        if !crate::company::developer(&self.repository.0).await {
+            return Ok(());
+        }
         let worker = self.worker().await?;
         if worker.analysis_key_id.is_none() {
             return Ok(());

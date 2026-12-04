@@ -19,7 +19,7 @@ const demoSource = (scene: Scenario, index: number): NonNullable<Trace["summary"
   };
 };
 
-function makeTrace(scene: Scenario, index: number, now: number) {
+export function makeTrace(scene: Scenario, index: number, now: number) {
   const traceId = (index + 1).toString(16).padStart(32, "0");
   const spanId = (step: number) => `${index + 1}${step}`.padStart(16, "0");
   const toolCount = scene.failed && index !== 9 ? 3 : 1;

@@ -301,6 +301,9 @@ impl SignalAlerts {
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
+            if !crate::company::developer(&self.store).await {
+                continue;
+            }
             if self.deliver_findings(fallback.as_ref()).await.is_err() {
                 tracing::warn!("Slack findings delivery unavailable; analysis continues");
             }

@@ -77,12 +77,16 @@ impl EvalRuntime {
         let endpoints = self.endpoints.clone();
         tokio::spawn(async move {
             tokio::join!(endpoints.serve(), async {
+                let policy = store.state().clone();
                 let closer =
                     EvalCloser::new(store, TraceReader::new(traces), EvalScorer::new(judge));
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
                     interval.tick().await;
+                    if !crate::company::developer(&policy).await {
+                        continue;
+                    }
                     if let Err(error) = closer.tick(Utc::now()).await {
                         tracing::warn!(%error, "Eval closer could not complete its storage scan");
                     }

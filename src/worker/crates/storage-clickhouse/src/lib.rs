@@ -15,6 +15,7 @@ pub mod sessions;
 pub mod signal_alerts;
 pub mod signals;
 pub mod state;
+pub mod workspace;
 
 pub use error::{Error, EvalError};
 pub use insert::{insert_compressed_rows, insert_encoded_rows};
