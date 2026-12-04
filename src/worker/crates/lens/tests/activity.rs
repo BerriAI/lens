@@ -1,4 +1,5 @@
 mod activity {
+    mod company;
     pub mod support;
 }
 
