@@ -174,20 +174,15 @@ impl TypedAnswer {
     }
 }
 
-impl Signal {
+impl SignalAnswer {
     pub fn matching_score(
         &self,
-        config: &SignalConfig,
+        threshold: f64,
         binary_score: Option<f64>,
         answer: Option<&TypedAnswer>,
     ) -> Option<f64> {
-        if !self.enabled || self.effective_model(config).is_empty() {
-            return None;
-        }
-        match (&self.answer, answer) {
-            (SignalAnswer::YesNo, None) => {
-                binary_score.filter(|score| *score >= self.effective_threshold(config))
-            }
+        match (self, answer) {
+            (SignalAnswer::YesNo, None) => binary_score.filter(|score| *score >= threshold),
             (
                 SignalAnswer::Choice { alert_on, .. },
                 Some(TypedAnswer::Choice { choice, confidence }),
@@ -205,6 +200,21 @@ impl Signal {
             }
             _ => None,
         }
+    }
+}
+
+impl Signal {
+    pub fn matching_score(
+        &self,
+        config: &SignalConfig,
+        binary_score: Option<f64>,
+        answer: Option<&TypedAnswer>,
+    ) -> Option<f64> {
+        if !self.enabled || self.effective_model(config).is_empty() {
+            return None;
+        }
+        self.answer
+            .matching_score(self.effective_threshold(config), binary_score, answer)
     }
 
     pub fn effective_model<'a>(&'a self, config: &'a SignalConfig) -> &'a str {

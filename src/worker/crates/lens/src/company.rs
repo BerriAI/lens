@@ -1,4 +1,4 @@
-mod analysis;
+pub(crate) mod analysis;
 mod dashboard;
 mod http;
 
@@ -7,6 +7,7 @@ pub(crate) use http::analysis_policy;
 pub use http::{models_router, router};
 
 use chrono::Utc;
+use lens_contract::signals::SignalAnswer;
 use litellm_storage_clickhouse::state::{Change, ClickHouseState};
 use serde::{Deserialize, Serialize};
 
@@ -75,9 +76,22 @@ struct Signal {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Rule {
-    Metadata { field: Field, minimum: u64 },
-    Decision { question: String },
+    Metadata {
+        field: Field,
+        minimum: u64,
+    },
+    Decision {
+        question: String,
+        #[serde(default, skip_serializing_if = "SignalAnswer::is_yes_no")]
+        answer: SignalAnswer,
+        #[serde(default = "decision_threshold")]
+        threshold: f64,
+    },
 }
+fn decision_threshold() -> f64 {
+    0.9
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Field {
@@ -103,7 +117,20 @@ impl Config {
             .signals
             .iter()
             .filter_map(|s| match &s.rule {
-                Rule::Decision { question } => Some((&s.id, question)),
+                Rule::Decision {
+                    question,
+                    threshold,
+                    answer,
+                } => Some((
+                    &s.id,
+                    if !answer.is_yes_no() {
+                        serde_json::json!([question, answer])
+                    } else if *threshold == decision_threshold() {
+                        serde_json::json!(question)
+                    } else {
+                        serde_json::json!([question, threshold])
+                    },
+                )),
                 _ => None,
             })
             .collect();
@@ -169,4 +196,21 @@ async fn configuration(store: &ClickHouseState) -> Result<(u64, Config), crate::
         serde_json::from_value(snapshot.value)?
     };
     Ok((snapshot.head.revision, config))
+}
+
+#[cfg(test)]
+mod tuning_tests {
+    use super::*;
+    use rstest::rstest;
+    #[rstest]
+    fn tuning_a_threshold_recomputes_previously_filtered_company_scores() {
+        let mut saved = serde_json::json!({"model":"judge","categories":[],"signals":[{"id":"refund","name":"Refund","kind":"decision","question":"Does the customer ask for a refund?"}]});
+        let old: Config = serde_json::from_value(saved.clone()).unwrap();
+        saved["signals"][0]["threshold"] = serde_json::json!(0.9);
+        let same: Config = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(old.analysis_revision(), same.analysis_revision());
+        saved["signals"][0]["threshold"] = serde_json::json!(0.62);
+        let tuned: Config = serde_json::from_value(saved).unwrap();
+        assert_ne!(old.analysis_revision(), tuned.analysis_revision());
+    }
 }

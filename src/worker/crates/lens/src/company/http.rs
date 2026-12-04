@@ -220,8 +220,15 @@ async fn save(
                 || s.name.trim().is_empty()
                 || s.name.len() > 100
                 || match &s.rule {
-                    Rule::Decision { question } => {
-                        question.trim().is_empty() || question.len() > 2000
+                    Rule::Decision {
+                        question,
+                        threshold,
+                        answer,
+                    } => {
+                        answer.validate().is_err()
+                            || question.trim().is_empty()
+                            || question.len() > 2000
+                            || !(0.05..=0.95).contains(threshold)
                     }
                     Rule::Metadata { minimum, .. } => *minimum == 0,
                 }
@@ -378,6 +385,10 @@ pub(crate) async fn analysis_policy(
         || data_path == "/mcp"
         || data_path.starts_with("/mcp/");
     let analysis_write = !request.method().is_safe()
+        && !matches!(
+            data_path,
+            "/admin/signals/tune/question" | "/admin/signals/tune/score"
+        )
         && ((path.starts_with("/lens/admin/")
             && ![
                 "gateway",

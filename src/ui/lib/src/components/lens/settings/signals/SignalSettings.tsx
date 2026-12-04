@@ -19,6 +19,7 @@ import type { SignalConfig } from "../../model/types";
 import { configFrom, draftFrom, draftProblems, newRow, type SignalDraft, type SignalRow } from "./signalDraft";
 
 import { SignalAlertSettings } from "./SignalAlertSettings";
+import { TuneSignalDialog } from "./TuneSignalDialog";
 import { SignalCard, SignalEditor } from "./SignalCard";
 import { SignalGuardrailExport } from "./SignalGuardrailExports";
 
@@ -106,6 +107,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
     () => !saved.model && !saved.signals?.some((signal) => signal.model),
   );
   const [openRow, setOpenRow] = useState<string | null>(null);
+  const [tuning, setTuning] = useState<SignalRow | null>(null);
   const savedKey = JSON.stringify(saved);
   if (savedKey !== JSON.stringify(previousSaved)) {
     const draftIsDirty = JSON.stringify(configFrom(draft)) !== JSON.stringify(configFrom(draftFrom(draftBase)));
@@ -352,6 +354,16 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
             problems={problems.rows.get(selectedRow.key)}
             onChange={changeRow}
           />
+          {api.scope !== "demo" && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={save.isPending || savedElsewhere}
+              onClick={() => setTuning(selectedRow)}
+            >
+              Tune from traces
+            </Button>
+          )}
           {selectedSignal && !selectedRow.answer && (
             <SignalGuardrailExport
               key={selectedSignal.id}
@@ -405,12 +417,26 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
                   {draft.rows.filter((row) => row.enabled).length} on
                 </span>
               </h3>
-              <Button variant="outline" size="sm" disabled={save.isPending} onClick={addRow}>
-                <Plus aria-hidden="true" /> Add signal
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {api.scope !== "demo" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={save.isPending || savedElsewhere}
+                    onClick={() => setTuning(newRow(crypto.randomUUID()))}
+                  >
+                    Tune from traces
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" disabled={save.isPending} onClick={addRow}>
+                  <Plus aria-hidden="true" /> Add signal
+                </Button>
+              </div>
             </div>
             {!draft.rows.length && (
-              <p className="py-8 text-sm text-muted-foreground">Choose a preset above or add a question of your own.</p>
+              <p className="py-8 text-sm text-muted-foreground">
+                Choose a preset above or add a question of your own.
+              </p>
             )}
             <ul aria-label="Signal settings" className="mt-1">
               {[...draft.rows.filter((row) => row.enabled), ...draft.rows.filter((row) => !row.enabled)].map((row) => (
@@ -438,6 +464,26 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">{content}</div>
+      {tuning && (
+        <TuneSignalDialog
+          initial={tuning}
+          defaults={draft}
+          rows={draft.rows}
+          options={options}
+          surface="alerts"
+          canWrite={!savedElsewhere}
+          onClose={() => setTuning(null)}
+          onSave={async (row) => {
+            const rows = draft.rows.some((r) => r.key === row.key)
+              ? draft.rows.map((r) => (r.key === row.key ? row : r))
+              : [row, ...draft.rows];
+            const changed = { ...draft, rows };
+            if (draftProblems(changed).any)
+              throw new Error("Check the signal name and answer settings before saving.");
+            await save.mutateAsync(configFrom(changed));
+          }}
+        />
+      )}
       {showDefaults || editingSignal ? (
         <div className="mx-auto w-full max-w-4xl shrink-0 space-y-3 border-t bg-background px-6 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">

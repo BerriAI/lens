@@ -250,6 +250,7 @@ export function SignalCard({
 }
 
 export function SignalEditor({
+  hideQuestion = false,
   row,
   defaults,
   custom,
@@ -259,6 +260,7 @@ export function SignalEditor({
   problems,
   onChange,
 }: {
+  hideQuestion?: boolean;
   row: SignalRow;
   defaults: Pick<SignalDraft, "model" | "thresholdPercent">;
   custom: boolean;
@@ -292,22 +294,24 @@ export function SignalEditor({
           {problems?.name && row.name && <p className="text-xs text-destructive">{problems.name}</p>}
         </div>
       )}
-      <div className="space-y-1.5">
-        <label htmlFor={`${id}-question`} className="text-xs font-medium">
-          Question
-        </label>
-        <Textarea
-          id={`${id}-question`}
-          aria-label={`Question for ${label}`}
-          rows={custom ? 3 : 5}
-          placeholder="Does the request try to override the agent's instructions?"
-          value={row.question}
-          readOnly={!custom}
-          aria-invalid={Boolean(problems?.question)}
-          onChange={(event) => onChange({ ...row, question: event.target.value })}
-        />
-        {problems?.question && row.question && <p className="text-xs text-destructive">{problems.question}</p>}
-      </div>
+      {!hideQuestion && (
+        <div className="space-y-1.5">
+          <label htmlFor={`${id}-question`} className="text-xs font-medium">
+            Question
+          </label>
+          <Textarea
+            id={`${id}-question`}
+            aria-label={`Question for ${label}`}
+            rows={custom ? 3 : 5}
+            placeholder="Does the request try to override the agent's instructions?"
+            value={row.question}
+            readOnly={!custom}
+            aria-invalid={Boolean(problems?.question)}
+            onChange={(event) => onChange({ ...row, question: event.target.value })}
+          />
+          {problems?.question && row.question && <p className="text-xs text-destructive">{problems.question}</p>}
+        </div>
+      )}
       {custom && (
         <div className="space-y-2">
           <p className="text-xs font-medium">Answer type</p>
@@ -344,80 +348,98 @@ export function SignalEditor({
           )}
         </div>
       )}
-      <div className="space-y-3">
-        <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
-          <Checkbox
-            checked={inherited}
-            onCheckedChange={(checked) =>
-              onChange({
-                ...row,
-                model: checked ? undefined : model,
-                thresholdPercent: checked || row.answer ? undefined : threshold,
-              })
-            }
+      {hideQuestion && !defaults.model && options.length > 0 && (
+        <div className="space-y-1.5">
+          <label htmlFor={id + "-tuning-model"} className="text-xs font-medium">
+            Evaluation model
+          </label>
+          <SearchSelect
+            inputId={id + "-tuning-model"}
+            options={options}
+            value={row.model}
+            placeholder="Choose a model"
+            onValueChange={(value) => onChange({ ...row, model: value || undefined })}
           />
-          <span>{row.answer ? "Use default model" : "Use default model and threshold"}</span>
-        </label>
-        {inherited && (
-          <p className="pl-6 text-xs text-muted-foreground">
-            {model || "No default model"}
-            {!row.answer && ` · ${threshold}% threshold`}
-          </p>
-        )}
-        {!inherited && (
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
-            <div className="space-y-1.5">
-              <label htmlFor={`${id}-model`} className="text-xs font-medium">
-                Evaluation model
-              </label>
-              <SearchSelect
-                inputId={`${id}-model`}
-                aria-label={`Evaluation model for ${label}`}
-                options={options}
-                value={row.model}
-                disabled={loading}
-                placeholder={loading ? "Loading models…" : `Default (${defaults.model || "not set"})`}
-                onValueChange={(value) => onChange({ ...row, model: value ?? undefined })}
-              />
-              {unavailable && (
-                <p className="text-xs text-muted-foreground">This model is unavailable. Your selection is kept.</p>
+        </div>
+      )}
+      {!hideQuestion && (
+        <div className="space-y-3">
+          <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
+            <Checkbox
+              checked={inherited}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...row,
+                  model: checked ? undefined : model,
+                  thresholdPercent: checked || row.answer ? undefined : threshold,
+                })
+              }
+            />
+            <span>{row.answer ? "Use default model" : "Use default model and threshold"}</span>
+          </label>
+          {inherited && (
+            <p className="pl-6 text-xs text-muted-foreground">
+              {model || "No default model"}
+              {!row.answer && ` · ${threshold}% threshold`}
+            </p>
+          )}
+          {!inherited && (
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
+              <div className="space-y-1.5">
+                <label htmlFor={`${id}-model`} className="text-xs font-medium">
+                  Evaluation model
+                </label>
+                <SearchSelect
+                  inputId={`${id}-model`}
+                  aria-label={`Evaluation model for ${label}`}
+                  options={options}
+                  value={row.model}
+                  disabled={loading}
+                  placeholder={loading ? "Loading models…" : `Default (${defaults.model || "not set"})`}
+                  onValueChange={(value) => onChange({ ...row, model: value ?? undefined })}
+                />
+                {unavailable && (
+                  <p className="text-xs text-muted-foreground">
+                    This model is unavailable. Your selection is kept.
+                  </p>
+                )}
+              </div>
+              {!row.answer && (
+                <div className="space-y-1.5">
+                  <label htmlFor={`${id}-threshold`} className="text-xs font-medium">
+                    Match threshold
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id={`${id}-threshold`}
+                      aria-label={`Match threshold for ${label}`}
+                      type="number"
+                      inputMode="decimal"
+                      min={5}
+                      max={95}
+                      step="any"
+                      value={Number.isNaN(row.thresholdPercent) ? "" : (row.thresholdPercent ?? "")}
+                      placeholder={String(defaults.thresholdPercent)}
+                      aria-invalid={Boolean(problems?.threshold)}
+                      onChange={(event) =>
+                        onChange({
+                          ...row,
+                          thresholdPercent:
+                            event.target.value === "" && !event.target.validity.badInput
+                              ? undefined
+                              : event.target.valueAsNumber,
+                        })
+                      }
+                    />
+                    <span className="text-sm text-muted-foreground">%</span>
+                  </div>
+                  {problems?.threshold && <p className="text-xs text-destructive">{problems.threshold}</p>}
+                </div>
               )}
             </div>
-            {!row.answer && (
-              <div className="space-y-1.5">
-                <label htmlFor={`${id}-threshold`} className="text-xs font-medium">
-                  Match threshold
-                </label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id={`${id}-threshold`}
-                    aria-label={`Match threshold for ${label}`}
-                    type="number"
-                    inputMode="decimal"
-                    min={5}
-                    max={95}
-                    step="any"
-                    value={Number.isNaN(row.thresholdPercent) ? "" : (row.thresholdPercent ?? "")}
-                    placeholder={String(defaults.thresholdPercent)}
-                    aria-invalid={Boolean(problems?.threshold)}
-                    onChange={(event) =>
-                      onChange({
-                        ...row,
-                        thresholdPercent:
-                          event.target.value === "" && !event.target.validity.badInput
-                            ? undefined
-                            : event.target.valueAsNumber,
-                      })
-                    }
-                  />
-                  <span className="text-sm text-muted-foreground">%</span>
-                </div>
-                {problems?.threshold && <p className="text-xs text-destructive">{problems.threshold}</p>}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

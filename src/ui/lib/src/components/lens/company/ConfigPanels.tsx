@@ -5,6 +5,8 @@ import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../ui/dialog";
 import { GatewayConnection } from "../settings/GatewayConnection";
+import { TuneSignalDialog } from "../settings/signals/TuneSignalDialog";
+import { draftFrom, configFrom, newRow, type SignalRow } from "../settings/signals/signalDraft";
 import { SignalGuardrailExport } from "../settings/signals/SignalGuardrailExports";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { useLensHost } from "../../../host/LensHost";
@@ -206,28 +208,53 @@ export function Signals({
   demo: boolean;
   openTraces: (key: string) => void;
 }) {
+  const [tuning, setTuning] = useState<SignalRow | null>(null);
   const [editing, setEditing] = useState<CompanySignal | null>(null);
+  const rows = draftFrom({
+    model: config.model,
+    threshold: 0.9,
+    signals: config.signals.flatMap((s) =>
+      s.kind === "decision"
+        ? [{ id: s.id, name: s.name, question: s.question, answer: s.answer, threshold: s.threshold }]
+        : [],
+    ),
+  }).rows;
+  const defaults = { model: config.model, thresholdPercent: 90 };
   return (
     <div className="space-y-4">
       <div className="flex justify-between gap-4">
         <h2 className="text-lg font-semibold">Trace signals</h2>
         {manage && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              setEditing({
-                id: crypto.randomUUID(),
-                name: "",
-                kind: "metadata",
-                field: "tool_errors",
-                minimum: 1,
-              })
-            }
-          >
-            <Plus />
-            Add signal
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {!demo && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const row = newRow(crypto.randomUUID());
+                  setTuning({ ...row, id: row.key });
+                }}
+              >
+                Tune from traces
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setEditing({
+                  id: crypto.randomUUID(),
+                  name: "",
+                  kind: "metadata",
+                  field: "tool_errors",
+                  minimum: 1,
+                })
+              }
+            >
+              <Plus />
+              Add signal
+            </Button>
+          </div>
         )}
       </div>
       <div className="divide-y rounded-lg border">
@@ -250,8 +277,51 @@ export function Signals({
           </div>
         ))}
       </div>
-      {editing && (
+      {tuning && (
+        <TuneSignalDialog
+          initial={tuning}
+          defaults={defaults}
+          rows={rows}
+          surface="company"
+          onClose={() => setTuning(null)}
+          onSave={async (row) => {
+            const saved = configFrom({ ...defaults, rows: [row, ...rows.filter((r) => r.key !== row.key)] })
+              .signals![0];
+            const tuned: CompanySignal = {
+              kind: "decision",
+              id: row.id || row.key,
+              name: saved.name,
+              question: saved.question,
+              answer: saved.answer,
+              threshold: saved.threshold ?? undefined,
+            };
+            if (
+              config.signals.some(
+                (s) => s.id !== tuned.id && s.name.trim().toLowerCase() === tuned.name.toLowerCase(),
+              )
+            )
+              throw new Error("Another signal has this name.");
+            await save({
+              ...config,
+              signals: config.signals.some((s) => s.id === tuned.id)
+                ? config.signals.map((s) => (s.id === tuned.id ? tuned : s))
+                : [...config.signals, tuned],
+            });
+            setEditing(null);
+          }}
+        />
+      )}
+      {editing && !tuning && (
         <SignalEditor
+          onTune={(signal) => {
+            setEditing(signal);
+            setTuning({
+              ...(rows.find((r) => r.id === signal.id) ?? newRow(signal.id)),
+              id: signal.id,
+              name: signal.name,
+              question: signal.question,
+            });
+          }}
           initial={editing}
           config={config}
           save={save}
@@ -264,6 +334,7 @@ export function Signals({
   );
 }
 function SignalEditor({
+  onTune,
   initial,
   config,
   save,
@@ -271,6 +342,7 @@ function SignalEditor({
   demo,
   close,
 }: {
+  onTune: (signal: Extract<CompanySignal, { kind: "decision" }>) => void;
   initial: CompanySignal;
   config: Config;
   save: Save;
@@ -280,8 +352,8 @@ function SignalEditor({
 }) {
   const [draft, set] = useState(initial);
   const [error, setError] = useState("");
-  const existing = config.signals.some((s) => s.id === initial.id);
-  const changed = JSON.stringify(initial) !== JSON.stringify(draft);
+  const existing = config.signals.find((s) => s.id === initial.id);
+  const changed = JSON.stringify(existing) !== JSON.stringify(draft);
   return (
     <Dialog open onOpenChange={(v) => !v && close()}>
       <DialogContent>
@@ -350,13 +422,18 @@ function SignalEditor({
           </div>
         ) : (
           <label className="text-sm">
-            Yes or no question
+            {draft.answer && draft.answer.type !== "yes_no" ? "Question" : "Yes or no question"}
             <Input
               disabled={!manage}
               value={draft.question}
               onChange={(e) => set({ ...draft, question: e.target.value })}
             />
           </label>
+        )}
+        {manage && !demo && draft.kind === "decision" && (
+          <Button variant="outline" size="sm" onClick={() => onTune(draft)}>
+            Tune from traces
+          </Button>
         )}
         {manage && (
           <Button
@@ -407,18 +484,23 @@ function SignalEditor({
             </p>
           </section>
         )}
-        {manage && existing && !demo && draft.kind === "decision" && (
-          <SignalGuardrailExport
-            signal={{
-              id: draft.id,
-              name: draft.name,
-              question: draft.question,
-              model: config.model,
-            }}
-            defaults={{ model: config.model, threshold: 0.9 }}
-            unsaved={changed}
-          />
-        )}
+        {manage &&
+          existing &&
+          !demo &&
+          draft.kind === "decision" &&
+          (!draft.answer || draft.answer.type === "yes_no") && (
+            <SignalGuardrailExport
+              signal={{
+                id: draft.id,
+                name: draft.name,
+                question: draft.question,
+                model: config.model,
+                threshold: draft.threshold,
+              }}
+              defaults={{ model: config.model, threshold: 0.9 }}
+              unsaved={changed}
+            />
+          )}
         {error && <p role="alert">{error}</p>}
       </DialogContent>
     </Dialog>

@@ -21,6 +21,7 @@ use tokio::time::Instant;
 use crate::{Error, SampleRequest, SourceReader, wake::Wake};
 
 mod judge;
+pub(crate) mod tuning;
 pub use judge::SignalModels;
 
 const CONFIG_RELOAD: Duration = Duration::from_secs(60);

@@ -15,7 +15,7 @@ use std::future::Future;
 
 pub use classifier::{
     DecisionLimits, DecisionRequest, Decisions, Question, SignalState, classify,
-    is_evidence_question, signal_state,
+    is_evidence_question, primary_question, signal_state, typed_answer,
 };
 pub use error::{DecisionsError, Error, RepositoryError, SourceError};
 pub use policy::{candidate, claimable, config_key, enabled, trace_signals};

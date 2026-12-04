@@ -365,6 +365,7 @@ export function CompanyWorkspace({
                                   id: s.id,
                                   name: s.name,
                                   question: s.kind === "decision" ? s.question : s.name,
+                                  ...(s.kind === "decision" ? { threshold: s.threshold, answer: s.answer } : {}),
                                 })),
                               }}
                               readOnly
@@ -407,15 +408,17 @@ export function CompanyWorkspace({
                             openTraces={openOp}
                           />
                         )}
-                        {active === "signals" && (
-                          <Signals
-                            config={conf}
-                            counts={data.signals}
-                            save={save}
-                            demo={route.demo}
-                            manage={experience.can_manage}
-                            openTraces={(s) => openMatches("signal", s)}
-                          />
+                        {active === "signals" && traceApi && (
+                          <TracesApiContext.Provider value={traceApi}>
+                            <Signals
+                              config={conf}
+                              counts={data.signals}
+                              save={save}
+                              demo={route.demo}
+                              manage={experience.can_manage}
+                              openTraces={(s) => openMatches("signal", s)}
+                            />
+                          </TracesApiContext.Provider>
                         )}
                         {active === "settings" && (
                           <>
