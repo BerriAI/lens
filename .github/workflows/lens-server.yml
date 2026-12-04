@@ -104,6 +104,7 @@ jobs:
           src/components/lens/reports
           src/components/lens/setup
           src/components/lens/model/analysisModels.test.ts
+          tests/gatewayWorkspace.integration.test.tsx
           src/components/lens/LensNavigation.integration.test.tsx
           src/components/lens/LensSetup.integration.test.tsx
           src/components/lens/LensWorkspace.integration.test.tsx

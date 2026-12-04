@@ -110,12 +110,16 @@ it.each(["Authorization", "X-Gateway-Key"])(
     expect(network).not.toHaveBeenCalled();
 
     authenticate({ type: "auth", accessToken, headerName });
-    expect(await screen.findByRole("heading", { name: "Traces" })).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 1, name: "Traces" })).toBeVisible();
     expect(parent.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         channel,
         type: "navigation",
-        navigation: expect.objectContaining({ activeTab: "traces" }),
+        navigation: expect.objectContaining({
+          activeTab: "traces",
+          agentLabel: "Agent",
+          currentAgent: null,
+        }),
       }),
       origin,
     );
@@ -152,7 +156,7 @@ it("waits for fresh auth after remounting at a queryless URL with the same frame
   window.history.replaceState(null, "", "/gateway/lens/ui/?tab=traces");
   const page = renderWithProviders(<Workspace />, { searchParams: "?tab=traces" });
   authenticate();
-  expect(await screen.findByRole("heading", { name: "Traces" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Traces" })).toBeVisible();
 
   page.unmount();
   testQueryClient.clear();
@@ -165,7 +169,7 @@ it("waits for fresh auth after remounting at a queryless URL with the same frame
 
   const remountedToken = "remounted-dashboard-bearer";
   authenticate({ type: "auth", accessToken: remountedToken, headerName: "Authorization" });
-  expect(await screen.findByRole("heading", { name: "Traces" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Traces" })).toBeVisible();
   expect(requests.length).toBeGreaterThan(0);
   for (const request of requests) {
     expect(request.headers.get("Authorization")).toBe(`Bearer ${remountedToken}`);
@@ -222,7 +226,7 @@ it("times out without using cookies and retries the parent handshake", async () 
   expect(parent.postMessage).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("status")).toHaveTextContent("Opening Lens");
   authenticate();
-  expect(await screen.findByRole("heading", { name: "Traces" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Traces" })).toBeVisible();
 });
 
 it.each([
