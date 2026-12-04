@@ -31,6 +31,7 @@ export interface SpendLogDrawerProps {
 
 export interface LensHost {
   readonly surface?: "standalone" | "embedded";
+  readonly GatewaySetup?: ComponentType;
   readonly signalGuardrails?: SignalGuardrails;
   readonly analysis?: "deployment";
   readonly endpointEvals?: boolean;

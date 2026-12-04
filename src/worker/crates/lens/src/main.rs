@@ -152,6 +152,9 @@ async fn run() -> Result<(), litellm_lens::Error> {
         return Err(litellm_lens::Error::Unavailable);
     }
     tasks.spawn(credentials.serve());
+    if let Some(company) = application.company_worker.clone() {
+        tasks.spawn(company.serve());
+    }
     let worker = application
         .local_worker
         .clone()

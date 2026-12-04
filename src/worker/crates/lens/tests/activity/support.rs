@@ -135,7 +135,12 @@ impl Database {
                 enabled.then(|| SourceReader(self.state.clone())),
             ),
         );
-        let router = router.merge(lens_server::models::router(authentication, models));
+        let router = router
+            .merge(litellm_lens::company::router(
+                authentication.clone(),
+                self.state.clone(),
+            ))
+            .merge(lens_server::models::router(authentication, models));
         let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         Server {
             url,

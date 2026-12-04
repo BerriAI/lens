@@ -492,6 +492,9 @@ impl ReportBackend {
             state.progress.updated_at = Utc::now();
         }
         self.persist().await?;
+        if !crate::company::developer(&self.store).await {
+            return Err(Error::Unavailable);
+        }
         let completion = self.models.complete(&prepared).await;
         let result = match completion {
             Ok(completion) => {

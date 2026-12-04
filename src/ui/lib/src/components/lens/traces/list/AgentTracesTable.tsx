@@ -47,6 +47,7 @@ interface AgentTracesTableProps {
   isLoading: boolean;
   error: Error | null;
   hasMore: boolean;
+  lastPageEmpty?: boolean;
   isFetching?: boolean;
   /** Rows from the previous range shown while the new one loads: blurred, and never paged further. */
   isPlaceholder?: boolean;
@@ -562,6 +563,7 @@ export function AgentTracesTable({
   isLoading,
   error,
   hasMore,
+  lastPageEmpty = false,
   isFetching = false,
   isPlaceholder,
   onRetry,
@@ -572,7 +574,7 @@ export function AgentTracesTable({
   const settled = !isLoading && !error;
   const isEmpty = settled && !hasMore && traces.length === 0;
   const canContinue = settled && hasMore && !isPlaceholder;
-  const autoContinue = canContinue && traces.length > 0;
+  const autoContinue = canContinue && traces.length > 0 && !lastPageEmpty;
   const { columnVisibility, onColumnVisibilityChange } = usePersistedColumnVisibility(
     "lens-traces",
     DEFAULT_VISIBILITY,
@@ -661,9 +663,9 @@ export function AgentTracesTable({
                     )}
                   </div>
                 )}
-                {canContinue && traces.length === 0 && (
+                {canContinue && !autoContinue && (
                   <div className="flex items-center justify-center gap-3 py-16 text-xs text-muted-foreground">
-                    <span>No loaded runs match these filters.</span>
+                    {traces.length === 0 && <span>No loaded runs match these filters.</span>}
                     <Button size="xs" variant="outline" disabled={isFetching} onClick={onLoadMore}>
                       Load older runs
                     </Button>

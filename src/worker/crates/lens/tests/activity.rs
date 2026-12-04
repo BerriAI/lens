@@ -1,4 +1,5 @@
 mod activity {
+    mod company;
     pub mod support;
 }
 
@@ -346,4 +347,153 @@ async fn activity_trailing_slashes_preserve_the_public_redirect(
         response.headers()["location"],
         server.url.join(&format!("{path}?x=1")).unwrap().as_str()
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn company_usage_respects_dates_ownership_and_opt_in(#[future(awt)] database: Database) {
+    use litellm_lens::{SourceReader, company};
+    use litellm_storage_clickhouse::workspace::{Mode, policy};
+    company::initialize(&database.sessions, &SourceReader(database.state.clone()))
+        .await
+        .unwrap();
+    let server = database.serve(false).await;
+    let endpoint = server.url.join("/lens/workspace/experience").unwrap();
+    let first: Value = server
+        .client
+        .get(endpoint.clone())
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["mode"], "unconfigured");
+    let member = delegated(Identity {
+        user_id: Some("owner".into()),
+        user_role: Role::InternalUser,
+        team_id: Some("engineering".into()),
+        ..Default::default()
+    });
+    let selected = json!({"mode":"company","revision":first["revision"]});
+    assert_eq!(
+        server
+            .client
+            .put(endpoint.clone())
+            .bearer_auth(&member)
+            .json(&selected)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        server
+            .client
+            .put(endpoint.clone())
+            .bearer_auth(ADMIN)
+            .json(&selected)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        server
+            .client
+            .put(endpoint.clone())
+            .bearer_auth(ADMIN)
+            .json(&selected)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    let saved = policy(&database.sessions).await.unwrap();
+    assert_eq!(saved.mode, Mode::Company);
+    assert!(saved.company_since_ms > 0);
+    company::initialize(&database.sessions, &SourceReader(database.state.clone()))
+        .await
+        .unwrap();
+    assert!(!litellm_storage_clickhouse::workspace::developer(&database.sessions).await);
+    let storage = &database.state.storage;
+    let today = chrono::Utc::now().date_naive();
+    let yesterday = today.pred_opt().unwrap();
+    let a = json!({"request_id":"one","team_id":"engineering","user":"owner","start_time":format!("{yesterday} 12:00:00"),"end_time":format!("{yesterday} 12:00:01"),"spend":1.25,"model":"example"});
+    let b = json!({"request_id":"two","team_id":"engineering","user":"colleague","start_time":format!("{yesterday} 13:00:00"),"end_time":format!("{yesterday} 13:00:01"),"spend":2.75,"model":"example"});
+    litellm_storage_clickhouse::execute_statement(
+        &storage.client,
+        storage.config.storage().writer(),
+        &format!(
+            "INSERT INTO `{}`.spend_logs FORMAT JSONEachRow\n{a}\n{a}\n{b}",
+            storage.config.storage().database()
+        ),
+        std::time::Duration::from_secs(20),
+    )
+    .await
+    .unwrap();
+    for (credential, scope, date, expected) in [
+        (ADMIN, "all", yesterday, 4.0),
+        (member.as_str(), "self", yesterday, 1.25),
+        (ADMIN, "team:engineering", today, 0.0),
+    ] {
+        let url = server
+            .url
+            .join(&format!(
+                "/lens/company/dashboard?start={date}&end={date}&scope={scope}"
+            ))
+            .unwrap();
+        let result: Value = server
+            .client
+            .get(url)
+            .bearer_auth(credential)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result["totals"]["spend"], expected);
+        if scope == "self" {
+            assert_eq!(result["groups"]["users"].as_object().unwrap().len(), 1);
+        }
+    }
+    for scope in ["all", "team:engineering", "user:colleague"] {
+        let url = server
+            .url
+            .join(&format!("/lens/company/dashboard?scope={scope}"))
+            .unwrap();
+        assert_eq!(
+            server
+                .client
+                .get(url)
+                .bearer_auth(&member)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+    }
+    let response = server
+        .client
+        .get(
+            server
+                .url
+                .join(&format!(
+                    "/lens/company/dashboard?start={today}&end={yesterday}"
+                ))
+                .unwrap(),
+        )
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
 }

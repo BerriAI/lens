@@ -267,6 +267,8 @@ function Surface({
       <LensHostProvider
         host={{
           analysis: "deployment",
+          GatewaySetup:
+            !accessToken && !forcedTheme ? ConnectGateway : undefined,
           endpointEvals,
           agentRegistration,
           signalGuardrails,

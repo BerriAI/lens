@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/lens/workspace/experience": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Experience } } } };
+        put: { requestBody: { content: { "application/json": {mode:import("../../components/lens/company/types").Mode;revision:number;backfill?:boolean} } }; responses: { 204: { content?: never } } };
+    };
+    "/lens/company/config": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
+        put: { requestBody: { content: { "application/json": import("../../components/lens/company/types").Configuration } }; responses: { 204: { content?: never } } };
+    };
+    "/lens/company/models": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Models } } } };
+    };
+    "/lens/company/dashboard": {
+        get: { parameters: { query?: { scope?: string; days?: number; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Dashboard } } } };
+    };
+    "/lens/company/matches": {
+        get: { parameters: { query: { match: string; scope?: string; start?: string; end?: string; cursor?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").MatchPage } } } };
+    };
+    "/lens/company/flags": {
+        get: { parameters: { query: { refs: string; scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").TraceFlags } } } };
+    };
     "/lens/agent-endpoints": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").EndpointCatalog } } } };
         post: {

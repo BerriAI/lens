@@ -23,7 +23,7 @@ use litellm_traces::request::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use super::{App, TraceReader, scope};
+use super::{App, TraceReader, selected_scope};
 use crate::{
     auth,
     error::{McpHttpError, McpToolError as ToolError},
@@ -486,12 +486,13 @@ async fn authenticate_record<R: SessionRepository + McpRepository, B>(
 async fn recorded_answer<R: SessionRepository + McpRepository, B: TraceReader>(
     app: &App<R, B>,
     identity: &Identity,
+    scope: litellm_traces::query::named::ReadAccessParams,
     connection: Option<&McpConnection>,
     message: Value,
 ) -> Result<Option<Value>, McpHttpError> {
     let mut record = metadata(connection, Some(identity), &message);
     let started = std::time::Instant::now();
-    let result = answer(app, scope(identity)?, message).await;
+    let result = answer(app, scope, message).await;
     let Some(response) = &result else {
         return Ok(None);
     };
@@ -523,31 +524,35 @@ async fn handle_request<R: SessionRepository + McpRepository, B: TraceReader>(
         parsed.as_ref().unwrap_or(&Value::Null),
     )
     .await?;
-    if let Err(error) = scope(&identity) {
-        let mut record = metadata(
-            connection.as_ref(),
-            Some(&identity),
-            parsed.as_ref().unwrap_or(&Value::Null),
-        );
-        record.outcome = McpOutcome::Forbidden;
-        app.authentication.sessions.mcp_record(&record).await?;
-        return Err(error.into());
-    }
+    let scope = match selected_scope(&identity, &headers) {
+        Ok(scope) => scope,
+        Err(error) => {
+            let mut record = metadata(
+                connection.as_ref(),
+                Some(&identity),
+                parsed.as_ref().unwrap_or(&Value::Null),
+            );
+            record.outcome = McpOutcome::Forbidden;
+            app.authentication.sessions.mcp_record(&record).await?;
+            return Err(error.into());
+        }
+    };
     Ok(match parsed {
         Ok(Value::Array(messages)) if (1..=BATCH_MAX).contains(&messages.len()) => {
             let mut answers = Vec::new();
             for message in messages {
                 if let Some(answer) =
-                    recorded_answer(&app, &identity, connection.as_ref(), message).await?
+                    recorded_answer(&app, &identity, scope.clone(), connection.as_ref(), message)
+                        .await?
                 {
                     answers.push(answer);
                 }
             }
             respond((!answers.is_empty()).then(|| Value::Array(answers)))
         }
-        Ok(message @ Value::Object(_)) => {
-            respond(recorded_answer(&app, &identity, connection.as_ref(), message).await?)
-        }
+        Ok(message @ Value::Object(_)) => respond(
+            recorded_answer(&app, &identity, scope.clone(), connection.as_ref(), message).await?,
+        ),
         _ => {
             let mut record = metadata(connection.as_ref(), Some(&identity), &Value::Null);
             record.outcome = McpOutcome::InvalidRequest;
