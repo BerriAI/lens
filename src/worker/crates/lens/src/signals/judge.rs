@@ -96,7 +96,7 @@ impl SignalModels {
         }
         let completion = self
             .analysis
-            .complete(&prepared)
+            .complete_with_gateway_metadata(&prepared, &json!({"tags":request.tags}))
             .await
             .map_err(provider_error)?;
         if completion.result.context_exceeded {

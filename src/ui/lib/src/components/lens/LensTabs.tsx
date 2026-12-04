@@ -3,6 +3,10 @@
 import { Fragment } from "react";
 import {
   Activity,
+  LayoutDashboard,
+  BriefcaseBusiness,
+  Lightbulb,
+  Flag,
   Bell,
   Bot,
   ChartNoAxesColumn,
@@ -22,6 +26,8 @@ import type { LensList } from "./model/types";
 import type { LensTab } from "./route";
 
 interface LensTabsProps {
+  readonly company?: boolean;
+  readonly showSettings?: boolean;
   readonly counts?: Partial<Record<LensTab, number>>;
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
@@ -55,8 +61,26 @@ export const NAVIGATION_ITEMS = [
   { value: "connectors", label: "Connectors", icon: Plug, group: "Workspace" },
 ] as const;
 
-export function visibleNavigationItems(canViewAlerts: boolean) {
-  return NAVIGATION_ITEMS.filter(({ value }) => (value !== "alerts" && value !== "reports") || canViewAlerts);
+export const COMPANY_ITEMS = [
+  { value: "overview", label: "Overview", icon: LayoutDashboard, group: "" },
+  { value: "work", label: "Work", icon: BriefcaseBusiness, group: "" },
+  {
+    value: "opportunities",
+    label: "Opportunities",
+    icon: Lightbulb,
+    group: "",
+  },
+  { value: "traces", label: "Traces", icon: Activity, group: "" },
+  { value: "signals", label: "Signals", icon: Flag, group: "" },
+] as const;
+export function visibleNavigationItems(
+  canViewAlerts: boolean,
+  company = false,
+) {
+  if (company) return COMPANY_ITEMS;
+  return NAVIGATION_ITEMS.filter(
+    ({ value }) => (value !== "alerts" && value !== "reports") || canViewAlerts,
+  );
 }
 
 export function LensTabs({
@@ -65,13 +89,20 @@ export function LensTabs({
   onNavigate,
   orientation,
   canViewAlerts,
+  company,
+  showSettings,
   counts = {},
   collapsed = false,
 }: LensTabsProps) {
   const connected = useWorkerConnected(workers);
   const vertical = orientation === "vertical";
-  const items = visibleNavigationItems(canViewAlerts);
-  const item = (value: LensTab, label: string, Icon: LucideIcon, status?: string) => (
+  const items = visibleNavigationItems(canViewAlerts, company);
+  const item = (
+    value: LensTab,
+    label: string,
+    Icon: LucideIcon,
+    status?: string,
+  ) => (
     <TabsTrigger
       key={value}
       value={value}
@@ -93,6 +124,7 @@ export function LensTabs({
           ? "lens-nav-tab h-9 w-full justify-start rounded-md px-2.5 after:hidden data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground hover:bg-sidebar-accent/60"
           : "h-9 rounded-none px-2 after:inset-x-0 after:bottom-0 after:h-0.5",
         collapsed && "justify-center px-0",
+        value === "settings" && vertical && "mt-auto",
       )}
     >
       {vertical && <Icon aria-hidden="true" className="size-4" />}
@@ -117,7 +149,7 @@ export function LensTabs({
           )}
         />
       )}
-      {value === "settings" && !connected && (
+      {value === "settings" && !company && !connected && (
         <span
           aria-hidden="true"
           className={cn(
@@ -155,7 +187,17 @@ export function LensTabs({
           {item(value, label, icon)}
         </Fragment>
       ))}
-      {workers && item("settings", "Settings", Settings, connected ? "Analysis configured" : "Configure analysis")}
+      {(workers || showSettings || company) &&
+        item(
+          "settings",
+          "Settings",
+          Settings,
+          workers && !company
+            ? connected
+              ? "Analysis configured"
+              : "Configure analysis"
+            : undefined,
+        )}
     </TabsList>
   );
 }

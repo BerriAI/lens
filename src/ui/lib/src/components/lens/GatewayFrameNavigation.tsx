@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useEffectEvent } from "react";
-import { GATEWAY_FRAME_CHANNEL, onGatewayFrameCommand, type GatewayFrameCommand } from "../../host/gatewayFrame";
+import {
+  GATEWAY_FRAME_CHANNEL,
+  onGatewayFrameCommand,
+  type GatewayFrameCommand,
+} from "../../host/gatewayFrame";
+import type { CompanyNavigation } from "./LensSidebar";
 import type { LensAgents } from "./agents/AgentScoped";
 import { ALL_AGENTS_LABEL } from "./agents/AgentPicker";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
@@ -14,7 +19,9 @@ import { ALL_AGENTS } from "./traces/routing";
 interface GatewayFrameNavigationProps {
   readonly counts?: Partial<Record<LensTab, number>>;
   readonly activeTab: LensTab;
-  readonly agents: LensAgents;
+  readonly agents?: LensAgents;
+  readonly company?: CompanyNavigation;
+  readonly showSettings?: boolean;
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
   readonly canViewAlerts: boolean;
@@ -25,6 +32,8 @@ interface GatewayFrameNavigationProps {
 export function GatewayFrameNavigation({
   activeTab,
   counts = {},
+  company,
+  showSettings,
   agents,
   activity,
   workers,
@@ -32,30 +41,51 @@ export function GatewayFrameNavigation({
   onNavigate,
 }: GatewayFrameNavigationProps) {
   const connected = useWorkerConnected(workers);
-  const tabs = visibleNavigationItems(canViewAlerts).map(({ value, label, group }) => ({
-    value,
-    label,
-    group,
-    badge: counts[value] ? (counts[value]! > 9 ? "9+" : String(counts[value])) : undefined,
-    badgeLabel: counts[value] ? `${counts[value]} ${value === "findings" ? "unread findings" : ""}` : undefined,
-    status: value === "findings" && activity !== "idle" ? `Analysis is ${activity}` : undefined,
-  }));
-  const visibleTabs = workers
-    ? [
-        ...tabs,
-        {
-          value: "settings" as const,
-          label: LENS_TABS.settings,
-          group: "Workspace",
-          status: connected ? undefined : "Configure analysis",
-        },
-      ]
-    : tabs;
-  const agentOptions = [
-    { value: ALL_AGENTS, label: ALL_AGENTS_LABEL },
-    ...agents.list.agents.map(({ name }) => ({ value: name, label: name })),
-  ];
-  const currentAgent = agents.all ? ALL_AGENTS : agents.agent;
+  const tabs = visibleNavigationItems(canViewAlerts, !!company).map(
+    ({ value, label, group }) => ({
+      value,
+      label,
+      group,
+      badge: counts[value]
+        ? counts[value]! > 9
+          ? "9+"
+          : String(counts[value])
+        : undefined,
+      badgeLabel: counts[value]
+        ? `${counts[value]} ${value === "findings" ? "unread findings" : ""}`
+        : undefined,
+      status:
+        value === "findings" && activity !== "idle"
+          ? `Analysis is ${activity}`
+          : undefined,
+    }),
+  );
+  const visibleTabs =
+    workers || company || showSettings
+      ? [
+          ...tabs,
+          {
+            value: "settings" as const,
+            label: LENS_TABS.settings,
+            group: "Workspace",
+            status: company || connected ? undefined : "Configure analysis",
+          },
+        ]
+      : tabs;
+  const agentOptions = company
+    ? []
+    : [
+        { value: ALL_AGENTS, label: ALL_AGENTS_LABEL },
+        ...(agents?.list.agents ?? []).map(({ name }) => ({
+          value: name,
+          label: name,
+        })),
+      ];
+  const currentAgent = company
+    ? undefined
+    : agents?.all
+      ? ALL_AGENTS
+      : agents?.agent;
   const publish = useEffectEvent(() => {
     window.parent.postMessage(
       {
@@ -66,7 +96,7 @@ export function GatewayFrameNavigation({
           tabs: visibleTabs,
           currentAgent,
           agents: agentOptions,
-          agentLabel: "Agent",
+          ...(company ? { agentLabel: "User" } : {}),
           bookCallLabel: "Book a call",
         },
       },
@@ -77,8 +107,12 @@ export function GatewayFrameNavigation({
     if (command.type === "tab") {
       const tab = visibleTabs.find(({ value }) => value === command.value);
       if (tab) onNavigate(tab.value);
-    } else if (command.type === "agent" && agentOptions.some(({ value }) => value === command.value)) {
-      agents.select(command.value);
+    } else if (
+      command.type === "agent" &&
+      agentOptions.some(({ value }) => value === command.value)
+    ) {
+      if (company) company.onSelect(command.value);
+      else agents?.select(command.value);
     }
   });
   useEffect(() => onGatewayFrameCommand((command) => receive(command)), []);

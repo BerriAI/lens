@@ -1,7 +1,8 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ExperienceBoundary } from "./company/Experience";
 import { Tabs } from "@base-ui/react/tabs";
 import { ArrowLeft, Github, Loader2, X } from "lucide-react";
 import { useLensHost } from "../../host/LensHost";
@@ -101,13 +102,48 @@ function useLensOverview(enabled: boolean, settingsOpen: boolean) {
 
 const PANEL = "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto";
 
-function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">) {
+function LensContent(props: Omit<WorkspaceProps, "accessToken">) {
+  const route = useLensRoute();
+  return (
+    <ExperienceBoundary
+      readOnly={props.readOnly}
+      renderToggle={(onChange) => (
+        <DemoToggle demo={route.demo} onChange={onChange} />
+      )}
+      developer={(settings, onDemo) => (
+        <DeveloperContent
+          {...props}
+          experienceSettings={settings}
+          onDemo={onDemo}
+        />
+      )}
+    />
+  );
+}
+function DeveloperContent({
+  userRole,
+  readOnly,
+  experienceSettings,
+  onDemo,
+}: Omit<WorkspaceProps, "accessToken"> & {
+  experienceSettings: ReactNode;
+  onDemo: (next: boolean) => void;
+}) {
   const host = useLensHost();
   const embedded = host.surface === "embedded";
   const [returnToReport, setReturnToReport] = useState(false);
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null);
   const accessToken = useLensAccessToken();
-  const { tab, defaultTab: entryTab, lensId, setLensId, demo, settingUp, setTab, setDemo, setSetup } = useLensRoute();
+  const {
+    tab,
+    defaultTab: entryTab,
+    lensId,
+    setLensId,
+    demo,
+    settingUp,
+    setTab,
+    setSetup,
+  } = useLensRoute();
   const github = useGitHubRoute();
   const alerts = useAlertsRoute();
   const { dialog } = useDialogRoute();
@@ -126,10 +162,16 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
   const allowedEntry = entryTab === "investigations" && !canViewInvestigations ? "findings" : entryTab;
   const defaultTab = embedded && allowedEntry === "home" ? "traces" : allowedEntry;
   const requestedTab =
-    (tab === "settings" && !canConfigure) || ((tab === "alerts" || tab === "reports") && !canViewAlerts)
+    (tab === "settings" && !canConfigure && !experienceSettings) ||
+    ((tab === "alerts" || tab === "reports") && !canViewAlerts)
       ? defaultTab
       : (tab ?? defaultTab);
-  const activeTab = requestedTab === "investigations" ? "findings" : requestedTab;
+  const activeTab =
+    requestedTab === "investigations"
+      ? "findings"
+      : ["overview", "work", "opportunities", "signals"].includes(requestedTab)
+        ? defaultTab
+        : requestedTab;
   const agentScoped =
     ["traces", "profiles", "findings"].includes(activeTab) && !lensId && tab !== "investigations" && !settingUp;
   const setupState = useLensReadiness(canViewInvestigations);
@@ -177,7 +219,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
   };
   const toggleDemo = (next: boolean) => {
     leaveSetup();
-    setDemo(next);
+    onDemo(next);
   };
   const onboarding: Onboarding = {
     readOnly,
@@ -211,6 +253,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
           >
             {host.gatewayFrameNavigation ? (
               <GatewayFrameNavigation
+                showSettings={!!experienceSettings}
                 counts={counts}
                 activeTab={activeTab}
                 agents={agents}
@@ -222,6 +265,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
               />
             ) : (
               <LensSidebar
+                showSettings={!!experienceSettings}
                 counts={counts}
                 agents={agents}
                 activity={activity}
@@ -425,7 +469,7 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                     </TabsContent>
                   </>
                 )}
-                {workers && list && (
+                {(experienceSettings || (workers && list)) && (
                   <TabsContent value="settings" keepMounted className={PANEL}>
                     {returnToReport && (
                       <div className="px-[var(--lens-page-gutter)] pt-3">
@@ -442,26 +486,33 @@ function LensContent({ userRole, readOnly }: Omit<WorkspaceProps, "accessToken">
                         </Button>
                       </div>
                     )}
-                    <LensSettings
-                      list={list}
-                      workerReadyAction={
-                        list.lenses.length === 0 ? (
-                          <Button className="w-full" onClick={showFindings}>
-                            View automatic analysis
-                          </Button>
-                        ) : undefined
-                      }
-                      onConnectProject={connectProject}
-                      onOpenAlerts={
-                        canViewAlerts
-                          ? () => {
-                              navigate("alerts");
-                              alerts.setSettings("slack");
-                            }
-                          : undefined
-                      }
-                      onSetup={canConfigure ? startSetup : undefined}
-                    />
+                    {experienceSettings && (
+                      <div className="px-[var(--lens-page-gutter)] pt-5">
+                        {experienceSettings}
+                      </div>
+                    )}
+                    {workers && list && (
+                      <LensSettings
+                        list={list}
+                        workerReadyAction={
+                          list.lenses.length === 0 ? (
+                            <Button className="w-full" onClick={showFindings}>
+                              View automatic analysis
+                            </Button>
+                          ) : undefined
+                        }
+                        onConnectProject={connectProject}
+                        onOpenAlerts={
+                          canViewAlerts
+                            ? () => {
+                                navigate("alerts");
+                                alerts.setSettings("slack");
+                              }
+                            : undefined
+                        }
+                        onSetup={canConfigure ? startSetup : undefined}
+                      />
+                    )}
                   </TabsContent>
                 )}
               </div>

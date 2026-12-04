@@ -11,6 +11,8 @@ export default function AgentTracesPage({
   isActive = true,
   readOnly = false,
   canMintTracingKey = false,
+  companySignals,
+  companyRange,
   canViewFindings = true,
   onSetUpSignals,
   onConnectAgent,
@@ -19,6 +21,8 @@ export default function AgentTracesPage({
   isActive?: boolean;
   readOnly?: boolean;
   canMintTracingKey?: boolean;
+  companyRange?: import("../../../shared/timeRange/timeRange").RelativeRange;
+  companySignals?: import("../../model/types").SignalConfig;
   canViewFindings?: boolean;
   onSetUpSignals?: () => void;
   onConnectAgent?: () => void;
@@ -34,13 +38,14 @@ export default function AgentTracesPage({
       <AgentTracesSection
         accessToken={accessToken}
         isActive={isActive}
-        range={time.range}
+        range={companyRange ?? time.range}
         readOnly={readOnly}
         canMintTracingKey={canMintTracingKey}
+        companySignals={companySignals}
         canViewFindings={canViewFindings}
         onSetUpSignals={onSetUpSignals}
         onConnectAgent={onConnectAgent}
-        timeControls={time}
+        timeControls={companyRange ? undefined : time}
       />
     </div>
   );

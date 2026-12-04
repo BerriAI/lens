@@ -77,6 +77,7 @@ interface AgentTracesSectionProps {
   timeControls?: RelativeRangeState;
   readOnly?: boolean;
   canMintTracingKey?: boolean;
+  companySignals?: import("../../model/types").SignalConfig;
   canViewFindings?: boolean;
   onSetUpSignals?: () => void;
   onConnectAgent?: () => void;
@@ -160,6 +161,7 @@ export function AgentTracesSection({
   timeControls,
   readOnly = false,
   canMintTracingKey = false,
+  companySignals,
   canViewFindings,
   onSetUpSignals,
   onConnectAgent,
@@ -229,7 +231,12 @@ export function AgentTracesSection({
     isActive,
     canViewFindings,
   );
-  const signalSetup = useSignalSetup(isActive && canViewFindings !== false);
+  const developerSignalSetup = useSignalSetup(
+    isActive && canViewFindings !== false,
+  );
+  const signalSetup = companySignals
+    ? { config: companySignals, on: true, missing: false }
+    : developerSignalSetup;
   const signals = useTraceSignals(
     accessToken,
     runs,
@@ -316,7 +323,7 @@ export function AgentTracesSection({
               traceRef={shown.traceRef}
               selection={selection}
               accessToken={accessToken}
-              logRange={zoom ?? window}
+              logRange={companySignals ? undefined : (zoom ?? window)}
               onBack={() => openRun(null)}
               embedded
               showSignals={signalSetup.on}
@@ -331,14 +338,16 @@ export function AgentTracesSection({
           range={zoom ?? window}
           busy={traces.isPlaceholder}
         >
-          <Button
-            variant="ghost"
-            size="sm"
-            className="rounded-none border-l px-3 text-xs"
-            onClick={() => route.setTab("profiles")}
-          >
-            <ChartPie aria-hidden="true" className="size-3.5" /> Task profiles
-          </Button>
+          {!companySignals && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="rounded-none border-l px-3 text-xs"
+              onClick={() => route.setTab("profiles")}
+            >
+              <ChartPie aria-hidden="true" className="size-3.5" /> Task profiles
+            </Button>
+          )}
           <TracingSetupAction
             available={traces.traces.length > 0}
             live={live}
@@ -397,17 +406,19 @@ export function AgentTracesSection({
                 <ChevronDown className="size-3" />
               )}
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-              aria-expanded={logRouting.open}
-              aria-controls={logsId}
-              onClick={() => logRouting.setOpen(!logRouting.open)}
-            >
-              <List className="size-3.5" />
-              {logRouting.open ? "Hide log events" : "Show log events"}
-            </Button>
+            {!companySignals && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+                aria-expanded={logRouting.open}
+                aria-controls={logsId}
+                onClick={() => logRouting.setOpen(!logRouting.open)}
+              >
+                <List className="size-3.5" />
+                {logRouting.open ? "Hide log events" : "Show log events"}
+              </Button>
+            )}
           </div>
         </div>
         <div id={activityId} hidden={!showActivity} className="shrink-0">
@@ -419,7 +430,7 @@ export function AgentTracesSection({
           />
         </div>
         <div id={logsId} hidden={!logRouting.open} className="shrink-0">
-          {logRouting.open && (
+          {!companySignals && logRouting.open && (
             <LogsTimeline
               accessToken={accessToken}
               enabled={isActive}
