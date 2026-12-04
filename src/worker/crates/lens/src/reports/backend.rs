@@ -7,7 +7,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use lens_analysis::{AnalysisModels, PrepareOptions, ResponseSchema};
+use lens_analysis::{AnalysisModels, PrepareOptions, PreparedAnalysis, ResponseSchema};
 use lens_contract::investigations::Scope;
 use lens_investigations::AnalysisCheckpoint;
 use litellm_storage_clickhouse::state::ClickHouseState;
@@ -23,6 +23,19 @@ use crate::{
     control::{JobBackend, JobClient},
     wire,
 };
+
+const INITIAL_OUTPUT_TOKENS: NonZeroU64 = NonZeroU64::new(8192).unwrap();
+
+pub(super) async fn prepare_model(
+    models: &AnalysisModels,
+    model: &str,
+    request: &wire::ModelRequest,
+    options: PrepareOptions<'_>,
+) -> Result<PreparedAnalysis, lens_analysis::Error> {
+    models
+        .prepare_with_initial_output_limit(model, request, options, INITIAL_OUTPUT_TOKENS)
+        .await
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct ActiveTask {
@@ -483,18 +496,17 @@ impl ReportBackend {
         schema: Option<ResponseSchema<'_>>,
         minimum_output_tokens: Option<NonZeroU64>,
     ) -> Result<(wire::ModelResult, Option<NonZeroU64>), Error> {
-        let prepared = self
-            .models
-            .prepare_with(
-                &self.model,
-                request,
-                PrepareOptions {
-                    response_schema: schema,
-                    minimum_output_tokens,
-                },
-            )
-            .await
-            .map_err(provider_error)?;
+        let prepared = prepare_model(
+            &self.models,
+            &self.model,
+            request,
+            PrepareOptions {
+                response_schema: schema,
+                minimum_output_tokens,
+            },
+        )
+        .await
+        .map_err(provider_error)?;
         if prepared.context_exceeded {
             return Ok((
                 wire::ModelResult {
@@ -962,6 +974,7 @@ mod tests {
 
     #[fixture]
     async fn model_backend(
+        #[default(false)] catalog_default: bool,
         #[future(awt)] backend: (ReportBackend, MockServer),
     ) -> (ReportBackend, MockServer, MockServer) {
         use sha2::{Digest, Sha256};
@@ -999,14 +1012,18 @@ mod tests {
                     api_base: Some(provider.uri().parse().unwrap()),
                     api_key: lens_analysis::Secret::new("fixture"),
                     input_cost_per_token: Some(1e-6),
-                    output_cost_per_token: Some(1e-4),
+                    output_cost_per_token: Some(if catalog_default { 4.5e-6 } else { 1e-4 }),
                     cache_rates: Default::default(),
                     capacity: lens_inference::ModelCapacity {
-                        max_input_tokens: std::num::NonZeroU64::new(64000),
-                        max_output_tokens: std::num::NonZeroU64::new(256),
+                        max_input_tokens: NonZeroU64::new(64000),
+                        max_output_tokens: NonZeroU64::new(if catalog_default {
+                            128000
+                        } else {
+                            256
+                        }),
                     },
                     output_limits: lens_inference::OutputLimits {
-                        max_tokens: std::num::NonZeroU64::new(64),
+                        max_tokens: (!catalog_default).then(|| NonZeroU64::new(64).unwrap()),
                         ..Default::default()
                     },
                 }],
@@ -1015,6 +1032,53 @@ mod tests {
             .unwrap(),
         );
         (backend, storage, provider)
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn large_model_limit_leaves_budget_for_both_report_phases(
+        #[with(true)]
+        #[future(awt)]
+        model_backend: (ReportBackend, MockServer, MockServer),
+    ) {
+        let (backend, _storage, provider) = model_backend;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "model":"report-fixture-model", "stop_reason":"end_turn",
+                "content":[{"type":"text","text":"{}"}],
+                "usage":{"input_tokens":40,"output_tokens":20}
+            })))
+            .expect(2)
+            .mount(&provider)
+            .await;
+        let writer = crate::model::request(
+            wire::ModelRequestPurpose::Investigate,
+            json!({"task":"Write the report"}),
+        )
+        .unwrap();
+        let estimate = prepare_model(
+            &backend.models,
+            &backend.model,
+            &writer,
+            PrepareOptions::default(),
+        )
+        .await
+        .unwrap()
+        .estimate;
+        backend.reserve_finalization(estimate).await.unwrap();
+        let review = crate::model::request(
+            wire::ModelRequestPurpose::Investigate,
+            json!({"task":"Read the trace"}),
+        )
+        .unwrap();
+
+        backend.analyze(&review, None).await.unwrap();
+        backend.begin_finalization().await.unwrap();
+        backend.analyze(&writer, None).await.unwrap();
+
+        let progress = backend.snapshot().await;
+        assert_eq!(progress.model_calls, 2);
+        assert!(progress.cost_usd > 0.0 && progress.cost_usd < 1.0);
     }
 
     #[rstest]

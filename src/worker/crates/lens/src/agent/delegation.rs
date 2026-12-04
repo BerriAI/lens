@@ -301,6 +301,7 @@ mod tests {
         instructions: Mutex<BTreeMap<String, String>>,
         population_guidance: Mutex<BTreeSet<String>>,
         history_test: AtomicBool,
+        provisional_tool_result: AtomicBool,
         child_failure: AtomicUsize,
         history_pages: AtomicUsize,
         history_text: Mutex<String>,
@@ -434,10 +435,15 @@ mod tests {
                         json!({"tools": [], "checkpoint": null, "result": findings(id)})
                     }
                 } else if latest.get("tool_results").is_none() {
+                    let result = if self.provisional_tool_result.load(Ordering::SeqCst) {
+                        findings("b")
+                    } else {
+                        Value::Null
+                    };
                     json!({"tools": [{"action": "delegate", "tasks": [
                         {"title": TASK_TITLE, "instructions": TASK_INSTRUCTIONS, "execution_ids": ["a"]},
                         {"instructions": TASK_INSTRUCTIONS, "execution_ids": ["b"]}
-                    ]}], "checkpoint": null, "result": null})
+                    ]}], "checkpoint": null, "result": result})
                 } else {
                     let findings: Vec<_> = latest["tool_results"][0]["subagents"]
                         .as_array()
@@ -553,6 +559,7 @@ mod tests {
             instructions: Mutex::default(),
             population_guidance: Mutex::default(),
             history_test: AtomicBool::new(false),
+            provisional_tool_result: AtomicBool::new(false),
             child_failure: AtomicUsize::new(0),
             history_pages: AtomicUsize::new(0),
             history_text: Mutex::default(),
@@ -804,17 +811,22 @@ mod tests {
     }
 
     #[rstest]
-    #[case::complete(usize::MAX, false, 2)]
-    #[case::budget_after_children(5, true, 2)]
-    #[case::budget_before_findings(0, true, 0)]
+    #[case::complete(usize::MAX, false, 2, false)]
+    #[case::provisional_tool_result(usize::MAX, false, 2, true)]
+    #[case::budget_after_children(5, true, 2, false)]
+    #[case::budget_before_findings(0, true, 0, false)]
     #[tokio::test]
     async fn parent_receives_verified_results_from_independently_instructed_subagents(
         backend: Arc<Backend>,
         #[case] budget_after: usize,
         #[case] incomplete: bool,
         #[case] expected: usize,
+        #[case] provisional_tool_result: bool,
     ) {
         backend.budget_after.store(budget_after, Ordering::SeqCst);
+        backend
+            .provisional_tool_result
+            .store(provisional_tool_result, Ordering::SeqCst);
         let workspace = workspace(backend.clone());
         let claim: wire::Claim =
             serde_json::from_value(json!({"lens_id":"report", "findings":[], "job":{

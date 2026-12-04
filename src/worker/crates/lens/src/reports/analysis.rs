@@ -12,7 +12,7 @@ use tokio::sync::Semaphore;
 
 use super::{
     Request, Template,
-    backend::{ReportBackend, ReportProgress},
+    backend::{ReportBackend, ReportProgress, prepare_model},
 };
 use crate::{
     SourceReader,
@@ -186,20 +186,20 @@ pub(super) async fn prepare(
         "measured_metrics": metrics, "verified_findings": [], "allowed_citations": []
     }))?;
     let schema = schema();
-    let prepared = models
-        .prepare_with(
-            model,
-            &initial,
-            PrepareOptions {
-                response_schema: Some(ResponseSchema {
-                    name: REPORT_SCHEMA,
-                    schema: &schema,
-                }),
-                minimum_output_tokens: None,
-            },
-        )
-        .await
-        .map_err(|_| "Could not prepare the analysis model. Check its configuration.")?;
+    let prepared = prepare_model(
+        &models,
+        model,
+        &initial,
+        PrepareOptions {
+            response_schema: Some(ResponseSchema {
+                name: REPORT_SCHEMA,
+                schema: &schema,
+            }),
+            minimum_output_tokens: None,
+        },
+    )
+    .await
+    .map_err(|_| "Could not prepare the analysis model. Check its configuration.")?;
     if prepared.context_exceeded {
         return Err("The report instructions exceed the analysis model's context window.");
     }
