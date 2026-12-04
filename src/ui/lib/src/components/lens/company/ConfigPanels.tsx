@@ -381,6 +381,22 @@ function SignalEditor({
             Save signal
           </Button>
         )}
+        {manage && existing && (
+          <Button
+            variant="ghost"
+            className="text-destructive"
+            onClick={async () => {
+              try {
+                await save({ ...config, signals: config.signals.filter((s) => s.id !== initial.id) });
+                close();
+              } catch (e) {
+                setError((e as Error).message);
+              }
+            }}
+          >
+            Delete signal
+          </Button>
+        )}
         {manage && existing && demo && draft.kind === "decision" && (
           <section className="space-y-2 border-t pt-3">
             <Button size="sm" variant="outline" disabled>
