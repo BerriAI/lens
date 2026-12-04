@@ -58,18 +58,17 @@ export function companyTraces(
         };
       }
       if (match) {
-        let cursor = w.cursor;
-        for (;;) {
-          const page: MatchPage = await request<MatchPage>(
-            "/lens/company/matches",
-            { ...window, match, cursor: cursor ?? undefined },
-            abort,
-          );
-          const found = await Promise.all(page.data.map((r) => summary(r, abort)));
-          const data = found.filter((s) => s !== null);
-          if (data.length || page.next_cursor === null) return { data, next_cursor: page.next_cursor };
-          cursor = page.next_cursor;
+        const page = await request<MatchPage>(
+          "/lens/company/matches",
+          { ...window, match, cursor: w.cursor ?? undefined },
+          abort,
+        );
+        const next = page.next_cursor;
+        if (next !== null && (!/^\d+$/.test(next) || BigInt(next) <= BigInt(w.cursor ?? "0"))) {
+          throw new Error("Lens returned an invalid trace cursor.");
         }
+        const found = await Promise.all(page.data.map((r) => summary(r, abort)));
+        return { data: found.filter((s) => s !== null), next_cursor: next };
       }
       return request<TracePage>(
         "/v1/traces",

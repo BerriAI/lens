@@ -217,6 +217,19 @@ describe("AgentTracesSection", () => {
     expect(agentTraceListCall).toHaveBeenCalledTimes(2);
   });
 
+  it("lets the user continue an empty page with older runs available", async () => {
+    const user = userEvent.setup();
+    vi.mocked(agentTraceListCall)
+      .mockResolvedValueOnce({ data: [], next_cursor: "50" })
+      .mockResolvedValueOnce({ data: runs.slice(0, 1), next_cursor: null });
+    renderSection();
+    const older = await screen.findByRole("button", { name: "Load older runs" });
+    expect(agentTraceListCall).toHaveBeenCalledOnce();
+    await user.click(older);
+    expect(await screen.findByTestId("agent-trace-row")).toBeVisible();
+    expect(vi.mocked(agentTraceListCall).mock.calls[1][0].cursor).toBe("50");
+  });
+
   it("keeps the original time window and loaded rows when another page fails", async () => {
     const user = userEvent.setup();
     const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-01T00:00Z"));

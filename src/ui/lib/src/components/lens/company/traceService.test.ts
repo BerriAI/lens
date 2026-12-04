@@ -56,7 +56,7 @@ it.each([403, 503])("keeps the filtered page retryable when a trace read returns
   await expect(api.list(window, { sort: "start" })).rejects.toMatchObject({ status });
 });
 
-it("continues past a page of deleted traces to the next readable match", async () => {
+it("returns the cursor for a deleted page and reads the next page only when requested", async () => {
   const kept = { trace_id: "kept", trace_ref: "REF-KEPT" };
   network
     .mockResolvedValueOnce(reply({ data: [{ trace_id: "gone", trace_ref: "REF-GONE" }], next_cursor: "50" }))
@@ -65,8 +65,20 @@ it("continues past a page of deleted traces to the next readable match", async (
     .mockResolvedValueOnce(reply({ summary: kept }));
   const api = companyTraces(base, "token", { ...period, match: "work:Research" }, null, defaultConfig);
 
-  await expect(api.list(window, { sort: "start" })).resolves.toEqual({ data: [kept], next_cursor: null });
+  const first = await api.list(window, { sort: "start" });
+  expect(first).toEqual({ data: [], next_cursor: "50" });
+  expect(network).toHaveBeenCalledTimes(2);
+  await expect(api.list({ ...window, cursor: first.next_cursor }, { sort: "start" }))
+    .resolves.toEqual({ data: [kept], next_cursor: null });
   expect(requested()[2].searchParams.get("cursor")).toBe("50");
+});
+
+it.each(["50", "49", "invalid"])("rejects a match cursor that cannot advance from 50 to %s", async (next) => {
+  network.mockResolvedValueOnce(reply({ data: [], next_cursor: next }));
+  const api = companyTraces(base, "token", { ...period, match: "work:Research" }, null, defaultConfig);
+
+  await expect(api.list({ ...window, cursor: "50" }, { sort: "start" })).rejects.toThrow(/cursor/i);
+  expect(network).toHaveBeenCalledOnce();
 });
 
 it("reads signal flags for the listed traces from the server", async () => {

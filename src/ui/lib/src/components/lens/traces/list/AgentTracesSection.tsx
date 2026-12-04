@@ -106,7 +106,8 @@ function useTracingSetup(
   const [setupResult, setSetupResult] = useState<{
     detail: string | null;
   } | null>(null);
-  const waitingForFirstTrace = traces.traces.length === 0 && !rangeChanged;
+  const noRuns = traces.traces.length === 0 && !traces.hasMore;
+  const waitingForFirstTrace = noRuns && !rangeChanged;
   const settledResponse = isActive && !traces.isFetching && !traces.error;
   const rememberSetup = waitingForFirstTrace || setupResult !== null;
   if (
@@ -120,8 +121,7 @@ function useTracingSetup(
   const disabledDetail =
     traces.notEnabledDetail ?? (traces.isFetching ? setupResult?.detail : null);
   const loadingFirstPage = traces.isLoading && setupResult === null;
-  const isEmpty =
-    !loadingFirstPage && !traces.error && traces.traces.length === 0;
+  const isEmpty = !loadingFirstPage && !traces.error && noRuns;
   return {
     disabledDetail,
     isEmpty,
