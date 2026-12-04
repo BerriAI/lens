@@ -365,3 +365,38 @@ pub enum DiscoveryError {
     #[error(transparent)]
     Embedding(#[from] EmbedError),
 }
+
+#[derive(Debug, thiserror::Error)]
+pub enum TraceDeletionError {
+    #[error("Sign in to Lens to manage traces")]
+    Auth(#[from] lens_auth::Error),
+    #[error("Only gateway administrators can delete traces")]
+    Forbidden,
+    #[error("Select a service or explicitly select all services")]
+    Scope,
+    #[error("This preview has expired or contains no traces. Preview again.")]
+    Expired,
+    #[error("Another trace deletion is in progress")]
+    Busy,
+    #[error("Trace deletion storage is unavailable")]
+    Storage(#[from] litellm_storage_clickhouse::Error),
+    #[error("Trace deletion data is unavailable")]
+    Traces(#[from] litellm_traces_clickhouse::Error),
+    #[error("The deletion record could not be read")]
+    Record(#[from] serde_json::Error),
+}
+impl IntoResponse for TraceDeletionError {
+    fn into_response(self) -> Response {
+        let status = match self {
+            Self::Auth(_) => StatusCode::UNAUTHORIZED,
+            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Scope => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Expired => StatusCode::GONE,
+            Self::Busy | Self::Storage(litellm_storage_clickhouse::Error::StateConflict) => {
+                StatusCode::CONFLICT
+            }
+            _ => StatusCode::SERVICE_UNAVAILABLE,
+        };
+        (status, Json(serde_json::json!({"detail":self.to_string()}))).into_response()
+    }
+}

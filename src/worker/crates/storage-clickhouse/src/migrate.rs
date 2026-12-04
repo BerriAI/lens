@@ -20,7 +20,17 @@ pub async fn execute_statement(
     sql: &str,
     timeout: Duration,
 ) -> Result<(), Error> {
-    let body = execute_sql(client, connection, sql, timeout).await?;
+    execute_parameterized_statement(client, connection, sql, &[], timeout).await
+}
+
+pub async fn execute_parameterized_statement(
+    client: &Client,
+    connection: &Connection,
+    sql: &str,
+    parameters: &[(&str, crate::Parameter)],
+    timeout: Duration,
+) -> Result<(), Error> {
+    let body = execute_sql(client, connection, sql, parameters, timeout).await?;
     if !body.trim().is_empty() {
         return Err(Error::InvalidResponse);
     }
@@ -31,16 +41,21 @@ async fn execute_sql(
     client: &Client,
     connection: &Connection,
     sql: &str,
+    parameters: &[(&str, crate::Parameter)],
     timeout: Duration,
 ) -> Result<String, Error> {
     let mut url = connection.url().clone();
     let pairs: Vec<_> = url
         .query_pairs()
         .filter(|(key, _)| {
-            !matches!(
-                key.as_ref(),
-                "query" | "wait_end_of_query" | "send_progress_in_http_headers" | "async_insert"
-            )
+            !key.starts_with("param_")
+                && !matches!(
+                    key.as_ref(),
+                    "query"
+                        | "wait_end_of_query"
+                        | "send_progress_in_http_headers"
+                        | "async_insert"
+                )
         })
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect();
@@ -50,6 +65,10 @@ async fn execute_sql(
         .append_pair("wait_end_of_query", "1")
         .append_pair("send_progress_in_http_headers", "0")
         .append_pair("async_insert", "0");
+    for (name, value) in parameters {
+        url.query_pairs_mut()
+            .append_pair(&format!("param_{name}"), &value.encoded());
+    }
     let mut response = client
         .post(url)
         .timeout(timeout)
@@ -220,7 +239,7 @@ where
                 "SELECT DISTINCT version, checksum FROM {database}.{table_name} \
                  WHERE success ORDER BY version FORMAT JSONEachRow"
             );
-            let response = execute_sql(self.client, self.connection, &statement, self.timeout)
+            let response = execute_sql(self.client, self.connection, &statement, &[], self.timeout)
                 .await
                 .map_err(migrate_error)?;
             response

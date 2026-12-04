@@ -370,6 +370,7 @@ function DeveloperContent({
                         isActive={activeTab === "traces"}
                         readOnly={readOnly}
                         canMintTracingKey={isAdmin}
+                        canDeleteTraces={isAdmin && !readOnly && !demo}
                         canViewFindings={canViewInvestigations}
                         onSetUpSignals={
                           canConfigure && isAdmin && canViewAlerts

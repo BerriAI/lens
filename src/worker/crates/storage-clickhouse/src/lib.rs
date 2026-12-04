@@ -19,7 +19,9 @@ pub mod workspace;
 
 pub use error::{Error, EvalError};
 pub use insert::{insert_compressed_rows, insert_encoded_rows};
-pub use migrate::{ClickHouseMigrate, execute_statement, storage_error};
+pub use migrate::{
+    ClickHouseMigrate, execute_parameterized_statement, execute_statement, storage_error,
+};
 pub use read::{
     ADHOC_QUERY_LIMITS, Parameter, Query, READ_LIMITS, ReadLimits, execute_read,
     execute_read_with_limits, fetch, fetch_json,

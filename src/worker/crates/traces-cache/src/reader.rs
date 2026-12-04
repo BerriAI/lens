@@ -53,6 +53,12 @@ pub struct TraceReader {
 }
 
 impl TraceReader {
+    pub fn invalidate_all(&self) {
+        self.snapshots.invalidate_all();
+        self.lists.runs.invalidate_all();
+        self.lists.limits.invalidate_all();
+    }
+
     pub fn new(response_bytes: usize) -> Self {
         Self {
             snapshots: SnapshotCache::new(SNAPSHOT_CACHE_BYTES, SNAPSHOT_IDLE),
@@ -244,6 +250,23 @@ impl TraceReader {
     ) -> Result<Arc<Snapshot>, Arc<Miss<S::Error>>> {
         let key = SnapshotKey::new(store.source(), access, trace_id, trace_ref, snapshot_ms)
             .map_err(|error| Arc::new(error.into()))?;
+        if let Some(snapshot) = self.snapshots.get(&key).await {
+            // Another replica can delete the underlying trace while this cursor is pinned.
+            let params = TraceIdentityParams {
+                access: access.clone(),
+                trace_id: trace_id.to_owned(),
+                wanted_ref: trace_ref.to_owned(),
+            };
+            let refs = store
+                .trace_refs(&params)
+                .await
+                .map_err(|error| Arc::new(Miss::Read(map_store_error(error))))?;
+            return refs
+                .into_iter()
+                .any(|id| id == trace_ref)
+                .then_some(snapshot)
+                .ok_or_else(|| Arc::new(Miss::Absent));
+        }
         self.snapshots
             .pinned_or_load(key, snapshot_ms, async {
                 let params = TraceSpansParams {
@@ -376,6 +399,7 @@ pub(super) async fn reference<S: TraceStore>(
     let params = TraceIdentityParams {
         access: access.clone(),
         trace_id: trace_id.to_owned(),
+        wanted_ref: String::new(),
     };
     let identities = store.trace_refs(&params).await.map_err(map_store_error)?;
     if identities.len() > 1 {

@@ -4,6 +4,28 @@
  */
 
 export interface paths {
+    "/lens/admin/trace-deletions": {
+        get: {responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionJob"] | null}}}};
+    };
+    "/lens/admin/trace-deletions/services": {
+        get: {responses: {200: {content: {"application/json": string[]}}}};
+    };
+    "/lens/admin/trace-deletions/preview": {
+        post: {
+            requestBody: {content: {"application/json": {scope: "all"} | {scope: "service"; service: string}}};
+            responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionPreview"]}}};
+        };
+    };
+    "/lens/admin/trace-deletions/{id}": {
+        get: {
+            parameters: { path: { id: string } };
+            responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionJob"]}}};
+        };
+        post: {
+            parameters: {path: {id: string}};
+            responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionJob"]}}; 202: {content: {"application/json": components["schemas"]["TraceDeletionJob"]}}};
+        };
+    };
     "/lens/workspace/experience": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Experience } } } };
         put: { requestBody: { content: { "application/json": {mode:import("../../components/lens/company/types").Mode;revision:number;backfill?:boolean} } }; responses: { 204: { content?: never } } };
@@ -25416,6 +25438,8 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        TraceDeletionPreview: {id: string; service: string; cutoff_ms: number; count: number};
+        TraceDeletionJob: components["schemas"]["TraceDeletionPreview"] & {status: "running" | "completed" | "failed"; step: number; lease_until_ms: number; cleared_at_ms?: number};
         /**
          * APIKeySecurityScheme
          * @description Defines a security scheme using an API key.

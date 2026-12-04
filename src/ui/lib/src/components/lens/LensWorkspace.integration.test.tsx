@@ -2041,3 +2041,38 @@ it("keeps company demo browsing local while selecting a team, date range, and li
   );
   expect(network).not.toHaveBeenCalled();
 });
+
+it("previews a service deletion and submits only the selected preview", async () => {
+  const user = userEvent.setup();
+  const base = "/lens/admin/trace-deletions";
+  const preview = { id: "preview-one", service: "example-worker", cutoff_ms: Date.now(), count: 18 };
+  const selections: unknown[] = [];
+  const confirmations: string[] = [];
+  network.mockImplementation(async (input, init) => {
+    const { path, method, body } = await readRequest(input, init);
+    if (path === base) return Response.json(null);
+    if (path === base + "/services") return Response.json(["example-worker"]);
+    if (path === base + "/preview") {
+      selections.push(body);
+      return Response.json(preview);
+    }
+    if (method === "POST" && path === base + "/preview-one") {
+      confirmations.push(path);
+      return Response.json({ ...preview, status: "running" }, { status: 202 });
+    }
+    if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
+    if (path === "/v1/traces/agents") return Response.json({ agents: [] });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="fixture" userRole="Admin" readOnly={false} />, { searchParams: "?tab=traces" });
+  await user.click(await screen.findByRole("button", { name: "Delete traces" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Delete traces" }));
+  await user.type(dialog.getByRole("combobox", { name: "Service name" }), preview.service);
+  await user.click(dialog.getByRole("button", { name: "Preview deletion" }));
+  const confirm = await dialog.findByRole("button", { name: "Delete 18 traces" });
+  expect(selections).toEqual([{ scope: "service", service: preview.service }]);
+  expect(confirmations).toEqual([]);
+  await user.click(confirm);
+  expect(await dialog.findByText(/Deleting 18 traces/)).toBeVisible();
+  expect(confirmations).toEqual([base + "/preview-one"]);
+});
