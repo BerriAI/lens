@@ -262,7 +262,7 @@ impl Application {
             },
         ));
         let router = router.layer(axum::middleware::from_fn_with_state(
-            self.authentication.sessions.0.clone(),
+            self.authentication.clone(),
             crate::company::analysis_policy,
         ));
         Self { router, ..self }

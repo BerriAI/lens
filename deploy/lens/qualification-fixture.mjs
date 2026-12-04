@@ -40,6 +40,15 @@ export async function waitFor(check, label) {
   assert.fail(`Timed out waiting for ${label}`);
 }
 
+export async function selectDeveloperWorkspace(request) {
+  const endpoint = "/lens/workspace/experience";
+  const current = await request("GET", endpoint);
+  assert.equal(current.status, 200);
+  assert.equal(current.data.mode, "unconfigured");
+  const selected = await request("PUT", endpoint, { mode: "developer", revision: current.data.revision });
+  assert.equal(selected.status, 204);
+}
+
 export async function withFixture(lane, image, run) {
   assert.ok(image, "Pass a locally built candidate image");
   const inspected = JSON.parse(await execute("docker", ["image", "inspect", image]))[0];

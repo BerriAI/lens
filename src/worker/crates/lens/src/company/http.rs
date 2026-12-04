@@ -363,7 +363,7 @@ async fn flagged(
 }
 
 pub(crate) async fn analysis_policy(
-    State(store): State<litellm_storage_clickhouse::state::ClickHouseState>,
+    State(auth): State<Arc<Authentication<Sessions>>>,
     mut request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
@@ -398,10 +398,15 @@ pub(crate) async fn analysis_policy(
             || data_path.starts_with("/optimizations/")
             || data_path.starts_with("/agent-endpoints"));
     if trace_read || analysis_write {
-        let Ok(policy) = super::policy(&store).await else {
+        let Ok(policy) = super::policy(&auth.sessions.0).await else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
         if analysis_write && !policy.mode.developer() {
+            if let Err(error) =
+                lens_server::auth::identity(&auth, request.headers(), request.method()).await
+            {
+                return lens_server::SessionError::from(error).into_response();
+            }
             return (
                 StatusCode::CONFLICT,
                 Json(json!({"detail":"Enable developer analysis in workspace Settings."})),

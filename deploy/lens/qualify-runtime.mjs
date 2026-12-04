@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { privateValue, tracePayload, withFixture } from "./qualification-fixture.mjs";
+import { privateValue, selectDeveloperWorkspace, tracePayload, withFixture } from "./qualification-fixture.mjs";
 
 await withFixture("runtime", process.argv[2], async (fixture) => {
   const { request, docker, storage, server } = fixture;
   await fixture.startServer();
+  const datasetRequest = { name: "Before workspace selection" };
+  assert.equal((await request("POST", "/lens/admin/datasets", datasetRequest, "")).status, 401);
+  assert.equal((await request("POST", "/lens/admin/datasets", datasetRequest)).status, 409);
+  await selectDeveloperWorkspace(request);
   for (const endpoint of ["/lens", "/v1/traces", "/lens/admin/tracing/keys", "/lens/admin/datasets"]) {
     assert.equal((await request("GET", endpoint, undefined, "")).status, 401, `${endpoint} requires authentication`);
     assert.equal((await request("GET", endpoint, undefined, "invalid-fixture-token")).status, 401, `${endpoint} rejects an invalid token`);
@@ -50,7 +54,7 @@ await withFixture("runtime", process.argv[2], async (fixture) => {
   assert.equal((await request("POST", "/v1/traces", tracePayload(), key)).status, 401, "Revocation persists across restart");
   assert.equal((await request("POST", "/v1/traces", tracePayload(), activeKey)).status, 200);
   assert.equal((await request("GET", "/v1/traces?include_internal=true")).data.data.length, 2);
-  return { auth_denials: 10, revoked_key_denied_before_and_after_restart: true, storage_outage_failures: 3,
+  return { auth_denials: 11, revoked_key_denied_before_and_after_restart: true, storage_outage_failures: 3,
     rejected_writes_absent_after_recovery: true, prior_data_retained: true, ingestion_resumes: true,
     providers_contacted: false, gateway_or_postgres_required: false };
 });

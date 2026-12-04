@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execute, privateValue, root, tracePayload, withFixture } from "./qualification-fixture.mjs";
+import { execute, privateValue, root, selectDeveloperWorkspace, tracePayload, withFixture } from "./qualification-fixture.mjs";
 
 const wheel = path.resolve(process.argv[3]);
 const digest = createHash("sha256").update(await fs.readFile(wheel)).digest("hex");
 await withFixture("sdk", process.argv[2], async (fixture) => {
   await fixture.startServer();
   const { request } = fixture;
+  await selectDeveloperWorkspace(request);
   const key = await request("POST", "/lens/admin/tracing/keys", { name: "Packaged SDK qualification" });
   assert.equal(key.status, 200);
   const token = privateValue(key.data.key);

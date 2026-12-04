@@ -85,6 +85,10 @@ try {
     const text = await response.text();
     try { return JSON.parse(text); } catch { return text; }
   }
+  const experience = "/lens/workspace/experience";
+  const current = await request(source, "GET", experience);
+  assert.equal(current.mode, "unconfigured");
+  await request(source, "PUT", experience, { mode: "developer", revision: current.revision });
   const key = await request(source, "POST", "/lens/admin/tracing/keys", { name: "Recovery qualification" });
   const traceId = randomBytes(16).toString("hex");
   const now = BigInt(Date.now()) * 1000000n;
@@ -141,6 +145,7 @@ try {
   await fs.writeFile(sums, originalSums);
   await compose(source, "stop");
   await execute(restore, [backup], restored.environment);
+  assert.equal((await request(restored, "GET", experience)).mode, "developer");
   assert.deepEqual(await request(restored, "GET", `/lens/admin/datasets/${dataset.id}`), saved);
   assert.deepEqual(await request(restored, "GET", `/lens/admin/datasets/${dataset.id}/export`), exported);
   const traces = await request(restored, "GET", "/v1/traces");
