@@ -18,6 +18,41 @@ export type Mark = { run: TraceSummary; label: string | null };
 export const traceTitle = (run: TraceSummary) =>
   previewText(run.input_preview).trim() || run.name || "Untitled trace";
 
+function TuningHeader({
+  title,
+  description,
+  backLabel,
+  disabled,
+  onBack,
+}: {
+  title: string;
+  description: string;
+  backLabel: string;
+  disabled: boolean;
+  onBack: () => void;
+}) {
+  return (
+    <div className="flex items-start gap-2 pr-8">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="-mt-0.5 -ml-1 text-muted-foreground"
+        aria-label={backLabel}
+        title={backLabel}
+        onClick={onBack}
+        disabled={disabled}
+      >
+        <ArrowLeft />
+      </Button>
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <h3 className="text-lg font-semibold tracking-tight">{title}</h3>
+        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+      </div>
+    </div>
+  );
+}
+
 function OpenTrace({ run }: { run: TraceSummary }) {
   return (
     <a
@@ -95,7 +130,6 @@ function ScoreDistribution({ candidate }: { candidate: Candidate }) {
   const threshold = candidate.threshold * 100;
   return (
     <figure className="space-y-2 rounded-md bg-muted/40 px-4 py-3" aria-label="Trace scores grouped by your labels">
-      <figcaption className="text-xs text-muted-foreground">Match at {Number(threshold.toFixed(2))}%</figcaption>
       <div className="grid grid-cols-[2rem_1fr] gap-x-2 gap-y-1 text-xs">
         {["No", "Yes"].map((label) => (
           <div key={label} className="contents">
@@ -123,6 +157,7 @@ function ScoreDistribution({ candidate }: { candidate: Candidate }) {
           </div>
         ))}
       </div>
+      <figcaption className="text-xs text-muted-foreground">Match at {Number(threshold.toFixed(2))}%</figcaption>
     </figure>
   );
 }
@@ -305,22 +340,13 @@ export function SignalTuner({
     const uncovered = choices.filter((l) => !labeled.some((m) => m.label === l));
     return (
       <section className="space-y-5" aria-label="Tuning results">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="-ml-2"
+        <TuningHeader
+          title={`${result.correct} of ${judged.length} ${frozen ? "fresh" : "labeled"} traces agree`}
+          description={definition.name}
+          backLabel="Edit labels"
           disabled={saving}
-          onClick={() => setResult(undefined)}
-        >
-          <ArrowLeft /> Edit labels
-        </Button>
-        <div>
-          <h3 className="text-lg font-semibold tracking-tight">
-            {result.correct} of {judged.length} {frozen ? "fresh" : "labeled"} traces agree
-          </h3>
-          <p className="mt-1 text-sm text-muted-foreground">{definition.name}</p>
-        </div>
+          onBack={() => setResult(undefined)}
+        />
         <ScoreDistribution candidate={result} />
         <blockquote className="border-l-2 border-foreground/35 pl-4 text-sm leading-relaxed">
           {result.question}
@@ -383,12 +409,18 @@ export function SignalTuner({
   }
   return (
     <section aria-label="Tune from traces" className="space-y-4">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="-ml-2"
-        onClick={() => {
+      <TuningHeader
+        title={definition.name}
+        description={
+          frozen
+            ? "Label new traces to check the same question."
+            : definition.answer.type === "yes_no"
+              ? "Which traces should this signal match?"
+              : "Choose the answer you expect for each trace."
+        }
+        backLabel={frozen ? "Back to results" : "Signal details"}
+        disabled={!!progress || departing}
+        onBack={() => {
           if (frozen) {
             setMarks(training);
             setResult(frozen);
@@ -396,20 +428,7 @@ export function SignalTuner({
             setHistory([]);
           } else onBack(marks);
         }}
-        disabled={!!progress || departing}
-      >
-        <ArrowLeft /> {frozen ? "Back to results" : "Signal details"}
-      </Button>
-      <div>
-        <h3 className="text-lg font-semibold tracking-tight">{definition.name}</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {frozen
-            ? "Label new traces to check the same question."
-            : definition.answer.type === "yes_no"
-              ? "Which traces should this signal match?"
-              : "Choose the answer you expect for each trace."}
-        </p>
-      </div>
+      />
       <fieldset disabled={!!progress || departing} className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-md bg-muted p-0.5" role="group" aria-label="Review mode">
