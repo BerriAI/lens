@@ -29,6 +29,7 @@ struct DashboardKey {
     start: chrono::NaiveDate,
     end: chrono::NaiveDate,
     revision: u64,
+    rolled: Option<i64>,
 }
 
 pub(super) struct App {
@@ -565,6 +566,7 @@ async fn usage_dashboard(
         start: window.start,
         end: window.end,
         revision,
+        rolled: window.rolled,
     };
     app.dashboard_reads
         .try_get_with(key, read)
