@@ -6,20 +6,20 @@ WITH scoped AS (
       AND (TeamId!={first_team:String} OR User>={first_user:String}) AND (TeamId!={last_team:String} OR User<={last_user:String})
       AND Session % {buckets:UInt64} = {bucket:UInt64}
 )
-SELECT toDate({day:String}), toUInt8(1), 'owner_repeats', {view:UInt8}, toString(team), owner, '', count(), prev
+SELECT toDate({day:String}), toUInt8(1), entry.1, {view:UInt8}, team, owner, entry.2, count(), assumeNotNull(entry.3)
 FROM (
-    SELECT Session, any(TeamId) AS team, any(User) AS owner, max(Day) AS prev
-    FROM scoped WHERE Day < toDate({day:String})
-      AND Session IN (SELECT Session FROM scoped WHERE Day=toDate({day:String}))
+    SELECT Session, any(session_team) AS team, any(session_owner) AS owner, max(previous_day) AS previous_session_day,
+           groupArrayIf((toString(Model), previous_day), used_today AND isNotNull(previous_day)) AS previous_models
+    FROM (
+        SELECT Session, Model, any(toString(TeamId)) AS session_team, any(User) AS session_owner,
+               maxOrNullIf(Day, Day < toDate({day:String})) AS previous_day, max(Day) = toDate({day:String}) AS used_today
+        FROM scoped
+        WHERE Session IN (SELECT Session FROM scoped WHERE Day=toDate({day:String}))
+        GROUP BY Session, Model
+    )
     GROUP BY Session
 )
-GROUP BY team, owner, prev
-UNION ALL
-SELECT toDate({day:String}), toUInt8(1), 'model_repeats', {view:UInt8}, toString(team), owner, toString(Model), count(), prev
-FROM (
-    SELECT Session, Model, any(TeamId) AS team, any(User) AS owner, max(Day) AS prev
-    FROM scoped WHERE Day < toDate({day:String})
-      AND (Session, Model) IN (SELECT Session, Model FROM scoped WHERE Day=toDate({day:String}))
-    GROUP BY Session, Model
-)
-GROUP BY team, owner, Model, prev
+ARRAY JOIN arrayConcat([('owner_repeats', '', previous_session_day)],
+    arrayMap(m -> ('model_repeats', m.1, m.2), previous_models)) AS entry
+WHERE isNotNull(entry.3)
+GROUP BY team, owner, entry

@@ -336,13 +336,25 @@ pub(super) async fn breakdown(
     );
     let params = window_params(window, config);
     let work = rows::<Value>(state, sql, &params).await?;
-    if !work.is_empty() {
-        return Ok(json!({"rows": work}));
-    }
     if window.rolled.is_some() {
         let models = include_str!("rolled_breakdown_models.sql");
-        let groups = rows::<Value>(state, models, &params).await?;
-        return Ok(json!({"rows": groups}));
+        match rows::<Value>(state, models, &params).await {
+            Ok(groups) => {
+                let mut groups = groups.into_iter();
+                let billing = groups.next().filter(|row| row["kind"] == "billing");
+                let rows = if work.is_empty() {
+                    groups.collect()
+                } else {
+                    work
+                };
+                return Ok(json!({"rows": rows, "billing": billing}));
+            }
+            Err(error) if work.is_empty() => return Err(error),
+            Err(_) => {}
+        }
+    }
+    if !work.is_empty() {
+        return Ok(json!({"rows": work}));
     }
     let models = concat!(
         include_str!("usage_sources.sql"),

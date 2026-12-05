@@ -176,11 +176,12 @@ export function CompanyWorkspace({
   );
   const data = demo?.dashboard ?? completedDashboard(live.data);
   const range = { scope, start: period.start, end: period.end };
-  const first = useQuery({
+  const first = useQuery<Breakdown>({
     queryKey: ["company-breakdown", token, range],
     enabled: !route.demo && needsDashboard && !data,
     retry: false,
     staleTime: 15_000,
+    refetchInterval: (q) => live.data?.exact?.ready === false && !q.state.data?.billing ? 15_000 : false,
     queryFn: ({ signal }) => apiClient.get<Breakdown>("/lens/company/breakdown", { accessToken: token, signal, timeoutMs: 20_000, query: range }),
   });
   const workModels = useQuery({

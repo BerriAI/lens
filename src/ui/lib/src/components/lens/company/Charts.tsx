@@ -99,6 +99,12 @@ export function FirstBreakdown({ data, workPage, viewWork, openMatches, openTrac
     <Panel title={work.length ? "Work breakdown" : data.sample_size ? "Sample of gateway usage" : "Usage by model"} action={latest && (
       <LinkAction go={() => openTrace(...latest)}>Open latest {work[0].name} trace</LinkAction>
     )}>
+      {data.billing && data.billing.responses > 0 && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          {counted(data.billing.responses, "gateway response")} · {compact(data.billing.tokens)} tokens
+          {data.billing.priced > 0 && ` · ${dollars(data.billing.spend)} recorded spend`}
+        </p>
+      )}
       {data.sample_size && <p className="mb-2 text-xs text-muted-foreground">Based on {counted(data.sample_size, "gateway response")} in this date range.</p>}
       <table className="org-table">
         <thead><tr><th>{work.length ? "Work type" : "Model"}</th><th>{work.length ? "Classified traces" : "Gateway responses"}</th>{!work.length && <th>Recorded spend</th>}</tr></thead>

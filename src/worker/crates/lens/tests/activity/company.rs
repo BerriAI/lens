@@ -251,7 +251,7 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
     );
     let breakdown = format!("/lens/company/breakdown?{range}");
     let own_models = json!({"rows":[{
-        "kind":"model","name":"example-small","traces":0,"responses":1,"priced":1,"spend":1
+        "kind":"model","name":"example-small","traces":0,"responses":1,"priced":1,"spend":1,"tokens":0
     }]});
     assert_eq!(
         read(&server, &colleague, &breakdown).await,
@@ -896,16 +896,16 @@ async fn model_breakdown_replaces_the_preview_before_session_counts_finish(
     execute_statement(
         &storage.client,
         storage.config.storage().writer(),
-        &format!("INSERT INTO `{}`.spend_logs (request_id, start_time, end_time, model, user)
-            SELECT toString(number), toDateTime('{day}'), toDateTime('{day}'), 'example', 'owner' FROM numbers(2001)",
+        &format!("INSERT INTO `{}`.spend_logs (request_id, start_time, end_time, model, user, prompt_tokens, completion_tokens)
+            SELECT toString(number), toDateTime('{day}'), toDateTime('{day}'), toString(number%8), if(number=2001,'other','owner'), 4, 3 FROM numbers(2002)",
             storage.config.storage().database()),
         Duration::from_secs(10),
     ).await.unwrap();
     let path = format!("/lens/company/breakdown?start={day}&end={day}&scope=user:owner");
     let (status, preview) = read(&server, ADMIN, &path).await;
     assert_eq!(status, 200);
-    assert_eq!(preview["sample_size"], preview["rows"][0]["responses"]);
-    assert!(preview["sample_size"].as_u64().unwrap() < 2001);
+    assert_eq!(preview["sample_size"], 2000);
+    assert!(preview.get("billing").is_none());
 
     execute_statement(
         &storage.client,
@@ -924,7 +924,10 @@ async fn model_breakdown_replaces_the_preview_before_session_counts_finish(
     let (status, complete) = read(&server, ADMIN, &path).await;
     assert_eq!(status, 200);
     assert!(complete.get("sample_size").is_none());
-    assert_eq!(complete["rows"][0]["responses"], 2001);
+    assert_eq!(complete["rows"].as_array().unwrap().len(), 6);
+    assert_eq!(complete["rows"][0]["responses"], 251);
+    assert_eq!(complete["billing"]["responses"], 2001);
+    assert_eq!(complete["billing"]["tokens"], 2001 * 7);
 }
 
 #[rstest]
@@ -1195,7 +1198,10 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
     assert_eq!(rounded(&rolled), rounded(&direct));
     let (status, rolled_breakdown) = read(&server, ADMIN, &breakdown).await;
     assert_eq!(status, 200);
-    assert_eq!(rounded(&rolled_breakdown), rounded(&direct_breakdown));
+    assert_eq!(
+        rounded(&rolled_breakdown["rows"]),
+        rounded(&direct_breakdown["rows"])
+    );
     assert_eq!(read(&server, ADMIN, &matches).await, (200, direct_matches));
     if filter.is_empty() {
         assert_eq!(rolled["work_top_models"]["Gateway only"], "example-a");

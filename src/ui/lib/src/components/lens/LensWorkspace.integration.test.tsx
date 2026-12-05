@@ -2188,6 +2188,38 @@ it("opens traces from the model breakdown while scoped totals are still preparin
   )).toBe(true));
 });
 
+it("updates an open overview from a model sample to complete gateway billing while sessions are preparing", async () => {
+  setupIntersectionMocking(vi.fn);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let prepared = false;
+    network.mockImplementation(async (input) => {
+      const path = requestPath(input);
+      if (path === "/lens/workspace/experience")
+        return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+      if (path === "/lens/company/models")
+        return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+      if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+        ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+      } });
+      if (path === "/lens/company/dashboard") return Response.json({ exact: { ready: false }, totals: null });
+      if (path === "/lens/company/breakdown") return Response.json({
+        ...(prepared ? { billing: { responses: 3200, priced: 0, tokens: 16000, spend: 0 } } : { sample_size: 2000 }),
+        rows: [{ kind: "model", name: "example", responses: prepared ? 3200 : 2000, priced: 0, spend: 0 }],
+      });
+      return defaultResponse(path, true);
+    });
+    renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+    expect(await screen.findByText("Sample of gateway usage")).toBeVisible();
+    prepared = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(await screen.findByText("3,200 gateway responses · 16K tokens")).toBeVisible();
+    expect(screen.queryByText("Sample of gateway usage")).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("keeps the breakdown usable during backfill and shows exact totals when ready", async () => {
   setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();

@@ -61,8 +61,9 @@ export interface TopSession {
   metrics: Metrics;
 }
 export interface Breakdown {
+  billing?: { responses: number; priced: number; spend: number; tokens: number } | null;
   sample_size?: number;
-  rows: { kind: "work" | "model"; name: string; traces: number; responses: number; priced: number; spend: number; latest?: [string, string] }[];
+  rows: { kind: "work" | "model"; name: string; traces: number; responses: number; priced: number; spend: number; tokens?: number; latest?: [string, string] }[];
 }
 export type DashboardResponse = Dashboard | {
   exact: { ready: false; progress?: { processed: number; total: number } | null };
