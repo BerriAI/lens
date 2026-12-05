@@ -66,30 +66,53 @@ function OpenTrace({ run }: { run: TraceSummary }) {
   );
 }
 
+function messageExcerpt(text: string) {
+  const inline = text.replace(/\s+/gu, " ");
+  const characters = Array.from(inline);
+  if (characters.length <= 160) return text.split("\n").length <= 3 ? text : inline;
+  const start = characters.slice(0, 88).join("");
+  const end = characters.slice(-68).join("");
+  return `${start.replace(/\s+\S*$/u, "") || start} … ${end.replace(/^\S*\s+/u, "") || end}`;
+}
+
 function TracePreview({ run }: { run: TraceSummary }) {
+  const [expanded, setExpanded] = useState(false);
   const input = previewText(run.input_preview).trim();
   const output = previewText(run.output_preview ?? "").trim();
-  if (!input && !output)
-    return <p className="flex-1 text-sm text-muted-foreground">No preview recorded.</p>;
+  if (!input && !output) return <p className="flex-1 text-sm text-muted-foreground">No preview recorded.</p>;
+  const shortInput = messageExcerpt(input);
+  const shortOutput = messageExcerpt(output);
   return (
-    <dl className="flex min-w-0 flex-1 flex-col items-start gap-3 text-base leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-      {input && (
-        <>
-          <dt className="sr-only">Input</dt>
-          <dd className="max-h-52 max-w-[85%] self-end overflow-y-auto rounded-xl rounded-br-sm bg-muted px-4 py-2.5">
-            {input}
-          </dd>
-        </>
+    <div className="min-w-0 flex-1">
+      <dl className="flex min-w-0 flex-1 flex-col items-start gap-3 text-base leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {input && (
+          <>
+            <dt className="sr-only">Input</dt>
+            <dd className="max-w-[85%] self-end rounded-xl rounded-br-sm bg-muted px-4 py-2.5">
+              {expanded ? input : shortInput}
+            </dd>
+          </>
+        )}
+        {output && (
+          <>
+            <dt className="sr-only">Output</dt>
+            <dd className="max-w-[85%] rounded-xl rounded-bl-sm border px-4 py-2.5">
+              {expanded ? output : shortOutput}
+            </dd>
+          </>
+        )}
+      </dl>
+      {(shortInput !== input || shortOutput !== output) && (
+        <button
+          type="button"
+          className="mt-3 text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "Show less" : "Show more"}
+        </button>
       )}
-      {output && (
-        <>
-          <dt className="sr-only">Output</dt>
-          <dd className="max-h-40 max-w-[85%] overflow-y-auto rounded-xl rounded-bl-sm border px-4 py-2.5">
-            {output}
-          </dd>
-        </>
-      )}
-    </dl>
+    </div>
   );
 }
 

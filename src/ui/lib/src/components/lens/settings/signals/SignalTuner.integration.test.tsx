@@ -8,6 +8,55 @@ import { SignalForm } from "./SignalSettings";
 import type { Definition, Example } from "./tuning";
 
 describe("Tune from traces", () => {
+  it("shows the ends of long messages, expands the recorded text, and collapses the next trace", async () => {
+    const user = userEvent.setup();
+    const network = stubGateway();
+    const input = "Start of request. " + "Background details. ".repeat(25) + "How do I make a virtual key?";
+    const output = "Start of reply. " + "Configuration details. ".repeat(20) + "Choose Create New Key.";
+    const runs = [input, "Another request. " + input, "Short question"].map((text, i) => ({
+      trace_id: `run-${i}`,
+      trace_ref: String(i + 1).repeat(64),
+      name: "Docs",
+      input_preview: text,
+      output_preview: i === 0 ? output : "",
+      span_count: 1,
+    }));
+    network.get.mockImplementation(() => ({ data: runs, next_cursor: null }));
+    const draft = draftFrom({
+      model: "judge",
+      signals: [{ id: "docs", name: "Docs", question: "Is it in scope?" }],
+    });
+    renderWithLens(
+      <TuneSignalDialog
+        initial={draft.rows[0]}
+        defaults={draft}
+        rows={draft.rows}
+        surface="alerts"
+        onClose={() => {}}
+        onSave={async () => {}}
+      />,
+    );
+    const article = within(await screen.findByRole("article"));
+    expect(article.getByText(/Start of request.*….*How do I make a virtual key/)).toBeVisible();
+    expect(article.getByText(/Start of reply.*….*Choose Create New Key/)).toBeVisible();
+    expect(article.queryByText(input)).not.toBeInTheDocument();
+    await user.click(article.getByRole("button", { name: "Show more" }));
+    expect(article.getByText(input)).toBeVisible();
+    expect(article.getByText(output)).toBeVisible();
+    await user.click(article.getByRole("button", { name: "Show less" }));
+    expect(article.queryByText(output)).not.toBeInTheDocument();
+    await user.click(article.getByRole("button", { name: "Show more" }));
+    await user.click(screen.getByRole("button", { name: "No", exact: true }));
+    expect(
+      within(screen.getByRole("article")).getByRole("button", {
+        name: "Show more",
+      }),
+    ).toHaveAttribute("aria-expanded", "false");
+    await user.click(screen.getByRole("button", { name: "No", exact: true }));
+    expect(await screen.findByText("Short question")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
   it("keeps labels across review modes and only saves the tested question on explicit save", async () => {
     const user = userEvent.setup();
     const network = stubGateway();

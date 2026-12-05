@@ -94,6 +94,8 @@ Open **Tune from traces** in **Alerts > Configure alerts > Model signals** or in
 
 For example, name a Yes/No signal *Customer requests a refund*. Label a request to reverse a charge **Yes** and a question about the refund policy **No**. Review one trace at a time or use **Select traces** to label a group together. For Choice and Score signals, each trace card shows every configured option or level in order. Pick one to advance, or choose **Undo** to change your last label
 
+Long messages show the beginning and end of the recorded preview. Select **Show more** to read the rest of that preview or **Open trace** to inspect the captured steps
+
 ![A sample support trace with Refund request, Policy question and Refund status as the three choices](screenshots/signal-tuning/choices.png)
 
 Choose **Tune signal**. The writer receives the labeled examples. The judge evaluates each proposed question against the captured traces without their labels. Lens tries up to three questions, fits a Yes/No cutoff within the supported range, and shows the best result. An unverified trace has no usable judgment. Open a disagreement to inspect the original trace, or choose **Try fresh traces** to test the same question and cutoff on new examples
