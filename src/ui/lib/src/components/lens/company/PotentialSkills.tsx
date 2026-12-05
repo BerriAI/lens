@@ -278,7 +278,7 @@ export function PotentialSkills({
             {Array.from(examples, ([instruction, [first, ...others]]) => (
               <div key={instruction} className="border-b py-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">
+                  <p className="min-w-0 flex-[1_1_20rem] whitespace-pre-wrap break-words text-sm">
                     {instruction}
                   </p>
                   <Button

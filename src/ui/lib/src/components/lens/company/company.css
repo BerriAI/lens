@@ -38,6 +38,7 @@
   gap: 8px;
 }
 .eff-panelhead {
+  flex-wrap: wrap;
   padding: 14px 16px 3px;
 }
 .eff-section {
@@ -65,7 +66,7 @@
 }
 .eff-daily text {
   font:
-    9px Inter,
+    11px Inter,
     sans-serif;
   fill: var(--muted-foreground);
 }

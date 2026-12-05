@@ -1,5 +1,6 @@
 "use client";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useResizeObserver } from "usehooks-ts";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { ArrowRight } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/tabs";
@@ -120,6 +121,8 @@ function Trend({
   days: number;
   startMs: number;
 }) {
+  const plot = useRef<HTMLDivElement>(null);
+  const { width: plotWidth = 550 } = useResizeObserver({ ref: plot as RefObject<HTMLDivElement> });
   const width = Math.ceil(days / 60);
   const points: Array<[number, number]> = Array.from({ length: Math.ceil(days / width) }, (_, i) => [
     startMs + i * width * 86400000,
@@ -129,16 +132,16 @@ function Trend({
     const point = points[Math.floor((Date.parse(day) - startMs) / (width * 86400000))];
     if (point) point[1] += value(m, metric);
   }
-  const max = Math.max(1, ...points.map((p) => p[1])),
-    bw = 495 / points.length;
+  const max = Math.max(1, ...points.map((p) => p[1]));
+  const bw = Math.max(1, plotWidth - 55) / points.length;
   return (
-    <>
-      <svg className="eff-daily" viewBox="0 0 550 160" role="img" aria-label={metric + " by day, UTC"}>
+    <div ref={plot}>
+      <svg className="eff-daily" viewBox={`0 0 ${Math.max(1, plotWidth)} 160`} role="img" aria-label={metric + " by day, UTC"}>
         {[0, 0.5, 1].map((p) => (
           <g key={p}>
             <line
               x1="46"
-              x2="541"
+              x2={plotWidth - 9}
               y1={137 - p * 119}
               y2={137 - p * 119}
               stroke="var(--lens-border)"
@@ -179,7 +182,7 @@ function Trend({
       <small className="eff-muted">
         {width === 1 ? "Daily" : width + "-day"} {metric} · UTC
       </small>
-    </>
+    </div>
   );
 }
 interface ChartProps {
