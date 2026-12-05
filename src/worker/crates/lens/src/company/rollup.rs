@@ -617,7 +617,7 @@ mod tests {
         #[case] expected: Option<i64>,
     ) {
         covered.days.get_mut(&day(0)).unwrap().fingerprint = "a".into();
-        assert_eq!(covered.as_of(day(start), day(end)), expected);
+        assert_eq!(covered.as_of(day(start), day(end), true), expected);
     }
 
     #[rstest]
