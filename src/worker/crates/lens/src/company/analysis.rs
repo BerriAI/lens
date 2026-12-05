@@ -81,7 +81,7 @@ fn claimable(lease: &serde_json::Value, owner: &str, now: i64) -> bool {
     lease["owner"] == owner || lease["until"].as_i64().unwrap_or(0) <= now
 }
 
-fn retry_delay_ms(attempts: u32) -> i64 {
+pub(super) fn retry_delay_ms(attempts: u32) -> i64 {
     (60_000_i64 << attempts.min(9)).min(21_600_000)
 }
 

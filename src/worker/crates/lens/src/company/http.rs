@@ -48,7 +48,8 @@ pub fn models_router(
 ) -> Router {
     let config_auth = auth.clone();
     let config_models = models.clone();
-    Router::new().route("/lens/company/config",axum::routing::put(move |headers:HeaderMap,Json(input):Json<Save>|save(config_auth.clone(),config_models.clone(),worker.clone(),wake.clone(),headers,input)))
+    let (skill_auth, skill_models, skill_worker) = (auth.clone(), models.clone(), worker.clone());
+    Router::new().route("/lens/company/skills", get(move |headers: HeaderMap, Query(query): Query<SkillFilter>| skills(skill_auth.clone(), skill_models.clone(), skill_worker.clone(), headers, query))).route("/lens/company/config",axum::routing::put(move |headers:HeaderMap,Json(input):Json<Save>|save(config_auth.clone(),config_models.clone(),worker.clone(),wake.clone(),headers,input)))
     .route("/lens/company/models",get(move |headers:HeaderMap|{
         let auth=auth.clone();let models=models.clone();
         async move {
@@ -511,6 +512,33 @@ async fn view(
         }
         View::Flags => dashboard::flags(state, &window, &config, references(&query.refs)?).await?,
     }))
+}
+#[derive(Deserialize)]
+struct SkillFilter {
+    #[serde(default)]
+    scope: String,
+    date: Option<chrono::NaiveDate>,
+}
+async fn skills(
+    auth: Arc<Authentication<Sessions>>,
+    models: crate::gateway::Models,
+    worker: Arc<crate::State>,
+    headers: HeaderMap,
+    query: SkillFilter,
+) -> Result<Json<Value>, Failure> {
+    let who = lens_server::auth::identity(&auth, &headers, &Method::GET)
+        .await
+        .map_err(|_| Failure(StatusCode::UNAUTHORIZED, "Sign in to Lens"))?;
+    let (user, team) = scope(&who, &query.scope)?;
+    let today = chrono::Utc::now().date_naive();
+    let date = query.date.unwrap_or(today);
+    if date > today || date < chrono::DateTime::UNIX_EPOCH.date_naive() {
+        return Err(invalid("Choose a date through today (UTC)"));
+    }
+    let entity = super::skills::Entity { user, team };
+    Ok(Json(
+        super::skills::read(worker, &auth.sessions.0, &models, entity, date).await?,
+    ))
 }
 async fn usage(
     State(app): State<Arc<App>>,

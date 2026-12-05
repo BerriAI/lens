@@ -140,6 +140,12 @@ impl Database {
                 authentication.clone(),
                 self.state.clone(),
             ))
+            .merge(litellm_lens::company::models_router(
+                authentication.clone(),
+                litellm_lens::gateway::Models::new(Vec::new(), Vec::new(), None, None).unwrap(),
+                self.state.clone(),
+                Default::default(),
+            ))
             .merge(lens_server::models::router(authentication, models));
         let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         Server {

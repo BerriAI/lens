@@ -1,6 +1,7 @@
 pub(crate) mod analysis;
 mod dashboard;
 mod http;
+pub mod skills;
 
 pub use analysis::CompanyWorker;
 pub(crate) use http::analysis_policy;
@@ -109,6 +110,12 @@ struct Config {
     signals: Vec<Signal>,
     #[serde(default)]
     model: String,
+    #[serde(default)]
+    embedding_model: String,
+    #[serde(default)]
+    efficient_model: String,
+    #[serde(default)]
+    smart_model: String,
 }
 impl Config {
     fn analysis_revision(&self) -> u64 {
@@ -184,6 +191,9 @@ impl Default for Config {
                 },
             ],
             model: String::new(),
+            embedding_model: String::new(),
+            efficient_model: String::new(),
+            smart_model: String::new(),
         }
     }
 }
