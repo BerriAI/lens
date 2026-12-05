@@ -242,6 +242,31 @@ pub(super) async fn source_version(state: &State) -> Option<u64> {
         .map(|r| r.version)
 }
 
+pub(super) async fn stored_responses(
+    state: &State,
+    start: chrono::NaiveDate,
+    end: chrono::NaiveDate,
+) -> u64 {
+    #[derive(Deserialize)]
+    struct Stored {
+        responses: u64,
+    }
+    let sql = "SELECT sum(rows) AS responses FROM system.parts \
+               WHERE database=currentDatabase() AND active AND table='spend_logs' \
+               AND max_time >= toDateTime({start:String},'UTC') \
+               AND min_time < toDateTime({end:String},'UTC') + INTERVAL 1 DAY \
+               SETTINGS output_format_json_quote_64bit_integers=0";
+    let params = BTreeMap::from([
+        ("start".into(), Parameter::Text(start.to_string())),
+        ("end".into(), Parameter::Text(end.to_string())),
+    ]);
+    rows::<Stored>(state, sql, &params)
+        .await
+        .ok()
+        .and_then(|found| found.first().map(|row| row.responses))
+        .unwrap_or(0)
+}
+
 pub(super) async fn breakdown(
     state: &State,
     window: &Window<'_>,

@@ -135,6 +135,22 @@ impl Connection {
         connection
     }
 
+    pub fn for_backfill(&self) -> Self {
+        let mut connection = self.clone();
+        for (name, value) in [
+            ("max_threads", "1"),
+            ("max_insert_threads", "1"),
+            ("max_memory_usage", "536870912"),
+            ("max_bytes_before_external_group_by", "67108864"),
+            ("max_bytes_before_external_sort", "67108864"),
+        ] {
+            if !self.url.query_pairs().any(|(key, _)| key == name) {
+                connection.url.query_pairs_mut().append_pair(name, value);
+            }
+        }
+        connection
+    }
+
     pub fn for_rollup(&self) -> Self {
         let mut connection = self.clone();
         if !self.restricted_reader && !self.url.query_pairs().any(|(key, _)| key == "max_threads") {
