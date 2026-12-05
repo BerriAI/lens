@@ -2111,6 +2111,30 @@ it("finds a team's skill for the selected day while usage totals are unavailable
   expect(requests).not.toContain("/lens/company/dashboard");
 });
 
+it("opens the new daily skill after midnight and keeps a selected past day", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const midnight = new Date();
+    midnight.setUTCHours(24, 0, 0, 0);
+    const before = new Date(midnight.getTime() - 30_000);
+    vi.setSystemTime(before);
+    renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+      searchParams: "?demo=true&experience=company&tab=opportunities",
+    });
+    const date = await screen.findByLabelText("Skill date (UTC)");
+    const previous = before.toISOString().slice(0, 10);
+    expect(date).toHaveValue(previous);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(date).toHaveValue(midnight.toISOString().slice(0, 10));
+    fireEvent.change(date, { target: { value: previous } });
+    vi.setSystemTime(midnight.getTime() + 86_400_000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(date).toHaveValue(previous);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("keeps the breakdown usable during backfill and shows exact totals when ready", async () => {
   setupIntersectionMocking(vi.fn);
   let rolled = false;

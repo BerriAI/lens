@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tan
 import { Tabs } from "@base-ui/react/tabs";
 import { Button } from "../../ui/button";
 import { useLensHost } from "../../../host/LensHost";
+import { useNow } from "../../../hooks/useNow";
 import { apiClient } from "../../../lib/http/requests";
 import { LensSidebar } from "../LensSidebar";
 import { GatewayFrameNavigation } from "../GatewayFrameNavigation";
@@ -76,7 +77,7 @@ export function CompanyWorkspace({
   const [modelDialog, setModelDialog] = useState(false);
   const [categories, setCategories] = useState(false);
   const [directoryOpen, setDirectoryOpen] = useState(false);
-  const [now] = useState(Date.now);
+  const now = useNow(60_000);
   const [sampleConfig, setSampleConfig] = useState<Config>(() => {
     const saved = readDemoState(browserDemoStorage(), "company-settings") as Config | null;
     return saved?.categories && saved?.signals
