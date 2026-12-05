@@ -100,6 +100,8 @@ enum Record {
     Failed {
         attempts: u32,
         retry_at: i64,
+        #[serde(default)]
+        rate_limited: bool,
     },
     Ready {
         draft: Draft,
@@ -205,7 +207,9 @@ fn next_attempt(record: Option<&Record>, owner: &str, now: i64) -> Result<u32, A
             }
             (*attempts, *until <= now)
         }
-        Some(Record::Failed { attempts, retry_at }) => (*attempts, *retry_at <= now),
+        Some(Record::Failed {
+            attempts, retry_at, ..
+        }) => (*attempts, *retry_at <= now),
     };
     if attempts >= MAX_ATTEMPTS {
         return Err(Attempt::Exhausted);
@@ -313,25 +317,21 @@ pub async fn draft(
             Attempt::Ready,
         ),
         Err(error) => {
-            let (failures, delay_ms) = match error {
-                DiscoveryError::RateLimited(hint) => (
-                    attempts.saturating_sub(1),
-                    i64::try_from(hint.unwrap_or(0))
-                        .unwrap_or(i64::MAX)
-                        .saturating_mul(1000)
-                        .max(analysis::retry_delay_ms(attempts)),
-                ),
-                DiscoveryError::Embedding(crate::error::EmbedError::Rejected(429)) => (
-                    attempts.saturating_sub(1),
-                    analysis::retry_delay_ms(attempts),
-                ),
-                _ => (attempts, analysis::retry_delay_ms(attempts)),
+            let retry_after = match error {
+                DiscoveryError::RateLimited(hint) => Some(hint.unwrap_or(0)),
+                DiscoveryError::Embedding(crate::error::EmbedError::Rejected(429)) => Some(0),
+                _ => None,
             };
+            let delay_ms = i64::try_from(retry_after.unwrap_or(0))
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1000)
+                .max(analysis::retry_delay_ms(attempts));
             tracing::warn!(%error, attempts, "Potential skill draft failed");
             (
                 Record::Failed {
-                    attempts: failures,
+                    attempts: attempts.saturating_sub(u32::from(retry_after.is_some())),
                     retry_at: Utc::now().timestamp_millis().saturating_add(delay_ms),
+                    rate_limited: retry_after.is_some(),
                 },
                 Attempt::Failed,
             )
@@ -415,6 +415,17 @@ fn view(
         "date": date, "status": status, "retrying": retrying, "window": {"start": start, "end": end},
         "eligible_trace_count": 0, "cluster_count": 0, "reason": null, "skill": null,
     });
+    if retrying
+        && matches!(
+            record,
+            Some(Record::Failed {
+                rate_limited: true,
+                ..
+            })
+        )
+    {
+        body["reason"] = json!("rate_limited");
+    }
     let Some(Record::Ready {
         draft,
         audience_checked: true,
@@ -602,7 +613,11 @@ mod tests {
     }
 
     fn failed(attempts: u32, retry_at: i64) -> Option<Record> {
-        Some(Record::Failed { attempts, retry_at })
+        Some(Record::Failed {
+            attempts,
+            retry_at,
+            rate_limited: false,
+        })
     }
 
     #[rstest]

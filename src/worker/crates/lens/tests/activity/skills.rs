@@ -355,6 +355,7 @@ async fn decision_throttling_delays_the_draft_without_exhausting_its_attempts(
     );
     let (_, delayed) = read(&server, ADMIN, "/lens/company/skills").await;
     assert_eq!(delayed["retrying"], true);
+    assert_eq!(delayed["reason"], "rate_limited");
     let keys = database
         .sessions
         .keys("company/skills/", "", 10)

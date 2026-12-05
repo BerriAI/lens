@@ -205,7 +205,9 @@ export function PotentialSkills({
               pending: "Waiting for daily skill discovery.",
               running: "Looking for repeated instructions in your traces…",
               failed: report.retrying
-                ? "Skill discovery was interrupted. Lens will retry automatically."
+                ? report.reason === "rate_limited"
+                  ? "Model rate limit reached. Lens will retry automatically."
+                  : "Skill discovery was interrupted. Lens will retry automatically."
                 : "Skill discovery did not finish for this day.",
               unconfigured: "Set up your models to enable skill discovery.",
             }[report.status]

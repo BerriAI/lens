@@ -2075,6 +2075,9 @@ it("finds a team's skill for the selected day while usage totals are unavailable
         { value: "team:Design", label: "Design", caption: "" },
       ] : []);
     }
+    if (path === "/lens/company/skills" && query.get("date") !== date) return Response.json({
+      status: "failed", retrying: true, reason: "rate_limited", skill: null,
+    });
     if (path === "/lens/company/skills") return Response.json({
       status: "ready", date, cluster_count: query.get("scope") === "team:Design" ? 3 : 0,
       eligible_trace_count: 20, skill: query.get("scope") === "team:Design" ? {
@@ -2103,6 +2106,8 @@ it("finds a team's skill for the selected day while usage totals are unavailable
   expect(screen.getByText("Start by checking the review notes.")).toBeVisible();
   await user.click(screen.getByText("Also seen in 1 other trace"));
   expect(screen.getByRole("button", { name: "Trace second" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Skill date (UTC)"), { target: { value: new Date().toISOString().slice(0, 10) } });
+  expect(await screen.findByText("Model rate limit reached. Lens will retry automatically.")).toBeVisible();
   expect(requests).not.toContain("/lens/company/dashboard");
 });
 
