@@ -21,7 +21,7 @@ FROM (
            notEmpty(trace_id) AND sipHash128(team_id,api_key,trace_id) IN (SELECT sipHash128(team,owner_key,id) FROM captures) AS traced,
            sipHash128(team_id,api_key,trace_id,user) IN (SELECT sipHash128(team,owner_key,id,owners[1]) FROM captures WHERE length(owners)=1) AS solo
     FROM {db}.spend_logs FINAL
-    WHERE start_time >= toDateTime({day:String},'UTC') AND start_time < toDateTime({day:String},'UTC') + INTERVAL 1 DAY
-      AND NOT arrayExists(x -> startsWith(x,'litellm-lens'),request_tags)
+    PREWHERE start_time >= toDateTime({day:String},'UTC') AND start_time < toDateTime({day:String},'UTC') + INTERVAL 1 DAY
+    WHERE NOT arrayExists(x -> startsWith(x,'litellm-lens'),request_tags)
 ) AS l
 LEFT JOIN request_links k ON sipHash128(l.team_id,l.api_key,l.response_id)=k.request AND NOT l.traced
