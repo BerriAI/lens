@@ -248,6 +248,21 @@ async fn internal_reads_refresh_delayed_gateway_amounts(
         }]})))
         .mount(&store)
         .await;
+    Mock::given(body_string_contains("FROM otel_traces"))
+        .and(body_string_contains(
+            "name=\"param_trace_id\"\r\n\r\ntrace\r\n",
+        ))
+        .and(body_string_contains(
+            "name=\"param_user_id\"\r\n\r\nowner\r\n",
+        ))
+        .and(body_string_contains(
+            "name=\"param_wanted_ref\"\r\n\r\nref\r\n",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"data": [{"trace_ref": "ref"}]})),
+        )
+        .mount(&store)
+        .await;
     Mock::given(body_string_contains("o.SpanId AS span_id"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{
             "trace_id": "trace", "span_id": "span", "parent_span_id": "",
