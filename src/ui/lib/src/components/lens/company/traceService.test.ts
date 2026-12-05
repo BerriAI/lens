@@ -17,6 +17,37 @@ beforeEach(() => {
   network.mockReset();
 });
 
+it("includes internal runs only when requested and preserves the selected agent", async () => {
+  const data = [
+    { trace_id: "chat", agent: "support", internal: false },
+    { trace_id: "startup", agent: "support", internal: true },
+    { trace_id: "research", agent: "research", internal: false },
+  ];
+  network.mockImplementation(async (input) => {
+    const query = new URL(String(input), "http://lens.test").searchParams;
+    const runs = data.filter((run) =>
+      (!query.get("agent") || query.get("agent") === run.agent) &&
+      (query.get("include_internal") === "true" || !run.internal),
+    );
+    return reply({ data: runs, next_cursor: null });
+  });
+  const api = companyTraces(base, "token", { ...period, match: null }, null, defaultConfig);
+  const list = async (includeInternal: boolean) =>
+    (await api.list(window, { agent: "support", includeInternal, sort: "start" })).data.map((r) => r.trace_id);
+  expect(await list(false)).toEqual(["chat"]);
+  expect(await list(true)).toEqual(["chat", "startup"]);
+});
+
+it("recognizes existing trace history when the workspace has only internal runs", async () => {
+  network.mockImplementation(async (input) => {
+    const showInternal = new URL(String(input), "http://lens.test").searchParams.get("include_internal") === "true";
+    return reply({ data: showInternal ? [{ trace_id: "startup" }] : [], next_cursor: null });
+  });
+  const api = companyTraces(base, "token", { ...period, match: null }, null, defaultConfig);
+  expect((await api.list(window, { agent: "", includeInternal: false, sort: "start" })).data).toEqual([]);
+  expect(await api.anyRecorded()).toBe(true);
+});
+
 it("lists a filtered view from the server's matches and skips traces that can no longer be read", async () => {
   network.mockImplementation(async (input) => {
     const url = new URL(String(input), "http://lens.test");

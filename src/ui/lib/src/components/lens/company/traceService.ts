@@ -84,16 +84,20 @@ export function companyTraces(
           start_ms: w.startMs,
           end_ms: w.endMs,
           cursor: w.cursor ?? undefined,
+          agent: f.agent || undefined,
           sort: f.sort,
-          include_internal: false,
+          include_internal: f.includeInternal,
         },
         abort,
       );
     },
     agents: async () => [],
     findings: async () => [],
-    anyRecorded: async () =>
-      scoped ? scoped.length > 0 : (await request<TracePage>("/v1/traces", { start_ms: 0 })).data.length > 0,
+    anyRecorded: async () => {
+      if (scoped) return scoped.length > 0;
+      const history = await request<TracePage>("/v1/traces", { start_ms: 0, include_internal: true });
+      return history.data.length > 0;
+    },
     signals: async (refs) => {
       const known = refs.map((r) => r.trace_ref).filter((r): r is string => !!r);
       const pages = demo
