@@ -6,6 +6,31 @@ import { UsageCharts } from "./Charts";
 import { demoDashboard, type DemoEntry } from "./demo";
 import { defaultConfig, emptyMetrics } from "./types";
 
+it("shows classified session counts when only gateway traffic has prices", async () => {
+  const classified = { ...emptyMetrics(), calls: 4, sessions: 4 };
+  const gateway = { ...emptyMetrics(), calls: 1, sessions: 1, priced: 1, spend: 3 };
+  const data = {
+    groups: { work: { Debugging: classified, "Gateway only": gateway } },
+    totals: { ...gateway, calls: 5, sessions: 5 },
+    top_sessions: [{ id: "first", ref: "first", title: "Fix build", work: "Debugging", model: "example", metrics: classified }],
+    user_teams: {}, work_top_models: {}, opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0,
+  };
+  const onWork = vi.fn();
+  renderWithProviders(
+    <UsageCharts data={data} modeled days={1} startMs={0} canScope={false} scope="all" canSample={false}
+      workOnly={false} retryWorkModels={vi.fn()} openSetup={vi.fn()} onTeam={vi.fn()} onWork={onWork} onModel={vi.fn()}
+      navigate={vi.fn()} onTrace={vi.fn()} />,
+  );
+
+  expect(screen.getByRole("tab", { name: "Sessions", selected: true })).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Debugging, 4 sessions" }));
+  expect(onWork).toHaveBeenCalledWith("Debugging");
+  expect(screen.getByRole("heading", { name: "Recorded sessions" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Spend" }));
+  expect(screen.getByRole("button", { name: "Debugging, Unpriced" })).toBeVisible();
+});
+
 it("shows the exact model with the most calls for the work type in the selected dates", () => {
   const day = Date.parse("2026-05-30T00:00:00Z");
   const nextDay = day + 86_400_000;

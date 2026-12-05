@@ -83,10 +83,12 @@ export interface Dashboard {
   savings: number;
   metadata_savings: number;
 }
+export function isWorkCategory(name: string) {
+  return name !== "Gateway only" && name !== "Awaiting analysis" && name !== "Not classified";
+}
 export function hasModelBreakdown(data: Dashboard) {
-  const coverage = ["Gateway only", "Awaiting analysis", "Not classified"];
   return data.totals.sessions > 0 && Object.keys(data.groups.models ?? {}).length > 0
-    && Object.keys(data.groups.work ?? {}).every((name) => coverage.includes(name));
+    && !Object.keys(data.groups.work ?? {}).some(isWorkCategory);
 }
 export interface MatchPage {
   data: { trace_id: string; trace_ref: string }[];

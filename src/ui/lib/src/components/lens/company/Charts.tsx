@@ -6,7 +6,7 @@ import { ArrowRight } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/tabs";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import { hasModelBreakdown } from "./types";
+import { hasModelBreakdown, isWorkCategory } from "./types";
 import type { Breakdown, Configuration, Dashboard, Dimension, Metrics, TopSession } from "./types";
 export const usd = (n: number) =>
   n.toLocaleString("en-US", {
@@ -33,6 +33,7 @@ const palette = [
   "#7389c7",
 ];
 const percent = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(1) + "%" : "—");
+const barWidth = (n: number, d: number) => d > 0 ? percent(n, d) : "0%";
 const dollars = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 const date = (t: number) =>
   new Date(t).toLocaleDateString(undefined, {
@@ -236,7 +237,7 @@ export function UsageCharts({
   navigate,
   onEdit,
 }: ChartProps) {
-  const [metric, setMetric] = useState<Metric>(data.totals.priced ? "spend" : "sessions"),
+  const [selectedMetric, setMetric] = useState<Metric | null>(null),
     [org, setOrg] = useState<"teams" | "users">(() => Object.keys(data.groups.teams ?? {}).some((t) => t !== "Unattributed") ? "teams" : "users"),
     [selectedDim, setWorkDim] = useQueryState("group_by", parseAsStringLiteral(["work", "models"] as const)),
     [paging, setPaging] = useState<{ key: string; offset: number; search: string } | null>(null);
@@ -248,6 +249,11 @@ export function UsageCharts({
     return counts;
   }, [data.user_teams]);
   const m = data.totals;
+  const work = data.groups.work ?? {};
+  const categories = Object.entries(work).filter(([name]) => isWorkCategory(name));
+  const categorizedSpend = categories.reduce((sum, [, row]) => sum + row.spend, 0);
+  const defaultSpend = categories.length ? categorizedSpend : m.spend;
+  const metric = selectedMetric ?? (defaultSpend > 0 ? "spend" : "sessions");
   const measure = (
     <Switch
       current={metric}
@@ -256,22 +262,14 @@ export function UsageCharts({
       options={{ spend: "Spend", tokens: "Tokens", sessions: "Sessions" }}
     />
   );
-  const workRows = Object.entries(data.groups.work ?? {}).sort(
-    (a, b) => value(b[1], metric) - value(a[1], metric),
-  );
-  const work = data.groups.work ?? {};
-  const coverageLabels = ["Gateway only", "Awaiting analysis", "Not classified"];
-  const categories = workRows.filter(([name]) => !coverageLabels.includes(name));
   const showModels = hasModelBreakdown(data);
   const workDim = selectedDim ?? (showModels ? "models" : "work");
-  const breakdownRows = showModels
-    ? Object.entries(data.groups.models ?? {}).sort((a, b) => value(b[1], metric) - value(a[1], metric))
-    : categories;
+  const breakdownRows = (showModels ? Object.entries(data.groups.models ?? {}) : categories)
+    .toSorted((a, b) => value(b[1], metric) - value(a[1], metric));
   const openBreakdown = () => {
     void setWorkDim(showModels ? "models" : "work");
     navigate("work");
   };
-  const categorizedSpend = categories.reduce((sum, [, row]) => sum + row.spend, 0);
   const categorizedSessions = categories.reduce((sum, [, row]) => sum + row.sessions, 0);
   const leadingCategory = categories.filter(([name]) => name !== "Other")
     .sort((a, b) => b[1].spend - a[1].spend || b[1].sessions - a[1].sessions)[0];
@@ -302,10 +300,14 @@ export function UsageCharts({
           {breakdownRows.slice(0, 6).map(([name, row], i) => {
             const drill = showModels ? () => onModel(name) : () => onWork(name);
             const Row = showModels && (row.traces === 0 || name === "Unattributed") ? "div" : "button";
-            return <Row key={name} className="eff-bar-row" onClick={Row === "button" ? drill : undefined}>
+            const amount = value(row, metric);
+            const display = metric === "spend" && !row.priced ? "Unpriced" : fmt(amount, metric);
+            const spoken = metric === "spend" ? display : counted(amount, metric === "tokens" ? "token" : "session");
+            return <Row key={name} className="eff-bar-row" onClick={Row === "button" ? drill : undefined}
+              aria-label={Row === "button" ? `${name}, ${spoken}` : undefined}>
               <span>{name}</span>
-              <span className="eff-bar"><i style={{ width: percent(value(row, metric), value(breakdownRows[0][1], metric)), background: palette[i] }} /></span>
-              <b>{fmt(value(row, metric), metric)}</b>
+              <span className="eff-bar"><i style={{ width: barWidth(amount, value(breakdownRows[0][1], metric)), background: palette[i] }} /></span>
+              <b>{display}</b>
             </Row>;
           })}
         </div>
@@ -387,12 +389,12 @@ export function UsageCharts({
                     <span className="eff-bar">
                       <i
                         style={{
-                          width: percent(value(r, metric), value(m, metric)),
+                          width: barWidth(value(r, metric), value(m, metric)),
                           background: full ? palette[i % palette.length] : palette[0],
                         }}
                       />
                     </span>
-                    {percent(value(r, metric), value(m, metric))}
+                    {metric === "spend" && !r.priced ? "—" : percent(value(r, metric), value(m, metric))}
                   </div>
                 </td>
                 <td>{r.sessions.toLocaleString()}</td>
@@ -520,7 +522,7 @@ export function UsageCharts({
         </section>
       )}
       <div className="eff-section">
-        <h3>Highest-spend sessions</h3>
+        <h3>{top && top.metrics.spend > 0 ? "Highest-spend sessions" : "Recorded sessions"}</h3>
         <LinkAction go={() => navigate("traces")}>Open traces</LinkAction>
       </div>
       <div className="lens-panel org-table-scroll">
