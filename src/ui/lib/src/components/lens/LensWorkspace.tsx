@@ -169,7 +169,7 @@ function DeveloperContent({
   const activeTab =
     requestedTab === "investigations"
       ? "findings"
-      : ["overview", "work", "opportunities", "signals"].includes(requestedTab)
+      : ["overview", "work", "insights", "opportunities", "signals"].includes(requestedTab)
         ? defaultTab
         : requestedTab;
   const agentScoped =

@@ -4,7 +4,7 @@ import { ArrowRight, PanelRight, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useLensApi } from "../../data/LensServices";
-import { useModelCostMap } from "../../../../hooks/useModelCostMap";
+import { useModelProviders } from "../../../../hooks/useModelProviders";
 import { ProviderLogo } from "../../../molecules/models/ProviderLogo";
 import { agoLabel } from "../../model/format";
 import { Button } from "../../../ui/button";
@@ -29,7 +29,7 @@ const LOGO = { sm: "size-3.5", md: "size-[18px]" } as const;
 
 export function ModelName({ model, size = "sm" }: { model: string; size?: keyof typeof LOGO }) {
   const api = useLensApi();
-  const { data: catalog } = useModelCostMap(api.scope !== "demo");
+  const { data: catalog } = useModelProviders(api.scope !== "demo");
   if (!model) return null;
   const provider = providerOf(model, catalog ?? {});
   return (

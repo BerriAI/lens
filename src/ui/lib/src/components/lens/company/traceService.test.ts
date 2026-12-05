@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TracesApi } from "../traces/api";
 import { companyTraces } from "./traceService";
-import { companyDemo, demoDashboard } from "./demo";
+import { companyDemo, demoDashboard, demoRun, demoSummary } from "./demo";
 import { defaultConfig } from "./types";
 
 const network = vi.fn<typeof fetch>();
@@ -15,6 +15,55 @@ const requested = () => network.mock.calls.map(([input]) => new URL(String(input
 beforeEach(() => {
   vi.stubGlobal("fetch", network);
   network.mockReset();
+});
+
+it.each([null, "work:Support"])("includes internal runs on request and preserves the agent for %s", async (match) => {
+  const data = [
+    { trace_id: "chat", agent: "support", internal: false },
+    { trace_id: "startup", agent: "support", internal: true },
+    { trace_id: "research", agent: "research", internal: false },
+  ];
+  network.mockImplementation(async (input) => {
+    const query = new URL(String(input), "http://lens.test").searchParams;
+    const runs = data.filter((run) =>
+      (!query.get("agent") || query.get("agent") === run.agent) &&
+      (query.get("include_internal") === "true" || !run.internal),
+    );
+    return reply({ data: runs, summaries: runs, next_cursor: null });
+  });
+  const api = companyTraces(base, "token", { ...period, match }, null, defaultConfig);
+  const list = async (includeInternal: boolean) =>
+    (await api.list(window, { agent: "support", includeInternal, sort: "start" })).data.map((r) => r.trace_id);
+  expect(await list(false)).toEqual(["chat"]);
+  expect(await list(true)).toEqual(["chat", "startup"]);
+});
+
+it("filters sample drilldowns by agent and internal runs before pagination", async () => {
+  const now = Date.parse("2026-05-30T12:00:00Z");
+  const [entry] = companyDemo(now);
+  const normal = { ...entry, id: "model", team: "Engineering" };
+  const startup = { ...normal, id: "startup", tools: 0, metrics: { ...normal.metrics, calls: 0 } };
+  const other = Array.from({ length: 55 }, (_, i) => ({ ...normal, id: String(i), team: "Operations" }));
+  const rows = [...other, normal, startup];
+  const match = "work:Support";
+  const index = { matches: { [match]: rows.map((row) => row.id) }, scores: {} };
+  const api = companyTraces(base, "token", { ...period, scope: "all", match }, { rows, index }, defaultConfig);
+  const list = (includeInternal: boolean) =>
+    api.list({ startMs: 0, endMs: now + 1 }, { agent: "Codex", includeInternal, sort: "start" });
+  const page = await list(false);
+  expect(page.data.map((row) => row.trace_id)).toEqual(["model"]);
+  expect(page.next_cursor).toBeNull();
+  expect((await list(true)).data.map((row) => row.trace_id)).toEqual(["model", "startup"]);
+});
+
+it("recognizes existing trace history when the workspace has only internal runs", async () => {
+  network.mockImplementation(async (input) => {
+    const showInternal = new URL(String(input), "http://lens.test").searchParams.get("include_internal") === "true";
+    return reply({ data: showInternal ? [{ trace_id: "startup" }] : [], next_cursor: null });
+  });
+  const api = companyTraces(base, "token", { ...period, match: null }, null, defaultConfig);
+  expect((await api.list(window, { agent: "", includeInternal: false, sort: "start" })).data).toEqual([]);
+  expect(await api.anyRecorded()).toBe(true);
 });
 
 it("lists a filtered view from the server's matches and skips traces that can no longer be read", async () => {
@@ -43,8 +92,22 @@ it("lists a filtered view from the server's matches and skips traces that can no
     start: "2026-05-01",
     end: "2026-05-30",
     match: "signal:tool-errors",
+    summaries: "true",
   });
   expect(requested().some((url) => url.pathname.endsWith("/v1/traces"))).toBe(false);
+});
+
+it("opens a Work drill-down from the summaries returned with its matches", async () => {
+  const summary = { trace_id: "kept", trace_ref: "REF-KEPT", name: "Fix build", llm_calls: 3 };
+  network.mockResolvedValueOnce(reply({
+    data: [{ trace_id: "kept", trace_ref: "REF-KEPT" }],
+    summaries: [summary],
+    next_cursor: "50",
+  }));
+  const api = companyTraces(base, "token", { ...period, match: "work:Debugging" }, null, defaultConfig);
+
+  await expect(api.list(window, { sort: "start" })).resolves.toEqual({ data: [summary], next_cursor: "50" });
+  expect(network).toHaveBeenCalledOnce();
 });
 
 it.each([403, 503])("keeps the filtered page retryable when a trace read returns %i", async (status) => {
@@ -83,7 +146,9 @@ it.each(["50", "49", "invalid"])("rejects a match cursor that cannot advance fro
 
 it("reads signal flags for the listed traces from the server", async () => {
   network.mockImplementation(async () => reply({ "REF-A": { "tool-errors": 1 } }));
-  const api = companyTraces(base, "token", { ...period, match: null }, null, defaultConfig);
+  const api = companyTraces(base, "token", { ...period, match: null }, null, { ...defaultConfig,
+    signals: [{ id: "tool-errors", name: "Repeated step errors", kind: "metadata", field: "tool_errors", minimum: 2 }],
+  });
 
   const signals = await api.signals([
     { trace_id: "a", trace_ref: "REF-A" },
@@ -130,4 +195,22 @@ it("counts only metadata opportunities in demo savings when no model is configur
 
   expect(Object.keys(dashboard.opportunities).every((id) => ["cache", "pages", "failures"].includes(id))).toBe(true);
   expect(dashboard.metadata_savings).toBe(dashboard.savings);
+});
+
+it("opens a busy company trace with unique steps and lists its recorded reply and end time", () => {
+  const now = Date.parse("2026-05-30T12:00:00Z");
+  const busy = companyDemo(now).reduce((a, b) => (a.metrics.calls > b.metrics.calls ? a : b));
+  const { trace, details } = demoRun(busy);
+  const summary = demoSummary(busy);
+  const ids = new Set(trace.spans.map((s) => s.span_id));
+  expect(ids.size).toBe(summary.span_count);
+  expect(
+    trace.spans.every(
+      (s) => s.parent_span_id === null || (s.parent_span_id !== s.span_id && ids.has(s.parent_span_id)),
+    ),
+  ).toBe(true);
+  expect(details.map((s) => s.span_id)).toEqual(trace.spans.map((s) => s.span_id));
+  const reply = details.findLast((s) => trace.spans.find((p) => p.span_id === s.span_id)?.type === "llm")!;
+  expect(summary.output_preview).toBe(JSON.parse(reply.output)[0].content);
+  expect(Date.parse(summary.last_activity_time!)).toBe(Date.parse(summary.start_time) + summary.duration_ms);
 });

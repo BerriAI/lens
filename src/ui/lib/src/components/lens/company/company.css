@@ -38,6 +38,7 @@
   gap: 8px;
 }
 .eff-panelhead {
+  flex-wrap: wrap;
   padding: 14px 16px 3px;
 }
 .eff-section {
@@ -65,7 +66,7 @@
 }
 .eff-daily text {
   font:
-    9px Inter,
+    11px Inter,
     sans-serif;
   fill: var(--muted-foreground);
 }
@@ -73,7 +74,7 @@
   display: grid;
   gap: 9px;
 }
-.eff-bars button {
+.eff-bar-row {
   display: grid;
   grid-template-columns: minmax(85px, 1fr) minmax(50px, 1fr) 60px;
   gap: 8px;
@@ -81,6 +82,8 @@
   text-align: left;
   width: 100%;
   font-size: 12px;
+}
+button.eff-bar-row {
   cursor: pointer;
 }
 .eff-bar {
@@ -220,5 +223,18 @@ button.org-picker:hover,
 .eff-switch [data-slot="tabs-list"] {
   flex-direction: row;
   height: 2rem;
+  min-height: 2rem;
+}
+
+.lens-company-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  max-width: 100%;
+}
+.lens-company-controls .org-picker {
+  width: auto;
+  max-width: 14rem;
   min-height: 2rem;
 }

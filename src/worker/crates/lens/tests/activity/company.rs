@@ -1,6 +1,6 @@
 use super::support::{ADMIN, Database, Server, database, delegated};
 use lens_contract::auth::{Identity, Role};
-use litellm_lens::{SourceReader, company, gateway::Models};
+use litellm_lens::{company, gateway::Models};
 use litellm_storage_clickhouse::{Parameter, execute_read, execute_statement};
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ fn reference(trace: &str) -> String {
         .collect()
 }
 
-fn span(trace: &str, user: &str, at: &str, id: u8, extra: Value) -> Value {
+pub(super) fn span(trace: &str, user: &str, at: &str, id: u8, extra: Value) -> Value {
     let mut row = json!({
         "Timestamp": at, "TraceId": trace, "SpanId": format!("{id:016x}"),
         "ParentSpanId": if id == 0 { String::new() } else { format!("{:016x}", 0) },
@@ -31,7 +31,7 @@ fn span(trace: &str, user: &str, at: &str, id: u8, extra: Value) -> Value {
     row
 }
 
-async fn insert(database: &Database, table: &str, rows: &[Value]) {
+pub(super) async fn insert(database: &Database, table: &str, rows: &[Value]) {
     let storage = &database.state.storage;
     let body: Vec<String> = rows.iter().map(Value::to_string).collect();
     execute_statement(
@@ -65,7 +65,7 @@ async fn analyzed(database: &Database) -> Vec<Value> {
         .clone()
 }
 
-async fn read(server: &Server, credential: &str, path: &str) -> (u16, Value) {
+pub(super) async fn read(server: &Server, credential: &str, path: &str) -> (u16, Value) {
     let response = server
         .client
         .get(server.url.join(path).unwrap())
@@ -79,10 +79,35 @@ async fn read(server: &Server, credential: &str, path: &str) -> (u16, Value) {
 
 #[rstest]
 #[tokio::test]
+async fn populated_gateway_opens_first_use_before_an_experience_is_chosen(
+    #[future(awt)] database: Database,
+) {
+    let at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    insert(
+        &database,
+        "otel_traces",
+        &[span(OWNED, "owner", &at, 0, json!({}))],
+    )
+    .await;
+    insert(
+        &database,
+        "spend_logs",
+        &[json!({
+            "request_id":"example", "response_id":"example", "start_time":at, "end_time":at
+        })],
+    )
+    .await;
+    company::initialize(&database.sessions).await.unwrap();
+    let server = database.serve(false).await;
+    let (status, experience) = read(&server, ADMIN, "/lens/workspace/experience").await;
+    assert_eq!(status, 200);
+    assert_eq!(experience["mode"], "unconfigured");
+}
+
+#[rstest]
+#[tokio::test]
 async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] database: Database) {
-    company::initialize(&database.sessions, &SourceReader(database.state.clone()))
-        .await
-        .unwrap();
+    company::initialize(&database.sessions).await.unwrap();
     let server = database.serve(false).await;
     let (_, experience) = read(&server, ADMIN, "/lens/workspace/experience").await;
     let enabled = server
@@ -95,6 +120,19 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         .unwrap();
     assert_eq!(enabled.status(), 204);
 
+    let (_, initial) = read(&server, ADMIN, "/lens/company/config").await;
+    assert_eq!(initial["config"]["signals"], json!([]));
+    let mut config = initial["config"].clone();
+    config["signals"] = json!([{"id":"tool-errors","name":"Repeated step errors","kind":"metadata","field":"tool_errors","minimum":2}]);
+    let saved = server
+        .client
+        .put(server.url.join("/lens/company/config").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&json!({"revision":initial["revision"],"config":config}))
+        .send()
+        .await
+        .unwrap();
+    assert!(saved.status().is_success());
     let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
     let at = |second: u8| format!("{day} 12:00:{second:02}");
     let llm = |response: &str, input: Value| json!({"SpanAttributes":{"gen_ai.operation.name":"chat","gen_ai.response.id":response},"Input":input.to_string()});
@@ -156,6 +194,7 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
 
     let worker = tokio::spawn(
         company::CompanyWorker {
+            wake: Default::default(),
             state: database.state.clone(),
             store: database.sessions.clone(),
             models: Models::new(Vec::new(), Vec::new(), None, None).unwrap(),
@@ -212,6 +251,45 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         team_id: Some("engineering".into()),
         ..Default::default()
     });
+    let overview = format!("/lens/company/dashboard?{range}&work_models=false");
+    let (status, lighter) = read(&server, ADMIN, &overview).await;
+    assert_eq!(status, 200);
+    let mut expected = usage.clone();
+    expected["work_top_models"] = json!({});
+    assert_eq!(lighter, expected);
+    let work_models = format!("/lens/company/work-models?{range}");
+    assert_eq!(
+        read(&server, ADMIN, &work_models).await,
+        (200, usage["work_top_models"].clone())
+    );
+    let breakdown = format!("/lens/company/breakdown?{range}");
+    let own_models = json!({"rows":[{
+        "kind":"model","name":"example-small","traces":0,"responses":1,"priced":1,"spend":1,"tokens":0
+    }]});
+    assert_eq!(
+        read(&server, &colleague, &breakdown).await,
+        (200, own_models)
+    );
+    assert_eq!(
+        read(&server, &colleague, &format!("{breakdown}&scope=all"))
+            .await
+            .0,
+        403
+    );
+    let insight =
+        format!("/lens/company/matches?{range}&match=opportunity:failures&summaries=true");
+    let (status, evidence) = read(&server, ADMIN, &format!("{insight}&scope=user:owner")).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        evidence["data"],
+        json!([{"trace_id":OWNED,"trace_ref":owned}])
+    );
+    assert_eq!(evidence["summaries"][0]["trace_ref"], owned);
+    assert_eq!(evidence["next_cursor"], Value::Null);
+    assert_eq!(
+        read(&server, &colleague, &insight).await,
+        (200, json!({"data":[],"summaries":[],"next_cursor":null}))
+    );
     let matches = format!("/lens/company/matches?{range}&match=signal:tool-errors");
     assert_eq!(
         read(&server, ADMIN, &matches).await,
@@ -224,6 +302,29 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         read(&server, &colleague, &matches).await,
         (200, json!({"data":[],"next_cursor":null}))
     );
+    let summary_path = format!("{matches}&summaries=true");
+    let (status, page) = read(&server, ADMIN, &summary_path).await;
+    assert_eq!(status, 200);
+    let summary = &page["summaries"][0];
+    assert_eq!(summary["trace_ref"], owned);
+    assert_eq!(summary["name"], "fixture");
+    let detail = database
+        .state
+        .storage
+        .read(
+            serde_json::from_value(json!({
+                "operation":"trace","scope":{"all_teams":1,"user_id":"","team_ids":[]},
+                "trace_id":OWNED,"trace_ref":owned
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(detail["summary"]["trace_ref"], owned);
+    assert_eq!(summary, &detail["summary"]);
+    let (status, own_page) = read(&server, &colleague, &summary_path).await;
+    assert_eq!(status, 200);
+    assert_eq!(own_page["summaries"], json!([]));
     let flags = format!("/lens/company/flags?{range}&refs={owned},{unbilled}");
     assert_eq!(
         read(&server, ADMIN, &flags).await,
@@ -236,6 +337,191 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         read(&server, &colleague, &flags).await,
         (200, json!({unbilled:{}}))
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn drilldowns_filter_before_paging_and_sort_by_the_requested_time(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let mut spans = Vec::new();
+    let mut bills = Vec::new();
+    for i in 0..55 {
+        let id = format!("{i:032x}");
+        let minute = match i {
+            0 => 1,
+            1 => 2,
+            _ => 3,
+        };
+        let at = format!("{day} 12:{minute:02}:00");
+        spans.push(span(
+            &id,
+            "owner",
+            &at,
+            0,
+            json!({
+                "AgentName":if i==2 {"other"} else {"support"},
+                "ObservationType":if i<3 {"llm"} else {"chain"},
+                "Duration":if i==0 {240_000_000_000_u64} else {1_000_000_000},
+                "Model":"example-model",
+            }),
+        ));
+        bills.push(json!({
+            "request_id":id,"response_id":id,"trace_id":id,"team_id":"engineering","api_key":"key",
+            "user":"owner","start_time":at,"end_time":at,"model":"example-model","spend":0.5,"status":"failure"
+        }));
+    }
+    insert(&database, "otel_traces", &spans).await;
+    insert(&database, "spend_logs", &bills).await;
+    for selection in [
+        "model:example-model",
+        "work:Awaiting%20analysis",
+        "opportunity:failures",
+    ] {
+        let path = format!(
+            "/lens/company/matches?start={day}&end={day}&scope=user:owner&match={selection}&agent=support"
+        );
+        for (sort, expected) in [("start", [1, 0]), ("last_activity", [0, 1])] {
+            let (status, page) = read(
+                &server,
+                ADMIN,
+                &format!("{path}&include_internal=false&sort={sort}"),
+            )
+            .await;
+            assert_eq!(status, 200, "{selection}: {page}");
+            assert_eq!(
+                page["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["trace_id"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                expected.map(|i| format!("{i:032x}")),
+                "{selection}/{sort}"
+            );
+            assert!(page["next_cursor"].is_null());
+        }
+        let (_, page) = read(&server, ADMIN, &format!("{path}&include_internal=true")).await;
+        assert_eq!(page["next_cursor"], "50", "{selection}: {page}");
+    }
+}
+
+#[rstest]
+#[tokio::test]
+async fn model_drilldown_uses_corrected_billing_then_falls_back_to_unbilled_traces(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let at = format!("{day} 12:00:00");
+    let linked = "cccccccccccccccccccccccccccccccc";
+    let captured = |id, model, response| {
+        span(
+            id,
+            "owner",
+            &at,
+            1,
+            json!({
+                "SpanAttributes":{"gen_ai.operation.name":"chat","gen_ai.request.model":model,"gen_ai.response.id":response}
+            }),
+        )
+    };
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            captured(OWNED, "wanted", "corrected-response"),
+            captured(UNBILLED, "wanted", "no-bill"),
+            captured(linked, "different", "linked-response"),
+        ],
+    )
+    .await;
+    let bill = |request, response, trace_id, model, second| {
+        json!({
+            "request_id":request, "response_id":response, "trace_id":trace_id, "team_id":"engineering",
+            "api_key":"key","user":"owner","start_time":at,"end_time":format!("{day} 12:00:{second:02}"),"model":model
+        })
+    };
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            bill("corrected", "corrected-response", OWNED, "wanted", 1),
+            bill("corrected", "corrected-response", OWNED, "different", 2),
+            bill("linked", "linked-response", "", "wanted", 1),
+        ],
+    )
+    .await;
+    let path =
+        format!("/lens/company/matches?start={day}&end={day}&match=model:wanted&scope=user:owner");
+    let (status, page) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    let mut ids: Vec<_> = page["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["trace_id"].as_str().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [UNBILLED, linked]);
+    assert_eq!(page["next_cursor"], Value::Null);
+    let (_, dashboard) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/company/dashboard?start={day}&end={day}&scope=user:owner"),
+    )
+    .await;
+    assert_eq!(
+        dashboard["groups"]["models"]["wanted"]["traces"],
+        json!(ids.len())
+    );
+    let (status, listed) = read(&server, ADMIN, &format!("{path}&summaries=true")).await;
+    assert_eq!(status, 200);
+    let references = |rows: &Value| -> Vec<Value> {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["trace_ref"].clone())
+            .collect()
+    };
+    assert_eq!(references(&listed["summaries"]), references(&page["data"]));
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_work_drilldown_includes_an_older_trace_only_with_usage_in_the_period(
+    #[future(awt)] database: Database,
+) {
+    company::initialize(&database.sessions).await.unwrap();
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let before = format!("{} 23:59:59", day.pred_opt().unwrap());
+    let after = format!("{day} 00:05:00");
+    let newer = "cccccccccccccccccccccccccccccccc";
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &before, 0, json!({})),
+            span(OWNED, "owner", &after, 1, json!({})),
+            span(UNBILLED, "owner", &before, 0, json!({})),
+            span(UNBILLED, "owner", &after, 1, json!({})),
+            span(newer, "owner", &after, 0, json!({})),
+        ],
+    )
+    .await;
+    insert(&database, "spend_logs", &[json!({"request_id":"one","response_id":"one","team_id":"engineering","api_key":"key","user":"owner","trace_id":OWNED,"start_time":after,"model":"example","spend":0.5})]).await;
+    let path =
+        format!("/lens/company/matches?start={day}&end={day}&match=work:Awaiting%20analysis");
+    let (status, result) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        result["data"],
+        json!([{"trace_id":newer,"trace_ref":reference(newer)}, {"trace_id":OWNED,"trace_ref":reference(OWNED)}])
+    );
+    assert_eq!(result["next_cursor"], Value::Null);
 }
 
 #[rstest]
@@ -363,6 +649,115 @@ async fn company_ranks_each_recorded_model_configuration_separately(
 }
 
 #[rstest]
+#[case::gateway_and_traces("", json!([
+    {"value":"team:engineering","label":"engineering","caption":""},
+    {"value":"team:finance","label":"finance","caption":""},
+    {"value":"user:analyst","label":"analyst","caption":"finance"},
+    {"value":"user:owner","label":"owner","caption":"engineering"}
+]))]
+#[case::traces_only("&gateway=false", json!([
+    {"value":"team:engineering","label":"engineering","caption":""},
+    {"value":"user:owner","label":"owner","caption":"engineering"}
+]))]
+#[case::search_by_team("&search=FINAN", json!([
+    {"value":"team:finance","label":"finance","caption":""},
+    {"value":"user:analyst","label":"analyst","caption":"finance"}
+]))]
+#[tokio::test]
+async fn admins_find_scopes_in_the_period_without_usage_totals(
+    #[future(awt)] database: Database,
+    #[case] filter: &str,
+    #[case] expected: Value,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let earlier = day - chrono::Days::new(3);
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &format!("{day} 12:00:00"), 0, json!({})),
+            span(UNBILLED, "owner", &format!("{day} 12:00:00"), 0, json!({})),
+            span(
+                UNBILLED,
+                "colleague",
+                &format!("{day} 12:00:01"),
+                1,
+                json!({}),
+            ),
+            span(
+                "ffffffffffffffffffffffffffffffff",
+                "former",
+                &format!("{earlier} 12:00:00"),
+                0,
+                json!({"TeamId":"retired"}),
+            ),
+        ],
+    )
+    .await;
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            json!({"request_id":"gateway","response_id":"gateway","team_id":"finance","api_key":"key","user":"analyst","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"internal","response_id":"internal","team_id":"lens","api_key":"key","user":"judge","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5,"request_tags":["litellm-lens-analysis"]}),
+            json!({"request_id":"old","response_id":"old","team_id":"retired","api_key":"key","user":"former","start_time":format!("{earlier} 09:00:00"),"model":"example","spend":0.5}),
+        ],
+    )
+    .await;
+    let path = format!("/lens/admin/company/directory?start={day}&end={day}{filter}");
+
+    let (status, options) = read(&server, ADMIN, &path).await;
+
+    assert_eq!((status, options), (200, expected));
+    let member = delegated(Identity {
+        user_id: Some("owner".into()),
+        user_role: Role::InternalUser,
+        team_id: Some("engineering".into()),
+        ..Default::default()
+    });
+    assert_eq!(read(&server, &member, &path).await.0, 403);
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_directory_page_is_capped_per_kind(#[future(awt)] database: Database) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let rows: Vec<Value> = (0..150)
+        .map(|n| json!({"request_id":format!("r{n}"),"response_id":format!("r{n}"),"team_id":format!("team-{n:03}"),"api_key":"key","user":format!("user-{n:03}"),"start_time":format!("{day} 09:00:00"),"model":"example","spend":0.1}))
+        .collect();
+    insert(&database, "spend_logs", &rows).await;
+
+    let (_, options) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/admin/company/directory?start={day}&end={day}"),
+    )
+    .await;
+    let (_, narrowed) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/admin/company/directory?start={day}&end={day}&search=user-149"),
+    )
+    .await;
+
+    let count = |kind: &str| {
+        options
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|option| option["value"].as_str().unwrap().starts_with(kind))
+            .count()
+    };
+    assert_eq!((count("team:"), count("user:")), (101, 101));
+    assert_eq!(
+        narrowed,
+        json!([{"value":"user:user-149","label":"user-149","caption":"team-149"}])
+    );
+}
+
+#[rstest]
 #[case::unknown_filter("/lens/company/matches?match=team:engineering", 400)]
 #[case::missing_filter("/lens/company/matches", 400)]
 #[case::malformed_reference("/lens/company/flags?refs=not-a-reference", 400)]
@@ -378,4 +773,599 @@ async fn company_reads_reject_invalid_requests(
 ) {
     let server = database.serve(false).await;
     assert_eq!(read(&server, ADMIN, path).await.0, expected);
+}
+
+#[rstest]
+#[tokio::test]
+async fn provider_cooldown_survives_restart_and_preserves_finished_work(
+    #[future(awt)] database: Database,
+) {
+    use lens_decisions::{Deployment, Provider, Secret};
+    use lens_server::models::ModelCatalog;
+    use litellm_storage_clickhouse::state::Change;
+    use std::sync::{Arc, Mutex};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
+
+    let provider = MockServer::start().await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    Mock::given(method("POST"))
+        .respond_with(move |_: &Request| {
+            let mut times = observed.lock().unwrap();
+            times.push(std::time::Instant::now());
+            if times.len() == 2 {
+                ResponseTemplate::new(429).insert_header("llm_provider-retry-after", "2")
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({"answers":{
+                    "work":{"type":"choice","choice":"Debugging","confidence":1.0},
+                    "routine":{"type":"noul","noul":0.2},"offline":{"type":"noul","noul":0.1}
+                }}))
+            }
+        })
+        .mount(&provider)
+        .await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path("/model_group/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[
+            {"model_group":"vector","mode":"embedding"},
+            {"model_group":"writer","mode":"chat","input_cost_per_token":0.0,"output_cost_per_token":0.0,"max_output_tokens":8192}
+        ]})))
+        .mount(&provider)
+        .await;
+    let models = Models::new(
+        vec![],
+        vec![Deployment {
+            name: "judge".into(),
+            model: "typesafe/jev-latest".into(),
+            provider: Provider::Typesafe,
+            max_input_tokens: None,
+            api_base: Some(provider.uri().parse().unwrap()),
+            api_key: Some(Secret::new("synthetic-test-key")),
+        }],
+        None,
+        Some(
+            litellm_lens::gateway::GatewayConfig::new(&provider.uri(), "synthetic-test-key".into())
+                .unwrap(),
+        ),
+    )
+    .unwrap();
+    assert!(models.refresh().await.connected);
+    let server = database
+        .serve_with_gateway(false, Vec::new(), models.clone())
+        .await;
+    let recent = chrono::Utc::now() - chrono::Duration::minutes(5);
+    let day = recent.date_naive();
+    let at = recent.format("%Y-%m-%d %H:%M:%S").to_string();
+    let traces: Vec<_> = (1..=5)
+        .map(|n| {
+            span(
+                &format!("{n:032x}"),
+                "owner",
+                &at,
+                0,
+                json!({"Input":"Inspect the failing tests"}),
+            )
+        })
+        .collect();
+    insert(&database, "otel_traces", &traces).await;
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read(company::POLICY).await.unwrap(),
+            value: json!({"mode":"company","company_since_ms":0}),
+        }])
+        .await
+        .unwrap();
+    let (_, initial) = read(&server, ADMIN, "/lens/company/config").await;
+    let saved = server.client.put(server.url.join("/lens/company/config").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&json!({"return_config":true,"analyze_recent":true,"revision":initial["revision"],"config":{
+            "model":"judge","embedding_model":"vector","efficient_model":"writer","smart_model":"writer",
+            "categories":["Debugging"],"signals":[]
+        }}))
+        .send().await.unwrap();
+    assert_eq!(saved.status(), 200);
+    let confirmed: Value = saved.json().await.unwrap();
+    let (_, saved) = read(&server, ADMIN, "/lens/company/config").await;
+    assert_eq!(confirmed["revision"], saved["revision"]);
+    assert_eq!(confirmed["config"], saved["config"]);
+    assert_eq!(confirmed["recent_sample"], json!({"size":5,"processed":0}));
+    assert_eq!(saved["recent_sample"]["size"], 5);
+    let service = company::CompanyWorker {
+        wake: Default::default(),
+        models,
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+    };
+    let first = tokio::spawn(service.clone().serve());
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let (_, config) = read(&server, ADMIN, "/lens/company/config").await;
+            if config["analysis_pause"]["reason"] == "rate_limited" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap();
+    first.abort();
+    let _ = first.await;
+    let (_, summary) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/company/breakdown?start={day}&end={day}"),
+    )
+    .await;
+    assert_eq!(summary["rows"][0]["traces"], 2);
+    assert_eq!(summary["rows"][0]["name"], "Debugging");
+    let latest = summary["rows"][0]["latest"].as_array().unwrap();
+    assert_eq!(latest[1], reference(latest[0].as_str().unwrap()));
+    let replacement = tokio::spawn(service.clone().serve());
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if analyzed(&database).await.len() == 5
+                && database
+                    .sessions
+                    .read("company/worker")
+                    .await
+                    .unwrap()
+                    .value
+                    .is_null()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    replacement.abort();
+    let _ = replacement.await;
+    let (_, config) = read(&server, ADMIN, "/lens/company/config").await;
+    assert!(config["analysis_pause"].is_null());
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(
+                OWNED,
+                "owner",
+                &format!("{} 12:00:00", day.pred_opt().unwrap()),
+                0,
+                json!({"Input":"Review a second failure"}),
+            ),
+            span(
+                &format!("{:032x}", 1),
+                "owner",
+                &(recent + chrono::Duration::minutes(1))
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string(),
+                1,
+                json!({"Input":"Continue investigating"}),
+            ),
+        ],
+    )
+    .await;
+    let restart = tokio::spawn(service.serve());
+    tokio::time::timeout(Duration::from_secs(12), async {
+        while analyzed(&database).await.len() != 6 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    restart.abort();
+    let _ = restart.await;
+    let times = calls.lock().unwrap();
+    assert_eq!(times.len(), 7);
+    assert!(times[3].duration_since(times[1]) >= Duration::from_secs(2));
+}
+
+fn rounded(value: &Value) -> Value {
+    match value {
+        Value::Number(number) if number.is_f64() => {
+            json!((number.as_f64().unwrap() * 1e9).round() / 1e9)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(rounded).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .filter(|(key, _)| *key != "exact")
+                .map(|(key, value)| (key.clone(), rounded(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+const SHARED: &str = "cccccccccccccccccccccccccccccccc";
+const OVERNIGHT: &str = "dddddddddddddddddddddddddddddddd";
+
+#[rstest]
+#[tokio::test]
+async fn model_breakdown_replaces_the_preview_before_session_counts_finish(
+    #[future(awt)] database: Database,
+) {
+    use litellm_storage_clickhouse::state::Change;
+
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive();
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read(company::POLICY).await.unwrap(),
+            value: json!({"mode":"company","company_since_ms":0}),
+        }])
+        .await
+        .unwrap();
+    let storage = &database.state.storage;
+    execute_statement(
+        &storage.client,
+        storage.config.storage().writer(),
+        &format!("INSERT INTO `{}`.spend_logs (request_id, start_time, end_time, model, user, prompt_tokens, completion_tokens)
+            SELECT toString(number), toDateTime('{day}'), toDateTime('{day}'), toString(number%8), if(number=2001,'other','owner'), 4, 3 FROM numbers(2002)",
+            storage.config.storage().database()),
+        Duration::from_secs(10),
+    ).await.unwrap();
+    let path = format!("/lens/company/breakdown?start={day}&end={day}&scope=user:owner");
+    let (status, preview) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert_eq!(preview["sample_size"], 2000);
+    assert!(preview.get("billing").is_none());
+
+    execute_statement(
+        &storage.client,
+        storage.config.storage().writer(),
+        &format!("ALTER TABLE `{}`.lens_company_usage_stage ADD CONSTRAINT interrupt_sessions CHECK Derived=0", storage.config.storage().database()),
+        Duration::from_secs(10),
+    ).await.unwrap();
+    let worker = company::UsageWorker {
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+        refresh: Duration::ZERO,
+        owner: "rollup-test".into(),
+        bucket_sessions: 1000,
+    };
+    assert!(worker.settle().await.is_err());
+    let (status, complete) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert!(complete.get("sample_size").is_none());
+    assert_eq!(complete["rows"].as_array().unwrap().len(), 6);
+    assert_eq!(complete["rows"][0]["responses"], 251);
+    assert_eq!(complete["billing"]["responses"], 2001);
+    assert_eq!(complete["billing"]["tokens"], 2001 * 7);
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_failed_session_count_resumes_without_rewriting_the_day(
+    #[future(awt)] database: Database,
+) {
+    use litellm_storage_clickhouse::state::Change;
+
+    let server = database.serve(false).await;
+    let today = chrono::Utc::now().date_naive();
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read(company::POLICY).await.unwrap(),
+            value: json!({"mode":"company","company_since_ms":0}),
+        }])
+        .await
+        .unwrap();
+    insert(
+        &database,
+        "spend_logs",
+        &[json!({"request_id":"example","response_id":"example","user":"person","start_time":format!("{today} 00:00:00")})],
+    )
+    .await;
+    let storage = &database.state.storage;
+    let stage = format!(
+        "`{}`.lens_company_usage_stage",
+        storage.config.storage().database()
+    );
+    let alter = async |clause: &str| {
+        execute_statement(
+            &storage.client,
+            storage.config.storage().writer(),
+            &format!("ALTER TABLE {stage} {clause}"),
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap()
+    };
+    let worker = company::UsageWorker {
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+        refresh: Duration::ZERO,
+        owner: "example-worker".into(),
+        bucket_sessions: 1000,
+    };
+    alter("ADD CONSTRAINT interrupt CHECK Derived=0").await;
+    assert!(worker.settle().await.is_err());
+
+    alter("DROP CONSTRAINT interrupt, ADD CONSTRAINT preserve_finished_day CHECK Derived=1").await;
+    worker.settle().await.unwrap();
+    let (status, result) = read(&server, ADMIN, "/lens/company/dashboard?days=1").await;
+    assert_eq!(status, 200);
+    assert_eq!(result["exact"]["source"], "rollup");
+    assert_eq!(result["totals"]["calls"], 1);
+    assert_eq!(result["totals"]["sessions"], 1);
+}
+
+#[rstest]
+#[case::everyone("")]
+#[case::latest_day_only("&days=1")]
+#[case::one_team("&scope=team:engineering")]
+#[case::user_with_a_shared_trace("&scope=user:owner")]
+#[case::user_with_a_gateway_session_across_days("&scope=user:colleague")]
+#[tokio::test]
+async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
+    #[future(awt)] database: Database,
+    #[case] filter: &str,
+) {
+    use litellm_storage_clickhouse::state::Change;
+
+    let server = database.serve(false).await;
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read(company::POLICY).await.unwrap(),
+            value: json!({"mode":"company","company_since_ms":0}),
+        }])
+        .await
+        .unwrap();
+    let today = chrono::Utc::now().date_naive();
+    let (earlier, later) = (today - chrono::Days::new(2), today - chrono::Days::new(1));
+    let llm = |response: &str| json!({"SpanAttributes":{"gen_ai.operation.name":"chat","gen_ai.response.id":response}});
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &format!("{later} 12:00:00"), 0, json!({})),
+            span(
+                OWNED,
+                "owner",
+                &format!("{later} 12:00:01"),
+                1,
+                llm("traced"),
+            ),
+            span(
+                OWNED,
+                "owner",
+                &format!("{later} 12:00:02"),
+                2,
+                llm("linked-by-response"),
+            ),
+            span(
+                SHARED,
+                "owner",
+                &format!("{later} 13:00:00"),
+                0,
+                llm("shared-owner"),
+            ),
+            span(
+                SHARED,
+                "colleague",
+                &format!("{later} 13:00:01"),
+                1,
+                llm("shared-colleague"),
+            ),
+            span(
+                OVERNIGHT,
+                "owner",
+                &format!("{earlier} 23:59:58"),
+                0,
+                llm("before-midnight"),
+            ),
+            span(
+                OVERNIGHT,
+                "owner",
+                &format!("{later} 00:00:02"),
+                1,
+                llm("after-midnight"),
+            ),
+            span(
+                UNBILLED,
+                "colleague",
+                &format!("{later} 14:00:00"),
+                0,
+                json!({}),
+            ),
+        ],
+    )
+    .await;
+    let spend = |request: &str, user: &str, trace: &str, at: String, extra: Value| {
+        let mut row = json!({"request_id":request,"response_id":request,"team_id":"engineering","api_key":"key","user":user,
+            "trace_id":trace,"start_time":at,"end_time":at,"spend":0.125,"prompt_tokens":100,"completion_tokens":10,
+            "model":"example-small","status":"success"});
+        row.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        row
+    };
+    let noon = format!("{later} 12:00:01");
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            spend("traced", "owner", OWNED, noon.clone(), json!({"spend":9.0})),
+            spend(
+                "traced",
+                "owner",
+                OWNED,
+                noon.clone(),
+                json!({"spend":0.5,"end_time":format!("{later} 12:00:05")}),
+            ),
+            spend(
+                "linked-by-response",
+                "owner",
+                "",
+                noon.clone(),
+                json!({"status":"failure"}),
+            ),
+            spend(
+                "shared-owner",
+                "owner",
+                SHARED,
+                format!("{later} 13:00:00"),
+                json!({}),
+            ),
+            spend(
+                "shared-colleague",
+                "colleague",
+                SHARED,
+                format!("{later} 13:00:01"),
+                json!({"model":"example-large"}),
+            ),
+            spend(
+                "before-midnight",
+                "owner",
+                OVERNIGHT,
+                format!("{earlier} 23:59:58"),
+                json!({}),
+            ),
+            spend(
+                "after-midnight",
+                "owner",
+                OVERNIGHT,
+                format!("{later} 00:00:02"),
+                json!({}),
+            ),
+            spend(
+                "chat-1",
+                "colleague",
+                "",
+                format!("{earlier} 23:50:00"),
+                json!({"session_id":"chat"}),
+            ),
+            spend(
+                "chat-2",
+                "colleague",
+                "",
+                format!("{later} 00:10:00"),
+                json!({"session_id":"chat","model":"example-a"}),
+            ),
+            spend(
+                "chat-3",
+                "colleague",
+                "",
+                format!("{later} 00:20:00"),
+                json!({"session_id":"chat","model":"example-a"}),
+            ),
+            spend(
+                "unpriced",
+                "colleague",
+                "",
+                noon.clone(),
+                json!({"spend":null,"model":"","model_group":"example-group"}),
+            ),
+            spend(
+                "internal",
+                "owner",
+                "",
+                noon.clone(),
+                json!({"request_tags":["litellm-lens-analysis"]}),
+            ),
+        ],
+    )
+    .await;
+
+    let path = format!("/lens/company/dashboard?start={earlier}&end={later}{filter}");
+    let path = if filter.contains("days=") {
+        format!("/lens/company/dashboard?start={later}&end={later}")
+    } else {
+        path
+    };
+    let worker = company::UsageWorker {
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+        refresh: Duration::ZERO,
+        owner: "rollup-test".into(),
+        bucket_sessions: 1,
+    };
+    let (status, direct) = read(&server, ADMIN, &path).await;
+    assert_eq!(
+        (status, &direct["exact"]["source"]),
+        (200, &json!("direct"))
+    );
+    let matches = path.replace("/dashboard?", "/matches?match=model:example-small&");
+    let (status, direct_matches) = read(&server, ADMIN, &matches).await;
+    assert_eq!(status, 200);
+    let breakdown = path.replace("/dashboard?", "/breakdown?");
+    let (status, direct_breakdown) = read(&server, ADMIN, &breakdown).await;
+    assert_eq!(status, 200);
+    worker.settle().await.unwrap();
+    let (status, rolled) = read(&server, ADMIN, &path).await;
+    assert_eq!(
+        (status, &rolled["exact"]["source"]),
+        (200, &json!("rollup"))
+    );
+    assert_eq!(rounded(&rolled), rounded(&direct));
+    let (status, rolled_breakdown) = read(&server, ADMIN, &breakdown).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        rounded(&rolled_breakdown["rows"]),
+        rounded(&direct_breakdown["rows"])
+    );
+    assert_eq!(read(&server, ADMIN, &matches).await, (200, direct_matches));
+    if filter.is_empty() {
+        assert_eq!(rolled["work_top_models"]["Gateway only"], "example-a");
+        assert_eq!(rolled["totals"]["calls"], 10);
+        assert_eq!(rolled["totals"]["sessions"], 6);
+        assert_eq!(rolled["groups"]["work"]["Gateway only"]["sessions"], 2);
+        assert_eq!(rolled["groups"]["models"]["example-small"]["sessions"], 4);
+    }
+
+    insert(
+        &database,
+        "otel_traces",
+        &[span(
+            UNBILLED,
+            "colleague",
+            &format!("{later} 14:00:01"),
+            1,
+            llm("chat-3"),
+        )],
+    )
+    .await;
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            spend(
+                "arrived-late",
+                "colleague",
+                "",
+                format!("{earlier} 08:00:00"),
+                json!({"session_id":"chat"}),
+            ),
+            spend("owner-late", "owner", "", noon, json!({})),
+        ],
+    )
+    .await;
+    let standby = company::UsageWorker {
+        owner: "rollup-standby".into(),
+        ..worker.clone()
+    };
+    standby.settle().await.unwrap();
+    let (_, fenced) = read(&server, ADMIN, &path).await;
+    assert_eq!(fenced["exact"], rolled["exact"]);
+    worker.settle().await.unwrap();
+    let (_, refreshed) = read(&server, ADMIN, &path).await;
+    assert_eq!(refreshed["exact"]["source"], "rollup");
+    assert_ne!(refreshed["exact"], rolled["exact"]);
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read("company/usage-days").await.unwrap(),
+            value: Value::Null,
+        }])
+        .await
+        .unwrap();
+    let (_, direct) = read(&server, ADMIN, &path).await;
+    assert_eq!(direct["exact"]["source"], "direct");
+    assert_eq!(rounded(&refreshed), rounded(&direct));
+    assert_ne!(rounded(&refreshed), rounded(&rolled));
 }

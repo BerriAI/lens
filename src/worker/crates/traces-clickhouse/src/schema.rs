@@ -14,11 +14,12 @@ static MIGRATOR: Migrator = Migrator {
     ..sqlx::migrate!("./migrations")
 };
 
-const RETENTION: [(&str, &str); 13] = [
+const RETENTION: [(&str, &str); 14] = [
     ("otel_traces", "toDateTime(Timestamp)"),
     ("otel_logs", "toDateTime(Timestamp)"),
     ("agent_traces_by_key", "toDateTime(StartTs)"),
     ("lens_company_work", "toDateTime(StartTs)"),
+    ("lens_company_usage", "toDateTime(Day)"),
     ("lens_eval_traces", "toDateTime(StartTs)"),
     ("spend_logs", "toDateTime(start_time)"),
     ("lens_call_costs", "toDateTime(start_time)"),

@@ -1,10 +1,13 @@
 pub(crate) mod analysis;
 mod dashboard;
 mod http;
+mod rollup;
+pub mod skills;
 
 pub use analysis::CompanyWorker;
 pub(crate) use http::analysis_policy;
 pub use http::{models_router, router};
+pub use rollup::UsageWorker;
 
 use chrono::Utc;
 use lens_contract::signals::SignalAnswer;
@@ -13,30 +16,16 @@ use serde::{Deserialize, Serialize};
 
 pub use litellm_storage_clickhouse::workspace::{Mode, POLICY, Policy, developer, policy};
 
-pub async fn initialize(
-    store: &ClickHouseState,
-    sources: &crate::SourceReader,
-) -> Result<(), crate::Error> {
+pub async fn initialize(store: &ClickHouseState) -> Result<(), crate::Error> {
     let previous = store.read(POLICY).await?;
     if !previous.value.is_null() {
         return Ok(());
     }
     let settings = store
-        .heads(&["auth/gateway", "ingestion-keys/catalog", "signals/config"])
+        .heads(&["ingestion-keys/catalog", "signals/config"])
         .await?;
     let existing = settings.iter().any(|head| head.revision > 0)
-        || !store.keys("lens/", "", 1).await?.is_empty()
-        || {
-            let storage = &sources.0.storage;
-            let raw=litellm_storage_clickhouse::execute_read(&storage.client,storage.config.storage().reader(),
-                "SELECT (EXISTS(SELECT 1 FROM agent_traces_by_key) OR EXISTS(SELECT 1 FROM spend_logs)) AS configured",
-                &Default::default()).await?;
-            {
-                let rows = serde_json::from_str::<serde_json::Value>(&raw)?;
-                let flag = &rows["data"][0]["configured"];
-                flag == 1 || flag == true
-            }
-        };
+        || !store.keys("lens/", "", 1).await?.is_empty();
     let mode = if existing {
         Mode::Developer
     } else {
@@ -109,8 +98,22 @@ struct Config {
     signals: Vec<Signal>,
     #[serde(default)]
     model: String,
+    #[serde(default)]
+    embedding_model: String,
+    #[serde(default)]
+    efficient_model: String,
+    #[serde(default)]
+    smart_model: String,
 }
 impl Config {
+    fn ready(&self, models: &crate::gateway::Models) -> bool {
+        let chat = models.analysis().models();
+        models.evaluation().models().contains(&self.model)
+            && models.embedding_models().contains(&self.embedding_model)
+            && chat.contains(&self.efficient_model)
+            && chat.contains(&self.smart_model)
+    }
+
     fn analysis_revision(&self) -> u64 {
         use sha2::{Digest, Sha256};
         let questions: std::collections::BTreeMap<_, _> = self
@@ -165,43 +168,82 @@ impl Default for Config {
             .map(str::to_owned)
             .to_vec(),
             disabled_categories: Vec::new(),
-            signals: vec![
-                Signal {
-                    id: "tool-errors".into(),
-                    name: "Repeated step errors".into(),
-                    rule: Rule::Metadata {
-                        field: Field::ToolErrors,
-                        minimum: 2,
-                    },
-                },
-                Signal {
-                    id: "large-context".into(),
-                    name: "Large input context".into(),
-                    rule: Rule::Metadata {
-                        field: Field::InputTokens,
-                        minimum: 100_000,
-                    },
-                },
-            ],
+            signals: Vec::new(),
             model: String::new(),
+            embedding_model: String::new(),
+            efficient_model: String::new(),
+            smart_model: String::new(),
         }
     }
 }
 const CONFIG: &str = "company/config";
+const RECENT_SAMPLE: &str = "company/recent-sample";
+const SAMPLE_SIZE: usize = 12;
 async fn configuration(store: &ClickHouseState) -> Result<(u64, Config), crate::Error> {
     let snapshot = store.read(CONFIG).await?;
-    let config = if snapshot.value.is_null() {
-        Config::default()
-    } else {
-        serde_json::from_value(snapshot.value)?
-    };
+    let config = stored_config(snapshot.value)?;
     Ok((snapshot.head.revision, config))
+}
+
+pub(crate) async fn signal_models(
+    store: &ClickHouseState,
+) -> Result<(String, [String; 2]), crate::Error> {
+    let (_, config) = configuration(store).await?;
+    Ok((config.model, [config.smart_model, config.efficient_model]))
+}
+fn stored_config(mut value: serde_json::Value) -> Result<Config, serde_json::Error> {
+    if value.is_null() {
+        return Ok(Config::default());
+    }
+    let explicit = value
+        .as_object_mut()
+        .and_then(|map| map.remove("explicit_signals"));
+    let mut config: Config = serde_json::from_value(value)?;
+    if explicit.is_none() {
+        config.signals.retain(|s| {
+            !matches!(
+                (s.id.as_str(), s.name.as_str(), &s.rule),
+                (
+                    "tool-errors",
+                    "Repeated step errors",
+                    Rule::Metadata {
+                        field: Field::ToolErrors,
+                        minimum: 2
+                    }
+                ) | (
+                    "large-context",
+                    "Large input context",
+                    Rule::Metadata {
+                        field: Field::InputTokens,
+                        minimum: 100_000
+                    }
+                )
+            )
+        });
+    }
+    Ok(config)
 }
 
 #[cfg(test)]
 mod tuning_tests {
     use super::*;
     use rstest::rstest;
+    #[rstest]
+    fn removes_only_unchanged_legacy_placeholders() {
+        let changed = serde_json::json!({"id":"large-context","name":"High context","kind":"metadata","field":"input_tokens","minimum":120000});
+        let seed = serde_json::json!({"id":"tool-errors","name":"Repeated step errors","kind":"metadata","field":"tool_errors","minimum":2});
+        let mut stored = serde_json::json!({"categories":[],"signals":[seed, changed]});
+        assert_eq!(
+            serde_json::json!(stored_config(stored.clone()).unwrap().signals),
+            serde_json::json!([changed])
+        );
+        stored["explicit_signals"] = serde_json::json!(true);
+        assert_eq!(
+            serde_json::json!(stored_config(stored).unwrap().signals),
+            serde_json::json!([seed, changed])
+        );
+    }
+
     #[rstest]
     fn tuning_a_threshold_recomputes_previously_filtered_company_scores() {
         let mut saved = serde_json::json!({"model":"judge","categories":[],"signals":[{"id":"refund","name":"Refund","kind":"decision","question":"Does the customer ask for a refund?"}]});

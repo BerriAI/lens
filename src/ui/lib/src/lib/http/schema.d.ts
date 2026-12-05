@@ -4,6 +4,9 @@
  */
 
 export interface paths {
+    "/lens/model-providers": {
+        get: {responses: {200: {content: {"application/json": Record<string, { litellm_provider: string }>}}}};
+    };
     "/lens/admin/trace-deletions": {
         get: {responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionJob"] | null}}}};
     };
@@ -32,16 +35,31 @@ export interface paths {
     };
     "/lens/company/config": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
-        put: { requestBody: { content: { "application/json": import("../../components/lens/company/types").Configuration } }; responses: { 204: { content?: never } } };
+        put: { requestBody: { content: { "application/json": { config: import("../../components/lens/company/types").Config; revision: number; analyze_recent?: boolean; return_config?: boolean } } }; responses: { 200: { content: { "application/json": Pick<import("../../components/lens/company/types").Configuration, "revision" | "config"> } }; 204: { content?: never } } };
+    };
+    "/lens/company/skills": {
+        get: { parameters: { query?: { scope?: string; date?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DailySkills } } } };
+    };
+    "/lens/admin/company/skills/audiences": {
+        get: { parameters: { query?: { date?: string; search?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
+    };
+    "/lens/admin/company/directory": {
+        get: { parameters: { query?: { start?: string; end?: string; search?: string; gateway?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
     };
     "/lens/company/models": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Models } } } };
     };
+    "/lens/company/breakdown": {
+        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Breakdown } } } };
+    };
+    "/lens/company/work-models": {
+        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": Record<string,string> } } } };
+    };
     "/lens/company/dashboard": {
-        get: { parameters: { query?: { scope?: string; days?: number; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Dashboard } } } };
+        get: { parameters: { query?: { scope?: string; days?: number; start?: string; end?: string; work_models?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DashboardResponse } } } };
     };
     "/lens/company/matches": {
-        get: { parameters: { query: { match: string; scope?: string; start?: string; end?: string; cursor?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").MatchPage } } } };
+        get: { parameters: { query: { match: string; summaries?: boolean; scope?: string; start?: string; end?: string; cursor?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").MatchPage } } } };
     };
     "/lens/company/flags": {
         get: { parameters: { query: { refs: string; scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").TraceFlags } } } };

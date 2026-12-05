@@ -93,6 +93,18 @@ impl Storage {
         )
     }
 
+    pub(crate) async fn matched_summaries(
+        &self,
+        access: &ReadAccessParams,
+        ids: &[String],
+        refs: &[String],
+    ) -> Result<Vec<litellm_traces::TraceSummary>, Error> {
+        let store =
+            ClickHouseTraces::new(self.client.clone(), self.config.storage().reader().clone());
+        let rows = store.matched_runs(access, ids, refs).await?;
+        Ok(self.reader.page_summaries(&store, access, &rows).await?)
+    }
+
     pub async fn ping(&self) -> Result<(), Error> {
         litellm_storage_clickhouse::execute_read(
             &self.client,

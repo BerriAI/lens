@@ -42,7 +42,7 @@ export function TuneSignalDialog({
   const stale =
     !canWrite ||
     JSON.stringify(currentRow) !== JSON.stringify(startingRow) ||
-    (surface === "company" && model !== defaults.model);
+    (surface !== "alerts" && model !== defaults.model);
   const [review, setReview] = useState(!!model && !problems?.name && !problems?.answer);
   const definition: Definition = {
     id: signal.id,

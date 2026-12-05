@@ -10,6 +10,7 @@ import type { CompanyNavigation } from "./LensSidebar";
 import type { LensAgents } from "./agents/AgentScoped";
 import { ALL_AGENTS_LABEL } from "./agents/AgentPicker";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
+import { requiresModels, setupHint } from "./company/modelSetup";
 import { visibleNavigationItems } from "./LensTabs";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
@@ -46,6 +47,7 @@ export function GatewayFrameNavigation({
       value,
       label,
       group,
+      disabledReason: company?.modelsLocked && requiresModels(value) ? setupHint : undefined,
       badge: counts[value]
         ? counts[value]! > 9
           ? "9+"
@@ -102,7 +104,7 @@ export function GatewayFrameNavigation({
   const receive = useEffectEvent((command: GatewayFrameCommand) => {
     if (command.type === "tab") {
       const tab = visibleTabs.find(({ value }) => value === command.value);
-      if (tab) onNavigate(tab.value);
+      if (tab && !(company?.modelsLocked && requiresModels(tab.value))) onNavigate(tab.value);
     } else if (
       command.type === "agent" &&
       agentOptions.some(({ value }) => value === command.value)

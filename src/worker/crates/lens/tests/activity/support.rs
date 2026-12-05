@@ -120,6 +120,20 @@ impl Database {
         enabled: bool,
         models: Vec<lens_contract::activity::AnalysisModelInfo>,
     ) -> Server {
+        self.serve_with_gateway(
+            enabled,
+            models,
+            litellm_lens::gateway::Models::new(Vec::new(), Vec::new(), None, None).unwrap(),
+        )
+        .await
+    }
+
+    pub async fn serve_with_gateway(
+        &self,
+        enabled: bool,
+        models: Vec<lens_contract::activity::AnalysisModelInfo>,
+        gateway: litellm_lens::gateway::Models,
+    ) -> Server {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url: url::Url = format!("http://{}", listener.local_addr().unwrap())
             .parse()
@@ -139,6 +153,12 @@ impl Database {
             .merge(litellm_lens::company::router(
                 authentication.clone(),
                 self.state.clone(),
+            ))
+            .merge(litellm_lens::company::models_router(
+                authentication.clone(),
+                gateway,
+                self.state.clone(),
+                Default::default(),
             ))
             .merge(lens_server::models::router(authentication, models));
         let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

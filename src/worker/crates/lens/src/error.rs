@@ -136,6 +136,8 @@ pub enum Error {
     #[error(transparent)]
     Evaluation(#[from] lens_decisions::Error),
     #[error(transparent)]
+    Decision(#[from] lens_signals::DecisionsError),
+    #[error(transparent)]
     Authentication(#[from] lens_auth::Error),
     #[error("Lens ingestion credential storage failed")]
     Ingestion(#[from] lens_auth::IngestionError),
@@ -243,6 +245,35 @@ pub enum Error {
 }
 
 impl Error {
+    pub(crate) fn storage_temporarily_unavailable(&self) -> bool {
+        use litellm_storage_clickhouse::Error as Storage;
+        let storage = match self {
+            Self::StateStorage(error) | Self::Storage(StoreError::Storage(error)) => Some(error),
+            Self::InvestigationStorage(lens_investigations::RepositoryError::Unavailable(
+                error,
+            ))
+            | Self::Authentication(lens_auth::Error::Store(lens_auth::StoreError::Unavailable(
+                error,
+            )))
+            | Self::Ingestion(lens_auth::IngestionError::Store(
+                lens_auth::StoreError::Unavailable(error),
+            )) => error.downcast_ref::<Storage>(),
+            _ => None,
+        };
+        matches!(
+            storage,
+            Some(
+                Storage::Transport
+                    | Storage::SchemaFailed(408 | 429 | 502..=504)
+                    | Storage::QueryFailed(408 | 429 | 502..=504)
+                    | Storage::StateFailed {
+                        status: 408 | 429 | 502..=504,
+                        ..
+                    }
+            )
+        )
+    }
+
     pub fn is_control_failure(&self) -> bool {
         matches!(
             self,
@@ -344,6 +375,8 @@ pub enum EmbedError {
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum DiscoveryError {
+    #[error("the model is rate limited")]
+    RateLimited(Option<u64>),
     #[error("the {0} model call failed")]
     Provider(&'static str),
     #[error("the {0} model returned an unusable reply")]

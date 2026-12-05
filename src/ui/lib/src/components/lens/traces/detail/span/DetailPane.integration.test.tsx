@@ -14,6 +14,7 @@ import type { GroupRowData, SpanRowData, TurnRowData } from "../../tree";
 import type { Span, SpanDetail, SpanErrorPage, Trace } from "../../types";
 
 vi.mock("../../../../../lib/http/requests", () => ({
+  modelProviders: async () => ({}),
   agentTraceSpanCall: vi.fn(),
   agentTraceSpanErrorCall: vi.fn(),
   getProxyBaseUrl: () => "http://proxy.test/",

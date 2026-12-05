@@ -17,6 +17,7 @@ struct Catalog {
 struct Model {
     model_group: String,
     mode: Option<String>,
+    supported_endpoints: Option<Vec<String>>,
     input_cost_per_token: Option<f64>,
     output_cost_per_token: Option<f64>,
     #[serde(flatten)]
@@ -121,28 +122,36 @@ pub(super) async fn fetch(
         if model.model_group.trim().is_empty() || !aliases.insert(model.model_group.clone()) {
             continue;
         }
-        match model.mode.as_deref() {
-            Some(mode) if lens_contract::activity::is_decisions_mode(mode) => {
-                let deployment = lens_decisions::Deployment {
-                    name: model.model_group.clone(),
-                    model: model.model_group,
-                    provider: lens_decisions::Provider::DecisionsCompatible,
-                    max_input_tokens: model.max_input_tokens.and_then(capacity),
-                    api_base: Some(connection.base.clone()),
-                    api_key: Some(lens_decisions::Secret::new(connection.key.clone())),
-                };
-                if lens_decisions::EvaluationModels::new(
-                    bundled.clone(),
-                    vec![deployment.clone()],
-                    Default::default(),
-                )
-                .is_ok()
-                {
-                    discovered.evaluation.push(deployment);
-                } else {
-                    discovered.unavailable += 1;
-                }
+        let native_decisions = model
+            .mode
+            .as_deref()
+            .is_some_and(lens_contract::activity::is_decisions_mode)
+            || model
+                .supported_endpoints
+                .as_ref()
+                .is_some_and(|endpoints| endpoints.iter().any(|path| path == "/v1/decisions"));
+        if native_decisions {
+            let deployment = lens_decisions::Deployment {
+                name: model.model_group.clone(),
+                model: model.model_group.clone(),
+                provider: lens_decisions::Provider::DecisionsCompatible,
+                max_input_tokens: model.max_input_tokens.and_then(capacity),
+                api_base: Some(connection.base.clone()),
+                api_key: Some(lens_decisions::Secret::new(connection.key.clone())),
+            };
+            if lens_decisions::EvaluationModels::new(
+                bundled.clone(),
+                vec![deployment.clone()],
+                Default::default(),
+            )
+            .is_ok()
+            {
+                discovered.evaluation.push(deployment);
+            } else {
+                discovered.unavailable += 1;
             }
+        }
+        match model.mode.as_deref() {
             Some("chat") => {
                 if let Some(prices) = &prices {
                     let discovered = cache_rates(&model, &prices.data);
@@ -285,6 +294,34 @@ mod tests {
     }
 
     #[rstest]
+    #[tokio::test]
+    async fn a_chat_deployment_can_also_serve_native_decisions() {
+        use lens_server::models::ModelCatalog;
+        let gateway = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/model_group/info"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[{
+                "model_group":"dual", "mode":"chat", "supported_endpoints":["/v1/decisions"],
+                "input_cost_per_token":0.0, "output_cost_per_token":0.0, "max_output_tokens":2048
+            }, {
+                "model_group":"chat", "mode":"chat", "supported_endpoints":["/v1/chat/completions"],
+                "input_cost_per_token":0.0, "output_cost_per_token":0.0, "max_output_tokens":2048
+            }]})))
+            .mount(&gateway)
+            .await;
+        let models = super::super::Models::new(
+            vec![],
+            vec![],
+            None,
+            Some(GatewayConfig::new(&gateway.uri(), "example-key".into()).unwrap()),
+        )
+        .unwrap();
+        assert!(models.refresh().await.connected);
+        assert_eq!(models.analysis().models(), ["chat", "dual"]);
+        assert_eq!(models.evaluation().models(), ["dual"]);
+    }
+
+    #[rstest]
     #[case::large_context(128_000, ANALYSIS_OUTPUT_TOKENS)]
     #[case::small_context(512, 512)]
     fn analysis_starts_below_model_capacity_without_losing_it(
@@ -294,6 +331,7 @@ mod tests {
         let model = Model {
             model_group: "analysis".into(),
             mode: Some("chat".into()),
+            supported_endpoints: None,
             input_cost_per_token: Some(0.0),
             output_cost_per_token: Some(0.0),
             cache_rates: Default::default(),

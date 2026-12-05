@@ -1,14 +1,14 @@
-use super::analysis::rows;
+use super::analysis::{read_rows, rows};
 use crate::{Error, State};
 use litellm_storage_clickhouse::Parameter;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, OnceLock},
 };
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Facet {
     dim: String,
     label: String,
@@ -23,7 +23,7 @@ struct Facet {
     savings: f64,
     metadata_savings: f64,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Metrics {
     spend: f64,
     input: u64,
@@ -32,6 +32,26 @@ struct Metrics {
     calls: u64,
     priced: u64,
     sessions: u64,
+}
+impl std::ops::AddAssign for Metrics {
+    fn add_assign(&mut self, other: Self) {
+        self.spend += other.spend;
+        self.input += other.input;
+        self.output += other.output;
+        self.cached += other.cached;
+        self.calls += other.calls;
+        self.priced += other.priced;
+        self.sessions += other.sessions;
+    }
+}
+
+#[derive(Deserialize)]
+struct GatewayFacet {
+    dim: String,
+    label: String,
+    #[serde(flatten)]
+    metrics: Metrics,
+    teams: Vec<String>,
 }
 #[derive(Deserialize)]
 struct Top {
@@ -53,11 +73,53 @@ struct WorkModel {
     work: String,
     model: (String, String, String),
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Match {
-    #[serde(rename = "ref")]
+    #[serde(rename(deserialize = "ref"))]
     trace_ref: String,
-    id: String,
+    #[serde(rename(deserialize = "id"))]
+    trace_id: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct MatchPage {
+    data: Vec<Match>,
+    next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summaries: Option<Vec<litellm_traces::TraceSummary>>,
+}
+
+impl MatchPage {
+    pub(super) async fn load_summaries(
+        &mut self,
+        state: &State,
+        window: &Window<'_>,
+    ) -> Result<(), Error> {
+        let access = litellm_traces::query::named::ReadAccessParams {
+            all_teams: window.user.is_empty() && window.team.is_empty(),
+            user_id: window.user.to_owned(),
+            team_ids: (!window.team.is_empty())
+                .then(|| window.team.to_owned())
+                .into_iter()
+                .collect(),
+        };
+        let (ids, refs): (Vec<_>, Vec<_>) = self
+            .data
+            .iter()
+            .map(|row| (row.trace_id.clone(), row.trace_ref.clone()))
+            .unzip();
+        let mut summaries = HashMap::new();
+        if !refs.is_empty() {
+            let _slot = crate::wait_for_read_slot(state.read_slots.acquire()).await?;
+            let rows = state
+                .storage
+                .matched_summaries(&access, &ids, &refs)
+                .await?;
+            summaries.extend(rows.into_iter().map(|row| (row.trace_ref.clone(), row)));
+        }
+        self.summaries = Some(refs.iter().filter_map(|r| summaries.remove(r)).collect());
+        Ok(())
+    }
 }
 #[derive(Deserialize)]
 struct Flagged {
@@ -74,6 +136,7 @@ pub(super) struct Window<'a> {
     pub team: &'a str,
     pub start: chrono::NaiveDate,
     pub end: chrono::NaiveDate,
+    pub rolled: Option<i64>,
 }
 pub(super) const MATCH_PAGE: u64 = 50;
 fn price(model: &str, key: &str) -> Option<f64> {
@@ -174,7 +237,12 @@ async fn scored_params(
     config: &super::Config,
 ) -> Result<BTreeMap<String, Parameter>, Error> {
     let mut params = window_params(window, config);
-    let models: Vec<String> = rows::<Named>(state, include_str!("models.sql"), &params)
+    let models = if window.rolled.is_some() {
+        include_str!("rolled_models.sql")
+    } else {
+        include_str!("models.sql")
+    };
+    let models: Vec<String> = rows::<Named>(state, models, &params)
         .await?
         .into_iter()
         .map(|row| row.model)
@@ -186,28 +254,158 @@ async fn scored_params(
     );
     Ok(params)
 }
-fn scored_sql(config: &super::Config, tail: &str) -> String {
+fn scored_sql(window: &Window<'_>, config: &super::Config, tail: &str) -> String {
+    let (sources, usage) = if window.rolled.is_some() {
+        (
+            include_str!("rolled_sources.sql"),
+            include_str!("rolled_usage.sql"),
+        )
+    } else {
+        (include_str!("usage_sources.sql"), include_str!("usage.sql"))
+    };
     format!(
-        "{}{}{tail}",
-        include_str!("usage_sources.sql"),
-        include_str!("usage.sql").replace("/*FLAGS*/", &flags_sql(config))
+        "{sources}{}{tail}",
+        usage.replace("/*FLAGS*/", &flags_sql(config))
     )
 }
-pub(super) async fn read(
+pub(super) async fn source_version(state: &State) -> Option<u64> {
+    #[derive(Deserialize)]
+    struct Version {
+        version: u64,
+    }
+    let sql = "SELECT groupBitXor(cityHash64(table, name, hash_of_all_files)) AS version \
+               FROM system.parts WHERE database=currentDatabase() AND active \
+               AND table IN ('spend_logs','agent_traces_by_key','lens_company_work','otel_traces') \
+               HAVING count() > 0 SETTINGS output_format_json_quote_64bit_integers=0";
+    rows::<Version>(state, sql, &BTreeMap::new())
+        .await
+        .ok()?
+        .first()
+        .map(|r| r.version)
+}
+
+pub(super) async fn directory(
+    state: &State,
+    start: chrono::NaiveDate,
+    end: chrono::NaiveDate,
+    search: &str,
+    gateway: bool,
+) -> Result<Vec<Value>, Error> {
+    let params = BTreeMap::from([
+        ("start".into(), Parameter::Text(start.to_string())),
+        ("end".into(), Parameter::Text(end.to_string())),
+        ("search".into(), Parameter::Text(search.into())),
+        ("gateway".into(), Parameter::Unsigned(u64::from(gateway))),
+    ]);
+    rows(state, include_str!("directory.sql"), &params).await
+}
+
+pub(super) async fn stored_responses(
+    state: &State,
+    start: chrono::NaiveDate,
+    end: chrono::NaiveDate,
+) -> u64 {
+    #[derive(Deserialize)]
+    struct Stored {
+        responses: u64,
+    }
+    let sql = "SELECT sum(rows) AS responses FROM system.parts \
+               WHERE database=currentDatabase() AND active AND table='spend_logs' \
+               AND max_time >= toDateTime({start:String},'UTC') \
+               AND min_time < toDateTime({end:String},'UTC') + INTERVAL 1 DAY \
+               SETTINGS output_format_json_quote_64bit_integers=0";
+    let params = BTreeMap::from([
+        ("start".into(), Parameter::Text(start.to_string())),
+        ("end".into(), Parameter::Text(end.to_string())),
+    ]);
+    rows::<Stored>(state, sql, &params)
+        .await
+        .ok()
+        .and_then(|found| found.first().map(|row| row.responses))
+        .unwrap_or(0)
+}
+
+pub(super) async fn breakdown(
     state: &State,
     window: &Window<'_>,
     config: &super::Config,
 ) -> Result<Value, Error> {
-    let params = scored_params(state, window, config).await?;
-    let summary = scored_sql(config, include_str!("summary.sql"));
-    let top = scored_sql(config, include_str!("top.sql"));
-    let facets = rows::<Facet>(state, &summary, &params).await?;
-    let top = rows::<Top>(state, &top, &params).await?;
-    let work_models = concat!(
+    let sql = concat!(
         include_str!("usage_sources.sql"),
-        include_str!("work_models.sql")
+        include_str!("breakdown.sql")
     );
-    let work_top_models: BTreeMap<_, _> = rows::<WorkModel>(state, work_models, &params)
+    let params = window_params(window, config);
+    let work = rows::<Value>(state, sql, &params).await?;
+    if window.rolled.is_some() {
+        let models = include_str!("rolled_breakdown_models.sql");
+        match rows::<Value>(state, models, &params).await {
+            Ok(groups) => {
+                let mut groups = groups.into_iter();
+                let billing = groups.next().filter(|row| row["kind"] == "billing");
+                let rows = if work.is_empty() {
+                    groups.collect()
+                } else {
+                    work
+                };
+                return Ok(json!({"rows": rows, "billing": billing}));
+            }
+            Err(error) if work.is_empty() => return Err(error),
+            Err(_) => {}
+        }
+    }
+    if !work.is_empty() {
+        return Ok(json!({"rows": work}));
+    }
+    let models = concat!(
+        include_str!("usage_sources.sql"),
+        include_str!("breakdown_models.sql")
+    );
+    const PREVIEW_LIMIT: u64 = 2_000;
+    let mut params = params;
+    params.insert("preview_limit".into(), Parameter::Unsigned(PREVIEW_LIMIT));
+    let mut groups = rows::<Value>(state, models, &params).await?;
+    let observed: u64 = groups
+        .iter()
+        .filter_map(|row| row["responses"].as_u64())
+        .sum();
+    groups.truncate(6);
+    if observed == PREVIEW_LIMIT {
+        return Ok(json!({"rows": groups, "sample_size": observed}));
+    }
+    Ok(json!({"rows": groups}))
+}
+
+pub(super) async fn work_models(
+    state: &State,
+    window: &Window<'_>,
+    config: &super::Config,
+) -> Result<Value, Error> {
+    let mut params = window_params(window, config);
+    params.insert(
+        "modeled".into(),
+        Parameter::Unsigned(u64::from(!config.model.is_empty())),
+    );
+    let storage = state.storage.config.storage();
+    let (sql, reader) = if window.rolled.is_some() {
+        (
+            concat!(
+                include_str!("rolled_sources.sql"),
+                include_str!("rolled_work_bills.sql"),
+                include_str!("work_models.sql")
+            ),
+            storage.reader().for_rollup(),
+        )
+    } else {
+        (
+            concat!(
+                include_str!("usage_sources.sql"),
+                ", work_bills AS (SELECT ref, model, response_id, JSONExtractString(metadata,'usage_object','service_tier') AS billed_tier, toUInt64(1) AS weight FROM linked_spend) ",
+                include_str!("work_models.sql")
+            ),
+            storage.reader().clone(),
+        )
+    };
+    let models: BTreeMap<_, _> = read_rows::<WorkModel>(state, &reader, sql, &params)
         .await?
         .into_iter()
         .map(|row| {
@@ -220,14 +418,79 @@ pub(super) async fn read(
             (row.work, label)
         })
         .collect();
+    Ok(json!(models))
+}
+pub(super) async fn read(
+    state: &State,
+    window: &Window<'_>,
+    config: &super::Config,
+    include_work_models: bool,
+) -> Result<Value, Error> {
+    let mut params = scored_params(state, window, config).await?;
+    params.insert("top_limit".into(), Parameter::Unsigned(4));
+    let storage = state.storage.config.storage();
+    let reader = storage.reader().for_aggregation();
+    let (summary, gateway) = if window.rolled.is_some() {
+        (
+            include_str!("rolled_summary.sql"),
+            include_str!("rolled_gateway.sql"),
+        )
+    } else {
+        (
+            include_str!("summary.sql"),
+            concat!(
+                include_str!("usage_sources.sql"),
+                include_str!("gateway_summary.sql")
+            ),
+        )
+    };
+    let summary = scored_sql(window, config, summary);
+    let top = if window.rolled.is_some() {
+        concat!(
+            ", top_rows AS (SELECT * FROM scored WHERE ref IN (SELECT ref FROM scored WHERE notEmpty(ref) GROUP BY ref ORDER BY sum(spend) DESC, ref LIMIT {top_limit:UInt64})) ",
+            include_str!("top.sql")
+        )
+    } else {
+        concat!(
+            ", top_rows AS (SELECT * FROM scored) ",
+            include_str!("top.sql")
+        )
+    };
+    let top = scored_sql(window, config, top);
+    let captured = read_rows::<Facet>(state, &reader, &summary, &params).await?;
+    let mut facets: BTreeMap<_, _> = captured
+        .into_iter()
+        .map(|row| ((row.dim.clone(), row.label.clone()), row))
+        .collect();
+    for group in read_rows::<GatewayFacet>(state, &reader, gateway, &params).await? {
+        let facet = facets
+            .entry((group.dim.clone(), group.label.clone()))
+            .or_insert_with(|| Facet {
+                dim: group.dim,
+                label: group.label,
+                ..Default::default()
+            });
+        facet.metrics += group.metrics;
+        facet.teams.extend(group.teams);
+    }
+    let top = if window.rolled.is_some() {
+        read_rows::<Top>(state, &reader, &top, &params).await?
+    } else {
+        rows::<Top>(state, &top, &params).await?
+    };
+    let work_top_models = if include_work_models {
+        work_models(state, window, config).await?
+    } else {
+        json!({})
+    };
     let mut totals =
         json!({"spend":0.0,"input":0,"output":0,"cached":0,"calls":0,"priced":0,"sessions":0});
-    let mut groups: BTreeMap<String, BTreeMap<String, Metrics>> = BTreeMap::new();
+    let mut groups: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     let mut opportunities = BTreeMap::new();
     let mut signals = BTreeMap::new();
     let mut user_teams = BTreeMap::new();
     let (mut updated, mut savings, mut metadata_savings) = (0, 0., 0.);
-    for facet in facets {
+    for facet in facets.into_values() {
         match facet.dim.as_str() {
             "totals" => {
                 updated = facet.updated;
@@ -255,12 +518,15 @@ pub(super) async fn read(
                 {
                     let mut teams = facet.teams;
                     teams.sort_unstable();
+                    teams.dedup();
                     user_teams.insert(facet.label.clone(), teams);
                 }
+                let mut metrics = json!(facet.metrics);
+                metrics["traces"] = json!(facet.traces);
                 groups
                     .entry(facet.dim)
                     .or_default()
-                    .insert(facet.label, facet.metrics);
+                    .insert(facet.label, metrics);
             }
         }
     }
@@ -269,31 +535,105 @@ pub(super) async fn read(
         .map(|t| json!({"id":t.id,"ref":t.trace_ref,"title":t.title,"work":t.work,"model":t.model,"metrics":t.metrics}))
         .collect();
     Ok(
-        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"work_top_models":work_top_models,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings}),
+        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"work_top_models":work_top_models,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings,"exact":{"ready":true,"source":if window.rolled.is_some() {"rollup"} else {"direct"},"as_of":window.rolled.and_then(chrono::DateTime::from_timestamp_millis).map(|at| at.to_rfc3339())}}),
     )
 }
+pub(super) struct MatchList<'a> {
+    pub offset: u64,
+    pub agent: &'a str,
+    pub include_internal: bool,
+    pub last_activity: bool,
+}
+
 pub(super) async fn matches(
     state: &State,
     window: &Window<'_>,
     config: &super::Config,
     kind: &str,
     key: &str,
-    offset: u64,
-) -> Result<Value, Error> {
-    let mut params = scored_params(state, window, config).await?;
+    list: MatchList<'_>,
+) -> Result<MatchPage, Error> {
+    let offset = list.offset;
+    let mut params = window_params(window, config);
+    params.insert("agent".into(), Parameter::Text(list.agent.into()));
+    params.insert(
+        "include_internal".into(),
+        Parameter::Unsigned(u64::from(list.include_internal)),
+    );
+    params.insert(
+        "last_activity".into(),
+        Parameter::Unsigned(u64::from(list.last_activity)),
+    );
     params.insert("kind".into(), Parameter::Text(kind.into()));
     params.insert("key".into(), Parameter::Text(key.into()));
     params.insert("limit".into(), Parameter::Unsigned(MATCH_PAGE + 1));
     params.insert("offset".into(), Parameter::Unsigned(offset));
-    let sql = scored_sql(config, include_str!("matches.sql"));
-    let mut found = rows::<Match>(state, &sql, &params).await?;
-    let next = (found.len() as u64 > MATCH_PAGE).then(|| (offset + MATCH_PAGE).to_string());
+    if kind == "model" {
+        let sql = if window.rolled.is_some() {
+            concat!(
+                include_str!("rolled_sources.sql"),
+                ", model_bills AS (SELECT hex(raw) AS ref, if(empty(model),'Unattributed',toString(model)) AS name FROM linked_rows) ",
+                include_str!("model_matches.sql"), include_str!("match_page.sql")
+            )
+            .to_owned()
+        } else {
+            concat!(
+                include_str!("usage_sources.sql"),
+                ", model_bills AS (SELECT ref, coalesce(nullIf(model,''),nullIf(model_group,''),'Unattributed') AS name FROM linked_spend WHERE notEmpty(ref)) ",
+                include_str!("model_matches.sql"), include_str!("match_page.sql")
+            )
+            .replace("/*SPEND_FILTER*/", include_str!("model_spend_keys.sql"))
+        };
+        return Ok(match_page(
+            rows::<Match>(state, &sql, &params).await?,
+            offset,
+        ));
+    }
+    params.insert(
+        "modeled".into(),
+        Parameter::Unsigned(u64::from(!config.model.is_empty())),
+    );
+    if matches!(kind, "work" | "signal") {
+        #[derive(Deserialize)]
+        struct Candidate {
+            #[serde(flatten)]
+            row: Match,
+            crosses_start: u8,
+        }
+        let sql = concat!(
+            include_str!("usage_sources.sql"),
+            include_str!("capture_matches.sql"),
+            include_str!("match_page.sql")
+        )
+        .replace("/*FLAGS*/", &flags_sql(config));
+        let page: Vec<Candidate> = rows(state, &sql, &params).await?;
+        if !page.iter().any(|entry| entry.crosses_start != 0) {
+            return Ok(match_page(
+                page.into_iter().map(|entry| entry.row).collect(),
+                offset,
+            ));
+        }
+    }
+    params.extend(scored_params(state, window, config).await?);
+    let sql = scored_sql(
+        window,
+        config,
+        concat!(include_str!("matches.sql"), include_str!("match_page.sql")),
+    );
+    Ok(match_page(
+        rows::<Match>(state, &sql, &params).await?,
+        offset,
+    ))
+}
+
+fn match_page(mut found: Vec<Match>, offset: u64) -> MatchPage {
+    let next_cursor = (found.len() as u64 > MATCH_PAGE).then(|| (offset + MATCH_PAGE).to_string());
     found.truncate(MATCH_PAGE as usize);
-    let data: Vec<_> = found
-        .into_iter()
-        .map(|m| json!({"trace_id":m.id,"trace_ref":m.trace_ref}))
-        .collect();
-    Ok(json!({"data":data,"next_cursor":next}))
+    MatchPage {
+        data: found,
+        next_cursor,
+        summaries: None,
+    }
 }
 fn flagged(row: &Flagged, config: &super::Config) -> BTreeMap<String, f64> {
     config

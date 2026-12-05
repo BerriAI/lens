@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { liveLensServices } from "../../components/lens/data/LensServices";
 import { configureLensHttp } from "./configure";
 import { createApiClient } from "./client";
-import { modelCostMap } from "./requests";
+import { modelProviders } from "./requests";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -10,6 +10,17 @@ afterEach(() => {
 });
 
 describe("Lens session requests", () => {
+  it("lets an interrupted session read be retried after its deadline", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce((_input, init) => new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true }),
+      ))
+      .mockResolvedValueOnce(Response.json({ user_role: "proxy_admin" }));
+    const api = createApiClient({ getBaseUrl: () => "https://lens.example", fetchImpl: fetcher });
+    await expect(api.get("/auth/session", { timeoutMs: 1 })).rejects.toMatchObject({ name: "AbortError" });
+    await expect(api.get("/auth/session", { timeoutMs: 1000 })).resolves.toEqual({ user_role: "proxy_admin" });
+  });
+
   it.each(["", "explicit-bearer"])("preserves an explicitly selected legacy token %j", async (accessToken) => {
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       const request = new Request(input, init);
@@ -45,8 +56,9 @@ describe("Lens session requests", () => {
     const services = liveLensServices(accessToken);
     await services.lens.lenses();
     await services.traces.list({ startMs: 1, endMs: 2 }, { agent: "", includeInternal: false });
-    await modelCostMap();
+    await modelProviders();
     expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls.at(-1)?.[0]).toBe("https://gateway.test/lens/model-providers");
   });
 
   it("should bypass cached redirects when checking the browser session", async () => {

@@ -15,13 +15,13 @@ use lens_auth::Authentication;
 use lens_contract::{
     auth::Role,
     investigations::Scope,
-    signals::{Signal, SignalAnswer, SignalConfig, TypedAnswer},
+    signals::{Signal, SignalAnswer, SignalConfig, SignalStep, TypedAnswer},
     worker::{
         Execution, ExecutionSource, ModelMessage, ModelMessageRole, ModelRequest,
         ModelRequestPurpose,
     },
 };
-use lens_signals::{DecisionRequest, Decisions};
+use lens_signals::{DecisionRequest, Decisions, DecisionsError};
 use litellm_storage_clickhouse::{Parameter, sessions::Sessions};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -63,6 +63,12 @@ impl IntoResponse for Failure {
 fn invalid(message: &'static str) -> Failure {
     Failure(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
+fn rate_limited() -> Failure {
+    Failure(
+        StatusCode::TOO_MANY_REQUESTS,
+        "The gateway model is rate limited. Your labels are kept. Retry tuning in a moment.",
+    )
+}
 fn unavailable() -> Failure {
     Failure(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -75,6 +81,7 @@ fn unavailable() -> Failure {
 enum Surface {
     Alerts,
     Company,
+    CompanyDemo,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +102,7 @@ struct Example {
     trace_ref: String,
     label: String,
     prediction: Option<String>,
+    sample: Option<String>,
 }
 #[derive(Deserialize)]
 struct Proposal {
@@ -103,6 +111,7 @@ struct Proposal {
 }
 #[derive(Deserialize)]
 struct Trial {
+    sample: Option<String>,
     definition: Definition,
     trace_id: String,
     trace_ref: String,
@@ -116,7 +125,11 @@ struct Record {
 }
 
 impl App {
-    async fn authorize(&self, headers: &HeaderMap, definition: &Definition) -> Result<(), Failure> {
+    async fn authorize(
+        &self,
+        headers: &HeaderMap,
+        definition: &mut Definition,
+    ) -> Result<[String; 2], Failure> {
         let identity = lens_server::auth::identity(&self.auth, headers, &Method::POST)
             .await
             .map_err(|_| Failure(StatusCode::UNAUTHORIZED, "Sign in to Lens"))?;
@@ -132,7 +145,7 @@ impl App {
             .mode;
         let enabled = match definition.surface {
             Surface::Alerts => mode.developer(),
-            Surface::Company => mode.company(),
+            Surface::Company | Surface::CompanyDemo => mode.company(),
         };
         if !enabled {
             return Err(Failure(
@@ -156,6 +169,22 @@ impl App {
             return Err(invalid("Check the signal name, question and answer type."));
         }
         definition.answer.validate().map_err(invalid)?;
+        let writers = if matches!(definition.surface, Surface::Company | Surface::CompanyDemo) {
+            let (decision, writers) = crate::company::signal_models(&self.auth.sessions.0)
+                .await
+                .map_err(|_| unavailable())?;
+            if matches!(definition.surface, Surface::CompanyDemo) {
+                definition.model = decision;
+                if definition.model.is_empty() {
+                    return Err(invalid(
+                        "Set up your gateway decision model to tune these sample traces.",
+                    ));
+                }
+            }
+            writers
+        } else {
+            Default::default()
+        };
         if !self
             .models
             .evaluation()
@@ -167,7 +196,49 @@ impl App {
                 "Choose an available evaluation model for this signal.",
             ));
         }
-        Ok(())
+        Ok(writers)
+    }
+    async fn tuning_state(
+        &self,
+        trace_id: &str,
+        reference: &str,
+        surface: &Surface,
+        sample: Option<&str>,
+    ) -> Result<lens_signals::SignalState, Failure> {
+        if matches!(surface, Surface::CompanyDemo) {
+            let title = sample
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 2048)
+                .ok_or_else(|| invalid("Choose a sample trace to tune this signal."))?;
+            return Ok(decision_state(vec![SignalStep {
+                kind: "user".into(),
+                name: "Sample request".into(),
+                content: title.into(),
+            }]));
+        }
+        let record = self.record(trace_id, reference).await?;
+        let state = if matches!(surface, Surface::Alerts) {
+            lens_signals::signal_state(&self.sources, &scope(), &record.execution(reference))
+                .await
+                .map_err(|_| unavailable())?
+        } else {
+            decision_state(
+                excerpts(
+                    &self.sources.0,
+                    &BTreeMap::from([
+                        ("id".into(), Parameter::Text(record.id)),
+                        ("team".into(), Parameter::Text(record.team)),
+                        ("key".into(), Parameter::Text(record.owner)),
+                    ]),
+                )
+                .await
+                .map_err(|_| unavailable())?,
+            )
+        };
+        if state.steps.is_empty() {
+            return Err(invalid("This trace has no captured content."));
+        }
+        Ok(state)
     }
     async fn record(&self, trace_id: &str, reference: &str) -> Result<Record, Failure> {
         if trace_id.is_empty()
@@ -211,36 +282,6 @@ impl Record {
             service: String::new(),
         }
     }
-    async fn content(
-        &self,
-        app: &App,
-        reference: &str,
-        surface: &Surface,
-    ) -> Result<lens_signals::SignalState, Failure> {
-        let state = match surface {
-            Surface::Alerts => {
-                lens_signals::signal_state(&app.sources, &scope(), &self.execution(reference))
-                    .await
-                    .map_err(|_| unavailable())?
-            }
-            Surface::Company => decision_state(
-                excerpts(
-                    &app.sources.0,
-                    &BTreeMap::from([
-                        ("id".into(), Parameter::Text(self.id.clone())),
-                        ("team".into(), Parameter::Text(self.team.clone())),
-                        ("key".into(), Parameter::Text(self.owner.clone())),
-                    ]),
-                )
-                .await
-                .map_err(|_| unavailable())?,
-            ),
-        };
-        if state.steps.is_empty() {
-            return Err(invalid("This trace has no captured content."));
-        }
-        Ok(state)
-    }
 }
 fn scope() -> Scope {
     Scope {
@@ -249,20 +290,31 @@ fn scope() -> Scope {
     }
 }
 
+fn question_writer<'a>(
+    available: &'a [String],
+    preferred: &[String],
+    judge: &str,
+) -> Option<&'a String> {
+    preferred
+        .iter()
+        .map(String::as_str)
+        .chain([judge])
+        .find_map(|name| available.iter().find(|model| model.as_str() == name))
+        .or_else(|| available.first())
+}
+
 async fn question(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(body): Json<Proposal>,
 ) -> Result<Json<Value>, Failure> {
-    let d = body.definition;
-    app.authorize(&headers, &d).await?;
+    let mut d = body.definition;
+    let preferred_writers = app.authorize(&headers, &mut d).await?;
     let analysis = app.models.analysis();
     let writers = analysis.models();
-    let writer = writers
-        .iter()
-        .find(|model| **model == d.model)
-        .or(writers.first())
-        .ok_or_else(|| invalid("Connect a chat model in Settings to write the signal question."))?;
+    let writer = question_writer(&writers, &preferred_writers, &d.model).ok_or_else(|| {
+        invalid("Choose an available chat model in Settings to write the signal question.")
+    })?;
     let mut seen = HashSet::new();
     let labels: HashSet<_> = body.examples.iter().map(|e| e.label.as_str()).collect();
     if !(2..=64).contains(&body.examples.len())
@@ -283,9 +335,7 @@ async fn question(
     let mut examples = Vec::new();
     for e in body.examples {
         let trace = app
-            .record(&e.trace_id, &e.trace_ref)
-            .await?
-            .content(&app, &e.trace_ref, &d.surface)
+            .tuning_state(&e.trace_id, &e.trace_ref, &d.surface, e.sample.as_deref())
             .await?;
         examples.push(
             json!({"expected":e.label,"previous_prediction":e.prediction,"trace":trace.steps}),
@@ -326,7 +376,10 @@ async fn question(
     let completed = analysis
         .complete_with_gateway_metadata(&prepared, &json!({"tags":["litellm-lens-signals"]}))
         .await
-        .map_err(|_| failure())?;
+        .map_err(|error| match error {
+            lens_analysis::Error::Provider { status: 429, .. } => rate_limited(),
+            _ => failure(),
+        })?;
     let result = completed.result;
     if result.context_exceeded || result.finish_reason.is_some() {
         return Err(failure());
@@ -340,12 +393,11 @@ async fn score(
     headers: HeaderMap,
     Json(body): Json<Trial>,
 ) -> Result<Json<Value>, Failure> {
-    let d = body.definition;
-    app.authorize(&headers, &d).await?;
+    let mut d = body.definition;
+    app.authorize(&headers, &mut d).await?;
     if d.question.trim().len() < 3 {
         return Err(invalid("Provide a signal question to test."));
     }
-    let record = app.record(&body.trace_id, &body.trace_ref).await?;
     let models = SignalModels {
         evaluation: app.models.evaluation(),
         analysis: app.models.analysis(),
@@ -356,8 +408,15 @@ async fn score(
             "The judge could not score this trace.",
         )
     };
-    if matches!(d.surface, Surface::Company) {
-        let state = record.content(&app, &body.trace_ref, &d.surface).await?;
+    if !matches!(d.surface, Surface::Alerts) {
+        let state = app
+            .tuning_state(
+                &body.trace_id,
+                &body.trace_ref,
+                &d.surface,
+                body.sample.as_deref(),
+            )
+            .await?;
         let id = format!("signal_{}", d.id);
         let response = models
             .complete(&DecisionRequest {
@@ -371,7 +430,10 @@ async fn score(
                 tags: vec!["litellm-lens-company"],
             })
             .await
-            .map_err(|_| failure())?;
+            .map_err(|error| match error {
+                DecisionsError::Provider { status: 429, .. } => rate_limited(),
+                _ => failure(),
+            })?;
         let (probability, typed) =
             crate::company::analysis::decision_answer(&response["answers"][&id], &d.answer)
                 .ok_or_else(failure)?;
@@ -379,6 +441,7 @@ async fn score(
             observation(probability, typed.as_ref()).ok_or_else(failure)?,
         ));
     }
+    let record = app.record(&body.trace_id, &body.trace_ref).await?;
     let id = d.id;
     let signal = Signal {
         id: id.clone(),
@@ -436,8 +499,26 @@ fn written_question(content: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::written_question;
+    use super::{question_writer, written_question};
     use rstest::rstest;
+
+    #[rstest]
+    #[case(&["chat", "judge", "efficient", "smart"], Some("smart"))]
+    #[case(&["chat", "judge", "efficient"], Some("efficient"))]
+    #[case(&["chat", "judge"], Some("judge"))]
+    #[case(&["chat"], Some("chat"))]
+    #[case(&[], None)]
+    fn chooses_an_available_question_writer(
+        #[case] catalog: &[&str],
+        #[case] expected: Option<&str>,
+    ) {
+        let catalog: Vec<_> = catalog.iter().map(|model| (*model).to_owned()).collect();
+        let configured = ["smart".to_owned(), "efficient".to_owned()];
+        assert_eq!(
+            question_writer(&catalog, &configured, "judge").map(String::as_str),
+            expected
+        );
+    }
 
     #[rstest]
     #[case::structured(

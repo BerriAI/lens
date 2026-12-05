@@ -103,9 +103,12 @@ export function companyDemo(now: number): DemoEntry[] {
     }
   return entries.sort((a, b) => b.time - a.time);
 }
+export function demoAgent(e: DemoEntry) {
+  return e.team === "Engineering" ? "Codex" : "Workspace assistant";
+}
 function scene(e: DemoEntry) {
   return {
-    agent: e.team === "Engineering" ? "Codex" : "Workspace assistant",
+    agent: demoAgent(e),
     question: e.title,
     tool: e.team === "Engineering" ? "read_file" : "search_records",
     result: "Found the requested records.",
@@ -118,6 +121,8 @@ export function demoSummary(e: DemoEntry): Trace["summary"] {
     trace_id: e.id,
     trace_ref: e.id,
     start_time: new Date(e.time).toISOString(),
+    last_activity_time: new Date(e.time + m.calls * 6000).toISOString(),
+    output_preview: scene(e).answer,
     name: e.title,
     service: "Demo workspace",
     agent_names: [scene(e).agent],
@@ -150,12 +155,13 @@ export function demoRun(e: DemoEntry): { trace: Trace; details: SpanDetail[] } {
   const summary = demoSummary(e);
   const [root, tool, model] = run.trace.spans;
   const [rootDetail, toolDetail, modelDetail] = run.details;
+  const firstChildId = Number.parseInt(root.span_id, 16) + 1;
   const spans = [{ ...root, duration_ms: summary.duration_ms }];
   const details = [rootDetail];
   const portion = (n: number, index: number) =>
     Math.floor(((index + 1) * n) / e.metrics.calls) - Math.floor((index * n) / e.metrics.calls);
   for (let i = 0; i < e.metrics.calls; i++) {
-    const span_id = (i * 2 + 10).toString(16).padStart(16, "0");
+    const span_id = (firstChildId + i * 2).toString(16).padStart(16, "0");
     spans.push({
       ...model,
       span_id,
@@ -174,7 +180,7 @@ export function demoRun(e: DemoEntry): { trace: Trace; details: SpanDetail[] } {
       },
     });
     if (i < e.tools) {
-      const toolId = (i * 2 + 11).toString(16).padStart(16, "0");
+      const toolId = (firstChildId + i * 2 + 1).toString(16).padStart(16, "0");
       spans.push({
         ...tool,
         span_id: toolId,
@@ -275,11 +281,7 @@ export function demoDashboard(
         tool_errors: e.errors,
         tool_calls: e.tools,
       };
-      if (
-        s.kind === "metadata"
-          ? vals[s.field] >= s.minimum
-          : modeled && s.id === "routine" && s.question === "Is the work routine and bounded?" && e.routine
-      ) {
+      if (s.kind === "metadata" && vals[s.field] >= s.minimum) {
         result.signals[s.id] = (result.signals[s.id] ?? 0) + 1;
         note("signal", s.id, e.id);
         (index.scores[e.id] ??= {})[s.id] = 1;

@@ -45,7 +45,7 @@ export function DateRange({
         aria-label={
           "Usage date range, " + dates.formatRange(Date.parse(period.start), Date.parse(period.end))
         }
-        className="inline-flex h-8 items-center gap-2 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+        className="inline-flex h-8 shrink-0 items-center whitespace-nowrap gap-2 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
       >
         <CalendarDays className="size-3.5" />
         {dates.formatRange(Date.parse(period.start), Date.parse(period.end))}

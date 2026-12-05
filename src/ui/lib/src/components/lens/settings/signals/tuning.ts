@@ -1,3 +1,4 @@
+import { ApiError } from "../../../../lib/http/client";
 import { apiClient } from "../../../../lib/http/requests";
 import type { Signal } from "../../model/types";
 
@@ -7,9 +8,9 @@ export type Definition = {
   model: string;
   question: string;
   answer: NonNullable<Signal["answer"]>;
-  surface: "alerts" | "company";
+  surface: "alerts" | "company" | "company_demo";
 };
-export type Example = { trace_id: string; trace_ref: string; label: string };
+export type Example = { trace_id: string; trace_ref: string; label: string; sample?: string };
 export type Observation = { score?: number; choice?: string; partial?: boolean };
 export type Judged = Example & { prediction: string; correct: boolean; verified: boolean; score?: number };
 export type Candidate = { question: string; threshold?: number; results: Judged[]; correct: number };
@@ -108,7 +109,7 @@ export function tuningApi(accessToken: string, signal: AbortSignal) {
       apiClient.post<Observation>("/lens/admin/signals/tune/score", {
         accessToken,
         signal,
-        body: { definition, trace_id: example.trace_id, trace_ref: example.trace_ref },
+        body: { definition, trace_id: example.trace_id, trace_ref: example.trace_ref, sample: example.sample },
       }),
   };
 }
@@ -146,8 +147,9 @@ export async function runTuning(
         examples.slice(i, i + 3).map(async (e) => {
           try {
             return await api.score(candidate, e);
-          } catch {
+          } catch (error) {
             signal.throwIfAborted();
+            if (error instanceof ApiError && error.status === 429) throw error;
             return { partial: true };
           }
         }),
@@ -155,6 +157,10 @@ export async function runTuning(
       observations.push(...batch);
     }
     previous = evaluate(candidate, examples, observations, threshold, fresh);
+    if (!previous.results.some((row) => row.verified)) {
+      if (best) return best;
+      throw new Error("The judge could not score these traces. Your labels are kept. Try tuning again.");
+    }
     if (
       !best ||
       previous.correct > best.correct ||

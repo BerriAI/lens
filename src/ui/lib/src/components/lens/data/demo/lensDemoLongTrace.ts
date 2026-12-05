@@ -75,6 +75,7 @@ export function withReleaseCases(run: { trace: Trace; details: SpanDetail[] }) {
   const models = spans.filter((span) => span.type === "llm");
   const summary = {
     ...trace.summary,
+    last_activity_time: new Date(Date.parse(trace.summary.start_time) + duration).toISOString(),
     duration_ms: duration,
     span_count: spans.length,
     agent_count: 2,

@@ -1,5 +1,6 @@
 mod activity {
     mod company;
+    mod skills;
     pub mod support;
 }
 
@@ -352,11 +353,9 @@ async fn activity_trailing_slashes_preserve_the_public_redirect(
 #[rstest]
 #[tokio::test]
 async fn company_usage_respects_dates_ownership_and_opt_in(#[future(awt)] database: Database) {
-    use litellm_lens::{SourceReader, company};
+    use litellm_lens::company;
     use litellm_storage_clickhouse::workspace::{Mode, policy};
-    company::initialize(&database.sessions, &SourceReader(database.state.clone()))
-        .await
-        .unwrap();
+    company::initialize(&database.sessions).await.unwrap();
     let server = database.serve(false).await;
     let endpoint = server.url.join("/lens/workspace/experience").unwrap();
     let first: Value = server
@@ -416,9 +415,7 @@ async fn company_usage_respects_dates_ownership_and_opt_in(#[future(awt)] databa
     let saved = policy(&database.sessions).await.unwrap();
     assert_eq!(saved.mode, Mode::Company);
     assert!(saved.company_since_ms > 0);
-    company::initialize(&database.sessions, &SourceReader(database.state.clone()))
-        .await
-        .unwrap();
+    company::initialize(&database.sessions).await.unwrap();
     assert!(!litellm_storage_clickhouse::workspace::developer(&database.sessions).await);
     let storage = &database.state.storage;
     let today = chrono::Utc::now().date_naive();

@@ -4,7 +4,7 @@
  */
 import { type ErrorSource, type SpanTreeState, type TreeRow } from "./tree";
 import { type SessionTurn, sessionTurns } from "./turns";
-import type { Span, TraceMessage, TraceSummary, TraceToolCall } from "./types";
+import type { Span, Trace, TraceMessage, TraceSummary, TraceToolCall } from "./types";
 
 /* ------------------------------------------------------------------ */
 /*  Formatting                                                         */
@@ -60,6 +60,31 @@ const byStart = (a: Span, b: Span): number =>
 
 export const indexSpans = (spans: readonly Span[]): Map<string, Span> =>
   new Map(spans.map((s) => [s.span_id, s]));
+
+export function traceSpans(pages: readonly Pick<Trace, "spans">[]): Span[] {
+  const spans = new Map<string, Span>();
+  for (const page of pages) {
+    for (const span of page.spans) {
+      if (!spans.has(span.span_id)) spans.set(span.span_id, span);
+    }
+  }
+  const checked = new Set<string>();
+  for (const id of spans.keys()) {
+    if (checked.has(id)) continue;
+    const path = new Set<string>();
+    let current = spans.get(id);
+    while (current && !checked.has(current.span_id)) {
+      path.add(current.span_id);
+      if (current.parent_span_id && path.has(current.parent_span_id)) {
+        spans.set(current.span_id, { ...current, parent_span_id: null });
+        break;
+      }
+      current = current.parent_span_id ? spans.get(current.parent_span_id) : undefined;
+    }
+    for (const visited of path) checked.add(visited);
+  }
+  return [...spans.values()];
+}
 
 const pushChild = (children: ChildrenMap, key: string, span: Span): void => {
   const list = children.get(key);

@@ -89,6 +89,8 @@ export function makeTrace(scene: Scenario, index: number, now: number) {
       spend: model.spend,
       priced_calls: 1,
       start_time: iso(now - (index + 1) * 10 * 60_000),
+      last_activity_time: iso(now - (index + 1) * 10 * 60_000 + duration),
+      output_preview: scene.answer,
       status: scene.failed ? "error" : "ok",
       tool_calls: toolCount,
       trace_id: traceId,

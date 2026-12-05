@@ -3,19 +3,26 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { parseAsString, parseAsStringLiteral, useQueryState, useQueryStates, parseAsInteger } from "nuqs";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs } from "@base-ui/react/tabs";
+import { isEqual } from "es-toolkit";
 import { Button } from "../../ui/button";
 import { useLensHost } from "../../../host/LensHost";
+import { useNow } from "../../../hooks/useNow";
 import { apiClient } from "../../../lib/http/requests";
+import { ApiError } from "../../../lib/http/client";
 import { LensSidebar } from "../LensSidebar";
 import { GatewayFrameNavigation } from "../GatewayFrameNavigation";
 import { LensPageActionsContext } from "../ui/LensPageHeader";
 import { useLensRoute, LENS_TABS, type LensTab } from "../route";
-import { useLensAccessToken } from "../data/LensServices";
+import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { useTracesApi, TracesApiContext } from "../traces/api";
-import { useOpenTraceRouting } from "../traces/routing";
+import { RUN_FILTER_PARSERS, useOpenTraceRouting } from "../traces/routing";
 import AgentTracesPage from "../traces/list/AgentTracesPage";
-import { UsageCharts, Opportunities } from "./Charts";
-import { Categories, ModelSetup, Signals, ModelBanner } from "./ConfigPanels";
+import { SetupOverview } from "./SetupOverview";
+import { missingModels, noModels, requiresModels } from "./modelSetup";
+import { PotentialSkills } from "./PotentialSkills";
+import { Insights, insightTitle } from "./Insights";
+import { DecisionModelPause, FirstBreakdown, UsageCharts } from "./Charts";
+import { Categories, ModelSetup, Signals } from "./ConfigPanels";
 import { companyTraces } from "./traceService";
 import { UserPicker } from "./UserPicker";
 import "./company.css";
@@ -23,18 +30,24 @@ import { DateRange, dayMs, isoDay, trailingDays, validPeriod } from "./DateRange
 import { companyDemo, demoDashboard } from "./demo";
 import {
   defaultConfig,
+  hasModelBreakdown,
   type Config,
   type Configuration,
   type Experience,
   type Models,
-  type Dashboard,
+  completedDashboard,
+  preparationStatus,
+  type DashboardResponse,
+  type Breakdown,
 } from "./types";
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
 import { OnboardingProvider } from "../onboarding/OnboardingContext";
 
-const companyTabs = ["overview", "work", "opportunities", "traces", "signals", "settings"];
-const demoModels: Models = { decision: ["GPT Luna"], chat: ["Claude Haiku"] };
-const daysParser = parseAsInteger.withDefault(30);
+const companyTabs = ["overview", "traces", "work", "insights", "opportunities", "signals", "settings"];
+const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
+const demoSelection = { model: "Demo decision", embedding_model: "Demo embedding", efficient_model: "gpt-6-luna", smart_model: "gpt-6.2-astra" };
+const traceOnlyConfig: Config = { model: "", signals: [], categories: [] };
+const daysParser = parseAsInteger.withDefault(7);
 const demoState = parseAsStringLiteral(["on", "off"] as const);
 export function CompanyWorkspace({
   experience,
@@ -46,6 +59,7 @@ export function CompanyWorkspace({
   toggle: ReactNode;
 }) {
   const token = useLensAccessToken();
+  const api = useLensApi();
   const host = useLensHost();
   const route = useLensRoute();
   const trace = useOpenTraceRouting();
@@ -59,112 +73,162 @@ export function CompanyWorkspace({
   });
   const [demoStatus, setDemoStatus] = useQueryState("demo_models", demoState);
   const [params, setParams] = useQueryStates({
-    match: parseAsString,
-    from: parseAsInteger,
-    to: parseAsInteger,
+    ...RUN_FILTER_PARSERS,
+    group_by: parseAsStringLiteral(["work", "models"] as const),
   });
   const [modelDialog, setModelDialog] = useState(false);
   const [categories, setCategories] = useState(false);
-  const [now] = useState(Date.now);
+  const now = useNow(60_000);
   const [sampleConfig, setSampleConfig] = useState<Config>(() => {
     const saved = readDemoState(browserDemoStorage(), "company-settings") as Config | null;
-    return saved?.categories && saved?.signals
-      ? saved
-      : {
-          ...defaultConfig,
-          model: "GPT Luna",
-          signals: [
-            ...defaultConfig.signals,
-            {
-              id: "routine",
-              name: "Routine work",
-              kind: "decision",
-              question: "Is the work routine and bounded?",
-            },
-          ],
-        };
+    if (!saved?.categories || !saved.signals) return { ...defaultConfig, ...demoSelection };
+    return {
+      ...demoSelection,
+      ...saved,
+      signals: saved.signals.filter((s) => !(
+        (s.kind === "metadata" && (
+          (s.id === "tool-errors" && s.name === "Repeated step errors" && s.field === "tool_errors" && s.minimum === 2) ||
+          (s.id === "large-context" && s.name === "Large input context" && s.field === "input_tokens" && s.minimum === 100000)
+        )) || (s.kind === "decision" && s.id === "routine" && s.name === "Routine work" &&
+          s.question === "Is the work routine and bounded?" && !s.answer && s.threshold == null)
+      )),
+    };
   });
   const today = isoDay(now);
+  const [selectedSkillDate, setSkillDate] = useQueryState("skill_date", parseAsString);
+  const skillDate = selectedSkillDate && validPeriod({ start: selectedSkillDate, end: selectedSkillDate }, today) ? selectedSkillDate : today;
   const custom = { start: periodQuery.start ?? "", end: periodQuery.end ?? "" };
-  const period = validPeriod(custom, today) ? custom : trailingDays(periodQuery.days === 7 ? 7 : 30, today);
+  const period = validPeriod(custom, today) ? custom : trailingDays(periodQuery.days === 30 ? 30 : 7, today);
   const startMs = Date.parse(period.start),
     endMs = Date.parse(period.end) + dayMs;
   const days = (endMs - startMs) / dayMs;
+  const requested = trace.trace
+    ? "traces"
+    : route.tab && companyTabs.includes(route.tab)
+      ? route.tab
+      : "overview";
   const cfgKey = ["company-config", token];
   const catalogKey = ["company-models", token];
-  const liveConfig = useQuery({
+  const liveConfig = useQuery<Configuration>({
     queryKey: cfgKey,
+    refetchInterval: (q) => {
+      const progress = q.state.data?.recent_sample;
+      if (q.state.data?.analysis_pause) return Math.min(60_000, Math.max(5000, Date.parse(q.state.data.analysis_pause.retry_at) - Date.now()));
+      return progress && progress.processed < progress.size ? 5000 : 60_000;
+    },
     enabled: !route.demo,
-    queryFn: () =>
+    retry: false,
+    queryFn: ({ signal }) =>
       apiClient.get<Configuration>("/lens/company/config", {
         accessToken: token,
+        signal, timeoutMs: 20_000,
       }),
   });
   const models = useQuery({
     queryKey: catalogKey,
     enabled: !route.demo,
-    queryFn: () => apiClient.get<Models>("/lens/company/models", { accessToken: token }),
-    refetchInterval: modelDialog ? 5000 : 60000,
+    retry: false,
+    queryFn: ({ signal }) => apiClient.get<Models>("/lens/company/models", { accessToken: token, signal, timeoutMs: 15_000 }),
+    refetchInterval: (q) => modelDialog || q.state.data?.status === "loading" ? 5000 : 60000,
   });
-  const conf = route.demo
+  const savedConfig = route.demo
     ? demoStatus === "off"
-      ? { ...sampleConfig, model: "" }
+      ? { ...sampleConfig, model: "", embedding_model: "", efficient_model: "", smart_model: "" }
       : sampleConfig
     : liveConfig.data?.config;
   const catalog = route.demo ? demoModels : models.data;
-  const modeled = !!conf?.model && !!catalog && [...catalog.chat, ...catalog.decision].includes(conf.model);
+  const missing = missingModels(savedConfig ?? traceOnlyConfig, catalog);
+  const modeled = !!savedConfig && !missing.length;
+  const modelsLocked = !!savedConfig && missing.length > 0;
+  const active = modelsLocked && requiresModels(requested) ? "overview" : requested;
+  const conf = savedConfig ?? (active === "traces" ? traceOnlyConfig : undefined);
+  const showsCharts = active === "overview" || active === "work";
+  const needsDashboard = modeled && (showsCharts || active === "insights");
+  const recentSample = route.demo ? undefined : liveConfig.data?.recent_sample;
+  const recentProcessed = recentSample?.processed;
+  useEffect(() => {
+    if (recentProcessed) {
+      void cache.invalidateQueries({ queryKey: ["company-dashboard", token] });
+      void cache.invalidateQueries({ queryKey: ["company-breakdown", token] });
+      void cache.invalidateQueries({ queryKey: ["company-work-models", token] });
+    }
+  }, [cache, token, recentProcessed]);
   const sample = useMemo(() => (route.demo ? companyDemo(now) : null), [route.demo, now]);
   const query = (s: string) => ({
     queryKey: ["company-dashboard", token, s, startMs, endMs, route.demo],
     enabled: !route.demo,
-    queryFn: () =>
-      apiClient.get<Dashboard>("/lens/company/dashboard", {
+    retry: false,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      apiClient.get<DashboardResponse>("/lens/company/dashboard", {
         accessToken: token,
-        query: { scope: s, start: period.start, end: period.end },
+        signal, timeoutMs: 30_000,
+        query: { scope: s, start: period.start, end: period.end, work_models: false },
       }),
-    refetchInterval: 60000,
+    refetchInterval: (q: { state: { data?: DashboardResponse } }) => q.state.data?.exact?.ready === false ? 5000 : 60000,
   });
-  const live = useQuery(query(scope));
-  const directory = useQuery({
-    ...query("all"),
-    enabled: !route.demo && experience.can_scope && scope !== "all",
-  });
+  const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || active === "signals") });
   const demo = useMemo(
     () => (sample && conf ? demoDashboard(sample, scope, startMs, endMs, conf, modeled, now) : null),
     [sample, scope, startMs, endMs, conf, modeled, now],
   );
-  const data = demo?.dashboard ?? live.data;
-  const active = trace.trace
-    ? "traces"
-    : route.tab && companyTabs.includes(route.tab)
-      ? route.tab
-      : "overview";
-  const save = async (next: Config) => {
+  const data = demo?.dashboard ?? completedDashboard(live.data);
+  const range = { scope, start: period.start, end: period.end };
+  const first = useQuery<Breakdown>({
+    queryKey: ["company-breakdown", token, range],
+    enabled: !route.demo && modeled && showsCharts && !data,
+    retry: false,
+    staleTime: 15_000,
+    refetchInterval: (q) => live.data?.exact?.ready === false && !q.state.data?.billing ? 15_000 : false,
+    queryFn: ({ signal }) => apiClient.get<Breakdown>("/lens/company/breakdown", { accessToken: token, signal, timeoutMs: 20_000, query: range }),
+  });
+  const workModels = useQuery({
+    queryKey: ["company-work-models", token, range],
+    enabled: !route.demo && active === "work" && !!data && (params.group_by === "work" || (!params.group_by && !hasModelBreakdown(data))),
+    retry: false,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    queryFn: ({ signal }) => apiClient.get<Record<string,string>>("/lens/company/work-models", { accessToken: token, signal, timeoutMs: 30_000, query: range }),
+  });
+  const save = async (next: Config, analyzeRecent = false) => {
     if (route.demo) {
       setSampleConfig(next);
       writeDemoState(browserDemoStorage(), "company-settings", next);
-      if (next.model) await setDemoStatus("on");
+      await setDemoStatus("on");
     } else {
-      await apiClient.put("/lens/company/config", {
+      const revision = liveConfig.data?.revision;
+      const confirmed = await apiClient.put<Configuration | undefined>("/lens/company/config", {
         accessToken: token,
-        body: { config: next, revision: liveConfig.data?.revision },
+        timeoutMs: 30_000,
+        body: { config: next, revision, return_config: true, ...(analyzeRecent && { analyze_recent: true }) },
+      }).catch(async (error: unknown) => {
+        if (error instanceof ApiError && error.status < 500 && error.status !== 409) throw error;
+        const check = await liveConfig.refetch();
+        if (check.isSuccess && revision !== undefined && check.data.revision > revision
+          && isEqual(check.data.config, next) && (!analyzeRecent || check.data.recent_sample)) return check.data;
+        if (error instanceof ApiError) throw error;
+        throw new Error("Could not confirm the save. Check your selections and try again.");
       });
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: cfgKey }),
-        cache.invalidateQueries({ queryKey: ["company-dashboard", token] }),
-      ]);
+      if (confirmed) {
+        await cache.cancelQueries({ queryKey: cfgKey });
+        cache.setQueryData<Configuration>(cfgKey, (previous) => ({ ...previous, ...confirmed }));
+      }
+      const refreshSettings = Promise.all([cache.invalidateQueries({ queryKey: cfgKey }), cache.invalidateQueries({ queryKey: ["workspace-experience", token] })]);
+      if (!confirmed) await refreshSettings;
+      void cache.invalidateQueries({ queryKey: ["company-work-models", token] });
+      void cache.invalidateQueries({ queryKey: ["company-breakdown", token] });
+      void cache.invalidateQueries({ queryKey: ["company-dashboard", token] });
     }
   };
   const options = useMemo(() => {
     if (!experience.can_scope) return [{ value: "self", label: experience.name ?? "My usage" }];
-    const org = scope === "all" ? data : directory.data;
+    const org = scope === "all" ? data : undefined;
     const teams = sample ? [...new Set(sample.map((r) => r.team))] : Object.keys(org?.groups.teams ?? {});
     const users = sample ? [...new Set(sample.map((r) => r.person))] : Object.keys(org?.groups.users ?? {});
     return [
       {
         value: "all",
-        label: "All users",
-        caption: users.filter((v) => v !== "Unattributed").length + " people",
+        label: active === "opportunities" ? "Everyone" : "All users",
+        caption: (sample || org) ? users.filter((v) => v !== "Unattributed").length + " people" : undefined,
       },
       ...teams
         .filter((v) => v !== "Unattributed")
@@ -182,30 +246,42 @@ export function CompanyWorkspace({
               : (sample?.find((e) => e.person === v)?.team ?? org?.user_teams?.[v]?.join(", ")),
         })),
     ];
-  }, [sample, data, scope, directory.data, experience, route.demo]);
+  }, [sample, data, scope, experience, route.demo, active]);
   const navigate = (tab: LensTab) => {
+    if (modelsLocked && requiresModels(tab)) return;
     route.setTab(tab);
     if (tab !== "traces") {
       trace.openTrace(null);
-      void setParams({ match: null });
+      if (params.match) void setParams({ match: null, internal: null });
     }
     host.navigation?.onNavigate();
+  };
+  const choosePeriod = (next: { start: string; end: string }) => {
+    void setPeriod({ ...next, days: null });
+    void setParams({ from: null, to: null });
+    trace.openTrace(null);
   };
   const chooseScope = (s: string) => {
     if (!experience.can_scope) return;
     trace.openTrace(null);
     void setScope(s);
   };
+  const hasWorkspaceGroups = needsDashboard && scope === "all" && !!data;
   const picker = (
-    <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope} />
+    <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope}
+      label={active === "opportunities" ? "Skill audience" : undefined}
+      lookup={route.demo || hasWorkspaceGroups ? undefined : active === "opportunities"
+        ? { token, path: "/lens/admin/company/skills/audiences", query: { date: skillDate } }
+        : { token, path: "/lens/admin/company/directory", query: { start: period.start, end: period.end, gateway: active !== "traces" } }} />
   );
   const nav = {
     company: {
+      modelsLocked,
       label: "User",
       value: scope,
       options,
       onSelect: chooseScope,
-      picker,
+      picker: modeled || active === "traces" || scope !== "all" ? picker : null,
     },
     activity: "idle" as const,
     workers: null,
@@ -217,15 +293,18 @@ export function CompanyWorkspace({
   const filter = rest.join(":");
   const openMatches = (kind: string, key: string) => {
     trace.openTrace(null);
-    void setParams({ match: kind + ":" + key, from: null, to: null });
+    void setParams({ match: kind + ":" + key, from: null, to: null, q: null, agent: null, status: null, internal: null });
     route.setTab("traces");
+  };
+  const openTrace = (id: string, ref: string) => {
+    navigate("traces");
+    trace.openTrace({ traceId: id, traceRef: ref });
   };
   const base = useTracesApi(token);
   const updated = data?.updated ?? 0;
-  const ready = !!data;
   const traceApi = useMemo(
     () =>
-      ready && conf
+      conf
         ? companyTraces(
             base,
             token,
@@ -234,19 +313,18 @@ export function CompanyWorkspace({
             conf,
           )
         : null,
-    [base, token, scope, period.start, period.end, params.match, updated, sample, demo, conf, ready],
+    [base, token, scope, period.start, period.end, params.match, updated, sample, demo, conf],
   );
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null);
-  const refresh = () => void Promise.all([live.refetch(), liveConfig.refetch(), models.refetch()]);
+  const refresh = () => (conf ? void live.refetch() : void liveConfig.refetch());
   const showModels = () => setModelDialog(true);
-  const openOp = (key: string) => openMatches("opportunity", key);
   const traceCache = useMemo(
     () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
     [token, scope, params.match, route.demo],
   );
   useEffect(() => () => traceCache.clear(), [traceCache]);
-  const loading = !data || !conf || !catalog;
-  const failed = !route.demo && (live.isError || liveConfig.isError || models.isError);
+  const loading = !conf || (needsDashboard && !data);
+  const failed = !route.demo && ((!conf && liveConfig.isError) || (needsDashboard && !data && live.isError));
   return (
     <OnboardingProvider
       value={{
@@ -280,57 +358,48 @@ export function CompanyWorkspace({
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <header className="lens-workspace-header lens-mobile-navigation">
                 <h1 className="text-base font-semibold">{LENS_TABS[active]}</h1>
-                {toggle}
-              </header>
-              <div className="lens-page-toolbar" data-scoped="true">
-                <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                <div className="lens-company-controls">
                   {active !== "settings" && (
                     <>
-                      {host.gatewayFrameNavigation && picker}
-                      <DateRange
-                        period={period}
-                        today={today}
-                        apply={(next) => {
-                          void setPeriod({ ...next, days: null });
-                          void setParams({ from: null, to: null });
-                          trace.openTrace(null);
-                        }}
-                      />
+                      {host.gatewayFrameNavigation && nav.company.picker}
+                      {active !== "opportunities" && <DateRange period={period} today={today} apply={choosePeriod} />}
                     </>
                   )}
-                  {!!data?.updated && (
-                    <span>
-                      Updated{" "}
-                      {new Date(data.updated).toLocaleString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                        hour: "numeric",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                  )}
+                  {toggle}
                 </div>
-                <div ref={setPageActions} className="ml-auto" />
-              </div>
+              </header>
+              <div className="lens-page-toolbar"><div ref={setPageActions} className="ml-auto" /></div>
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
+                {(failed || loading) && showsCharts && first.data?.rows?.length ? (
+                  <div className="mx-auto w-full max-w-[1500px] px-[var(--lens-page-gutter)] pt-5">
+                    <FirstBreakdown data={first.data} workPage={active === "work"} viewWork={() => navigate("work")}
+                      openMatches={openMatches} openTrace={openTrace} />
+                  </div>
+                ) : null}
+                {(failed || loading) && needsDashboard && liveConfig.data?.analysis_pause && (
+                  <div className="px-[var(--lens-page-gutter)] pt-3 text-sm text-muted-foreground">
+                    <DecisionModelPause pause={liveConfig.data.analysis_pause} />
+                  </div>
+                )}
                 {failed ? (
                   <div role="alert" className="p-5">
-                    Company usage could not be loaded.{" "}
+                    {conf ? "Company usage could not be loaded for this date range." : "Analysis settings could not be loaded."}{" "}
                     <Button variant="outline" onClick={refresh}>
                       Retry
                     </Button>
+                    {conf && needsDashboard && days > 7 && (
+                      <Button variant="link" onClick={() => choosePeriod(trailingDays(7, today))}>View last 7 days</Button>
+                    )}
+                    {active !== "traces" && (
+                      <Button variant="link" onClick={() => navigate("traces")}>Open traces</Button>
+                    )}
                   </div>
                 ) : loading ? (
                   <p role="status" className="p-5 text-sm text-muted-foreground">
-                    Loading company usage…
+                    {!conf ? "Loading workspace settings…" : preparationStatus(live.data) ?? (first.data?.rows?.length && needsDashboard ? "Loading usage details…" : "Loading company usage…")}
                   </p>
                 ) : (
                   <>
-                    {!modeled && (
-                      <div className="px-[var(--lens-page-gutter)] pt-3">
-                        <ModelBanner open={showModels} manage={experience.can_manage} />
-                      </div>
-                    )}
                     {active === "traces" && traceApi ? (
                       <>
                         <div className="px-[var(--lens-page-gutter)]">
@@ -338,11 +407,11 @@ export function CompanyWorkspace({
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => void setParams({ match: null })}
+                              onClick={() => void setParams({ match: null, internal: null })}
                             >
                               {kind === "signal"
                                 ? (conf.signals.find((s) => s.id === filter)?.name ?? filter)
-                                : filter}{" "}
+                                : kind === "opportunity" ? insightTitle(filter) : filter}{" "}
                               · Clear filter ×
                             </Button>
                           )}
@@ -358,7 +427,7 @@ export function CompanyWorkspace({
                               }}
                               isActive
                               canViewFindings={false}
-                              companySignals={{
+                              companySignals={modeled ? {
                                 threshold: 0.9,
                                 model: conf.model,
                                 signals: conf.signals.map((s) => ({
@@ -367,7 +436,7 @@ export function CompanyWorkspace({
                                   question: s.kind === "decision" ? s.question : s.name,
                                   ...(s.kind === "decision" ? { threshold: s.threshold, answer: s.answer } : {}),
                                 })),
-                              }}
+                              } : undefined}
                               readOnly
                             />
                           </TracesApiContext.Provider>
@@ -375,9 +444,19 @@ export function CompanyWorkspace({
                       </>
                     ) : (
                       <div className="mx-auto w-full max-w-[1500px] space-y-4 px-[var(--lens-page-gutter)] py-5">
-                        {(active === "overview" || active === "work") && (
+                        {!modeled && active === "overview" && traceApi && (
+                          <SetupOverview missing={missing} canManage={experience.can_manage} openSetup={showModels}
+                            openTraces={() => navigate("traces")} openTrace={openTrace} api={traceApi}
+                            scopeKey={[token, scope, route.demo]} startMs={startMs} endMs={endMs} />
+                        )}
+                        {data && modeled && showsCharts && (
                           <UsageCharts
-                            data={data}
+                            data={workModels.data && active === "work" ? { ...data, work_top_models: workModels.data } : data}
+                            workModelsStatus={route.demo || workModels.data || Object.keys(data.work_top_models ?? {}).length > 0 ? undefined : workModels.isError ? "failed" : "loading"}
+                            retryWorkModels={() => void workModels.refetch()}
+                            analysisPause={liveConfig.data?.analysis_pause}
+                            recentSample={scope === "all" ? recentSample : undefined}
+                            canSample={!!liveConfig.data?.sample_limit && scope === "all" && experience.can_manage}
                             workOnly={active === "work"}
                             days={days}
                             startMs={startMs}
@@ -385,34 +464,28 @@ export function CompanyWorkspace({
                             scope={scope}
                             navigate={navigate}
                             onModel={(m) => openMatches("model", m)}
-                            onTrace={(s) => {
-                              navigate("traces");
-                              trace.openTrace({
-                                traceId: s.id,
-                                traceRef: s.ref,
-                              });
-                            }}
+                            onTrace={(s) => openTrace(s.id, s.ref)}
                             canScope={experience.can_scope}
                             openSetup={showModels}
                             onTeam={chooseScope}
                             onWork={(w) => openMatches("work", w)}
-                            openTraces={openOp}
                             onEdit={experience.can_manage ? () => setCategories(true) : undefined}
                           />
                         )}
+                        {active === "insights" && data && (
+                          <Insights data={data} openTraces={(key) => openMatches("opportunity", key)} />
+                        )}
                         {active === "opportunities" && (
-                          <Opportunities
-                            data={data}
-                            modeled={modeled}
-                            openSetup={showModels}
-                            openTraces={openOp}
-                          />
+                          <PotentialSkills scope={scope} token={token} today={today} date={skillDate} setDate={setSkillDate} sample={sample} openTrace={openTrace} />
                         )}
                         {active === "signals" && traceApi && (
                           <TracesApiContext.Provider value={traceApi}>
                             <Signals
                               config={conf}
-                              counts={data.signals}
+                              counts={data?.signals}
+                              analyzed={data && Object.entries(data.groups.work ?? {}).reduce((sum, [name, row]) =>
+                                ["Gateway only", "Awaiting analysis", "Not classified"].includes(name) ? sum : sum + (row.traces ?? row.sessions), 0)}
+                              openSetup={showModels}
                               save={save}
                               demo={route.demo}
                               manage={experience.can_manage}
@@ -427,7 +500,7 @@ export function CompanyWorkspace({
                             <section className="space-y-3 rounded-lg border p-5">
                               <h2 className="font-semibold">Analysis models</h2>
                               <p className="text-sm text-muted-foreground">
-                                {modeled ? conf.model : "No decision model configured"}
+                                {modeled ? "All four model roles are configured." : "Still needed: " + missing.map((role) => role.label).join(", ")}
                               </p>
                               <Button variant="outline" size="sm" onClick={showModels}>
                                 Configure models
@@ -449,12 +522,17 @@ export function CompanyWorkspace({
                     {modelDialog && (
                       <ModelSetup
                         config={conf}
-                        models={catalog}
+                        models={catalog ?? noModels}
+                        catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
+                        sampleLimit={!recentSample?.size ? liveConfig.data?.sample_limit : undefined}
                         save={save}
                         demo={route.demo}
                         canManage={experience.can_manage}
                         close={() => setModelDialog(false)}
-                        refresh={() => void models.refetch()}
+                        refresh={async () => {
+                          await api.refreshGateway();
+                          await models.refetch({ throwOnError: true });
+                        }}
                       />
                     )}
                   </>

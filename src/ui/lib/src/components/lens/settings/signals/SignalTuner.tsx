@@ -354,6 +354,7 @@ export function SignalTuner({
       trace_ref: run.trace_ref!,
       trace_id: run.trace_id,
       label,
+      ...(definition.surface === "company_demo" && { sample: [traceTitle(run), previewText(run.output_preview ?? "")].filter(Boolean).join("\n\n") }),
     }));
     try {
       const candidate = await runTuning(
@@ -630,6 +631,9 @@ export function SignalTuner({
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
+      )}
+      {definition.surface === "company_demo" && (
+        <p className="text-xs text-muted-foreground">Tuning these sample traces uses your gateway’s models. The signal is saved in this browser.</p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
         <p role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">

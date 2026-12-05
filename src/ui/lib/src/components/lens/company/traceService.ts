@@ -2,7 +2,7 @@ import { ApiError } from "../../../lib/http/client";
 import { apiClient } from "../../../lib/http/requests";
 import type { TracesApi } from "../traces/api";
 import type { Trace, TracePage, TraceConversationPage, SpanErrorPage, SpanDetail } from "../traces/types";
-import { demoRun, demoSummary, includesOwner, type DemoEntry, type DemoIndex } from "./demo";
+import { demoAgent, demoRun, demoSummary, includesOwner, type DemoEntry, type DemoIndex } from "./demo";
 import type { Config, MatchPage, TraceFlags } from "./types";
 export interface CompanyTraceScope {
   scope: string;
@@ -26,7 +26,7 @@ export function companyTraces(
     path: string,
     query: Record<string, string | number | boolean | undefined>,
     signal?: AbortSignal,
-  ) => apiClient.get<T>(path, { accessToken: token, headers, query, signal });
+  ) => apiClient.get<T>(path, { accessToken: token, headers, query, signal, timeoutMs: 30_000 });
   const scoped = rows?.filter((e) => includesOwner(e, scope));
   const byId = new Map(scoped?.map((e) => [e.id, e]));
   const lookup = (id: string) => {
@@ -50,8 +50,15 @@ export function companyTraces(
       if (scoped) {
         const start = Number(w.cursor ?? 0);
         const matches = scoped.filter(
-          (e) => e.time >= w.startMs && e.time < w.endMs && (!selection || selection.has(e.id)),
+          (e) =>
+            e.time >= w.startMs && e.time < w.endMs &&
+            (!selection || selection.has(e.id)) &&
+            (f.includeInternal || e.metrics.calls > 0 || e.tools > 0) &&
+            (!f.agent || demoAgent(e) === f.agent),
         );
+        if (f.sort === "last_activity") {
+          matches.sort((a, b) => (b.time + b.metrics.calls * 6000) - (a.time + a.metrics.calls * 6000) || b.id.localeCompare(a.id));
+        }
         return {
           data: matches.slice(start, start + 50).map(demoSummary),
           next_cursor: start + 50 < matches.length ? String(start + 50) : null,
@@ -60,15 +67,28 @@ export function companyTraces(
       if (match) {
         const page = await request<MatchPage>(
           "/lens/company/matches",
-          { ...window, match, cursor: w.cursor ?? undefined },
+          {
+            ...window,
+            match,
+            summaries: true,
+            cursor: w.cursor ?? undefined,
+            agent: f.agent || undefined,
+            include_internal: f.includeInternal,
+            sort: f.sort === "last_activity" ? f.sort : undefined,
+          },
           abort,
         );
         const next = page.next_cursor;
         if (next !== null && (!/^\d+$/.test(next) || BigInt(next) <= BigInt(w.cursor ?? "0"))) {
           throw new Error("Lens returned an invalid trace cursor.");
         }
-        const found = await Promise.all(page.data.map((r) => summary(r, abort)));
-        return { data: found.filter((s) => s !== null), next_cursor: next };
+        if (page.summaries) return { data: page.summaries, next_cursor: next };
+        const data = [];
+        for (let i = 0; i < page.data.length; i += 4) {
+          const batch = await Promise.all(page.data.slice(i, i + 4).map((r) => summary(r, abort)));
+          data.push(...batch.filter((s) => s !== null));
+        }
+        return { data, next_cursor: next };
       }
       return request<TracePage>(
         "/v1/traces",
@@ -76,16 +96,20 @@ export function companyTraces(
           start_ms: w.startMs,
           end_ms: w.endMs,
           cursor: w.cursor ?? undefined,
+          agent: f.agent || undefined,
           sort: f.sort,
-          include_internal: false,
+          include_internal: f.includeInternal,
         },
         abort,
       );
     },
     agents: async () => [],
     findings: async () => [],
-    anyRecorded: async () =>
-      scoped ? scoped.length > 0 : (await request<TracePage>("/v1/traces", { start_ms: 0 })).data.length > 0,
+    anyRecorded: async () => {
+      if (scoped) return scoped.length > 0;
+      const history = await request<TracePage>("/v1/traces", { start_ms: 0, include_internal: true });
+      return history.data.length > 0;
+    },
     signals: async (refs) => {
       const known = refs.map((r) => r.trace_ref).filter((r): r is string => !!r);
       const pages = demo

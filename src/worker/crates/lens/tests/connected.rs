@@ -21,6 +21,34 @@ impl Drop for Server {
     }
 }
 
+#[rstest]
+#[tokio::test]
+async fn trace_provider_labels_are_available_without_a_configured_gateway(
+    #[future(awt)] server: Server,
+) {
+    let catalog = lens_analysis::bundled_catalog().unwrap();
+    let (model, provider) = catalog
+        .model_names()
+        .find_map(|name| {
+            Some((
+                name,
+                catalog
+                    .lookup(name)?
+                    .entry
+                    .info()
+                    .litellm_provider
+                    .as_ref()?,
+            ))
+        })
+        .unwrap();
+    let response = reqwest::get(format!("{}/lens/model-providers", server.url))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let labels = response.json::<Value>().await.unwrap();
+    assert_eq!(labels[model], json!({"litellm_provider":provider}));
+}
+
 #[fixture]
 async fn server() -> Server {
     let storage = MockServer::start().await;

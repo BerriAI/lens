@@ -18,6 +18,8 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
+import { requiresModels, setupHint } from "./company/modelSetup";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "../../lib/cva.config";
 import { TabsList, TabsTrigger } from "../ui/tabs";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
@@ -27,6 +29,7 @@ import type { LensTab } from "./route";
 
 interface LensTabsProps {
   readonly company?: boolean;
+  readonly modelsLocked?: boolean;
   readonly showSettings?: boolean;
   readonly counts?: Partial<Record<LensTab, number>>;
   readonly activity: InvestigationActivity;
@@ -63,14 +66,15 @@ export const NAVIGATION_ITEMS = [
 
 export const COMPANY_ITEMS = [
   { value: "overview", label: "Overview", icon: LayoutDashboard, group: "" },
+  { value: "traces", label: "Traces", icon: Activity, group: "" },
   { value: "work", label: "Work", icon: BriefcaseBusiness, group: "" },
+  { value: "insights", label: "Insights", icon: ChartNoAxesColumn, group: "" },
   {
     value: "opportunities",
-    label: "Opportunities",
+    label: "Potential Skills",
     icon: Lightbulb,
     group: "",
   },
-  { value: "traces", label: "Traces", icon: Activity, group: "" },
   { value: "signals", label: "Signals", icon: Flag, group: "" },
 ] as const;
 export function visibleNavigationItems(
@@ -90,6 +94,7 @@ export function LensTabs({
   orientation,
   canViewAlerts,
   company,
+  modelsLocked,
   showSettings,
   counts = {},
   collapsed = false,
@@ -102,14 +107,16 @@ export function LensTabs({
     label: string,
     Icon: LucideIcon,
     status?: string,
-  ) => (
-    <TabsTrigger
+  ) => {
+    const locked = modelsLocked && requiresModels(value);
+    const trigger = <TabsTrigger
       key={value}
       value={value}
-      title={status ?? (collapsed ? label : undefined)}
-      onClick={() => onNavigate(value)}
+      aria-disabled={locked || undefined}
+      title={locked ? setupHint : status ?? (collapsed ? label : undefined)}
+      onClick={() => { if (!locked) onNavigate(value); }}
       aria-description={
-        value === "findings"
+        locked ? setupHint : value === "findings"
           ? [
               counts.findings ? `${counts.findings} unread findings` : null,
               activity !== "idle" ? `Analysis is ${activity}` : null,
@@ -124,6 +131,7 @@ export function LensTabs({
           ? "lens-nav-tab h-9 w-full justify-start rounded-md px-2.5 after:hidden data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground hover:bg-sidebar-accent/60"
           : "h-9 rounded-none px-2 after:inset-x-0 after:bottom-0 after:h-0.5",
         collapsed && "justify-center px-0",
+        locked && "aria-disabled:pointer-events-auto cursor-default hover:bg-transparent",
         value === "settings" && vertical && "mt-auto",
       )}
     >
@@ -158,8 +166,14 @@ export function LensTabs({
           )}
         />
       )}
-    </TabsTrigger>
-  );
+    </TabsTrigger>;
+    return locked ? (
+      <Tooltip key={value}>
+        <TooltipTrigger render={trigger} />
+        <TooltipContent side={vertical ? "right" : "bottom"}>{setupHint}</TooltipContent>
+      </Tooltip>
+    ) : trigger;
+  };
   return (
     <TabsList
       aria-label="Lens"

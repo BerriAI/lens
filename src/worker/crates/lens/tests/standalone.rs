@@ -7,6 +7,56 @@ use lens_contract::ingestion::IngestionKeyCreated;
 use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 
+#[rstest]
+#[tokio::test]
+async fn workspace_opens_while_the_gateway_is_still_discovering_models(
+    #[future(awt)] database: Database,
+) {
+    use axum::{Json, Router, routing::get};
+    use litellm_lens::gateway::{GatewayConfig, Models};
+    use std::{sync::Arc, time::Duration};
+    use tokio::sync::Notify;
+
+    let release = Arc::new(Notify::new());
+    let pending = release.clone();
+    let gateway = Router::new().route(
+        "/model_group/info",
+        get(move || async move {
+            pending.notified().await;
+            Json(json!({"data":[{"model_group":"vectors","mode":"embedding"}]}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let provider = tokio::spawn(async move { axum::serve(listener, gateway).await.unwrap() });
+    let models = Models::new(
+        vec![],
+        vec![],
+        None,
+        Some(GatewayConfig::new(&base, ADMIN.into()).unwrap()),
+    )
+    .unwrap();
+    let server = database.serve_registry(true, models).await;
+    let client = reqwest::Client::new();
+    let get = |path| eval_request(&client, &server.url, reqwest::Method::GET, path, None);
+    assert_eq!(get("/lens/workspace/experience").await["can_manage"], true);
+    assert_eq!(get("/lens/company/models").await["status"], "loading");
+    release.notify_one();
+    let ready = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let catalog = get("/lens/company/models").await;
+            if catalog["status"] == "ready" {
+                break catalog;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(ready["embedding"], json!(["vectors"]));
+    provider.abort();
+}
+
 async fn eval_request(
     client: &reqwest::Client,
     url: &str,
