@@ -667,3 +667,276 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     assert_eq!(times.len(), 7);
     assert!(times[3].duration_since(times[1]) >= Duration::from_secs(2));
 }
+
+fn rounded(value: &Value) -> Value {
+    match value {
+        Value::Number(number) if number.is_f64() => {
+            json!((number.as_f64().unwrap() * 1e9).round() / 1e9)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(rounded).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .filter(|(key, _)| *key != "exact")
+                .map(|(key, value)| (key.clone(), rounded(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+const SHARED: &str = "cccccccccccccccccccccccccccccccc";
+const OVERNIGHT: &str = "dddddddddddddddddddddddddddddddd";
+
+#[rstest]
+#[case::everyone("")]
+#[case::latest_day_only("&days=1")]
+#[case::one_team("&scope=team:engineering")]
+#[case::user_with_a_shared_trace("&scope=user:owner")]
+#[case::user_with_a_gateway_session_across_days("&scope=user:colleague")]
+#[tokio::test]
+async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
+    #[future(awt)] database: Database,
+    #[case] filter: &str,
+) {
+    use litellm_storage_clickhouse::state::Change;
+
+    let server = database.serve(false).await;
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read(company::POLICY).await.unwrap(),
+            value: json!({"mode":"company","company_since_ms":0}),
+        }])
+        .await
+        .unwrap();
+    let today = chrono::Utc::now().date_naive();
+    let (earlier, later) = (today - chrono::Days::new(2), today - chrono::Days::new(1));
+    let llm = |response: &str| json!({"SpanAttributes":{"gen_ai.operation.name":"chat","gen_ai.response.id":response}});
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &format!("{later} 12:00:00"), 0, json!({})),
+            span(
+                OWNED,
+                "owner",
+                &format!("{later} 12:00:01"),
+                1,
+                llm("traced"),
+            ),
+            span(
+                OWNED,
+                "owner",
+                &format!("{later} 12:00:02"),
+                2,
+                llm("linked-by-response"),
+            ),
+            span(
+                SHARED,
+                "owner",
+                &format!("{later} 13:00:00"),
+                0,
+                llm("shared-owner"),
+            ),
+            span(
+                SHARED,
+                "colleague",
+                &format!("{later} 13:00:01"),
+                1,
+                llm("shared-colleague"),
+            ),
+            span(
+                OVERNIGHT,
+                "owner",
+                &format!("{earlier} 23:59:58"),
+                0,
+                llm("before-midnight"),
+            ),
+            span(
+                OVERNIGHT,
+                "owner",
+                &format!("{later} 00:00:02"),
+                1,
+                llm("after-midnight"),
+            ),
+            span(
+                UNBILLED,
+                "colleague",
+                &format!("{later} 14:00:00"),
+                0,
+                json!({}),
+            ),
+        ],
+    )
+    .await;
+    let spend = |request: &str, user: &str, trace: &str, at: String, extra: Value| {
+        let mut row = json!({"request_id":request,"response_id":request,"team_id":"engineering","api_key":"key","user":user,
+            "trace_id":trace,"start_time":at,"end_time":at,"spend":0.125,"prompt_tokens":100,"completion_tokens":10,
+            "model":"example-small","status":"success"});
+        row.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        row
+    };
+    let noon = format!("{later} 12:00:01");
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            spend("traced", "owner", OWNED, noon.clone(), json!({"spend":9.0})),
+            spend(
+                "traced",
+                "owner",
+                OWNED,
+                noon.clone(),
+                json!({"spend":0.5,"end_time":format!("{later} 12:00:05")}),
+            ),
+            spend(
+                "linked-by-response",
+                "owner",
+                "",
+                noon.clone(),
+                json!({"status":"failure"}),
+            ),
+            spend(
+                "shared-owner",
+                "owner",
+                SHARED,
+                format!("{later} 13:00:00"),
+                json!({}),
+            ),
+            spend(
+                "shared-colleague",
+                "colleague",
+                SHARED,
+                format!("{later} 13:00:01"),
+                json!({"model":"example-large"}),
+            ),
+            spend(
+                "before-midnight",
+                "owner",
+                OVERNIGHT,
+                format!("{earlier} 23:59:58"),
+                json!({}),
+            ),
+            spend(
+                "after-midnight",
+                "owner",
+                OVERNIGHT,
+                format!("{later} 00:00:02"),
+                json!({}),
+            ),
+            spend(
+                "chat-1",
+                "colleague",
+                "",
+                format!("{earlier} 23:50:00"),
+                json!({"session_id":"chat"}),
+            ),
+            spend(
+                "chat-2",
+                "colleague",
+                "",
+                format!("{later} 00:10:00"),
+                json!({"session_id":"chat","model":"example-large"}),
+            ),
+            spend(
+                "chat-3",
+                "colleague",
+                "",
+                format!("{later} 00:20:00"),
+                json!({"session_id":"chat"}),
+            ),
+            spend(
+                "unpriced",
+                "colleague",
+                "",
+                noon.clone(),
+                json!({"spend":null,"model":"","model_group":"example-group"}),
+            ),
+            spend(
+                "internal",
+                "owner",
+                "",
+                noon.clone(),
+                json!({"request_tags":["litellm-lens-analysis"]}),
+            ),
+        ],
+    )
+    .await;
+
+    let path = format!("/lens/company/dashboard?start={earlier}&end={later}{filter}");
+    let path = if filter.contains("days=") {
+        format!("/lens/company/dashboard?start={later}&end={later}")
+    } else {
+        path
+    };
+    let worker = company::UsageWorker {
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+        refresh: Duration::ZERO,
+        owner: "rollup-test".into(),
+    };
+    let (status, direct) = read(&server, ADMIN, &path).await;
+    assert_eq!(
+        (status, &direct["exact"]["source"]),
+        (200, &json!("direct"))
+    );
+    worker.settle().await.unwrap();
+    let (status, rolled) = read(&server, ADMIN, &path).await;
+    assert_eq!(
+        (status, &rolled["exact"]["source"]),
+        (200, &json!("rollup"))
+    );
+    assert_eq!(rounded(&rolled), rounded(&direct));
+    if filter.is_empty() {
+        assert_eq!(rolled["totals"]["calls"], 10);
+        assert_eq!(rolled["totals"]["sessions"], 6);
+        assert_eq!(rolled["groups"]["work"]["Gateway only"]["sessions"], 2);
+        assert_eq!(rolled["groups"]["models"]["example-small"]["sessions"], 4);
+    }
+
+    insert(
+        &database,
+        "otel_traces",
+        &[span(
+            UNBILLED,
+            "colleague",
+            &format!("{later} 14:00:01"),
+            1,
+            llm("chat-3"),
+        )],
+    )
+    .await;
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            spend(
+                "arrived-late",
+                "colleague",
+                "",
+                format!("{earlier} 08:00:00"),
+                json!({"session_id":"chat"}),
+            ),
+            spend("owner-late", "owner", "", noon, json!({})),
+        ],
+    )
+    .await;
+    worker.settle().await.unwrap();
+    let (_, refreshed) = read(&server, ADMIN, &path).await;
+    assert_eq!(refreshed["exact"]["source"], "rollup");
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read("company/usage-days").await.unwrap(),
+            value: Value::Null,
+        }])
+        .await
+        .unwrap();
+    let (_, direct) = read(&server, ADMIN, &path).await;
+    assert_eq!(direct["exact"]["source"], "direct");
+    assert_eq!(rounded(&refreshed), rounded(&direct));
+    assert_ne!(rounded(&refreshed), rounded(&rolled));
+}

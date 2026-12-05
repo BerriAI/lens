@@ -581,11 +581,21 @@ async fn view(
     let who = identity(app, headers, Method::GET).await?;
     let (user, team) = scope(&who, &query.scope)?;
     let (start, end) = period(query, chrono::Utc::now().date_naive())?;
+    let coverage = super::rollup::coverage(&app.auth.sessions.0).await?.1;
+    if matches!(
+        view,
+        View::Dashboard(DashboardPart::Full | DashboardPart::Usage)
+    ) && coverage.pending(start, end)
+    {
+        return Ok(Json(json!({"exact":{"ready":false},"totals":null})).into_response());
+    }
+    let rolled = coverage.as_of(start, end);
     let window = dashboard::Window {
         user: &user,
         team: &team,
         start,
         end,
+        rolled,
     };
     let (revision, config) = configuration(&app.auth.sessions.0).await?;
     let state = &app.worker;

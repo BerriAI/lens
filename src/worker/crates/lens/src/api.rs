@@ -35,6 +35,7 @@ pub struct Application {
     pub alert_rules: Option<crate::alert_rules::AlertRules>,
     pub signal_alerts: Option<Arc<crate::signal_alerts::SignalAlerts>>,
     pub company_worker: Option<crate::company::CompanyWorker>,
+    pub usage_worker: Option<crate::company::UsageWorker>,
     pub profiles_worker: Option<crate::task_profiles::ProfilesWorker>,
     pub evals: EvalRuntime,
     pub optimizations: crate::optimizations::Optimizations,
@@ -117,6 +118,12 @@ impl Application {
             state.clone(),
             company_wake.clone(),
         ));
+        self.usage_worker = Some(crate::company::UsageWorker {
+            refresh: std::time::Duration::from_secs(60),
+            owner: uuid::Uuid::new_v4().to_string(),
+            state: state.clone(),
+            store: self.authentication.sessions.0.clone(),
+        });
         self.company_worker = Some(crate::company::CompanyWorker {
             wake: company_wake.clone(),
             state: state.clone(),
@@ -454,6 +461,7 @@ pub async fn initialize(
         alert_rules: None,
         signal_alerts: None,
         company_worker: None,
+        usage_worker: None,
         profiles_worker: None,
         evals: eval_runtime,
         optimizations,

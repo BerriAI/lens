@@ -94,6 +94,7 @@ pub(super) struct Window<'a> {
     pub team: &'a str,
     pub start: chrono::NaiveDate,
     pub end: chrono::NaiveDate,
+    pub rolled: Option<i64>,
 }
 pub(super) const MATCH_PAGE: u64 = 50;
 fn price(model: &str, key: &str) -> Option<f64> {
@@ -194,7 +195,12 @@ async fn scored_params(
     config: &super::Config,
 ) -> Result<BTreeMap<String, Parameter>, Error> {
     let mut params = window_params(window, config);
-    let models: Vec<String> = rows::<Named>(state, include_str!("models.sql"), &params)
+    let models = if window.rolled.is_some() {
+        include_str!("rolled_models.sql")
+    } else {
+        include_str!("models.sql")
+    };
+    let models: Vec<String> = rows::<Named>(state, models, &params)
         .await?
         .into_iter()
         .map(|row| row.model)
@@ -206,11 +212,18 @@ async fn scored_params(
     );
     Ok(params)
 }
-fn scored_sql(config: &super::Config, tail: &str) -> String {
+fn scored_sql(window: &Window<'_>, config: &super::Config, tail: &str) -> String {
+    let (sources, usage) = if window.rolled.is_some() {
+        (
+            include_str!("rolled_sources.sql"),
+            include_str!("rolled_usage.sql"),
+        )
+    } else {
+        (include_str!("usage_sources.sql"), include_str!("usage.sql"))
+    };
     format!(
-        "{}{}{tail}",
-        include_str!("usage_sources.sql"),
-        include_str!("usage.sql").replace("/*FLAGS*/", &flags_sql(config))
+        "{sources}{}{tail}",
+        usage.replace("/*FLAGS*/", &flags_sql(config))
     )
 }
 pub(super) async fn source_version(state: &State) -> Option<u64> {
@@ -298,18 +311,30 @@ pub(super) async fn read(
     include_work_models: bool,
 ) -> Result<Value, Error> {
     let params = scored_params(state, window, config).await?;
-    let summary = scored_sql(config, include_str!("summary.sql"));
-    let top = scored_sql(config, include_str!("top.sql"));
-    let reader = state.storage.config.storage().reader().for_aggregation();
+    let storage = state.storage.config.storage();
+    let (summary, gateway, reader) = if window.rolled.is_some() {
+        (
+            include_str!("rolled_summary.sql"),
+            include_str!("rolled_gateway.sql"),
+            storage.reader().for_rollup(),
+        )
+    } else {
+        (
+            include_str!("summary.sql"),
+            concat!(
+                include_str!("usage_sources.sql"),
+                include_str!("gateway_summary.sql")
+            ),
+            storage.reader().for_aggregation(),
+        )
+    };
+    let summary = scored_sql(window, config, summary);
+    let top = scored_sql(window, config, include_str!("top.sql"));
     let captured = read_rows::<Facet>(state, &reader, &summary, &params).await?;
     let mut facets: BTreeMap<_, _> = captured
         .into_iter()
         .map(|row| ((row.dim.clone(), row.label.clone()), row))
         .collect();
-    let gateway = concat!(
-        include_str!("usage_sources.sql"),
-        include_str!("gateway_summary.sql")
-    );
     for group in read_rows::<GatewayFacet>(state, &reader, gateway, &params).await? {
         let facet = facets
             .entry((group.dim.clone(), group.label.clone()))
@@ -321,7 +346,11 @@ pub(super) async fn read(
         facet.metrics += group.metrics;
         facet.teams.extend(group.teams);
     }
-    let top = rows::<Top>(state, &top, &params).await?;
+    let top = if window.rolled.is_some() {
+        read_rows::<Top>(state, &reader, &top, &params).await?
+    } else {
+        rows::<Top>(state, &top, &params).await?
+    };
     let work_top_models = if include_work_models {
         work_models(state, window, config).await?
     } else {
@@ -379,7 +408,7 @@ pub(super) async fn read(
         .map(|t| json!({"id":t.id,"ref":t.trace_ref,"title":t.title,"work":t.work,"model":t.model,"metrics":t.metrics}))
         .collect();
     Ok(
-        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"work_top_models":work_top_models,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings}),
+        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"work_top_models":work_top_models,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings,"exact":{"ready":true,"source":if window.rolled.is_some() {"rollup"} else {"direct"},"as_of":window.rolled.and_then(chrono::DateTime::from_timestamp_millis).map(|at| at.to_rfc3339())}}),
     )
 }
 pub(super) async fn matches(
@@ -431,7 +460,7 @@ pub(super) async fn matches(
         }
     }
     params.extend(scored_params(state, window, config).await?);
-    let sql = scored_sql(config, include_str!("matches.sql"));
+    let sql = scored_sql(window, config, include_str!("matches.sql"));
     Ok(match_page(
         rows::<Match>(state, &sql, &params).await?,
         offset,
