@@ -6,7 +6,10 @@ SELECT reference,
     toUnixTimestamp64Milli(toDateTime64(EndTs,3)) AS updated
 FROM agent_traces_by_key FINAL
 WHERE (sampled OR EndTs >= fromUnixTimestamp64Milli({since:Int64}))
-  AND EndTs < now() - INTERVAL 30 MINUTE
+  AND (EndTs < now() - INTERVAL 30 MINUTE OR (sampled AND reference NOT IN (
+      SELECT TraceRef FROM lens_company_work
+      WHERE Revision={revision:UInt64} AND TraceRef IN {sample:Array(String)}
+  )))
   AND NOT arrayExists(x -> startsWith(x, 'litellm-lens'), AgentNames)
   AND (sampled OR (updated,reference)>({after_ms:Int64},{after_ref:String}))
   AND (reference, updated) NOT IN

@@ -74,6 +74,15 @@ function Panel({ title, action, children }: { title: string; action?: ReactNode;
     </section>
   );
 }
+export function DecisionModelPause({ pause }: { pause: Configuration["analysis_pause"] }) {
+  if (!pause) return null;
+  return (
+    <p role="status">
+      {pause.reason === "rate_limited" ? "Decision model rate limit reached." : "Decision model temporarily unavailable."} Lens will retry automatically.
+    </p>
+  );
+}
+
 export function FirstBreakdown({ data, openWork, openTrace }: {
   data: Breakdown;
   openWork: (name: string) => void;
@@ -271,13 +280,11 @@ export function UsageCharts({
   const noContent = work["Not classified"]?.sessions ?? 0;
   const coverage = (
     <div className="space-y-2 text-sm text-muted-foreground">
-      {analysisPause && <p role="status">
-        {analysisPause.reason === "rate_limited" ? "Decision model rate limit reached." : "Decision model temporarily unavailable."} Lens will retry automatically.
-      </p>}
+      <DecisionModelPause pause={analysisPause} />
       {recentSample && recentSample.size > recentSample.processed && (
         <p role="status">{recentSample.processed} of {recentSample.size} recent workspace sessions analyzed. Results update here.</p>
       )}
-      {recentSample?.size === 0 && <p>No eligible sessions were found in the last 30 days. Sessions become eligible after 30 minutes without activity.</p>}
+      {recentSample?.size === 0 && <p>No recent sessions to analyze. Send a trace, then try again.</p>}
       {pending > 0 && <p>{counted(pending, "recorded session")} without a work category.</p>}
       {noContent > 0 && <p>{counted(noContent, "session")} had no captured content to classify.</p>}
       {withoutTrace > 0 && <p>Trace not available for {counted(withoutTrace, "session")}. Usage is included in the totals.</p>}

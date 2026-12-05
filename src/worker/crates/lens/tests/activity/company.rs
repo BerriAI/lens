@@ -515,7 +515,6 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     use std::sync::{Arc, Mutex};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
 
-    let server = database.serve(false).await;
     let provider = MockServer::start().await;
     let calls = Arc::new(Mutex::new(Vec::new()));
     let observed = calls.clone();
@@ -560,8 +559,12 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     )
     .unwrap();
     assert!(models.refresh().await.connected);
-    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
-    let at = format!("{day} 12:00:00");
+    let server = database
+        .serve_with_gateway(false, Vec::new(), models.clone())
+        .await;
+    let recent = chrono::Utc::now() - chrono::Duration::minutes(5);
+    let day = recent.date_naive();
+    let at = recent.format("%Y-%m-%d %H:%M:%S").to_string();
     let traces: Vec<_> = (1..=5)
         .map(|n| {
             span(
@@ -576,18 +579,23 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     insert(&database, "otel_traces", &traces).await;
     database
         .sessions
-        .commit(vec![
-            Change {
-                previous: database.sessions.read(company::POLICY).await.unwrap(),
-                value: json!({"mode":"company","company_since_ms":0}),
-            },
-            Change {
-                previous: database.sessions.read("company/config").await.unwrap(),
-                value: json!({"model":"judge","embedding_model":"vector","efficient_model":"writer","smart_model":"writer","categories":["Debugging"],"signals":[]}),
-            },
-        ])
+        .commit(vec![Change {
+            previous: database.sessions.read(company::POLICY).await.unwrap(),
+            value: json!({"mode":"company","company_since_ms":0}),
+        }])
         .await
         .unwrap();
+    let (_, initial) = read(&server, ADMIN, "/lens/company/config").await;
+    let saved = server.client.put(server.url.join("/lens/company/config").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&json!({"analyze_recent":true,"revision":initial["revision"],"config":{
+            "model":"judge","embedding_model":"vector","efficient_model":"writer","smart_model":"writer",
+            "categories":["Debugging"],"signals":[]
+        }}))
+        .send().await.unwrap();
+    assert_eq!(saved.status(), 204);
+    let (_, saved) = read(&server, ADMIN, "/lens/company/config").await;
+    assert_eq!(saved["recent_sample"]["size"], 5);
     let service = company::CompanyWorker {
         wake: Default::default(),
         models,
@@ -644,13 +652,24 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     insert(
         &database,
         "otel_traces",
-        &[span(
-            OWNED,
-            "owner",
-            &at,
-            0,
-            json!({"Input":"Review a second failure"}),
-        )],
+        &[
+            span(
+                OWNED,
+                "owner",
+                &format!("{} 12:00:00", day.pred_opt().unwrap()),
+                0,
+                json!({"Input":"Review a second failure"}),
+            ),
+            span(
+                &format!("{:032x}", 1),
+                "owner",
+                &(recent + chrono::Duration::minutes(1))
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string(),
+                1,
+                json!({"Input":"Continue investigating"}),
+            ),
+        ],
     )
     .await;
     let restart = tokio::spawn(service.serve());

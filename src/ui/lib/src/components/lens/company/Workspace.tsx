@@ -17,7 +17,7 @@ import AgentTracesPage from "../traces/list/AgentTracesPage";
 import { SetupOverview } from "./SetupOverview";
 import { missingModels, noModels, requiresModels } from "./modelSetup";
 import { PotentialSkills } from "./PotentialSkills";
-import { FirstBreakdown, UsageCharts } from "./Charts";
+import { DecisionModelPause, FirstBreakdown, UsageCharts } from "./Charts";
 import { Categories, ModelSetup, Signals } from "./ConfigPanels";
 import { companyTraces } from "./traceService";
 import { UserPicker } from "./UserPicker";
@@ -363,6 +363,11 @@ export function CompanyWorkspace({
                     <FirstBreakdown data={first.data} openWork={(name) => openMatches("work", name)} openTrace={openTrace} />
                   </div>
                 ) : null}
+                {(failed || loading) && needsDashboard && liveConfig.data?.analysis_pause && (
+                  <div className="px-[var(--lens-page-gutter)] pt-3 text-sm text-muted-foreground">
+                    <DecisionModelPause pause={liveConfig.data.analysis_pause} />
+                  </div>
+                )}
                 {failed ? (
                   <div role="alert" className="p-5">
                     {conf ? "Company usage could not be loaded for this date range." : "Analysis settings could not be loaded."}{" "}

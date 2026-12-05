@@ -2120,7 +2120,9 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
     if (path === "/lens/workspace/experience")
       return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
     if (path === "/lens/company/models") return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
-    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+    if (path === "/lens/company/config") return Response.json({ revision: 1, analysis_pause: {
+      reason: "rate_limited", retry_at: new Date(Date.now() + 60_000).toISOString(),
+    }, config: {
       ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
     } });
     if (path === "/lens/company/breakdown") return Response.json({ rows: [
@@ -2134,6 +2136,7 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
   });
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
   expect(await screen.findByText("Preparing totals for this date range. They will appear here automatically.")).toBeVisible();
+  expect(screen.getByText("Decision model rate limit reached. Lens will retry automatically.")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Prepare a handoff" })).toBeVisible();
   expect(screen.queryByText("Recorded spend")).toBeNull();
   rolled = true;
