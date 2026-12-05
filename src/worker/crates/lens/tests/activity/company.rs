@@ -865,6 +865,63 @@ async fn model_breakdown_replaces_the_preview_with_complete_response_counts(
 }
 
 #[rstest]
+#[tokio::test]
+async fn a_failed_session_count_resumes_without_rewriting_the_day(
+    #[future(awt)] database: Database,
+) {
+    use litellm_storage_clickhouse::state::Change;
+
+    let server = database.serve(false).await;
+    let today = chrono::Utc::now().date_naive();
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read(company::POLICY).await.unwrap(),
+            value: json!({"mode":"company","company_since_ms":0}),
+        }])
+        .await
+        .unwrap();
+    insert(
+        &database,
+        "spend_logs",
+        &[json!({"request_id":"example","response_id":"example","user":"person","start_time":format!("{today} 00:00:00")})],
+    )
+    .await;
+    let storage = &database.state.storage;
+    let stage = format!(
+        "`{}`.lens_company_usage_stage",
+        storage.config.storage().database()
+    );
+    let alter = async |clause: &str| {
+        execute_statement(
+            &storage.client,
+            storage.config.storage().writer(),
+            &format!("ALTER TABLE {stage} {clause}"),
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap()
+    };
+    let worker = company::UsageWorker {
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+        refresh: Duration::ZERO,
+        owner: "example-worker".into(),
+        bucket_sessions: 1000,
+    };
+    alter("ADD CONSTRAINT interrupt CHECK Derived=0").await;
+    assert!(worker.settle().await.is_err());
+
+    alter("DROP CONSTRAINT interrupt, ADD CONSTRAINT preserve_finished_day CHECK Derived=1").await;
+    worker.settle().await.unwrap();
+    let (status, result) = read(&server, ADMIN, "/lens/company/dashboard?days=1").await;
+    assert_eq!(status, 200);
+    assert_eq!(result["exact"]["source"], "rollup");
+    assert_eq!(result["totals"]["calls"], 1);
+    assert_eq!(result["totals"]["sessions"], 1);
+}
+
+#[rstest]
 #[case::everyone("")]
 #[case::latest_day_only("&days=1")]
 #[case::one_team("&scope=team:engineering")]

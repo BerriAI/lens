@@ -258,13 +258,7 @@ impl UsageWorker {
                 coverage.days.retain(|day, _| *day >= first);
             }
             coverage.scanned = true;
-            self.store
-                .commit(vec![Change {
-                    previous: snapshot,
-                    value: serde_json::to_value(&coverage)?,
-                }])
-                .await?;
-            snapshot = self.store.read(COVERAGE).await?;
+            snapshot = self.checkpoint(snapshot, &coverage).await?;
         }
         let Some(first) = coverage.first else {
             return Ok(None);
@@ -299,6 +293,7 @@ impl UsageWorker {
                         repeats_at: 0,
                     },
                 );
+                snapshot = self.checkpoint(snapshot, &coverage).await?;
                 day
             }
             Step::Repeats(day) => day,
@@ -316,6 +311,24 @@ impl UsageWorker {
             }])
             .await?;
         Ok(Some(started.elapsed()))
+    }
+
+    async fn checkpoint(&self, previous: Snapshot, coverage: &Coverage) -> Result<Snapshot, Error> {
+        let value = serde_json::to_value(coverage)?;
+        if previous.value == value {
+            return Ok(previous);
+        }
+        self.store
+            .commit(vec![Change {
+                previous,
+                value: value.clone(),
+            }])
+            .await?;
+        let saved = self.store.read(COVERAGE).await?;
+        if saved.value != value {
+            return Err(litellm_storage_clickhouse::Error::StateConflict.into());
+        }
+        Ok(saved)
     }
 
     async fn write(
