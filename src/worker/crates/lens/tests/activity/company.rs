@@ -487,6 +487,115 @@ async fn company_ranks_each_recorded_model_configuration_separately(
 }
 
 #[rstest]
+#[case::gateway_and_traces("", json!([
+    {"value":"team:engineering","label":"engineering","caption":""},
+    {"value":"team:finance","label":"finance","caption":""},
+    {"value":"user:analyst","label":"analyst","caption":"finance"},
+    {"value":"user:owner","label":"owner","caption":"engineering"}
+]))]
+#[case::traces_only("&gateway=false", json!([
+    {"value":"team:engineering","label":"engineering","caption":""},
+    {"value":"user:owner","label":"owner","caption":"engineering"}
+]))]
+#[case::search_by_team("&search=FINAN", json!([
+    {"value":"team:finance","label":"finance","caption":""},
+    {"value":"user:analyst","label":"analyst","caption":"finance"}
+]))]
+#[tokio::test]
+async fn admins_find_scopes_in_the_period_without_usage_totals(
+    #[future(awt)] database: Database,
+    #[case] filter: &str,
+    #[case] expected: Value,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let earlier = day - chrono::Days::new(3);
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &format!("{day} 12:00:00"), 0, json!({})),
+            span(UNBILLED, "owner", &format!("{day} 12:00:00"), 0, json!({})),
+            span(
+                UNBILLED,
+                "colleague",
+                &format!("{day} 12:00:01"),
+                1,
+                json!({}),
+            ),
+            span(
+                "ffffffffffffffffffffffffffffffff",
+                "former",
+                &format!("{earlier} 12:00:00"),
+                0,
+                json!({"TeamId":"retired"}),
+            ),
+        ],
+    )
+    .await;
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            json!({"request_id":"gateway","response_id":"gateway","team_id":"finance","api_key":"key","user":"analyst","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"internal","response_id":"internal","team_id":"lens","api_key":"key","user":"judge","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5,"request_tags":["litellm-lens-analysis"]}),
+            json!({"request_id":"old","response_id":"old","team_id":"retired","api_key":"key","user":"former","start_time":format!("{earlier} 09:00:00"),"model":"example","spend":0.5}),
+        ],
+    )
+    .await;
+    let path = format!("/lens/company/directory?start={day}&end={day}{filter}");
+
+    let (status, options) = read(&server, ADMIN, &path).await;
+
+    assert_eq!((status, options), (200, expected));
+    let member = delegated(Identity {
+        user_id: Some("owner".into()),
+        user_role: Role::InternalUser,
+        team_id: Some("engineering".into()),
+        ..Default::default()
+    });
+    assert_eq!(read(&server, &member, &path).await.0, 403);
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_directory_page_is_capped_per_kind(#[future(awt)] database: Database) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let rows: Vec<Value> = (0..150)
+        .map(|n| json!({"request_id":format!("r{n}"),"response_id":format!("r{n}"),"team_id":format!("team-{n:03}"),"api_key":"key","user":format!("user-{n:03}"),"start_time":format!("{day} 09:00:00"),"model":"example","spend":0.1}))
+        .collect();
+    insert(&database, "spend_logs", &rows).await;
+
+    let (_, options) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/company/directory?start={day}&end={day}"),
+    )
+    .await;
+    let (_, narrowed) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/company/directory?start={day}&end={day}&search=user-149"),
+    )
+    .await;
+
+    let count = |kind: &str| {
+        options
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|option| option["value"].as_str().unwrap().starts_with(kind))
+            .count()
+    };
+    assert_eq!((count("team:"), count("user:")), (101, 101));
+    assert_eq!(
+        narrowed,
+        json!([{"value":"user:user-149","label":"user-149","caption":"team-149"}])
+    );
+}
+
+#[rstest]
 #[case::unknown_filter("/lens/company/matches?match=team:engineering", 400)]
 #[case::missing_filter("/lens/company/matches", 400)]
 #[case::malformed_reference("/lens/company/flags?refs=not-a-reference", 400)]

@@ -242,6 +242,22 @@ pub(super) async fn source_version(state: &State) -> Option<u64> {
         .map(|r| r.version)
 }
 
+pub(super) async fn directory(
+    state: &State,
+    start: chrono::NaiveDate,
+    end: chrono::NaiveDate,
+    search: &str,
+    gateway: bool,
+) -> Result<Vec<Value>, Error> {
+    let params = BTreeMap::from([
+        ("start".into(), Parameter::Text(start.to_string())),
+        ("end".into(), Parameter::Text(end.to_string())),
+        ("search".into(), Parameter::Text(search.into())),
+        ("gateway".into(), Parameter::Unsigned(u64::from(gateway))),
+    ]);
+    rows(state, include_str!("directory.sql"), &params).await
+}
+
 pub(super) async fn stored_responses(
     state: &State,
     start: chrono::NaiveDate,

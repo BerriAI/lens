@@ -77,7 +77,6 @@ export function CompanyWorkspace({
   });
   const [modelDialog, setModelDialog] = useState(false);
   const [categories, setCategories] = useState(false);
-  const [directoryOpen, setDirectoryOpen] = useState(false);
   const now = useNow(60_000);
   const [sampleConfig, setSampleConfig] = useState<Config>(() => {
     const saved = readDemoState(browserDemoStorage(), "company-settings") as Config | null;
@@ -169,16 +168,11 @@ export function CompanyWorkspace({
     refetchInterval: (q: { state: { data?: DashboardResponse } }) => q.state.data?.exact?.ready === false ? 5000 : 60000,
   });
   const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || active === "signals") });
-  const directory = useQuery({
-    ...query("all"),
-    enabled: !route.demo && modeled && experience.can_scope && active !== "settings" && active !== "opportunities" && (directoryOpen || scope !== "all") && !(scope === "all" && (needsDashboard || active === "signals")),
-  });
   const demo = useMemo(
     () => (sample && conf ? demoDashboard(sample, scope, startMs, endMs, conf, modeled, now) : null),
     [sample, scope, startMs, endMs, conf, modeled, now],
   );
   const data = demo?.dashboard ?? completedDashboard(live.data);
-  const directoryData = completedDashboard(directory.data);
   const range = { scope, start: period.start, end: period.end };
   const first = useQuery({
     queryKey: ["company-breakdown", token, range],
@@ -213,7 +207,7 @@ export function CompanyWorkspace({
   };
   const options = useMemo(() => {
     if (!experience.can_scope) return [{ value: "self", label: experience.name ?? "My usage" }];
-    const org = scope === "all" ? data ?? directoryData : directoryData;
+    const org = scope === "all" ? data : undefined;
     const teams = sample ? [...new Set(sample.map((r) => r.team))] : Object.keys(org?.groups.teams ?? {});
     const users = sample ? [...new Set(sample.map((r) => r.person))] : Object.keys(org?.groups.users ?? {});
     return [
@@ -238,7 +232,7 @@ export function CompanyWorkspace({
               : (sample?.find((e) => e.person === v)?.team ?? org?.user_teams?.[v]?.join(", ")),
         })),
     ];
-  }, [sample, data, scope, directoryData, experience, route.demo, active]);
+  }, [sample, data, scope, experience, route.demo, active]);
   const navigate = (tab: LensTab) => {
     if (modelsLocked && requiresModels(tab)) return;
     route.setTab(tab);
@@ -259,10 +253,11 @@ export function CompanyWorkspace({
     void setScope(s);
   };
   const picker = (
-    <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope} onOpenChange={setDirectoryOpen}
+    <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope}
       label={active === "opportunities" ? "Skill audience" : undefined}
-      skillAudience={!route.demo && active === "opportunities" ? { token, date: skillDate } : undefined}
-      loading={directoryOpen && directory.isFetching && !directoryData && !data} />
+      lookup={route.demo ? undefined : active === "opportunities"
+        ? { token, path: "/lens/company/skills/audiences", query: { date: skillDate } }
+        : { token, path: "/lens/company/directory", query: { start: period.start, end: period.end, gateway: active !== "traces" } }} />
   );
   const nav = {
     company: {

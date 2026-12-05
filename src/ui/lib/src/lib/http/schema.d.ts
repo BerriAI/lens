@@ -43,6 +43,9 @@ export interface paths {
     "/lens/company/skills/audiences": {
         get: { parameters: { query?: { date?: string; search?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
     };
+    "/lens/company/directory": {
+        get: { parameters: { query?: { start?: string; end?: string; search?: string; gateway?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
+    };
     "/lens/company/models": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Models } } } };
     };
