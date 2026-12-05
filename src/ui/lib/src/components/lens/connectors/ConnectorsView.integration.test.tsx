@@ -93,6 +93,16 @@ it.each(["standalone", "embedded"] as const)(
         expires_in_days: 90,
       }),
     );
+    const standard = screen.getByRole("region", { name: "Standard MCP setup" });
+    expect(
+      within(standard).getByText(/\/lens\/mcp\/test-connection$/),
+    ).toBeVisible();
+    expect(standard).toHaveTextContent(
+      auth === "gateway"
+        ? "Use your LiteLLM key, or create one with Lens access for the same user."
+        : "Use the Lens MCP token for this connection.",
+    );
+    await user.click(screen.getByText("Client-specific setup"));
     expect(
       screen.getByRole("button", { name: "Copy MCP configuration" }),
     ).toBeVisible();

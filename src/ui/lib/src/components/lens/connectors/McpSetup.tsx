@@ -70,7 +70,7 @@ export function McpSetup({
               ? "All workspace traces"
               : "Connection owner’s current gateway permissions"
             : overview.scope}
-          . All five tools are read-only
+          . All tools are read-only
         </p>
         <p className="text-sm text-muted-foreground">
           {auth === "gateway"
@@ -232,27 +232,47 @@ export function McpSetup({
                 />
               </section>
               <section className="space-y-3">
-                <h3 className="font-semibold">
-                  2. Add Lens to {selected.client}
-                </h3>
+                <h3 className="font-semibold">2. Connect your MCP client</h3>
                 {endpoint ? (
                   <>
-                    <p className="break-all font-mono text-xs text-muted-foreground">
-                      {endpoint}
-                    </p>
-                    <CodeBlock
-                      code={installSnippet(selected.client, endpoint, auth)}
-                      copyLabel="Copy MCP configuration"
-                    />
-                    <p className="text-sm text-muted-foreground">
-                      {selected.client === "Cursor"
-                        ? "Add this entry to .cursor/mcp.json, preserving your existing servers. Launch Cursor with the environment variable available"
-                        : selected.client === "Claude Code"
-                          ? "Run this in your project terminal. Claude Code expands and stores the header when you add the server, so update it when the credential changes"
-                          : selected.client === "Other"
-                            ? "Add these connection fields in your MCP client’s settings"
-                            : "Run this in your project terminal, then reopen your agent so it loads Lens"}
-                    </p>
+                    <section
+                      aria-label="Standard MCP setup"
+                      className="space-y-2 rounded-lg border p-4"
+                    >
+                      <h4 className="font-medium">Standard MCP setup</h4>
+                      <CodeBlock
+                        code={endpoint}
+                        wrap
+                        copyLabel="Copy MCP URL"
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        Use Streamable HTTP with bearer authentication.{" "}
+                        {auth === "gateway"
+                          ? "Use your LiteLLM key, or create one with Lens access for the same user."
+                          : "Use the Lens MCP token for this connection."}
+                      </p>
+                    </section>
+                    <details className="space-y-3 rounded-lg border p-4">
+                      <summary className="cursor-pointer font-medium">
+                        Client-specific setup
+                      </summary>
+                      <h4 className="text-sm font-medium">
+                        Add Lens to {selected.client}
+                      </h4>
+                      <CodeBlock
+                        code={installSnippet(selected.client, endpoint, auth)}
+                        copyLabel="Copy MCP configuration"
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        {selected.client === "Cursor"
+                          ? "Add this entry to .cursor/mcp.json, preserving your existing servers. Launch Cursor with the environment variable available"
+                          : selected.client === "Claude Code"
+                            ? "Run this in your project terminal. Claude Code expands and stores the header when you add the server, so update it when the credential changes"
+                            : selected.client === "Other"
+                              ? "Add these connection fields in your MCP client’s settings"
+                              : "Run this in your project terminal, then reopen your agent so it loads Lens"}
+                      </p>
+                    </details>
                   </>
                 ) : (
                   <p role="alert" className="text-sm">

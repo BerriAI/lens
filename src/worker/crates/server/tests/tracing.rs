@@ -7,7 +7,10 @@ pub mod support;
 use std::sync::{Arc, Mutex};
 
 use lens_contract::auth::{Identity, Role};
-use lens_server::tracing::{TraceAgent, TraceConfig, TraceReadError, TraceReader};
+use lens_server::tracing::{
+    AdminRead, AdminReads, AdminTools, McpAnalysisError, TraceAgent, TraceConfig, TraceReadError,
+    TraceReader,
+};
 use litellm_traces::{
     LogListRequest, OtelLogPage, OtelLogRecord, QueryScope, SpanDetail, SpanErrorPage, Trace,
     TraceConversationPage, TracePage,
@@ -818,6 +821,73 @@ async fn mcp(server: &Server, token: Option<&str>, body: Value) -> reqwest::Resp
 
 fn tool_call(name: &str, arguments: Value) -> Value {
     json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":name,"arguments":arguments}})
+}
+
+struct Analysis;
+
+impl AdminReads for Analysis {
+    fn read(
+        &self,
+        request: AdminRead,
+    ) -> futures_util::future::BoxFuture<'_, Result<Value, McpAnalysisError>> {
+        Box::pin(async move {
+            match request {
+                AdminRead::ListFindings { investigation_id } => {
+                    Ok(json!({"investigation_id":investigation_id}))
+                }
+                _ => unreachable!(),
+            }
+        })
+    }
+}
+
+#[rstest]
+#[case::admin(Role::ProxyAdmin, true)]
+#[case::admin_viewer(Role::ProxyAdminViewer, true)]
+#[case::internal_user(Role::InternalUser, false)]
+#[tokio::test]
+async fn mcp_analysis_tools_use_the_delegated_role(
+    #[future(awt)] database: Database,
+    #[case] role: Role,
+    #[case] allowed: bool,
+) {
+    let server = database
+        .serve_router(false, |auth| {
+            lens_server::tracing::router(auth, Reader::default(), TraceConfig::default())
+                .layer(axum::Extension(AdminTools(Arc::new(Analysis))))
+        })
+        .await;
+    let token = identity::delegated(Identity {
+        user_id: Some("user-a".into()),
+        user_role: role,
+        ..Identity::default()
+    });
+    let result: Value = mcp(
+        &server,
+        Some(&token),
+        json!([
+            {"jsonrpc":"2.0","id":1,"method":"tools/list"},
+            tool_call("list_findings", json!({"investigation_id":"test-investigation"}))
+        ]),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(
+        result[0]["result"]["tools"].as_array().unwrap().len(),
+        if allowed { 10 } else { 5 }
+    );
+    assert_eq!(result[1]["result"]["isError"], !allowed);
+    let text = result[1]["result"]["content"][0]["text"].as_str().unwrap();
+    if allowed {
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap(),
+            json!({"investigation_id":"test-investigation"})
+        );
+    } else {
+        assert_eq!(text, "This credential cannot read Lens analysis data");
+    }
 }
 
 #[rstest]

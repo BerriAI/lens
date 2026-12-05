@@ -38,7 +38,7 @@ const MAX_TRACES: u32 = 1000;
 type ReportWrites = Arc<Mutex<Instant>>;
 
 #[derive(Debug, thiserror::Error)]
-enum Error {
+pub(crate) enum Error {
     #[error("Sign in to Lens to access reports")]
     Unauthorized,
     #[error("This account cannot access or run reports")]
@@ -187,7 +187,7 @@ struct Summary {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct Report {
+pub(crate) struct Report {
     #[serde(flatten)]
     summary: Summary,
     request: Request,
@@ -310,7 +310,7 @@ async fn authorize<R: SessionRepository>(
 }
 
 #[derive(Serialize)]
-struct Listing {
+pub(crate) struct Listing {
     configured: bool,
     reports: Vec<Summary>,
 }
@@ -320,11 +320,17 @@ async fn list<R: SessionRepository>(
     headers: HeaderMap,
 ) -> Result<Json<Listing>, Error> {
     authorize(&app, &headers, Method::GET).await?;
-    let keys = app.store.keys(PREFIX, "", 1000).await?;
+    Ok(Json(list_reports(&app.store, &app.models).await?))
+}
+
+pub(crate) async fn list_reports(
+    store: &ClickHouseState,
+    models: &Models,
+) -> Result<Listing, Error> {
+    let keys = store.keys(PREFIX, "", 1000).await?;
     let keys: Vec<_> = keys.iter().map(String::as_str).collect();
     let now = Utc::now();
-    let mut reports = app
-        .store
+    let mut reports = store
         .read_many(&keys)
         .await?
         .into_iter()
@@ -335,10 +341,10 @@ async fn list<R: SessionRepository>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     reports.sort_unstable_by_key(|report| std::cmp::Reverse(report.created_at));
-    Ok(Json(Listing {
-        configured: !app.models.analysis().models().is_empty(),
+    Ok(Listing {
+        configured: !models.analysis().models().is_empty(),
         reports,
-    }))
+    })
 }
 
 async fn read<R: SessionRepository>(
@@ -347,13 +353,17 @@ async fn read<R: SessionRepository>(
     Path(id): Path<String>,
 ) -> Result<Json<Report>, Error> {
     authorize(&app, &headers, Method::GET).await?;
-    Uuid::parse_str(&id).map_err(|_| Error::NotFound)?;
-    let snapshot = app.store.read(&format!("{PREFIX}{id}")).await?;
+    Ok(Json(get_report(&app.store, &id).await?))
+}
+
+pub(crate) async fn get_report(store: &ClickHouseState, id: &str) -> Result<Report, Error> {
+    Uuid::parse_str(id).map_err(|_| Error::NotFound)?;
+    let snapshot = store.read(&format!("{PREFIX}{id}")).await?;
     if snapshot.value.is_null() {
         return Err(Error::NotFound);
     }
     let report: Report = serde_json::from_value(snapshot.value)?;
-    Ok(Json(report.mark_interrupted(Utc::now())))
+    Ok(report.mark_interrupted(Utc::now()))
 }
 
 async fn plan<R: SessionRepository>(
