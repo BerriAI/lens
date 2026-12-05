@@ -1,33 +1,15 @@
-WITH captures AS (
-    SELECT TeamId AS team, ApiKeyHash AS owner_key, TraceId AS id,
-           hex(SHA256(concat(team,char(0),owner_key,char(0),id))) AS ref,
-           ifNull(RootName,'') AS title, UserIds AS owners, StartTs AS started, toUnixTimestamp64Milli(toDateTime64(StartTs,3)) AS started_ms, EndTs AS ended, RequestIds AS requests,
-           ToolCount AS tools,ErrorCount AS errors,InputTokens AS input, OutputTokens AS output, LlmCount AS calls, Models AS models
-    FROM agent_traces_by_key FINAL
-    WHERE EndTs >= toDateTime({start:String},'UTC') AND StartTs < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
-      AND (empty({team:String}) OR TeamId={team:String})
-      AND (empty({user:String}) OR arrayDistinct(UserIds)=[{user:String}])
-      AND NOT arrayExists(x -> startsWith(x,'litellm-lens'),AgentNames)
-), request_links AS (
-    SELECT team, owner_key, arrayJoin(arrayDistinct(requests)) AS request, any(ref) AS linked_ref
-    FROM captures WHERE notEmpty(requests) GROUP BY team,owner_key,request HAVING uniqExact(ref)=1
-), ledger AS (
+, ledger AS (
     SELECT l.team_id AS team,l.user AS user, toString(toDate(l.start_time,'UTC')) AS day,
            coalesce(nullIf(l.model,''),l.model_group) AS model,
-           coalesce(nullIf(c.ref,''),nullIf(k.linked_ref,''),'') AS ref,
+           l.ref AS ref,
            if(ref!='', ref, hex(SHA256(toJSONString(tuple(l.team_id,l.api_key,l.user,coalesce(nullIf(l.session_id,''),l.request_id)))))) AS session,
            count() AS calls, count(l.spend) AS priced, sum(ifNull(l.spend,0)) AS spend,
            sum(l.prompt_tokens) AS input, sum(l.completion_tokens) AS output, sum(l.cache_read_tokens) AS cached,
            sumIf(ifNull(l.spend,0),l.status='failure') AS failed_cost,
            sum(greatest(toInt64(least(h.InputHints[l.response_id][1],l.prompt_tokens))-l.cache_read_tokens,0)) AS cache_candidate,
            sum(greatest(toInt64(least(h.InputHints[l.response_id][2],l.prompt_tokens))-l.cache_read_tokens,0)) AS page_candidate
-    FROM (SELECT * FROM spend_logs FINAL
-          WHERE start_time >= toDateTime({start:String},'UTC') AND start_time < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
-            AND (empty({team:String}) OR team_id={team:String}) AND (empty({user:String}) OR user={user:String})
-            AND NOT arrayExists(x -> startsWith(x,'litellm-lens'),request_tags)) AS l
-    LEFT JOIN (SELECT team, owner_key, id, ref FROM captures) c ON l.team_id=c.team AND l.api_key=c.owner_key AND l.trace_id=c.id
-    LEFT JOIN request_links k ON l.team_id=k.team AND l.api_key=k.owner_key AND l.response_id=k.request
-    LEFT JOIN (SELECT TraceRef,InputHints FROM lens_company_work FINAL) h ON coalesce(nullIf(c.ref,''),k.linked_ref)=h.TraceRef
+    FROM linked_spend l
+    LEFT JOIN (SELECT TraceRef,InputHints FROM lens_company_work FINAL) h ON l.ref=h.TraceRef
     GROUP BY team,user,day,model,ref,session
 ), combined AS (
     SELECT *, 1 AS billed FROM ledger

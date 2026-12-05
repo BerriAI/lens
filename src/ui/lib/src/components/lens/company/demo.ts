@@ -40,6 +40,8 @@ export interface DemoEntry {
   work: string;
   title: string;
   model: string;
+  effort?: string;
+  serviceTier?: string;
   routine: boolean;
   errors: number;
   tools: number;
@@ -80,6 +82,8 @@ export function companyDemo(now: number): DemoEntry[] {
           work,
           title,
           model,
+          effort: model === "gpt-6.2-astra" ? (routine ? "high" : "xhigh") : undefined,
+          serviceTier: model === "gpt-6-luna" ? undefined : calls > 12 ? "priority" : "default",
           routine,
           errors: 0,
           tools: Math.floor(calls / 2),
@@ -213,12 +217,14 @@ export function demoDashboard(
 ): { dashboard: Dashboard; index: DemoIndex } {
   const index: DemoIndex = { matches: {}, scores: {} };
   const users: Record<string, Set<string>> = {};
+  const workCalls = new Map<string, Map<string, { calls: number; label: string }>>();
   const note = (kind: string, key: string, id: string) => (index.matches[kind + ":" + key] ??= []).push(id);
   const result: Dashboard = {
     top_sessions: [],
     user_teams: {},
     totals: emptyMetrics(),
     groups: {},
+    work_top_models: {},
     opportunities: {},
     signals: {},
     updated: modeled ? now - 1800000 : 0,
@@ -233,6 +239,13 @@ export function demoDashboard(
     };
     add(result.totals);
     const work = modeled ? (config.categories.includes(e.work) ? e.work : "Other") : "Awaiting analysis";
+    if (e.model && m.calls > 0) {
+      const variants = workCalls.get(work) ?? new Map();
+      const parts = [e.model, e.effort ?? "", e.serviceTier ?? ""];
+      const key = JSON.stringify(parts);
+      variants.set(key, { calls: (variants.get(key)?.calls ?? 0) + m.calls, label: parts.filter(Boolean).join(" · ") });
+      workCalls.set(work, variants);
+    }
     for (const [dim, key] of [
       ["days", new Date(e.time).toISOString().slice(0, 10)],
       ["users", e.person],
@@ -293,6 +306,12 @@ export function demoDashboard(
       o.teams[e.team] = (o.teams[e.team] ?? 0) + usd;
     }
   }
+  result.work_top_models = Object.fromEntries(
+    Array.from(workCalls, ([work, calls]) => {
+      const [[, winner]] = [...calls].sort(([a, left], [b, right]) => right.calls - left.calls || (a < b ? 1 : -1));
+      return [work, winner.label];
+    }),
+  );
   result.top_sessions.sort((a, b) => b.metrics.spend - a.metrics.spend);
   result.top_sessions = result.top_sessions.slice(0, 4);
   return { dashboard: result, index };

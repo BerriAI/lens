@@ -49,6 +49,11 @@ struct Named {
     model: String,
 }
 #[derive(Deserialize)]
+struct WorkModel {
+    work: String,
+    model: (String, String, String),
+}
+#[derive(Deserialize)]
 struct Match {
     #[serde(rename = "ref")]
     trace_ref: String,
@@ -183,7 +188,8 @@ async fn scored_params(
 }
 fn scored_sql(config: &super::Config, tail: &str) -> String {
     format!(
-        "{}{tail}",
+        "{}{}{tail}",
+        include_str!("usage_sources.sql"),
         include_str!("usage.sql").replace("/*FLAGS*/", &flags_sql(config))
     )
 }
@@ -197,6 +203,23 @@ pub(super) async fn read(
     let top = scored_sql(config, include_str!("top.sql"));
     let facets = rows::<Facet>(state, &summary, &params).await?;
     let top = rows::<Top>(state, &top, &params).await?;
+    let work_models = concat!(
+        include_str!("usage_sources.sql"),
+        include_str!("work_models.sql")
+    );
+    let work_top_models: BTreeMap<_, _> = rows::<WorkModel>(state, work_models, &params)
+        .await?
+        .into_iter()
+        .map(|row| {
+            let (model, effort, tier) = row.model;
+            let label = [model, effort, tier]
+                .into_iter()
+                .filter(|value| !value.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            (row.work, label)
+        })
+        .collect();
     let mut totals =
         json!({"spend":0.0,"input":0,"output":0,"cached":0,"calls":0,"priced":0,"sessions":0});
     let mut groups: BTreeMap<String, BTreeMap<String, Metrics>> = BTreeMap::new();
@@ -246,7 +269,7 @@ pub(super) async fn read(
         .map(|t| json!({"id":t.id,"ref":t.trace_ref,"title":t.title,"work":t.work,"model":t.model,"metrics":t.metrics}))
         .collect();
     Ok(
-        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings}),
+        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"work_top_models":work_top_models,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings}),
     )
 }
 pub(super) async fn matches(
