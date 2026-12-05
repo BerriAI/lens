@@ -168,24 +168,7 @@ impl Default for Config {
             .map(str::to_owned)
             .to_vec(),
             disabled_categories: Vec::new(),
-            signals: vec![
-                Signal {
-                    id: "tool-errors".into(),
-                    name: "Repeated step errors".into(),
-                    rule: Rule::Metadata {
-                        field: Field::ToolErrors,
-                        minimum: 2,
-                    },
-                },
-                Signal {
-                    id: "large-context".into(),
-                    name: "Large input context".into(),
-                    rule: Rule::Metadata {
-                        field: Field::InputTokens,
-                        minimum: 100_000,
-                    },
-                },
-            ],
+            signals: Vec::new(),
             model: String::new(),
             embedding_model: String::new(),
             efficient_model: String::new(),
@@ -198,18 +181,69 @@ const RECENT_SAMPLE: &str = "company/recent-sample";
 const SAMPLE_SIZE: usize = 12;
 async fn configuration(store: &ClickHouseState) -> Result<(u64, Config), crate::Error> {
     let snapshot = store.read(CONFIG).await?;
-    let config = if snapshot.value.is_null() {
-        Config::default()
-    } else {
-        serde_json::from_value(snapshot.value)?
-    };
+    let config = stored_config(snapshot.value)?;
     Ok((snapshot.head.revision, config))
+}
+
+pub(crate) async fn signal_models(
+    store: &ClickHouseState,
+) -> Result<(String, String), crate::Error> {
+    let (_, config) = configuration(store).await?;
+    Ok((config.model, config.smart_model))
+}
+fn stored_config(mut value: serde_json::Value) -> Result<Config, serde_json::Error> {
+    if value.is_null() {
+        return Ok(Config::default());
+    }
+    let explicit = value
+        .as_object_mut()
+        .and_then(|map| map.remove("explicit_signals"));
+    let mut config: Config = serde_json::from_value(value)?;
+    if explicit.is_none() {
+        config.signals.retain(|s| {
+            !matches!(
+                (s.id.as_str(), s.name.as_str(), &s.rule),
+                (
+                    "tool-errors",
+                    "Repeated step errors",
+                    Rule::Metadata {
+                        field: Field::ToolErrors,
+                        minimum: 2
+                    }
+                ) | (
+                    "large-context",
+                    "Large input context",
+                    Rule::Metadata {
+                        field: Field::InputTokens,
+                        minimum: 100_000
+                    }
+                )
+            )
+        });
+    }
+    Ok(config)
 }
 
 #[cfg(test)]
 mod tuning_tests {
     use super::*;
     use rstest::rstest;
+    #[rstest]
+    fn removes_only_unchanged_legacy_placeholders() {
+        let changed = serde_json::json!({"id":"large-context","name":"High context","kind":"metadata","field":"input_tokens","minimum":120000});
+        let seed = serde_json::json!({"id":"tool-errors","name":"Repeated step errors","kind":"metadata","field":"tool_errors","minimum":2});
+        let mut stored = serde_json::json!({"categories":[],"signals":[seed, changed]});
+        assert_eq!(
+            serde_json::json!(stored_config(stored.clone()).unwrap().signals),
+            serde_json::json!([changed])
+        );
+        stored["explicit_signals"] = serde_json::json!(true);
+        assert_eq!(
+            serde_json::json!(stored_config(stored).unwrap().signals),
+            serde_json::json!([seed, changed])
+        );
+    }
+
     #[rstest]
     fn tuning_a_threshold_recomputes_previously_filtered_company_scores() {
         let mut saved = serde_json::json!({"model":"judge","categories":[],"signals":[{"id":"refund","name":"Refund","kind":"decision","question":"Does the customer ask for a refund?"}]});

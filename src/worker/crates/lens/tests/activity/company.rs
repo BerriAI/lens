@@ -120,6 +120,19 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         .unwrap();
     assert_eq!(enabled.status(), 204);
 
+    let (_, initial) = read(&server, ADMIN, "/lens/company/config").await;
+    assert_eq!(initial["config"]["signals"], json!([]));
+    let mut config = initial["config"].clone();
+    config["signals"] = json!([{"id":"tool-errors","name":"Repeated step errors","kind":"metadata","field":"tool_errors","minimum":2}]);
+    let saved = server
+        .client
+        .put(server.url.join("/lens/company/config").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&json!({"revision":initial["revision"],"config":config}))
+        .send()
+        .await
+        .unwrap();
+    assert!(saved.status().is_success());
     let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
     let at = |second: u8| format!("{day} 12:00:{second:02}");
     let llm = |response: &str, input: Value| json!({"SpanAttributes":{"gen_ai.operation.name":"chat","gen_ai.response.id":response},"Input":input.to_string()});
@@ -385,6 +398,16 @@ async fn model_drilldown_uses_corrected_billing_then_falls_back_to_unbilled_trac
     ids.sort_unstable();
     assert_eq!(ids, [UNBILLED, linked]);
     assert_eq!(page["next_cursor"], Value::Null);
+    let (_, dashboard) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/company/dashboard?start={day}&end={day}&scope=user:owner"),
+    )
+    .await;
+    assert_eq!(
+        dashboard["groups"]["models"]["wanted"]["traces"],
+        json!(ids.len())
+    );
     let (status, listed) = read(&server, ADMIN, &format!("{path}&summaries=true")).await;
     assert_eq!(status, 200);
     let references = |rows: &Value| -> Vec<Value> {
@@ -777,6 +800,7 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     let (_, saved) = read(&server, ADMIN, "/lens/company/config").await;
     assert_eq!(confirmed["revision"], saved["revision"]);
     assert_eq!(confirmed["config"], saved["config"]);
+    assert_eq!(confirmed["recent_sample"], json!({"size":5,"processed":0}));
     assert_eq!(saved["recent_sample"]["size"], 5);
     let service = company::CompanyWorker {
         wake: Default::default(),

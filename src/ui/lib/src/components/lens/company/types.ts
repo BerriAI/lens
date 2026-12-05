@@ -140,22 +140,7 @@ export const defaultConfig: Config = {
     "Translation",
   ],
   model: "",
-  signals: [
-    {
-      id: "tool-errors",
-      name: "Repeated step errors",
-      kind: "metadata",
-      field: "tool_errors",
-      minimum: 2,
-    },
-    {
-      id: "large-context",
-      name: "Large input context",
-      kind: "metadata",
-      field: "input_tokens",
-      minimum: 100000,
-    },
-  ],
+  signals: [],
 };
 
 export interface DailySkills {

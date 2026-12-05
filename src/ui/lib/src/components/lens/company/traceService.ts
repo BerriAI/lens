@@ -52,6 +52,9 @@ export function companyTraces(
         const matches = scoped.filter(
           (e) => e.time >= w.startMs && e.time < w.endMs && (!selection || selection.has(e.id)),
         );
+        if (f.sort === "last_activity") {
+          matches.sort((a, b) => (b.time + b.metrics.calls * 6000) - (a.time + a.metrics.calls * 6000) || b.id.localeCompare(a.id));
+        }
         return {
           data: matches.slice(start, start + 50).map(demoSummary),
           next_cursor: start + 50 < matches.length ? String(start + 50) : null,

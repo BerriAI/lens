@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TracesApi } from "../traces/api";
 import { companyTraces } from "./traceService";
-import { companyDemo, demoDashboard } from "./demo";
+import { companyDemo, demoDashboard, demoRun, demoSummary } from "./demo";
 import { defaultConfig } from "./types";
 
 const network = vi.fn<typeof fetch>();
@@ -97,7 +97,9 @@ it.each(["50", "49", "invalid"])("rejects a match cursor that cannot advance fro
 
 it("reads signal flags for the listed traces from the server", async () => {
   network.mockImplementation(async () => reply({ "REF-A": { "tool-errors": 1 } }));
-  const api = companyTraces(base, "token", { ...period, match: null }, null, defaultConfig);
+  const api = companyTraces(base, "token", { ...period, match: null }, null, { ...defaultConfig,
+    signals: [{ id: "tool-errors", name: "Repeated step errors", kind: "metadata", field: "tool_errors", minimum: 2 }],
+  });
 
   const signals = await api.signals([
     { trace_id: "a", trace_ref: "REF-A" },
@@ -144,4 +146,22 @@ it("counts only metadata opportunities in demo savings when no model is configur
 
   expect(Object.keys(dashboard.opportunities).every((id) => ["cache", "pages", "failures"].includes(id))).toBe(true);
   expect(dashboard.metadata_savings).toBe(dashboard.savings);
+});
+
+it("opens a busy company trace with unique steps and lists its recorded reply and end time", () => {
+  const now = Date.parse("2026-05-30T12:00:00Z");
+  const busy = companyDemo(now).reduce((a, b) => (a.metrics.calls > b.metrics.calls ? a : b));
+  const { trace, details } = demoRun(busy);
+  const summary = demoSummary(busy);
+  const ids = new Set(trace.spans.map((s) => s.span_id));
+  expect(ids.size).toBe(summary.span_count);
+  expect(
+    trace.spans.every(
+      (s) => s.parent_span_id === null || (s.parent_span_id !== s.span_id && ids.has(s.parent_span_id)),
+    ),
+  ).toBe(true);
+  expect(details.map((s) => s.span_id)).toEqual(trace.spans.map((s) => s.span_id));
+  const reply = details.findLast((s) => trace.spans.find((p) => p.span_id === s.span_id)?.type === "llm")!;
+  expect(summary.output_preview).toBe(JSON.parse(reply.output)[0].content);
+  expect(Date.parse(summary.last_activity_time!)).toBe(Date.parse(summary.start_time) + summary.duration_ms);
 });

@@ -348,7 +348,7 @@ function OwnerCell({ owner }: { owner: TraceSummary["owner"] }) {
   );
 }
 
-const DEFAULT_VISIBILITY = { owner: false };
+const DEFAULT_VISIBILITY = { owner: false, traceId: false };
 
 const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
   {
@@ -405,6 +405,16 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     cell: ({ row }) => <InputCell run={row.original} />,
   },
   {
+    id: "signals",
+    size: 300,
+    header: () => <SignalsHeader />,
+    cell: ({ row }) => <SignalsCell run={row.original} />,
+    meta: {
+      title: "Signals",
+      renderSkeleton: () => <Skeleton className="h-3 w-16" />,
+    },
+  },
+  {
     id: "output",
     header: "Last Output",
     cell: ({ row }) => <OutputCell run={row.original} />,
@@ -429,16 +439,6 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     header: "Duration",
     cell: ({ row }) => fmtMs(row.original.duration_ms),
     meta: { numeric: true, className: NUM },
-  },
-  {
-    id: "signals",
-    size: 300,
-    header: () => <SignalsHeader />,
-    cell: ({ row }) => <SignalsCell run={row.original} />,
-    meta: {
-      title: "Signals",
-      renderSkeleton: () => <Skeleton className="h-3 w-16" />,
-    },
   },
   {
     id: "agents",

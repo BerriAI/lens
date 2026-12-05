@@ -36,6 +36,7 @@ vi.mock("../detail/run/RunView", () => ({
   ),
 }));
 
+import { previewText } from "../utils";
 import { agentTraceListCall, apiClient, logListCall } from "../../../../lib/http/requests";
 
 const readyService = {
@@ -883,7 +884,7 @@ describe("AgentTracesSection", () => {
       onUrlUpdate,
     });
 
-    expect(await screen.findByTestId("agent-trace-row")).toHaveTextContent(runs[0].trace_id);
+    expect(await screen.findByTestId("agent-trace-row")).toHaveTextContent(previewText(runs[0].input_preview));
     const activity = screen.getByRole("region", { name: "Run activity" });
     expect(activity).toBeVisible();
     expect(screen.getByRole("button", { name: "Hide activity" })).toHaveAttribute("aria-expanded", "true");
@@ -892,7 +893,7 @@ describe("AgentTracesSection", () => {
     expect(activity).not.toBeVisible();
     expect(screen.getByRole("button", { name: "Show activity" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(1);
-    expect(screen.getByTestId("agent-trace-row")).toHaveTextContent(runs[0].trace_id);
+    expect(screen.getByTestId("agent-trace-row")).toHaveTextContent(previewText(runs[0].input_preview));
     expect(onUrlUpdate).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Clear time zoom" }));
 

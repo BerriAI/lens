@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../../../lib/http/client";
 import { evaluate, runTuning, type Definition, type Example } from "./tuning";
 
 const signal: Definition = {
@@ -73,6 +74,27 @@ describe("signal tuning", () => {
       prediction: expect.stringContaining("alert differs"),
     });
   });
+  it("keeps a throttled judge retryable without rewriting the question", async () => {
+    const limit = new ApiError("Decision model rate limit reached", 429, null);
+    const api = {
+      write: vi.fn().mockResolvedValue({ question: signal.question }),
+      score: vi.fn().mockRejectedValue(limit),
+    };
+    await expect(runTuning(api, signal, examples, 0.8, new AbortController().signal, () => {})).rejects.toBe(limit);
+    expect(api.write).toHaveBeenCalledOnce();
+  });
+
+  it("keeps labels for retry when the judge returns no usable scores", async () => {
+    const api = {
+      write: vi.fn().mockResolvedValue({ question: signal.question }),
+      score: vi.fn().mockResolvedValue({ partial: true }),
+    };
+    await expect(runTuning(api, signal, examples, 0.8, new AbortController().signal, () => {})).rejects.toThrow(
+      "Your labels are kept",
+    );
+    expect(api.write).toHaveBeenCalledOnce();
+  });
+
   it("keeps the learned cutoff fixed on fresh traffic and never calls the writer", async () => {
     const api = {
       write: vi.fn(),

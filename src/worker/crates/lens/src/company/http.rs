@@ -328,31 +328,36 @@ async fn save(
     let config: Config = serde_json::from_value(Value::Object(fields))
         .map_err(|_| invalid("Check the analysis settings"))?;
     let chat = models.analysis().models();
-    for (selected, choices, message) in [
+    for (key, selected, choices, message) in [
         (
+            "embedding_model",
             &config.embedding_model,
             &models.embedding_models(),
             "Select an available gateway embedding model",
         ),
         (
+            "efficient_model",
             &config.efficient_model,
             &chat,
             "Select an available gateway chat model for the efficient model",
         ),
         (
+            "smart_model",
             &config.smart_model,
             &chat,
             "Select an available gateway chat model for the smart model",
         ),
     ] {
-        if !selected.is_empty() && !choices.contains(selected) {
+        if !selected.is_empty()
+            && !choices.contains(selected)
+            && previous.value[key].as_str() != Some(selected.as_str())
+        {
             return Err(Failure(StatusCode::UNPROCESSABLE_ENTITY, message));
         }
     }
     if !config.model.is_empty()
         && !models.evaluation().models().contains(&config.model)
-        && !(previous.value["model"].as_str() == Some(config.model.as_str())
-            && models.analysis().models().contains(&config.model))
+        && previous.value["model"].as_str() != Some(config.model.as_str())
     {
         return Err(Failure(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -405,9 +410,11 @@ async fn save(
             "Check the category and signal definitions",
         ));
     }
+    let mut stored = json!(config);
+    stored["explicit_signals"] = json!(true);
     let mut changes = vec![Change {
         previous,
-        value: json!(config),
+        value: stored,
     }];
     let ready = config.ready(&models);
     if ready {
@@ -421,6 +428,7 @@ async fn save(
             });
         }
     }
+    let mut confirmed = json!({"revision": input.revision + 1, "config": config});
     if input.analyze_recent && ready {
         let previous = auth.sessions.0.read(RECENT_SAMPLE).await?;
         if previous.value.as_array().is_none_or(Vec::is_empty) {
@@ -436,6 +444,7 @@ async fn save(
             let rows: Vec<Recent> =
                 super::analysis::rows(&worker, include_str!("recent.sql"), &params).await?;
             let references: Vec<_> = rows.into_iter().map(|row| row.reference).collect();
+            confirmed["recent_sample"] = json!({"size":references.len(),"processed":0});
             changes.push(Change {
                 previous,
                 value: json!(references),
@@ -445,7 +454,7 @@ async fn save(
     auth.sessions.0.commit(changes).await?;
     wake.notify();
     if input.return_config {
-        Ok(Json(json!({"revision": input.revision + 1, "config": config})).into_response())
+        Ok(Json(confirmed).into_response())
     } else {
         Ok(StatusCode::NO_CONTENT.into_response())
     }

@@ -1991,6 +1991,32 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
   }
 });
 
+it("creates a Choice signal in the company demo and reopens its alert and tuning controls", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(<LensWorkspace accessToken="" userRole="Admin" readOnly={false} />, {
+    searchParams: "?demo=true&experience=company&tab=signals",
+  });
+  expect(await screen.findByText("No trace signals configured.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Tune from traces" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Add signal" }));
+  const editor = within(await screen.findByRole("dialog"));
+  await user.type(editor.getByLabelText("Signal name"), "Requested review");
+  await user.type(editor.getByLabelText("Question for Requested review"), "Which review was requested?");
+  await user.click(editor.getByRole("radio", { name: "Choice" }));
+  await user.type(editor.getByLabelText("Option 1"), "Code");
+  await user.type(editor.getByLabelText("Option 2"), "Design");
+  await user.click(editor.getByLabelText("Alert when answer is Code"));
+  await user.click(editor.getByRole("button", { name: "Save signal" }));
+  await user.click(await screen.findByRole("button", { name: "Edit Requested review" }));
+  const saved = within(await screen.findByRole("dialog"));
+  expect(saved.getByLabelText("Option 1")).toHaveValue("Code");
+  expect(saved.getByLabelText("Alert when answer is Code")).toBeChecked();
+  await user.click(saved.getByRole("button", { name: "Tune from traces" }));
+  const tuning = within(await screen.findByRole("region", { name: "Tune from traces" }));
+  expect(await tuning.findByRole("button", { name: "Code" })).toBeEnabled();
+  expect(tuning.getByRole("button", { name: "Design" })).toBeEnabled();
+});
+
 it("keeps signal rules and model settings usable when the usage query fails", async () => {
   network.mockImplementation(async (input) => {
     const path = requestPath(input);
@@ -2000,7 +2026,7 @@ it("keeps signal rules and model settings usable when the usage query fails", as
       kind: "model", name: "Measured model", traces: 0, responses: 127, priced: 127, spend: 42,
     }] });
     if (path === "/lens/company/dashboard") return Response.json({}, { status: 503 });
-    if (path === "/lens/company/config") return Response.json({ revision: 1, config: { ...defaultConfig, model: "Example", embedding_model: "Vector", efficient_model: "Lightweight chat", smart_model: "Smart chat" } });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: { ...defaultConfig, signals: [{ id: "review", name: "Review requested", kind: "decision", question: "Was a review requested?" }], model: "Example", embedding_model: "Vector", efficient_model: "Lightweight chat", smart_model: "Smart chat" } });
     if (path === "/lens/company/models") return Response.json({ decision: ["Example"], chat: ["Lightweight chat", "Smart chat"], embedding: ["Vector"] });
     return defaultResponse(path, true);
   });
@@ -2010,7 +2036,7 @@ it("keeps signal rules and model settings usable when the usage query fails", as
   expect(await screen.findByRole("row", { name: "Measured model 127 $42.00" })).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "Signals" }));
   expect(await screen.findByRole("button", { name: "Add signal" })).toBeVisible();
-  expect(screen.getAllByText("Count unavailable")).toHaveLength(defaultConfig.signals.length);
+  expect(screen.getByText("Count unavailable")).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "Settings" }));
   await user.click(await screen.findByRole("button", { name: "Configure models" }));
   expect(screen.getByRole("combobox", { name: "Decision model" })).toHaveTextContent("Example");
@@ -2030,6 +2056,33 @@ it("keeps a Work deep link open until settings confirm that setup is required", 
   settings.resolve(Response.json({ revision: 1, config: defaultConfig }));
   expect(await screen.findByRole("button", { name: "Set up models" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Overview" })).toBeVisible();
+});
+
+it("preserves a configured model missing from the catalog when saving the other roles", async () => {
+  const user = userEvent.setup();
+  const writes: unknown[] = [];
+  const partial = { ...defaultConfig, model: "Saved judge" };
+  network.mockImplementation(async (input, init) => {
+    const { path, method, body } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/config" && method === "PUT") {
+      writes.push(body);
+      return Response.json({ revision: 2, config: partial });
+    }
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: partial });
+    if (path === "/lens/company/models")
+      return Response.json({ status: "ready", decision: [], embedding: ["Vector"], chat: ["Writer"] });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  await user.click(await screen.findByRole("button", { name: "Set up models" }));
+  const editor = within(screen.getByRole("dialog"));
+  expect(editor.getByRole("combobox", { name: "Decision model" })).toHaveTextContent("Saved judge");
+  await user.click(editor.getByRole("button", { name: "Save progress" }));
+  await waitFor(() => expect(writes).toEqual([expect.objectContaining({
+    config: expect.objectContaining({ model: "Saved judge", embedding_model: "Vector", smart_model: "Writer" }),
+  })]));
 });
 
 it.each(["acknowledged", "response lost"] as const)(

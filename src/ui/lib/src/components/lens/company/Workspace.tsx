@@ -83,21 +83,18 @@ export function CompanyWorkspace({
   const now = useNow(60_000);
   const [sampleConfig, setSampleConfig] = useState<Config>(() => {
     const saved = readDemoState(browserDemoStorage(), "company-settings") as Config | null;
-    return saved?.categories && saved?.signals
-      ? { ...demoSelection, ...saved }
-      : {
-          ...defaultConfig,
-          ...demoSelection,
-          signals: [
-            ...defaultConfig.signals,
-            {
-              id: "routine",
-              name: "Routine work",
-              kind: "decision",
-              question: "Is the work routine and bounded?",
-            },
-          ],
-        };
+    if (!saved?.categories || !saved.signals) return { ...defaultConfig, ...demoSelection };
+    return {
+      ...demoSelection,
+      ...saved,
+      signals: saved.signals.filter((s) => !(
+        (s.kind === "metadata" && (
+          (s.id === "tool-errors" && s.name === "Repeated step errors" && s.field === "tool_errors" && s.minimum === 2) ||
+          (s.id === "large-context" && s.name === "Large input context" && s.field === "input_tokens" && s.minimum === 100000)
+        )) || (s.kind === "decision" && s.id === "routine" && s.name === "Routine work" &&
+          s.question === "Is the work routine and bounded?" && !s.answer && s.threshold == null)
+      )),
+    };
   });
   const today = isoDay(now);
   const [selectedSkillDate, setSkillDate] = useQueryState("skill_date", parseAsString);
@@ -215,7 +212,7 @@ export function CompanyWorkspace({
       });
       if (confirmed) {
         await cache.cancelQueries({ queryKey: cfgKey });
-        cache.setQueryData<Configuration>(cfgKey, { ...confirmed, sample_limit: liveConfig.data?.sample_limit });
+        cache.setQueryData<Configuration>(cfgKey, (previous) => ({ ...previous, ...confirmed }));
       }
       const refreshSettings = Promise.all([cache.invalidateQueries({ queryKey: cfgKey }), cache.invalidateQueries({ queryKey: ["workspace-experience", token] })]);
       if (!confirmed) await refreshSettings;

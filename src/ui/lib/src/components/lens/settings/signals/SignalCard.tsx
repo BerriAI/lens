@@ -251,6 +251,7 @@ export function SignalCard({
 
 export function SignalEditor({
   hideQuestion = false,
+  workspaceModel = false,
   row,
   defaults,
   custom,
@@ -261,6 +262,7 @@ export function SignalEditor({
   onChange,
 }: {
   hideQuestion?: boolean;
+  workspaceModel?: boolean;
   row: SignalRow;
   defaults: Pick<SignalDraft, "model" | "thresholdPercent">;
   custom: boolean;
@@ -364,46 +366,49 @@ export function SignalEditor({
       )}
       {!hideQuestion && (
         <div className="space-y-3">
-          <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
-            <Checkbox
-              checked={inherited}
-              onCheckedChange={(checked) =>
-                onChange({
-                  ...row,
-                  model: checked ? undefined : model,
-                  thresholdPercent: checked || row.answer ? undefined : threshold,
-                })
-              }
-            />
-            <span>{row.answer ? "Use default model" : "Use default model and threshold"}</span>
-          </label>
-          {inherited && (
+          {!workspaceModel && (
+            <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
+              <Checkbox
+                checked={inherited}
+                onCheckedChange={(checked) =>
+                  onChange({
+                    ...row,
+                    model: checked ? undefined : model,
+                    thresholdPercent: checked || row.answer ? undefined : threshold,
+                  })
+                }
+              />
+              <span>{row.answer ? "Use default model" : "Use default model and threshold"}</span>
+            </label>
+          )}
+          {workspaceModel && <p className="text-xs text-muted-foreground">Decision model · {defaults.model}</p>}
+          {inherited && !workspaceModel && (
             <p className="pl-6 text-xs text-muted-foreground">
               {model || "No default model"}
               {!row.answer && ` · ${threshold}% threshold`}
             </p>
           )}
-          {!inherited && (
+          {(!inherited || workspaceModel) && (
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
-              <div className="space-y-1.5">
-                <label htmlFor={`${id}-model`} className="text-xs font-medium">
-                  Evaluation model
-                </label>
-                <SearchSelect
-                  inputId={`${id}-model`}
-                  aria-label={`Evaluation model for ${label}`}
-                  options={options}
-                  value={row.model}
-                  disabled={loading}
-                  placeholder={loading ? "Loading models…" : `Default (${defaults.model || "not set"})`}
-                  onValueChange={(value) => onChange({ ...row, model: value ?? undefined })}
-                />
-                {unavailable && (
-                  <p className="text-xs text-muted-foreground">
-                    This model is unavailable. Your selection is kept.
-                  </p>
-                )}
-              </div>
+              {!workspaceModel && (
+                <div className="space-y-1.5">
+                  <label htmlFor={`${id}-model`} className="text-xs font-medium">
+                    Evaluation model
+                  </label>
+                  <SearchSelect
+                    inputId={`${id}-model`}
+                    aria-label={`Evaluation model for ${label}`}
+                    options={options}
+                    value={row.model}
+                    disabled={loading}
+                    placeholder={loading ? "Loading models…" : `Default (${defaults.model || "not set"})`}
+                    onValueChange={(value) => onChange({ ...row, model: value ?? undefined })}
+                  />
+                  {unavailable && (
+                    <p className="text-xs text-muted-foreground">This model is unavailable. Your selection is kept.</p>
+                  )}
+                </div>
+              )}
               {!row.answer && (
                 <div className="space-y-1.5">
                   <label htmlFor={`${id}-threshold`} className="text-xs font-medium">
