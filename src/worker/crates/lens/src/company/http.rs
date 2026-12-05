@@ -596,11 +596,11 @@ async fn view(
     let (user, team) = scope(&who, &query.scope)?;
     let (start, end) = period(query, chrono::Utc::now().date_naive())?;
     let coverage = super::rollup::coverage(&app.auth.sessions.0).await?.1;
-    if matches!(
+    let session_counts = matches!(
         view,
         View::Dashboard(DashboardPart::Full | DashboardPart::Usage)
-    ) && super::policy(&app.auth.sessions.0).await?.mode.company()
-    {
+    );
+    if session_counts && super::policy(&app.auth.sessions.0).await?.mode.company() {
         let stored = if coverage.scanned() {
             0
         } else {
@@ -614,7 +614,7 @@ async fn view(
             );
         }
     }
-    let rolled = coverage.as_of(start, end);
+    let rolled = coverage.as_of(start, end, session_counts);
     let window = dashboard::Window {
         user: &user,
         team: &team,

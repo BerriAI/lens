@@ -84,11 +84,11 @@ export function DecisionModelPause({ pause }: { pause: Configuration["analysis_p
   );
 }
 
-export function FirstBreakdown({ data, workPage, viewWork, openWork, openTrace }: {
+export function FirstBreakdown({ data, workPage, viewWork, openMatches, openTrace }: {
   data: Breakdown;
   workPage: boolean;
   viewWork: () => void;
-  openWork: (name: string) => void;
+  openMatches: (kind: "work" | "model", name: string) => void;
   openTrace: (id: string, ref: string) => void;
 }) {
   const work = data.rows.filter((row) => row.kind === "work");
@@ -104,7 +104,7 @@ export function FirstBreakdown({ data, workPage, viewWork, openWork, openTrace }
         <thead><tr><th>{work.length ? "Work type" : "Model"}</th><th>{work.length ? "Classified traces" : "Gateway responses"}</th>{!work.length && <th>Recorded spend</th>}</tr></thead>
         <tbody>{rows.map((row) => (
           <tr key={row.name}>
-            <td>{row.kind === "work" ? <button className="font-medium hover:underline" onClick={() => openWork(row.name)}>{row.name}</button> : row.name}</td>
+            <td><button className="font-medium hover:underline" onClick={() => openMatches(row.kind, row.name)}>{row.name}</button></td>
             <td>{(row.kind === "work" ? row.traces : row.responses).toLocaleString()}</td>
             {row.kind === "model" && <td>{row.priced ? dollars(row.spend) : "—"}</td>}
           </tr>

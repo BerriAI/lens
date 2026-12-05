@@ -2157,6 +2157,37 @@ it("opens the new daily skill after midnight and keeps a selected past day", asy
   }
 });
 
+it("opens traces from the model breakdown while scoped totals are still preparing", async () => {
+  setupIntersectionMocking(vi.fn);
+  const user = userEvent.setup();
+  const matches: URLSearchParams[] = [];
+  network.mockImplementation(async (input, init) => {
+    const { path, query } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/models") return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+      ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+    } });
+    if (path === "/lens/company/dashboard") return Response.json({ exact: { ready: false }, totals: null });
+    if (path === "/lens/company/breakdown") return Response.json({ sample_size: 2000, rows: [
+      { kind: "model", name: "example-model", responses: 2000, priced: 1500, spend: 75, traces: 0 },
+    ] });
+    if (path === "/lens/company/matches") {
+      matches.push(query);
+      return Response.json({ data: [], summaries: [], next_cursor: null });
+    }
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?company_scope=team%3Aengineering",
+  });
+  await user.click(await screen.findByRole("button", { name: "example-model" }));
+  await waitFor(() => expect(matches.some(query =>
+    query.get("match") === "model:example-model" && query.get("scope") === "team:engineering",
+  )).toBe(true));
+});
+
 it("keeps the breakdown usable during backfill and shows exact totals when ready", async () => {
   setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();

@@ -16,30 +16,16 @@ use serde::{Deserialize, Serialize};
 
 pub use litellm_storage_clickhouse::workspace::{Mode, POLICY, Policy, developer, policy};
 
-pub async fn initialize(
-    store: &ClickHouseState,
-    sources: &crate::SourceReader,
-) -> Result<(), crate::Error> {
+pub async fn initialize(store: &ClickHouseState) -> Result<(), crate::Error> {
     let previous = store.read(POLICY).await?;
     if !previous.value.is_null() {
         return Ok(());
     }
     let settings = store
-        .heads(&["auth/gateway", "ingestion-keys/catalog", "signals/config"])
+        .heads(&["ingestion-keys/catalog", "signals/config"])
         .await?;
     let existing = settings.iter().any(|head| head.revision > 0)
-        || !store.keys("lens/", "", 1).await?.is_empty()
-        || {
-            let storage = &sources.0.storage;
-            let raw=litellm_storage_clickhouse::execute_read(&storage.client,storage.config.storage().reader(),
-                "SELECT (EXISTS(SELECT 1 FROM agent_traces_by_key) OR EXISTS(SELECT 1 FROM spend_logs)) AS configured",
-                &Default::default()).await?;
-            {
-                let rows = serde_json::from_str::<serde_json::Value>(&raw)?;
-                let flag = &rows["data"][0]["configured"];
-                flag == 1 || flag == true
-            }
-        };
+        || !store.keys("lens/", "", 1).await?.is_empty();
     let mode = if existing {
         Mode::Developer
     } else {

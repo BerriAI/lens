@@ -60,7 +60,7 @@ impl Coverage {
         } else {
             stored
         };
-        start <= end && self.as_of(start, end).is_none() && responses > DIRECT_RESPONSES
+        start <= end && self.as_of(start, end, true).is_none() && responses > DIRECT_RESPONSES
     }
 
     pub(super) fn scanned(&self) -> bool {
@@ -78,14 +78,19 @@ impl Coverage {
         })
     }
 
-    pub(super) fn as_of(&self, start: NaiveDate, end: NaiveDate) -> Option<i64> {
+    pub(super) fn as_of(
+        &self,
+        start: NaiveDate,
+        end: NaiveDate,
+        session_counts: bool,
+    ) -> Option<i64> {
         let first = self.first?;
         let mut latest = 0;
         let mut as_of = None;
         for day in start.max(first).iter_days().take_while(|day| *day <= end) {
             let state = self.days.get(&day)?;
             latest = latest.max(state.data_at);
-            if state.repeats_at < latest {
+            if session_counts && state.repeats_at < latest {
                 return None;
             }
             as_of = Some(as_of.map_or(state.as_of, |seen: i64| seen.min(state.as_of)));
@@ -557,7 +562,7 @@ mod tests {
         #[case] end: u64,
         #[case] expected: Option<i64>,
     ) {
-        assert_eq!(covered.as_of(day(start), day(end)), expected);
+        assert_eq!(covered.as_of(day(start), day(end), true), expected);
     }
 
     #[rstest]
@@ -570,12 +575,12 @@ mod tests {
         #[case] expected: Option<i64>,
     ) {
         covered.days.insert(day(0), rolled("b", 40, 41));
-        assert_eq!(covered.as_of(day(start), day(end)), expected);
+        assert_eq!(covered.as_of(day(start), day(end), true), expected);
     }
 
     #[rstest]
     fn nothing_is_exact_before_the_first_scan() {
-        assert_eq!(Coverage::default().as_of(day(0), day(1)), None);
+        assert_eq!(Coverage::default().as_of(day(0), day(1), true), None);
     }
 
     fn prints(days: &[(u64, &str)]) -> BTreeMap<NaiveDate, String> {

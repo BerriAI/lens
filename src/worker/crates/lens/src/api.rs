@@ -403,8 +403,7 @@ pub async fn initialize(
     let store = ClickHouseState::new(state.storage.client.clone(), connection.reader().clone());
     let keeper_path = format!("/lens/{}", connection.database());
     retry_storage_startup(async || store.initialize(&keeper_path).await).await?;
-    let sources = crate::SourceReader(state.clone());
-    retry_storage_startup(async || crate::company::initialize(&store, &sources).await).await?;
+    retry_storage_startup(async || crate::company::initialize(&store).await).await?;
     let authentication = Arc::new(Authentication {
         settings,
         sessions: Sessions(store.clone()),

@@ -1,6 +1,6 @@
 use super::support::{ADMIN, Database, Server, database, delegated};
 use lens_contract::auth::{Identity, Role};
-use litellm_lens::{SourceReader, company, gateway::Models};
+use litellm_lens::{company, gateway::Models};
 use litellm_storage_clickhouse::{Parameter, execute_read, execute_statement};
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -79,10 +79,35 @@ pub(super) async fn read(server: &Server, credential: &str, path: &str) -> (u16,
 
 #[rstest]
 #[tokio::test]
+async fn populated_gateway_opens_first_use_before_an_experience_is_chosen(
+    #[future(awt)] database: Database,
+) {
+    let at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    insert(
+        &database,
+        "otel_traces",
+        &[span(OWNED, "owner", &at, 0, json!({}))],
+    )
+    .await;
+    insert(
+        &database,
+        "spend_logs",
+        &[json!({
+            "request_id":"example", "response_id":"example", "start_time":at, "end_time":at
+        })],
+    )
+    .await;
+    company::initialize(&database.sessions).await.unwrap();
+    let server = database.serve(false).await;
+    let (status, experience) = read(&server, ADMIN, "/lens/workspace/experience").await;
+    assert_eq!(status, 200);
+    assert_eq!(experience["mode"], "unconfigured");
+}
+
+#[rstest]
+#[tokio::test]
 async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] database: Database) {
-    company::initialize(&database.sessions, &SourceReader(database.state.clone()))
-        .await
-        .unwrap();
+    company::initialize(&database.sessions).await.unwrap();
     let server = database.serve(false).await;
     let (_, experience) = read(&server, ADMIN, "/lens/workspace/experience").await;
     let enabled = server
@@ -363,9 +388,7 @@ async fn model_drilldown_uses_corrected_billing_then_falls_back_to_unbilled_trac
 async fn a_work_drilldown_includes_an_older_trace_only_with_usage_in_the_period(
     #[future(awt)] database: Database,
 ) {
-    company::initialize(&database.sessions, &SourceReader(database.state.clone()))
-        .await
-        .unwrap();
+    company::initialize(&database.sessions).await.unwrap();
     let server = database.serve(false).await;
     let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
     let before = format!("{} 23:59:59", day.pred_opt().unwrap());
@@ -854,7 +877,7 @@ const OVERNIGHT: &str = "dddddddddddddddddddddddddddddddd";
 
 #[rstest]
 #[tokio::test]
-async fn model_breakdown_replaces_the_preview_with_complete_response_counts(
+async fn model_breakdown_replaces_the_preview_before_session_counts_finish(
     #[future(awt)] database: Database,
 ) {
     use litellm_storage_clickhouse::state::Change;
@@ -884,16 +907,20 @@ async fn model_breakdown_replaces_the_preview_with_complete_response_counts(
     assert_eq!(preview["sample_size"], preview["rows"][0]["responses"]);
     assert!(preview["sample_size"].as_u64().unwrap() < 2001);
 
-    company::UsageWorker {
+    execute_statement(
+        &storage.client,
+        storage.config.storage().writer(),
+        &format!("ALTER TABLE `{}`.lens_company_usage_stage ADD CONSTRAINT interrupt_sessions CHECK Derived=0", storage.config.storage().database()),
+        Duration::from_secs(10),
+    ).await.unwrap();
+    let worker = company::UsageWorker {
         state: database.state.clone(),
         store: database.sessions.clone(),
         refresh: Duration::ZERO,
         owner: "rollup-test".into(),
         bucket_sessions: 1000,
-    }
-    .settle()
-    .await
-    .unwrap();
+    };
+    assert!(worker.settle().await.is_err());
     let (status, complete) = read(&server, ADMIN, &path).await;
     assert_eq!(status, 200);
     assert!(complete.get("sample_size").is_none());

@@ -2,7 +2,7 @@ use super::company::{insert, read, span};
 use super::support::{ADMIN, Database, Server, database, delegated};
 use lens_contract::auth::{Identity, Role};
 use litellm_lens::{
-    SourceReader, company,
+    company,
     company::skills::{Attempt, DiscoveryError, Embeddings, Entity, Language, draft},
 };
 use litellm_storage_clickhouse::state::Change;
@@ -112,9 +112,7 @@ fn trace(number: usize) -> String {
 }
 
 async fn workspace(database: &Database, models: Value) -> Server {
-    company::initialize(&database.sessions, &SourceReader(database.state.clone()))
-        .await
-        .unwrap();
+    company::initialize(&database.sessions).await.unwrap();
     let server = database.serve(false).await;
     let (_, experience) = read(&server, ADMIN, "/lens/workspace/experience").await;
     let enabled = server
