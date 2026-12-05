@@ -2175,10 +2175,11 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
 }, 12000);
 
 it.each([
-  ["Overview", "", "true"],
-  ["Work", "?tab=work", "true"],
-  ["Traces", "?tab=traces", "false"],
-])("lets an admin pick a gateway-aware scope on %s while exact totals are preparing", async (_tab, searchParams, gateway) => {
+  ["Overview", "", "true", true],
+  ["Work", "?tab=work", "true", true],
+  ["Traces", "?tab=traces", "false", true],
+  ["Traces before model setup", "?tab=traces", "false", false],
+] as const)("lets an admin pick a scope on %s without waiting for usage totals", async (_tab, searchParams, gateway, configured) => {
   setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();
   const onUrlUpdate = vi.fn();
@@ -2188,9 +2189,9 @@ it.each([
     if (path === "/lens/workspace/experience")
       return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
     if (path === "/lens/company/models") return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
-    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: configured ? {
       ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
-    } });
+    } : defaultConfig });
     if (path === "/lens/company/dashboard") return Response.json({ exact: { ready: false }, totals: null });
     if (path === "/lens/company/directory") {
       lookups.push(query.get("gateway") + ":" + query.get("search"));
@@ -2208,6 +2209,34 @@ it.each([
   expect(await screen.findByRole("button", { name: "Filter users: analyst" })).toBeVisible();
   expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("company_scope")).toBe("user:analyst");
   expect(lookups).toEqual([gateway + ":", gateway + ":analyst"]);
+});
+
+it("can select a team from the loaded Overview when the directory is unavailable", async () => {
+  setupIntersectionMocking(vi.fn);
+  const user = userEvent.setup();
+  const onUrlUpdate = vi.fn();
+  const totals = { ...emptyMetrics(), sessions: 1, calls: 1 };
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+      ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+    } });
+    if (path === "/lens/company/models") return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    if (path === "/lens/company/dashboard") return Response.json({
+      totals, groups: { teams: { Design: totals } }, top_sessions: [], user_teams: {},
+      work_top_models: {}, opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0,
+    });
+    if (path === "/lens/company/directory") return new Response(null, { status: 503 });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, { onUrlUpdate });
+  await screen.findByText("Recorded spend");
+  await user.click(screen.getByRole("button", { name: "Filter users: All users" }));
+  const teams = await screen.findByRole("region", { name: "Teams" });
+  await user.click(within(teams).getByRole("button", { name: "Design" }));
+  await expectUrl(onUrlUpdate, params => expect(params.get("company_scope")).toBe("team:Design"));
 });
 
 it("opens traces before setup and unlocks analytics immediately after saving all four roles", async () => {

@@ -10,6 +10,7 @@ import type { SpanDetail, Trace } from "../../types";
 import { RunView } from "../run/RunView";
 
 vi.mock("../../../../../lib/http/requests", () => ({
+  modelProviders: async () => ({}),
   apiClient: {
     get: vi.fn(async (path: string) =>
       path.endsWith("/conversation") ? { turns: [], next_cursor: null } : { feedback: [] },

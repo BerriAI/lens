@@ -16,6 +16,7 @@ import { AgentTracesSection } from "./AgentTracesSection";
 import type { TraceFeedbackSummary, TraceFindingCount, TracePage, TraceSummary } from "../types";
 
 vi.mock("../../../../lib/http/requests", () => ({
+  modelProviders: async () => ({}),
   apiClient: { get: vi.fn(), post: vi.fn() },
   agentTraceListCall: vi.fn(),
   sendOtlpTraceCall: vi.fn(),

@@ -252,10 +252,11 @@ export function CompanyWorkspace({
     trace.openTrace(null);
     void setScope(s);
   };
+  const hasWorkspaceGroups = needsDashboard && scope === "all" && !!data;
   const picker = (
     <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope}
       label={active === "opportunities" ? "Skill audience" : undefined}
-      lookup={route.demo ? undefined : active === "opportunities"
+      lookup={route.demo || hasWorkspaceGroups ? undefined : active === "opportunities"
         ? { token, path: "/lens/company/skills/audiences", query: { date: skillDate } }
         : { token, path: "/lens/company/directory", query: { start: period.start, end: period.end, gateway: active !== "traces" } }} />
   );
@@ -266,7 +267,7 @@ export function CompanyWorkspace({
       value: scope,
       options,
       onSelect: chooseScope,
-      picker: modeled || scope !== "all" ? picker : null,
+      picker: modeled || active === "traces" || scope !== "all" ? picker : null,
     },
     activity: "idle" as const,
     workers: null,
