@@ -2016,6 +2016,22 @@ it("keeps signal rules and model settings usable when the usage query fails", as
   expect(screen.getByRole("combobox", { name: "Decision model" })).toHaveTextContent("Example");
 });
 
+it("keeps a Work deep link open until settings confirm that setup is required", async () => {
+  const settings = Promise.withResolvers<Response>();
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience") return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/config") return settings.promise;
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, { searchParams: "?tab=work" });
+  expect(await screen.findByText("Loading workspace settings…")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Work" })).toBeVisible();
+  settings.resolve(Response.json({ revision: 1, config: defaultConfig }));
+  expect(await screen.findByRole("button", { name: "Set up models" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Overview" })).toBeVisible();
+});
+
 it("picks up a newly added gateway embedding model from the setup dialog", async () => {
   const user = userEvent.setup();
   let refreshed = false;

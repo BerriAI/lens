@@ -140,7 +140,8 @@ export function CompanyWorkspace({
   const catalog = route.demo ? demoModels : models.data;
   const missing = missingModels(savedConfig ?? traceOnlyConfig, catalog);
   const modeled = !!savedConfig && !missing.length;
-  const active = !modeled && requiresModels(requested) ? "overview" : requested;
+  const modelsLocked = !!savedConfig && missing.length > 0;
+  const active = modelsLocked && requiresModels(requested) ? "overview" : requested;
   const conf = savedConfig ?? (active === "traces" ? traceOnlyConfig : undefined);
   const needsDashboard = modeled && (active === "overview" || active === "work");
   const recentSample = route.demo ? undefined : liveConfig.data?.recent_sample;
@@ -237,7 +238,7 @@ export function CompanyWorkspace({
     ];
   }, [sample, data, scope, directoryData, experience, route.demo, active]);
   const navigate = (tab: LensTab) => {
-    if (!modeled && requiresModels(tab)) return;
+    if (modelsLocked && requiresModels(tab)) return;
     route.setTab(tab);
     if (tab !== "traces") {
       trace.openTrace(null);
@@ -263,7 +264,7 @@ export function CompanyWorkspace({
   );
   const nav = {
     company: {
-      modelsLocked: !modeled,
+      modelsLocked,
       label: "User",
       value: scope,
       options,
@@ -377,7 +378,7 @@ export function CompanyWorkspace({
                   </div>
                 ) : loading ? (
                   <p role="status" className="p-5 text-sm text-muted-foreground">
-                    {live.data?.exact?.ready === false ? "Preparing totals for this date range. They will appear here automatically." : first.data?.rows?.length && needsDashboard ? "Loading usage details…" : "Loading company usage…"}
+                    {!conf ? "Loading workspace settings…" : live.data?.exact?.ready === false ? "Preparing totals for this date range. They will appear here automatically." : first.data?.rows?.length && needsDashboard ? "Loading usage details…" : "Loading company usage…"}
                   </p>
                 ) : (
                   <>
