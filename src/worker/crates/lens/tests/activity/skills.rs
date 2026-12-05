@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-const SKILL: &str = "---\nname: release-checklist\ndescription: \"Use before shipping a change.\"\n---\n\n1. Run the checks.\n2. Ask for a second reviewer.\n";
+const SKILL: &str = "---\nname: \"release-checklist\"\ndescription: \"Use before shipping a change.\"\n---\n\n1. Run the checks.\n2. Ask for a second reviewer.\n";
 const RELEASE: &str = "Always run the full checks and ask for a second reviewer before shipping.";
 const STYLE: &str = "Always write summaries as three short sentences in plain words.";
 

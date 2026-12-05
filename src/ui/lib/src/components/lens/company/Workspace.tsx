@@ -215,7 +215,7 @@ export function CompanyWorkspace({
     return [
       {
         value: "all",
-        label: "All users",
+        label: active === "opportunities" ? "Everyone" : "All users",
         caption: (sample || org) ? users.filter((v) => v !== "Unattributed").length + " people" : undefined,
       },
       ...teams
@@ -234,7 +234,7 @@ export function CompanyWorkspace({
               : (sample?.find((e) => e.person === v)?.team ?? org?.user_teams?.[v]?.join(", ")),
         })),
     ];
-  }, [sample, data, scope, directoryData, experience, route.demo]);
+  }, [sample, data, scope, directoryData, experience, route.demo, active]);
   const navigate = (tab: LensTab) => {
     if (!modeled && requiresModels(tab)) return;
     route.setTab(tab);
@@ -256,6 +256,7 @@ export function CompanyWorkspace({
   };
   const picker = (
     <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope} onOpenChange={setDirectoryOpen}
+      label={active === "opportunities" ? "Skill audience" : undefined}
       skillAudience={!route.demo && active === "opportunities" ? { token, date: skillDate } : undefined}
       loading={directoryOpen && directory.isFetching && !directoryData && !data} />
   );

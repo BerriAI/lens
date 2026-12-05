@@ -2036,7 +2036,16 @@ it("finds a team's skill for the selected day while usage totals are unavailable
     }
     if (path === "/lens/company/skills") return Response.json({
       status: "ready", date, cluster_count: query.get("scope") === "team:Design" ? 3 : 0,
-      eligible_trace_count: 20, reason: "no_audience_match", skill: null,
+      eligible_trace_count: 20, skill: query.get("scope") === "team:Design" ? {
+        title: "Review handoff", text: "Review the handoff checklist.",
+        evidence: {
+          trace_count: 5, user_count: 3, team_count: 1, input_tokens: 60,
+          examples: ["first", "second"].map(id => ({
+            trace_ref: id, trace_id: id, instruction: "Start by checking the review notes.", input_tokens: 12,
+          })),
+        },
+        token_estimate: { tokens_per_30_days: 250, skill_tokens: 10, method: "" },
+      } : null,
     });
     return defaultResponse(path, true);
   });
@@ -2044,10 +2053,15 @@ it("finds a team's skill for the selected day while usage totals are unavailable
     searchParams: "?tab=opportunities&skill_date=" + date,
   });
   expect(await screen.findByText(/Organization-wide · 0 clusters/)).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Filter users: All users" }));
+  await user.click(screen.getByRole("button", { name: "Skill audience: Everyone" }));
   await user.type(screen.getByRole("textbox", { name: "Find a user or team" }), "design");
   await user.click(await screen.findByRole("button", { name: "Design" }));
   expect(await screen.findByText("For Design · 3 clusters across 20 traces")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Skill audience: Design" })).toBeVisible();
+  expect(screen.getByText("Repeated in 5 traces from 3 people.")).toBeVisible();
+  expect(screen.getByText("Start by checking the review notes.")).toBeVisible();
+  await user.click(screen.getByText("Also seen in 1 other trace"));
+  expect(screen.getByRole("button", { name: "Trace second" })).toBeVisible();
   expect(requests).not.toContain("/lens/company/dashboard");
 });
 

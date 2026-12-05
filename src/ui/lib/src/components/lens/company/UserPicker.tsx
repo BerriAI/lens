@@ -20,6 +20,7 @@ export function UserPicker({
   onOpenChange,
   loading,
   skillAudience,
+  label = "Filter users",
 }: {
   options: ScopeOption[];
   value: string;
@@ -28,6 +29,7 @@ export function UserPicker({
   onOpenChange?: (open: boolean) => void;
   loading?: boolean;
   skillAudience?: { token: string; date: string };
+  label?: string;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState("");
@@ -50,13 +52,13 @@ export function UserPicker({
   const current = options.find((o) => o.value === value);
   const labelText = current?.label ?? value.replace(/^(team|user):/, "");
   const Icon = value.startsWith("user:") || fixed ? UserRound : UsersRound;
-  const label = (
+  const selection = (
     <>
       <Icon size={16} aria-hidden />
       <span className="truncate">{labelText}</span>
     </>
   );
-  if (fixed) return <div className="org-picker">{label}</div>;
+  if (fixed) return <div className="org-picker">{selection}</div>;
   const searching = skillAudience ? audiences.isFetching || search !== query.trim() : loading;
   const lookupError = !!skillAudience && audiences.isError;
   const choices = skillAudience ? [...options.filter(o => o.value === "all"), ...(audiences.data ?? [])] : options;
@@ -90,8 +92,8 @@ export function UserPicker({
         if (!v) setQuery("");
       }}
     >
-      <PopoverTrigger className="org-picker" aria-label={"Filter users: " + labelText}>
-        {label}
+      <PopoverTrigger className="org-picker" aria-label={label + ": " + labelText}>
+        {selection}
         <ChevronsUpDown size={14} className="ml-auto" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 gap-1 p-1.5">

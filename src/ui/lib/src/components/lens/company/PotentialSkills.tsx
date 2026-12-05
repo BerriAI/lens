@@ -150,6 +150,15 @@ export function PotentialSkills({
       : "For " + scope.replace(/^(team|user):/, "");
   const countsReady = report?.status === "ready";
   const skill = report?.skill;
+  const examples = new Map<
+    string,
+    NonNullable<DailySkills["skill"]>["evidence"]["examples"]
+  >();
+  for (const example of skill?.evidence.examples ?? []) {
+    const group = examples.get(example.instruction);
+    if (group) group.push(example);
+    else examples.set(example.instruction, [example]);
+  }
   const netTokens = skill?.token_estimate.net_tokens_per_30_days;
   return (
     <>
@@ -264,21 +273,39 @@ export function PotentialSkills({
           )}
           <div className="space-y-2">
             <h3 className="text-sm font-semibold">Supporting traces</h3>
-            {skill.evidence.examples.map((example) => (
-              <div
-                key={example.trace_ref}
-                className="flex flex-wrap items-center justify-between gap-2 border-b py-2"
-              >
-                <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">
-                  {example.instruction}
-                </p>
-                <Button
-                  size="sm"
-                  variant="link"
-                  onClick={() => openTrace(example.trace_id, example.trace_ref)}
-                >
-                  View trace
-                </Button>
+            {Array.from(examples, ([instruction, [first, ...others]]) => (
+              <div key={instruction} className="border-b py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">
+                    {instruction}
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="link"
+                    onClick={() => openTrace(first.trace_id, first.trace_ref)}
+                  >
+                    View trace
+                  </Button>
+                </div>
+                {others.length > 0 && (
+                  <details className="mt-1 text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">
+                      Also seen in {counted(others.length, "other trace")}
+                    </summary>
+                    {others.map((example) => (
+                      <Button
+                        key={example.trace_ref}
+                        size="sm"
+                        variant="link"
+                        onClick={() =>
+                          openTrace(example.trace_id, example.trace_ref)
+                        }
+                      >
+                        Trace {example.trace_id}
+                      </Button>
+                    ))}
+                  </details>
+                )}
               </div>
             ))}
           </div>

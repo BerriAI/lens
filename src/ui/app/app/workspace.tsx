@@ -3,10 +3,16 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
-import { parseAsBoolean, useQueryState } from "nuqs";
+import {
+  parseAsBoolean,
+  parseAsString,
+  useQueryState,
+  useQueryStates,
+} from "nuqs";
 import { z } from "zod";
 import {
   configureLensHttp,
+  GATEWAY_FRAME_CHANNEL,
   gatewaySignalGuardrails,
   hostedApiPath,
   hostedApiRoot,
@@ -79,7 +85,46 @@ export function Workspace() {
   return <SessionWorkspace auth={gateway.auth} />;
 }
 
+const shareableRoute = Object.fromEntries(
+  [
+    "tab",
+    "company_scope",
+    "skill_date",
+    "days",
+    "start",
+    "end",
+    "group_by",
+    "match",
+    "from",
+    "to",
+    "trace",
+    "trace_ref",
+    "span",
+    "agent",
+    "signal",
+    "view",
+    "span_tab",
+  ].map((key) => [key, parseAsString]),
+);
+
 function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
+  const [route] = useQueryStates(shareableRoute);
+  const search = new URLSearchParams(
+    Object.entries(route).flatMap(([key, value]) =>
+      value === null ? [] : [[key, String(value)]],
+    ),
+  ).toString();
+  useEffect(() => {
+    if (
+      window.parent !== window &&
+      hostedApiRoot(window.location.pathname) !== null
+    ) {
+      window.parent.postMessage(
+        { channel: GATEWAY_FRAME_CHANNEL, type: "location", search },
+        window.location.origin,
+      );
+    }
+  }, [search]);
   const [demo] = useQueryState("demo", parseAsBoolean.withDefault(false));
   const [linkRejected, setLinkRejected] = useState(false);
   const sessionApi = useMemo(
@@ -118,7 +163,8 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
           (await sessionApi.get("/auth/session", {
             cache: "no-store",
             accessToken: auth?.accessToken,
-            signal, timeoutMs: 15_000,
+            signal,
+            timeoutMs: 15_000,
           })),
       );
     },
