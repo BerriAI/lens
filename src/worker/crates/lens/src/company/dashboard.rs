@@ -281,6 +281,11 @@ pub(super) async fn breakdown(
     if !work.is_empty() {
         return Ok(json!({"rows": work}));
     }
+    if window.rolled.is_some() {
+        let models = include_str!("rolled_breakdown_models.sql");
+        let groups = rows::<Value>(state, models, &params).await?;
+        return Ok(json!({"rows": groups}));
+    }
     let models = concat!(
         include_str!("usage_sources.sql"),
         include_str!("breakdown_models.sql")
@@ -354,11 +359,11 @@ pub(super) async fn read(
     let mut params = scored_params(state, window, config).await?;
     params.insert("top_limit".into(), Parameter::Unsigned(4));
     let storage = state.storage.config.storage();
-    let (summary, gateway, reader) = if window.rolled.is_some() {
+    let reader = storage.reader().for_aggregation();
+    let (summary, gateway) = if window.rolled.is_some() {
         (
             include_str!("rolled_summary.sql"),
             include_str!("rolled_gateway.sql"),
-            storage.reader().for_rollup(),
         )
     } else {
         (
@@ -367,7 +372,6 @@ pub(super) async fn read(
                 include_str!("usage_sources.sql"),
                 include_str!("gateway_summary.sql")
             ),
-            storage.reader().for_aggregation(),
         )
     };
     let summary = scored_sql(window, config, summary);

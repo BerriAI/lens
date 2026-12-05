@@ -708,6 +708,54 @@ const SHARED: &str = "cccccccccccccccccccccccccccccccc";
 const OVERNIGHT: &str = "dddddddddddddddddddddddddddddddd";
 
 #[rstest]
+#[tokio::test]
+async fn model_breakdown_replaces_the_preview_with_complete_response_counts(
+    #[future(awt)] database: Database,
+) {
+    use litellm_storage_clickhouse::state::Change;
+
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive();
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read(company::POLICY).await.unwrap(),
+            value: json!({"mode":"company","company_since_ms":0}),
+        }])
+        .await
+        .unwrap();
+    let storage = &database.state.storage;
+    execute_statement(
+        &storage.client,
+        storage.config.storage().writer(),
+        &format!("INSERT INTO `{}`.spend_logs (request_id, start_time, end_time, model, user)
+            SELECT toString(number), toDateTime('{day}'), toDateTime('{day}'), 'example', 'owner' FROM numbers(2001)",
+            storage.config.storage().database()),
+        Duration::from_secs(10),
+    ).await.unwrap();
+    let path = format!("/lens/company/breakdown?start={day}&end={day}&scope=user:owner");
+    let (status, preview) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert_eq!(preview["sample_size"], preview["rows"][0]["responses"]);
+    assert!(preview["sample_size"].as_u64().unwrap() < 2001);
+
+    company::UsageWorker {
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+        refresh: Duration::ZERO,
+        owner: "rollup-test".into(),
+        bucket_sessions: 1000,
+    }
+    .settle()
+    .await
+    .unwrap();
+    let (status, complete) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert!(complete.get("sample_size").is_none());
+    assert_eq!(complete["rows"][0]["responses"], 2001);
+}
+
+#[rstest]
 #[case::everyone("")]
 #[case::latest_day_only("&days=1")]
 #[case::one_team("&scope=team:engineering")]
@@ -906,6 +954,9 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
     let matches = path.replace("/dashboard?", "/matches?match=model:example-small&");
     let (status, direct_matches) = read(&server, ADMIN, &matches).await;
     assert_eq!(status, 200);
+    let breakdown = path.replace("/dashboard?", "/breakdown?");
+    let (status, direct_breakdown) = read(&server, ADMIN, &breakdown).await;
+    assert_eq!(status, 200);
     worker.settle().await.unwrap();
     let (status, rolled) = read(&server, ADMIN, &path).await;
     assert_eq!(
@@ -913,6 +964,9 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
         (200, &json!("rollup"))
     );
     assert_eq!(rounded(&rolled), rounded(&direct));
+    let (status, rolled_breakdown) = read(&server, ADMIN, &breakdown).await;
+    assert_eq!(status, 200);
+    assert_eq!(rounded(&rolled_breakdown), rounded(&direct_breakdown));
     assert_eq!(read(&server, ADMIN, &matches).await, (200, direct_matches));
     if filter.is_empty() {
         assert_eq!(rolled["work_top_models"]["Gateway only"], "example-a");
