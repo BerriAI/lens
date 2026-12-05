@@ -324,6 +324,7 @@ export function UsageCharts({
     <Locked title="Work breakdown" reason="Work breakdown requires a decision model." open={openSetup} />
   );
   const table = (dim: Dimension, full: boolean) => {
+    const showTopModel = full && dim === "work";
     const rows = Object.entries(data.groups[dim] ?? {}).sort(
       (a, b) => value(b[1], metric) - value(a[1], metric),
     );
@@ -347,6 +348,7 @@ export function UsageCharts({
             <tr>
               {[
                 label,
+                ...(showTopModel ? ["Most used model"] : []),
                 "Share of " + metric,
                 "Sessions",
                 "Tokens",
@@ -375,6 +377,7 @@ export function UsageCharts({
                     </small>
                   )}
                 </td>
+                {showTopModel && <td>{data.work_top_models?.[name] ?? "—"}</td>}
                 <td>
                   <div className="org-share">
                     <span className="eff-bar">

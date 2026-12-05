@@ -213,12 +213,14 @@ export function demoDashboard(
 ): { dashboard: Dashboard; index: DemoIndex } {
   const index: DemoIndex = { matches: {}, scores: {} };
   const users: Record<string, Set<string>> = {};
+  const workCalls = new Map<string, Map<string, number>>();
   const note = (kind: string, key: string, id: string) => (index.matches[kind + ":" + key] ??= []).push(id);
   const result: Dashboard = {
     top_sessions: [],
     user_teams: {},
     totals: emptyMetrics(),
     groups: {},
+    work_top_models: {},
     opportunities: {},
     signals: {},
     updated: modeled ? now - 1800000 : 0,
@@ -233,6 +235,11 @@ export function demoDashboard(
     };
     add(result.totals);
     const work = modeled ? (config.categories.includes(e.work) ? e.work : "Other") : "Awaiting analysis";
+    if (e.model && m.calls > 0) {
+      const calls = workCalls.get(work) ?? new Map<string, number>();
+      calls.set(e.model, (calls.get(e.model) ?? 0) + m.calls);
+      workCalls.set(work, calls);
+    }
     for (const [dim, key] of [
       ["days", new Date(e.time).toISOString().slice(0, 10)],
       ["users", e.person],
@@ -293,6 +300,12 @@ export function demoDashboard(
       o.teams[e.team] = (o.teams[e.team] ?? 0) + usd;
     }
   }
+  result.work_top_models = Object.fromEntries(
+    Array.from(workCalls, ([work, calls]) => {
+      const [[model]] = [...calls].sort(([a, aCalls], [b, bCalls]) => bCalls - aCalls || (a < b ? 1 : -1));
+      return [work, model];
+    }),
+  );
   result.top_sessions.sort((a, b) => b.metrics.spend - a.metrics.spend);
   result.top_sessions = result.top_sessions.slice(0, 4);
   return { dashboard: result, index };

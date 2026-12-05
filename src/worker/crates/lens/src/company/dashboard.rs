@@ -19,6 +19,7 @@ struct Facet {
     dollars: f64,
     team_dollars: (Vec<String>, Vec<f64>),
     teams: Vec<String>,
+    top_model: String,
     updated: i64,
     savings: f64,
     metadata_savings: f64,
@@ -203,6 +204,7 @@ pub(super) async fn read(
     let mut opportunities = BTreeMap::new();
     let mut signals = BTreeMap::new();
     let mut user_teams = BTreeMap::new();
+    let mut work_top_models = BTreeMap::new();
     let (mut updated, mut savings, mut metadata_savings) = (0, 0., 0.);
     for facet in facets {
         match facet.dim.as_str() {
@@ -228,6 +230,9 @@ pub(super) async fn read(
                 signals.insert(facet.label, facet.traces);
             }
             _ => {
+                if facet.dim == "work" && !facet.top_model.is_empty() {
+                    work_top_models.insert(facet.label.clone(), facet.top_model);
+                }
                 if facet.dim == "users" && !facet.teams.is_empty() && facet.label != "Unattributed"
                 {
                     let mut teams = facet.teams;
@@ -246,7 +251,7 @@ pub(super) async fn read(
         .map(|t| json!({"id":t.id,"ref":t.trace_ref,"title":t.title,"work":t.work,"model":t.model,"metrics":t.metrics}))
         .collect();
     Ok(
-        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings}),
+        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"work_top_models":work_top_models,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings}),
     )
 }
 pub(super) async fn matches(

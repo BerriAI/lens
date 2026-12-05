@@ -16,7 +16,7 @@ WITH captures AS (
            coalesce(nullIf(l.model,''),l.model_group) AS model,
            coalesce(nullIf(c.ref,''),nullIf(k.linked_ref,''),'') AS ref,
            if(ref!='', ref, hex(SHA256(toJSONString(tuple(l.team_id,l.api_key,l.user,coalesce(nullIf(l.session_id,''),l.request_id)))))) AS session,
-           count() AS calls, count(l.spend) AS priced, sum(ifNull(l.spend,0)) AS spend,
+           count() AS calls, countIf(notEmpty(l.model)) AS model_calls, count(l.spend) AS priced, sum(ifNull(l.spend,0)) AS spend,
            sum(l.prompt_tokens) AS input, sum(l.completion_tokens) AS output, sum(l.cache_read_tokens) AS cached,
            sumIf(ifNull(l.spend,0),l.status='failure') AS failed_cost,
            sum(greatest(toInt64(least(h.InputHints[l.response_id][1],l.prompt_tokens))-l.cache_read_tokens,0)) AS cache_candidate,
@@ -33,7 +33,8 @@ WITH captures AS (
     SELECT *, 1 AS billed FROM ledger
     UNION ALL
     SELECT team, if(length(owners)=1,owners[1],'') AS user, toString(toDate(started,'UTC')) AS day,
-           if(length(models)=1,models[1],'') AS model, ref, ref AS session, calls, 0 AS priced,
+           if(length(models)=1,models[1],'') AS model, ref, ref AS session, calls,
+           if(notEmpty(model),calls,0) AS model_calls, 0 AS priced,
            0.0 AS spend, input,output,0 AS cached,0.0 AS failed_cost,0 AS cache_candidate,0 AS page_candidate, 0 AS billed
     FROM captures
     WHERE started >= toDateTime({start:String},'UTC') AND started < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
@@ -47,7 +48,7 @@ WITH captures AS (
         'Array(Tuple(String,Nullable(Float64),Nullable(Float64),Nullable(Float64),Nullable(Float64),String,Nullable(Float64),Nullable(Float64),Nullable(Float64)))')) AS p)
 ), joined AS (
     SELECT toString(rows.team) AS team, rows.user AS user, rows.day AS day, toString(rows.model) AS model, rows.ref AS ref, rows.session AS session,
-           rows.calls AS calls, rows.priced AS priced, rows.spend AS spend, rows.input AS input, rows.output AS output, rows.cached AS cached,
+           rows.calls AS calls, rows.model_calls AS model_calls, rows.priced AS priced, rows.spend AS spend, rows.input AS input, rows.output AS output, rows.cached AS cached,
            rows.failed_cost AS failed_cost, rows.cache_candidate AS cache_candidate, rows.page_candidate AS page_candidate,
            c.title AS title, c.id AS id, c.started_ms AS started_ms, c.input AS trace_input, c.output AS trace_output, c.tools AS tools, c.errors AS errors,
            w.Scores AS scores, w.Routine AS routine, w.Offline AS offline, toUnixTimestamp64Milli(w.AnalyzedAt) AS analyzed,

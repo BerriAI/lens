@@ -140,7 +140,8 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
     .await;
     let spend = |request: &str, user: &str, trace: &str, amount: f64, status: &str| {
         json!({"request_id":request,"response_id":request,"team_id":"engineering","api_key":"key","user":user,
-               "trace_id":trace,"start_time":at(1),"end_time":at(2),"spend":amount,"model":"example","status":status})
+               "trace_id":trace,"start_time":at(1),"end_time":at(2),"spend":amount,
+               "model":if trace==OWNED || request==PAGED_RESPONSE {"example-ultra-fast"} else {"example-small"},"status":status})
     };
     insert(
         &database,
@@ -187,6 +188,10 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
     assert_eq!(usage["groups"]["work"]["Awaiting analysis"]["sessions"], 2);
     assert_eq!(usage["groups"]["work"]["Awaiting analysis"]["spend"], 0.75);
     assert_eq!(usage["groups"]["work"]["Gateway only"]["sessions"], 1);
+    assert_eq!(
+        usage["work_top_models"],
+        json!({"Awaiting analysis":"example-ultra-fast","Gateway only":"example-small"})
+    );
     assert_eq!(usage["signals"], json!({"tool-errors":1}));
     assert_eq!(
         usage["opportunities"],
@@ -230,6 +235,48 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
     assert_eq!(
         read(&server, &colleague, &flags).await,
         (200, json!({unbilled:{}}))
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn company_top_model_uses_attributed_calls_in_the_selected_range(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let recent = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let previous = recent.pred_opt().unwrap();
+    let row = |id: &str, day: chrono::NaiveDate, model: &str, spend: f64| {
+        json!({"request_id":id,"user":"owner","model_group":"example",
+               "start_time":format!("{day} 12:00:00"),"model":model,"spend":spend})
+    };
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            row("a", recent, "example-ultra-fast", 0.01),
+            row("b", recent, "example-ultra-fast", 0.01),
+            row("c", recent, "example-standard", 1.0),
+            row("d", recent, "", 1.0),
+            row("e", recent, "", 1.0),
+            row("f", recent, "", 1.0),
+            row("g", previous, "example-standard", 1.0),
+        ],
+    )
+    .await;
+
+    let dashboard = |day| format!("/lens/company/dashboard?start={day}&end={day}");
+    let (status, usage) = read(&server, ADMIN, &dashboard(recent)).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        usage["work_top_models"],
+        json!({"Gateway only":"example-ultra-fast"})
+    );
+    let (status, usage) = read(&server, ADMIN, &dashboard(previous)).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        usage["work_top_models"],
+        json!({"Gateway only":"example-standard"})
     );
 }
 

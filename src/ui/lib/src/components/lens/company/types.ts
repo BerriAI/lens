@@ -56,6 +56,7 @@ export interface Dashboard {
   user_teams: Record<string, string[]>;
   totals: Metrics;
   groups: Partial<Record<Dimension, Record<string, Metrics>>>;
+  work_top_models: Record<string, string>;
   opportunities: Record<string, Opportunity>;
   signals: Record<string, number>;
   updated: number;
