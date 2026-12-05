@@ -153,7 +153,11 @@ async fn run() -> Result<(), litellm_lens::Error> {
     }
     tasks.spawn(credentials.serve());
     if let Some(company) = application.company_worker.clone() {
+        tasks.spawn(company.clone().draft_skills());
         tasks.spawn(company.serve());
+    }
+    if let Some(usage) = application.usage_worker.clone() {
+        tasks.spawn(usage.serve());
     }
     let worker = application
         .local_worker

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { ChevronRight, Plus, Settings2 } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { ChevronRight, Plus } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../ui/dialog";
@@ -11,8 +12,9 @@ import { SignalGuardrailExport } from "../settings/signals/SignalGuardrailExport
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { useLensHost } from "../../../host/LensHost";
 import { defaultConfig } from "./types";
+import { modelRoles, recommendedModel, type ModelRole, type ModelSelection } from "./modelSetup";
 import type { CompanySignal, Config, Field, Models } from "./types";
-export type Save = (config: Config) => Promise<void>;
+export type Save = (config: Config, analyzeRecent?: boolean) => Promise<void>;
 const fieldLabels: Record<Field, string> = {
   tool_errors: "Step errors",
   tool_calls: "Tool calls",
@@ -28,6 +30,8 @@ export function ModelSetup({
   demo,
   canManage,
   refresh,
+  sampleLimit,
+  catalogState,
 }: {
   config: Config;
   models: Models;
@@ -35,87 +39,93 @@ export function ModelSetup({
   close: () => void;
   demo: boolean;
   canManage: boolean;
-  refresh: () => void;
+  refresh: () => Promise<void>;
+  sampleLimit?: number;
+  catalogState: "loading" | "failed" | "ready";
 }) {
-  const choices = [...new Set([...models.decision, ...models.chat])];
-  const recommended = choices.find((m) => /luna|haiku|mini|nano|flash/i.test(m)) ?? models.decision[0];
   const { GatewaySetup } = useLensHost();
-  const [selected, setModel] = useState(config.model);
-  const model = choices.includes(selected) ? selected : (recommended ?? "");
+  const [overrides, setOverrides] = useState<Partial<ModelSelection>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const reload = useMutation({ mutationFn: refresh });
+  const selection = (key: ModelRole, choices: string[]) => {
+    const value = overrides[key] ?? config[key];
+    return value && choices.includes(value) ? value : recommendedModel(key, choices);
+  };
+  const fields = modelRoles.map((role) => {
+    const choices = models[role.catalog] ?? [];
+    return { ...role, choices, value: selection(role.key, choices) };
+  });
+  const complete = fields.every((field) => field.value);
+  const changed = fields.some(({ key, value }) => value !== (config[key] ?? ""));
+  const missing = fields.filter((field) => !field.choices.length);
+  const canSave = catalogState === "ready" && (complete || (changed && fields.some((field) => field.value)));
+  const submit = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const next = { ...config };
+      for (const { key, value } of fields) next[key] = value;
+      await save(next, complete && !!sampleLimit);
+      close();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <Dialog open onOpenChange={(v) => !v && close()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
       <DialogContent className="max-h-[90vh] overflow-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Configure analysis models</DialogTitle>
-          <DialogDescription>
-            Choose a lightweight model for work categories, decision signals, and savings recommendations.
-          </DialogDescription>
+          <DialogTitle>Set up your models</DialogTitle>
+          <DialogDescription>Choose four model roles from your gateway to unlock analysis. You can browse traces anytime.</DialogDescription>
         </DialogHeader>
         {canManage ? (
           <>
-            {!demo && (
-              <>
-                <GatewayConnection />
-                {choices.length === 0 && GatewaySetup && (
-                  <details className="text-sm">
-                    <summary className="cursor-pointer font-medium">Set up your gateway</summary>
-                    <GatewaySetup />
-                  </details>
-                )}
-              </>
-            )}
-            <label className="space-y-2 text-sm font-medium">
-              Decision model
-              <Select value={model || null} onValueChange={(v) => setModel(v ?? "")}>
-                <SelectTrigger aria-label="Decision model" className="w-full">
-                  <SelectValue placeholder="Select a model" />
-                </SelectTrigger>
-                <SelectContent>
-                  {choices.map((m) => (
-                    <SelectItem key={m} value={m}>
-                      {m}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </label>
-            <p className="text-xs text-muted-foreground">
-              {recommended ? "Recommended on your gateway: " + recommended + ". " : ""}A lightweight decision
-              model or chat model such as GPT Luna or Claude Haiku is enough.
-            </p>
-            {!choices.length && (
+            <div className="grid gap-3">
+              {fields.map(({ key, label, purpose, choices, value }) => (
+                <div key={key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-3">
+                  <div>
+                    <span id={key + "-label"} className="text-sm font-medium">{label}</span>
+                    <p id={key + "-purpose"} className="text-xs text-muted-foreground">{purpose}</p>
+                  </div>
+                  <Select value={value || null} disabled={busy || !choices.length} onValueChange={(v) => setOverrides((prev) => ({ ...prev, [key]: v ?? "" }))}>
+                    <SelectTrigger aria-labelledby={key + "-label"} aria-describedby={key + "-purpose"} className="w-full min-w-0">
+                      <SelectValue placeholder={catalogState === "loading" ? "Loading…" : choices.length ? "Select a model" : "Unavailable"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {choices.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ))}
+            </div>
+            {(catalogState !== "ready" || missing.length > 0) && (
               <div className="space-y-2 text-sm">
-                Connect a model on your LiteLLM gateway, then refresh the available models.{" "}
-                <Button variant="outline" size="sm" onClick={refresh}>
-                  Refresh models
-                </Button>
+                <p role="status">{catalogState === "loading" ? "Checking gateway models…" : catalogState === "failed" ? "Could not load gateway models." :
+                  "Add " + [...new Set(missing.map((field) => field.catalog === "chat" ? "a chat model" : "a" + (field.catalog === "embedding" ? "n embedding" : " decision") + " model"))].join(" and ") + " to your gateway, then refresh."}</p>
+                {!demo && catalogState === "ready" && !fields.some((field) => field.choices.length) && (
+                  <><GatewayConnection />{GatewaySetup && <details><summary>Set up your gateway</summary><GatewaySetup /></details>}</>
+                )}
+                {!demo && catalogState !== "loading" && (catalogState === "failed" || fields.some(field => field.choices.length > 0)) && (
+                  <Button variant="outline" size="sm" disabled={reload.isPending} onClick={() => reload.mutate()}>
+                    {reload.isPending ? "Refreshing…" : "Refresh models"}
+                  </Button>
+                )}
+                {reload.isError && <p role="alert">Could not refresh the gateway models. Try again.</p>}
               </div>
             )}
-            <div className="flex justify-end">
-              <Button
-                disabled={busy || !model}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await save({ ...config, model });
-                    close();
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                Save model
-              </Button>
+            <p className="text-xs text-muted-foreground">
+              {complete ? (sampleLimit ? `Lens will analyze up to ${sampleLimit} recent sessions and new work. Model calls are billed through your gateway.` : "Model calls for analysis and daily skills are billed through your gateway.") : "You can save your progress. Analysis starts when all four roles are set."}
+            </p>
+            {error && <p role="alert">{error}</p>}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
+              <Button disabled={busy || !canSave} onClick={submit}>{busy ? "Saving…" : !complete ? "Save progress" : sampleLimit ? "Save and analyze recent work" : "Save models"}</Button>
             </div>
           </>
-        ) : (
-          <p className="text-sm">A workspace administrator can connect an analysis model in Settings.</p>
-        )}
-        {error && <p role="alert">{error}</p>}
+        ) : <p className="text-sm">Ask your workspace administrator to set up the four model roles.</p>}
       </DialogContent>
     </Dialog>
   );
@@ -196,13 +206,17 @@ export function Categories({ config, save, close }: { config: Config; save: Save
 export function Signals({
   config,
   counts,
+  analyzed,
+  openSetup,
   save,
   manage,
   demo,
   openTraces,
 }: {
   config: Config;
-  counts: Record<string, number>;
+  counts?: Record<string, number>;
+  analyzed?: number;
+  openSetup: () => void;
   save: Save;
   manage: boolean;
   demo: boolean;
@@ -257,7 +271,14 @@ export function Signals({
           </div>
         )}
       </div>
-      <div className="divide-y rounded-lg border">
+      {config.signals.some((signal) => signal.kind === "decision") && !config.model && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <p>Connect a decision model to start evaluating these questions.</p>
+          {manage && <Button variant="outline" size="sm" onClick={openSetup}>Configure analysis model</Button>}
+        </div>
+      )}
+      {config.signals.length === 0 && <p className="text-sm text-muted-foreground">No trace signals configured.</p>}
+      <div className={config.signals.length ? "divide-y rounded-lg border" : undefined}>
         {config.signals.map((s) => (
           <div className="flex items-center gap-3 px-4 py-3" key={s.id}>
             <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(s)}>
@@ -269,9 +290,15 @@ export function Signals({
               </span>
             </button>
             <span className="text-xs text-muted-foreground">
-              {(counts[s.id] ?? 0).toLocaleString()} {counts[s.id] === 1 ? "match" : "matches"}
+              {s.kind === "decision" && !config.model
+                ? "Model required"
+                : !counts
+                  ? "Count unavailable"
+                  : s.kind === "decision" && analyzed !== undefined
+                    ? analyzed === 0 ? "No analyzed traces" : `${(counts[s.id] ?? 0).toLocaleString()} of ${analyzed.toLocaleString()} analyzed traces`
+                    : `${(counts[s.id] ?? 0).toLocaleString()} ${counts[s.id] === 1 ? "match" : "matches"}`}
             </span>
-            <Button variant="ghost" size="sm" onClick={() => openTraces(s.id)}>
+            <Button variant="ghost" size="sm" disabled={!counts?.[s.id]} onClick={() => openTraces(s.id)}>
               View traces <ChevronRight />
             </Button>
           </div>
@@ -504,16 +531,5 @@ function SignalEditor({
         {error && <p role="alert">{error}</p>}
       </DialogContent>
     </Dialog>
-  );
-}
-export function ModelBanner({ open, manage }: { open: () => void; manage: boolean }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-      <span>Set up a model for work breakdowns and more savings opportunities.</span>
-      <Button variant="ghost" size="sm" onClick={open}>
-        <Settings2 />
-        {manage ? "Configure models" : "Model setup"}
-      </Button>
-    </div>
   );
 }

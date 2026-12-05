@@ -1,7 +1,7 @@
 SELECT f.1 AS dim, f.2 AS label,
        sum(spend) AS spend, sum(input) AS input, sum(output) AS output, sum(cached) AS cached, sum(calls) AS calls, sum(priced) AS priced,
        uniqExact(session) AS sessions, uniqExactIf(ref, notEmpty(ref)) AS traces, uniqExact(user) AS users,
-       sum(f.3) AS dollars, sumMap([team],[f.3]) AS team_dollars,
+       sum(f.3) AS dollars, sumMapIf([team],[f.3],f.1='opportunities') AS team_dollars,
        groupUniqArrayIf(team, notEmpty(team) AND f.1='users') AS teams,
        max(analyzed) AS updated, sum(best) AS savings, sum(metadata_best) AS metadata_savings
 FROM scored ARRAY JOIN arrayConcat(

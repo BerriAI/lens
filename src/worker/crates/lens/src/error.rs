@@ -136,6 +136,8 @@ pub enum Error {
     #[error(transparent)]
     Evaluation(#[from] lens_decisions::Error),
     #[error(transparent)]
+    Decision(#[from] lens_signals::DecisionsError),
+    #[error(transparent)]
     Authentication(#[from] lens_auth::Error),
     #[error("Lens ingestion credential storage failed")]
     Ingestion(#[from] lens_auth::IngestionError),
@@ -344,6 +346,8 @@ pub enum EmbedError {
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum DiscoveryError {
+    #[error("the model is rate limited")]
+    RateLimited(Option<u64>),
     #[error("the {0} model call failed")]
     Provider(&'static str),
     #[error("the {0} model returned an unusable reply")]

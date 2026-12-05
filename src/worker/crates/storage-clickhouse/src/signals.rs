@@ -28,13 +28,13 @@ const KEY_ENCODING: &AsciiSet = &NON_ALPHANUMERIC
 pub struct Signals(pub ClickHouseState);
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-struct Cooldown {
+pub struct Cooldown {
     failures: u32,
-    retry_at: Option<DateTime<Utc>>,
+    pub retry_at: Option<DateTime<Utc>>,
 }
 
 impl Cooldown {
-    fn active(&self, now: DateTime<Utc>) -> bool {
+    pub fn active(&self, now: DateTime<Utc>) -> bool {
         self.retry_at.is_some_and(|until| until > now)
     }
 
@@ -52,22 +52,32 @@ impl Cooldown {
         else {
             return self.clone();
         };
+        let minimum = if self.active(now) {
+            0
+        } else {
+            self.backoff_seconds()
+        };
+        self.defer(now, retry_after_seconds.map(|delay| delay.max(minimum)))
+    }
+
+    fn backoff_seconds(&self) -> u64 {
+        (60_u64 << self.failures.min(5)).min(1800)
+    }
+
+    pub fn defer(&self, now: DateTime<Utc>, retry_after_seconds: Option<u64>) -> Self {
         let failures = if self.active(now) {
             self.failures
         } else {
             self.failures.saturating_add(1)
         };
-        let seconds = 60_u64
-            .saturating_mul(1_u64 << failures.saturating_sub(1).min(5))
-            .min(1800);
         let requested = retry_after_seconds.unwrap_or(0);
         if self.active(now) && requested == 0 {
             return self.clone();
         }
-        let delay = if self.active(now) {
-            requested
+        let delay = if requested == 0 {
+            self.backoff_seconds()
         } else {
-            seconds.max(requested)
+            requested
         };
         let retry_at = now
             .checked_add_signed(TimeDelta::seconds(delay.min(i64::MAX as u64 / 1000) as i64))

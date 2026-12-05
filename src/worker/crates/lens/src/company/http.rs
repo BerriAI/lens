@@ -1,4 +1,7 @@
-use super::{CONFIG, Config, Mode, POLICY, Policy, Rule, configuration, dashboard};
+use super::{
+    CONFIG, Config, Mode, POLICY, Policy, RECENT_SAMPLE, Rule, SAMPLE_SIZE, configuration,
+    dashboard,
+};
 use axum::{
     Json, Router,
     extract::{Query, State},
@@ -6,43 +9,128 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use bytes::Bytes;
 use lens_auth::Authentication;
 use lens_contract::auth::{Identity, Role};
+use lens_server::models::ModelCatalog;
 use litellm_storage_clickhouse::{sessions::Sessions, state::Change};
+use moka::future::Cache;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct DashboardKey {
+    part: DashboardPart,
+    generation: u64,
+    user: String,
+    team: String,
+    start: chrono::NaiveDate,
+    end: chrono::NaiveDate,
+    revision: u64,
+    rolled: Option<i64>,
+}
 
 pub(super) struct App {
     auth: Arc<Authentication<Sessions>>,
     worker: Arc<crate::State>,
+    dashboard_reads: Cache<DashboardKey, Bytes>,
+    dashboard_slot: Semaphore,
+    breakdown_slots: Semaphore,
 }
 pub fn models_router(
     auth: Arc<Authentication<Sessions>>,
     models: crate::gateway::Models,
+    worker: Arc<crate::State>,
+    wake: crate::wake::Wake,
 ) -> Router {
     let config_auth = auth.clone();
     let config_models = models.clone();
-    Router::new().route("/lens/company/config",axum::routing::put(move |headers:HeaderMap,Json(input):Json<Save>|save(config_auth.clone(),config_models.clone(),headers,input)))
-    .route("/lens/company/models",get(move |headers:HeaderMap|{
-        let auth=auth.clone();let models=models.clone();
-        async move {
-            lens_server::auth::identity(&auth,&headers,&Method::GET).await.map_err(|_|forbidden())?;
-            Ok::<_,Failure>(Json(json!({"decision":models.evaluation().models(),"chat":models.analysis().models()})))
-        }
-    }))
+    let (skill_auth, skill_models, skill_worker) = (auth.clone(), models.clone(), worker.clone());
+    Router::new()
+        .route(
+            "/lens/company/skills",
+            get(
+                move |headers: HeaderMap, Query(query): Query<SkillFilter>| {
+                    skills(
+                        skill_auth.clone(),
+                        skill_models.clone(),
+                        skill_worker.clone(),
+                        headers,
+                        query,
+                    )
+                },
+            ),
+        )
+        .route(
+            "/lens/company/config",
+            axum::routing::put(move |headers: HeaderMap, Json(input): Json<Save>| {
+                save(
+                    config_auth.clone(),
+                    config_models.clone(),
+                    worker.clone(),
+                    wake.clone(),
+                    headers,
+                    input,
+                )
+            }),
+        )
+        .route(
+            "/lens/company/models",
+            get(move |headers: HeaderMap| {
+                let auth = auth.clone();
+                let models = models.clone();
+                async move {
+                    lens_server::auth::identity(&auth, &headers, &Method::GET)
+                        .await
+                        .map_err(|_| forbidden())?;
+                    let gateway = models.gateway();
+                    let status = if !gateway.configured || gateway.connected {
+                        "ready"
+                    } else if gateway.error.is_some() {
+                        "failed"
+                    } else {
+                        "loading"
+                    };
+                    Ok::<_, Failure>(Json(json!({
+                        "status": status,
+                        "decision": models.evaluation().models(),
+                        "chat": models.analysis().models(),
+                        "embedding": models.embedding_models(),
+                    })))
+                }
+            }),
+        )
 }
 pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) -> Router {
     Router::new()
         .route("/lens/workspace/experience", get(experience).put(select))
         .route("/lens/company/dashboard", get(usage))
+        .route("/lens/company/breakdown", get(breakdown))
+        .route("/lens/company/work-models", get(work_models))
+        .route("/lens/company/skills/audiences", get(skill_audiences))
         .route("/lens/company/matches", get(matched))
         .route("/lens/company/flags", get(flagged))
         .route("/lens/company/config", get(config))
-        .with_state(Arc::new(App { auth, worker }))
+        .with_state(Arc::new(App {
+            auth,
+            worker,
+            dashboard_reads: Cache::builder()
+                .time_to_live(Duration::from_secs(30))
+                .max_capacity(32 * 1024 * 1024)
+                .weigher(|key: &DashboardKey, body: &Bytes| {
+                    (256 + key.team.len() + key.user.len() + body.len())
+                        .try_into()
+                        .unwrap_or(u32::MAX)
+                })
+                .build(),
+            dashboard_slot: Semaphore::new(1),
+            breakdown_slots: Semaphore::new(2),
+        }))
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Failure(StatusCode, &'static str);
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
@@ -160,18 +248,59 @@ async fn select(
     Ok(StatusCode::NO_CONTENT)
 }
 async fn config(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>, Failure> {
-    identity(&app, &headers, Method::GET).await?;
+    let who = identity(&app, &headers, Method::GET).await?;
     let (revision, config) = configuration(&app.auth.sessions.0).await?;
-    Ok(Json(json!({ "revision":revision,"config":config })))
+    let recent_sample = if who.user_role == Role::ProxyAdmin {
+        let stored = app.auth.sessions.0.read(RECENT_SAMPLE).await?;
+        let sample: Option<Vec<String>> =
+            serde_json::from_value(stored.value).map_err(crate::Error::from)?;
+        if let Some(references) = sample {
+            #[derive(Deserialize)]
+            struct Count {
+                processed: usize,
+            }
+            let size = references.len();
+            let processed = if size == 0 {
+                0
+            } else {
+                use litellm_storage_clickhouse::Parameter;
+                let params = [
+                    ("sample".into(), Parameter::Strings(references)),
+                    (
+                        "revision".into(),
+                        Parameter::Unsigned(config.analysis_revision()),
+                    ),
+                ]
+                .into();
+                let rows: Vec<Count> = super::analysis::rows(&app.worker,
+                    "SELECT uniqExact(TraceRef) AS processed FROM lens_company_work WHERE Revision = {revision:UInt64} AND TraceRef IN {sample:Array(String)} SETTINGS output_format_json_quote_64bit_integers=0",
+                    &params).await?;
+                rows.first().map_or(0, |row| row.processed)
+            };
+            Some(json!({ "size":size, "processed":processed }))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let analysis_pause = super::analysis::model_status(&app.auth.sessions.0, &config.model).await?;
+    Ok(Json(
+        json!({ "revision":revision, "config":config, "analysis_pause":analysis_pause,"recent_sample":recent_sample, "sample_limit":SAMPLE_SIZE }),
+    ))
 }
 #[derive(Deserialize)]
 struct Save {
+    #[serde(default)]
+    analyze_recent: bool,
     revision: u64,
-    config: Config,
+    config: serde_json::Map<String, Value>,
 }
 async fn save(
     auth: Arc<Authentication<Sessions>>,
     models: crate::gateway::Models,
+    worker: Arc<crate::State>,
+    wake: crate::wake::Wake,
     headers: HeaderMap,
     input: Save,
 ) -> Result<StatusCode, Failure> {
@@ -183,14 +312,48 @@ async fn save(
     {
         return Err(forbidden());
     }
-    let config = input.config;
+    let previous = auth.sessions.0.read(CONFIG).await?;
+    if previous.head.revision != input.revision {
+        return Err(conflict());
+    }
+    let mut fields = input.config;
+    for key in ["embedding_model", "efficient_model", "smart_model"] {
+        if let Some(saved) = previous.value.get(key) {
+            fields.entry(key).or_insert_with(|| saved.clone());
+        }
+    }
+    let config: Config = serde_json::from_value(Value::Object(fields))
+        .map_err(|_| invalid("Check the analysis settings"))?;
+    let chat = models.analysis().models();
+    for (selected, choices, message) in [
+        (
+            &config.embedding_model,
+            &models.embedding_models(),
+            "Select an available gateway embedding model",
+        ),
+        (
+            &config.efficient_model,
+            &chat,
+            "Select an available gateway chat model for the efficient model",
+        ),
+        (
+            &config.smart_model,
+            &chat,
+            "Select an available gateway chat model for the smart model",
+        ),
+    ] {
+        if !selected.is_empty() && !choices.contains(selected) {
+            return Err(Failure(StatusCode::UNPROCESSABLE_ENTITY, message));
+        }
+    }
     if !config.model.is_empty()
         && !models.evaluation().models().contains(&config.model)
-        && !models.analysis().models().contains(&config.model)
+        && !(previous.value["model"].as_str() == Some(config.model.as_str())
+            && models.analysis().models().contains(&config.model))
     {
         return Err(Failure(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Select an available decision or chat model",
+            "Select an available gateway decision model",
         ));
     }
     let mut categories = HashSet::new();
@@ -239,17 +402,45 @@ async fn save(
             "Check the category and signal definitions",
         ));
     }
-    let previous = auth.sessions.0.read(CONFIG).await?;
-    if previous.head.revision != input.revision {
-        return Err(conflict());
+    let mut changes = vec![Change {
+        previous,
+        value: json!(config),
+    }];
+    let ready = config.ready(&models);
+    if ready {
+        let previous = auth.sessions.0.read(POLICY).await?;
+        if previous.value["mode"] == "unconfigured" {
+            let old: Policy =
+                serde_json::from_value(previous.value.clone()).map_err(crate::Error::from)?;
+            changes.push(Change {
+                value: json!(super::switched(&old, Mode::Company, false)),
+                previous,
+            });
+        }
     }
-    auth.sessions
-        .0
-        .commit(vec![Change {
-            previous,
-            value: json!(config),
-        }])
-        .await?;
+    if input.analyze_recent && ready {
+        let previous = auth.sessions.0.read(RECENT_SAMPLE).await?;
+        if previous.value.as_array().is_none_or(Vec::is_empty) {
+            #[derive(Deserialize)]
+            struct Recent {
+                reference: String,
+            }
+            let params = [(
+                "limit".into(),
+                litellm_storage_clickhouse::Parameter::Unsigned(SAMPLE_SIZE as u64),
+            )]
+            .into();
+            let rows: Vec<Recent> =
+                super::analysis::rows(&worker, include_str!("recent.sql"), &params).await?;
+            let references: Vec<_> = rows.into_iter().map(|row| row.reference).collect();
+            changes.push(Change {
+                previous,
+                value: json!(references),
+            });
+        }
+    }
+    auth.sessions.0.commit(changes).await?;
+    wake.notify();
     Ok(StatusCode::NO_CONTENT)
 }
 #[derive(Deserialize)]
@@ -257,6 +448,7 @@ struct Filter {
     #[serde(default)]
     scope: String,
     days: Option<u32>,
+    work_models: Option<bool>,
     start: Option<chrono::NaiveDate>,
     end: Option<chrono::NaiveDate>,
     #[serde(default, rename = "match")]
@@ -316,56 +508,236 @@ fn references(refs: &str) -> Result<Vec<String>, Failure> {
 const MAX_REFS: usize = 100;
 #[derive(Clone, Copy)]
 enum View {
-    Dashboard,
+    Dashboard(DashboardPart),
     Matches,
     Flags,
 }
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+enum DashboardPart {
+    Full,
+    Usage,
+    Breakdown,
+    WorkModels,
+}
+
+async fn usage_dashboard(
+    app: &App,
+    window: &dashboard::Window<'_>,
+    config: &Config,
+    revision: u64,
+    part: DashboardPart,
+) -> Result<Bytes, Failure> {
+    let read = async {
+        let slots = if part == DashboardPart::Breakdown {
+            &app.breakdown_slots
+        } else {
+            &app.dashboard_slot
+        };
+        let _permit = tokio::time::timeout(Duration::from_secs(12), slots.acquire())
+            .await
+            .map_err(|_| {
+                Failure(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Company usage is busy. Try again.",
+                )
+            })?
+            .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE, "Lens is restarting"))?;
+        let data = match part {
+            DashboardPart::Breakdown => dashboard::breakdown(&app.worker, window, config).await?,
+            DashboardPart::WorkModels => {
+                dashboard::work_models(&app.worker, window, config).await?
+            }
+            DashboardPart::Full | DashboardPart::Usage => {
+                dashboard::read(&app.worker, window, config, part == DashboardPart::Full).await?
+            }
+        };
+        Ok::<_, Failure>(Bytes::from(
+            serde_json::to_vec(&data).map_err(crate::Error::from)?,
+        ))
+    };
+    let Some(generation) = dashboard::source_version(&app.worker).await else {
+        return read.await;
+    };
+    let key = DashboardKey {
+        generation,
+        part,
+        user: window.user.to_owned(),
+        team: window.team.to_owned(),
+        start: window.start,
+        end: window.end,
+        revision,
+        rolled: window.rolled,
+    };
+    app.dashboard_reads
+        .try_get_with(key, read)
+        .await
+        .map_err(|error| *error)
+}
+
 async fn view(
     app: &App,
     headers: &HeaderMap,
     query: &Filter,
     view: View,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     let who = identity(app, headers, Method::GET).await?;
     let (user, team) = scope(&who, &query.scope)?;
     let (start, end) = period(query, chrono::Utc::now().date_naive())?;
+    let coverage = super::rollup::coverage(&app.auth.sessions.0).await?.1;
+    if matches!(
+        view,
+        View::Dashboard(DashboardPart::Full | DashboardPart::Usage)
+    ) && super::policy(&app.auth.sessions.0).await?.mode.company()
+    {
+        let stored = if coverage.scanned() {
+            0
+        } else {
+            dashboard::stored_responses(&app.worker, start, end).await
+        };
+        if coverage.pending(start, end, stored) {
+            let progress = coverage.preparation(start, end);
+            return Ok(
+                Json(json!({"exact":{"ready":false,"progress":progress},"totals":null}))
+                    .into_response(),
+            );
+        }
+    }
+    let rolled = coverage.as_of(start, end);
     let window = dashboard::Window {
         user: &user,
         team: &team,
         start,
         end,
+        rolled,
     };
-    let (_, config) = configuration(&app.auth.sessions.0).await?;
+    let (revision, config) = configuration(&app.auth.sessions.0).await?;
     let state = &app.worker;
-    Ok(Json(match view {
-        View::Dashboard => dashboard::read(state, &window, &config).await?,
+    let data = match view {
+        View::Dashboard(part) => {
+            let body = usage_dashboard(app, &window, &config, revision, part).await?;
+            return Ok((
+                [
+                    (axum::http::header::CONTENT_TYPE, "application/json"),
+                    (axum::http::header::CACHE_CONTROL, "private, no-store"),
+                ],
+                body,
+            )
+                .into_response());
+        }
         View::Matches => {
             let (kind, key) = selection(&query.matching)?;
             let offset = query.cursor.unwrap_or(0);
             dashboard::matches(state, &window, &config, kind, key, offset).await?
         }
         View::Flags => dashboard::flags(state, &window, &config, references(&query.refs)?).await?,
-    }))
+    };
+    Ok(Json(data).into_response())
+}
+#[derive(Deserialize)]
+struct SkillFilter {
+    #[serde(default)]
+    scope: String,
+    date: Option<chrono::NaiveDate>,
+}
+#[derive(Deserialize)]
+struct AudienceFilter {
+    date: Option<chrono::NaiveDate>,
+    #[serde(default)]
+    search: String,
+}
+
+fn skill_date(requested: Option<chrono::NaiveDate>) -> Result<chrono::NaiveDate, Failure> {
+    let today = chrono::Utc::now().date_naive();
+    let date = requested.unwrap_or(today);
+    (chrono::DateTime::UNIX_EPOCH.date_naive()..=today)
+        .contains(&date)
+        .then_some(date)
+        .ok_or_else(|| invalid("Choose a date through today (UTC)"))
+}
+
+async fn skill_audiences(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<AudienceFilter>,
+) -> Result<Json<Vec<Value>>, Failure> {
+    if !admin(&identity(&app, &headers, Method::GET).await?) {
+        return Err(forbidden());
+    }
+    if query.search.len() > 512 {
+        return Err(invalid("Shorten your search"));
+    }
+    Ok(Json(
+        super::skills::audiences(&app.worker, skill_date(query.date)?, query.search.trim()).await?,
+    ))
+}
+
+async fn skills(
+    auth: Arc<Authentication<Sessions>>,
+    models: crate::gateway::Models,
+    worker: Arc<crate::State>,
+    headers: HeaderMap,
+    query: SkillFilter,
+) -> Result<Json<Value>, Failure> {
+    let who = lens_server::auth::identity(&auth, &headers, &Method::GET)
+        .await
+        .map_err(|_| Failure(StatusCode::UNAUTHORIZED, "Sign in to Lens"))?;
+    let (user, team) = scope(&who, &query.scope)?;
+    let date = skill_date(query.date)?;
+    let entity = super::skills::Entity { user, team };
+    Ok(Json(
+        super::skills::read(worker, &auth.sessions.0, &models, entity, date).await?,
+    ))
 }
 async fn usage(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filter>,
-) -> Result<Json<Value>, Failure> {
-    view(&app, &headers, &query, View::Dashboard).await
+) -> Result<Response, Failure> {
+    let part = if query.work_models == Some(false) {
+        DashboardPart::Usage
+    } else {
+        DashboardPart::Full
+    };
+    view(&app, &headers, &query, View::Dashboard(part)).await
+}
+async fn breakdown(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Response, Failure> {
+    view(
+        &app,
+        &headers,
+        &query,
+        View::Dashboard(DashboardPart::Breakdown),
+    )
+    .await
+}
+async fn work_models(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Response, Failure> {
+    view(
+        &app,
+        &headers,
+        &query,
+        View::Dashboard(DashboardPart::WorkModels),
+    )
+    .await
 }
 async fn matched(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filter>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     view(&app, &headers, &query, View::Matches).await
 }
 async fn flagged(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filter>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     view(&app, &headers, &query, View::Flags).await
 }
 
@@ -446,6 +818,7 @@ mod tests {
         Filter {
             scope: String::new(),
             days,
+            work_models: None,
             start: start.map(|d| d.parse().unwrap()),
             end: end.map(|d| d.parse().unwrap()),
             matching: String::new(),

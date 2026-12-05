@@ -1,10 +1,13 @@
 pub(crate) mod analysis;
 mod dashboard;
 mod http;
+mod rollup;
+pub mod skills;
 
 pub use analysis::CompanyWorker;
 pub(crate) use http::analysis_policy;
 pub use http::{models_router, router};
+pub use rollup::UsageWorker;
 
 use chrono::Utc;
 use lens_contract::signals::SignalAnswer;
@@ -109,8 +112,22 @@ struct Config {
     signals: Vec<Signal>,
     #[serde(default)]
     model: String,
+    #[serde(default)]
+    embedding_model: String,
+    #[serde(default)]
+    efficient_model: String,
+    #[serde(default)]
+    smart_model: String,
 }
 impl Config {
+    fn ready(&self, models: &crate::gateway::Models) -> bool {
+        let chat = models.analysis().models();
+        models.evaluation().models().contains(&self.model)
+            && models.embedding_models().contains(&self.embedding_model)
+            && chat.contains(&self.efficient_model)
+            && chat.contains(&self.smart_model)
+    }
+
     fn analysis_revision(&self) -> u64 {
         use sha2::{Digest, Sha256};
         let questions: std::collections::BTreeMap<_, _> = self
@@ -184,10 +201,15 @@ impl Default for Config {
                 },
             ],
             model: String::new(),
+            embedding_model: String::new(),
+            efficient_model: String::new(),
+            smart_model: String::new(),
         }
     }
 }
 const CONFIG: &str = "company/config";
+const RECENT_SAMPLE: &str = "company/recent-sample";
+const SAMPLE_SIZE: usize = 12;
 async fn configuration(store: &ClickHouseState) -> Result<(u64, Config), crate::Error> {
     let snapshot = store.read(CONFIG).await?;
     let config = if snapshot.value.is_null() {

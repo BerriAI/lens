@@ -32,13 +32,25 @@ export interface paths {
     };
     "/lens/company/config": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
-        put: { requestBody: { content: { "application/json": import("../../components/lens/company/types").Configuration } }; responses: { 204: { content?: never } } };
+        put: { requestBody: { content: { "application/json": { config: import("../../components/lens/company/types").Config; revision: number; analyze_recent?: boolean } } }; responses: { 204: { content?: never } } };
+    };
+    "/lens/company/skills": {
+        get: { parameters: { query?: { scope?: string; date?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DailySkills } } } };
+    };
+    "/lens/company/skills/audiences": {
+        get: { parameters: { query?: { date?: string; search?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
     };
     "/lens/company/models": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Models } } } };
     };
+    "/lens/company/breakdown": {
+        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Breakdown } } } };
+    };
+    "/lens/company/work-models": {
+        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": Record<string,string> } } } };
+    };
     "/lens/company/dashboard": {
-        get: { parameters: { query?: { scope?: string; days?: number; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Dashboard } } } };
+        get: { parameters: { query?: { scope?: string; days?: number; start?: string; end?: string; work_models?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DashboardResponse } } } };
     };
     "/lens/company/matches": {
         get: { parameters: { query: { match: string; scope?: string; start?: string; end?: string; cursor?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").MatchPage } } } };

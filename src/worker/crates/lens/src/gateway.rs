@@ -92,6 +92,15 @@ impl Models {
     ) -> Result<Self, Error> {
         let (analysis_models, evaluation_models) =
             compile(analysis.clone(), evaluation.clone(), signing.clone())?;
+        if evaluation_models
+            .models()
+            .iter()
+            .any(|alias| analysis_models.models().contains(alias))
+        {
+            return Err(Error::Configuration(
+                "Analysis and evaluation model aliases must be different",
+            ));
+        }
         let status = GatewayStatus {
             configured: connection.is_some(),
             api_base: connection
@@ -302,15 +311,6 @@ fn compile(
         evaluation,
         Default::default(),
     )?);
-    if evaluation
-        .models()
-        .iter()
-        .any(|alias| analysis.models().contains(alias))
-    {
-        return Err(Error::Configuration(
-            "Analysis and evaluation model aliases must be different",
-        ));
-    }
     Ok((analysis, evaluation))
 }
 

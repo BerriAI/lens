@@ -25,6 +25,7 @@ export interface RequestOptions {
   query?: QueryParams;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  timeoutMs?: number;
   /** Send browser cookies with the request; needed for cookie-authenticated proxy routes. */
   credentials?: RequestCredentials;
   redirect?: RequestRedirect;
@@ -205,6 +206,20 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   }
 
   async function request<T = any>(method: HttpMethod, path: string, options: RequestOptions = {}): Promise<T> {
+    if (options.timeoutMs !== undefined) {
+      const { timeoutMs, signal, ...rest } = options;
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      if (signal?.aborted) abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      const timeout = setTimeout(abort, timeoutMs);
+      try {
+        return await request<T>(method, path, { ...rest, signal: controller.signal });
+      } finally {
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", abort);
+      }
+    }
     const response = await fetchChecked(method, path, options);
     const text = await response.text();
     if (!text) return undefined as T;

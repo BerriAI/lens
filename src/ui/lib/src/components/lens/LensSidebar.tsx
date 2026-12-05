@@ -30,6 +30,7 @@ import type { LensList } from "./model/types";
 import type { LensTab } from "./route";
 
 export interface CompanyNavigation {
+  modelsLocked?: boolean;
   label: string;
   value: string;
   options: { value: string; label: string }[];
@@ -174,6 +175,7 @@ function SidebarNavigation({
       )}
       <LensTabs
         company={!!company}
+        modelsLocked={company?.modelsLocked}
         showSettings={showSettings}
         counts={counts}
         orientation="vertical"

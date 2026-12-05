@@ -1,5 +1,6 @@
 mod activity {
     mod company;
+    mod skills;
     pub mod support;
 }
 

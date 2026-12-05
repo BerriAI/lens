@@ -1,5 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiClient } from "../../../lib/http/requests";
 import { Check, ChevronsUpDown, Search, UserRound, UsersRound } from "lucide-react";
 import { Input } from "../../ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
@@ -15,24 +17,52 @@ export function UserPicker({
   value,
   change,
   fixed = false,
+  onOpenChange,
+  loading,
+  skillAudience,
+  label = "Filter users",
 }: {
   options: ScopeOption[];
   value: string;
   change: (value: string) => void;
   fixed?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  loading?: boolean;
+  skillAudience?: { token: string; date: string };
+  label?: string;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const audienceDate = skillAudience?.date;
+  useEffect(() => {
+    if (!audienceDate || !open) return;
+    const timer = setTimeout(() => setSearch(query.trim()), 200);
+    return () => clearTimeout(timer);
+  }, [query, open, audienceDate]);
+  const audiences = useQuery({
+    queryKey: ["skill-audiences", skillAudience?.token, skillAudience?.date, search],
+    enabled: !!skillAudience && open && !fixed,
+    staleTime: 30_000,
+    retry: false,
+    queryFn: ({ signal }) => apiClient.get<ScopeOption[]>("/lens/company/skills/audiences", {
+      accessToken: skillAudience?.token, query: { date: audienceDate, search }, signal,
+    }),
+  });
   const current = options.find((o) => o.value === value);
+  const labelText = current?.label ?? value.replace(/^(team|user):/, "");
   const Icon = value.startsWith("user:") || fixed ? UserRound : UsersRound;
-  const label = (
+  const selection = (
     <>
       <Icon size={16} aria-hidden />
-      <span className="truncate">{current?.label ?? value.replace(/^(team|user):/, "")}</span>
+      <span className="truncate">{labelText}</span>
     </>
   );
-  if (fixed) return <div className="org-picker">{label}</div>;
-  const filtered = options.filter((o) =>
+  if (fixed) return <div className="org-picker">{selection}</div>;
+  const searching = skillAudience ? audiences.isFetching || search !== query.trim() : loading;
+  const lookupError = !!skillAudience && audiences.isError;
+  const choices = skillAudience ? [...options.filter(o => o.value === "all"), ...(audiences.data ?? [])] : options;
+  const filtered = choices.filter((o) =>
     (o.label + " " + (o.caption ?? "")).toLowerCase().includes(query.trim().toLowerCase()),
   );
   const item = (o: ScopeOption) => (
@@ -44,6 +74,7 @@ export function UserPicker({
       onClick={() => {
         change(o.value);
         setOpen(false);
+        onOpenChange?.(false);
         setQuery("");
       }}
     >
@@ -57,11 +88,12 @@ export function UserPicker({
       open={open}
       onOpenChange={(v) => {
         setOpen(v);
+        onOpenChange?.(v);
         if (!v) setQuery("");
       }}
     >
-      <PopoverTrigger className="org-picker" aria-label={"Filter users: " + (current?.label ?? value)}>
-        {label}
+      <PopoverTrigger className="org-picker" aria-label={label + ": " + labelText}>
+        {selection}
         <ChevronsUpDown size={14} className="ml-auto" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 gap-1 p-1.5">
@@ -75,6 +107,7 @@ export function UserPicker({
             autoFocus
             aria-label="Find a user or team"
             placeholder="Find a user or team"
+            maxLength={128}
             className="h-8 pl-8"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -91,14 +124,16 @@ export function UserPicker({
                   {rows.slice(0, SHOWN).map(item)}
                   {rows.length > SHOWN && (
                     <p className="px-2 py-1 text-xs text-muted-foreground">
-                      {(rows.length - SHOWN).toLocaleString()} more. Search to narrow the list.
+                      {skillAudience ? "Search to see more." : (rows.length - SHOWN).toLocaleString() + " more. Search to narrow the list."}
                     </p>
                   )}
                 </section>
               )
             );
           })}
-          {!filtered.length && (
+          {searching && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">Loading users and teams…</p>}
+          {lookupError && <p role="alert" className="px-2 py-1 text-sm">Could not load users and teams. <button type="button" className="underline" onClick={() => void audiences.refetch()}>Retry</button></p>}
+          {!searching && !lookupError && !filtered.length && (
             <p className="p-2 text-sm text-muted-foreground">No matching users or teams.</p>
           )}
         </div>

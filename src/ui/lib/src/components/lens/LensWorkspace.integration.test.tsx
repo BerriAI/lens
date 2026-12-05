@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { setupIntersectionMocking } from "react-intersection-observer/test-utils";
 import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ThemeProvider, useTheme } from "next-themes";
@@ -7,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithProviders, testQueryClient } from "../../../tests/test-utils";
 import { readRequest, requestPath } from "../../../tests/lens-test-utils";
 import { LensWorkspace } from "./LensWorkspace";
+import { defaultConfig, emptyMetrics } from "./company/types";
 import { lensKeys } from "./data/queries";
 import { createLensDemoData } from "./data/demo/fixtures";
 import { LensHostProvider } from "../../host/LensHost";
@@ -1989,7 +1991,191 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
   }
 });
 
-it("keeps company demo browsing local while selecting a team, date range, and lightweight model", async () => {
+it("keeps signal rules and model settings usable when the usage query fails", async () => {
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true, user_id: "example", name: "Example" });
+    if (path === "/lens/company/breakdown") return Response.json({ rows: [{
+      kind: "model", name: "Measured model", traces: 0, responses: 127, priced: 127, spend: 42,
+    }] });
+    if (path === "/lens/company/dashboard") return Response.json({}, { status: 503 });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: { ...defaultConfig, model: "Example", embedding_model: "Vector", efficient_model: "Lightweight chat", smart_model: "Smart chat" } });
+    if (path === "/lens/company/models") return Response.json({ decision: ["Example"], chat: ["Lightweight chat", "Smart chat"], embedding: ["Vector"] });
+    return defaultResponse(path, true);
+  });
+  const user = userEvent.setup();
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  expect(await screen.findByText("Company usage could not be loaded for this date range.")).toBeVisible();
+  expect(await screen.findByRole("row", { name: "Measured model 127 $42.00" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Signals" }));
+  expect(await screen.findByRole("button", { name: "Add signal" })).toBeVisible();
+  expect(screen.getAllByText("Count unavailable")).toHaveLength(defaultConfig.signals.length);
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  await user.click(await screen.findByRole("button", { name: "Configure models" }));
+  expect(screen.getByRole("combobox", { name: "Decision model" })).toHaveTextContent("Example");
+});
+
+it("keeps a Work deep link open until settings confirm that setup is required", async () => {
+  const settings = Promise.withResolvers<Response>();
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience") return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/config") return settings.promise;
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, { searchParams: "?tab=work" });
+  expect(await screen.findByText("Loading workspace settings…")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Work" })).toBeVisible();
+  settings.resolve(Response.json({ revision: 1, config: defaultConfig }));
+  expect(await screen.findByRole("button", { name: "Set up models" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Overview" })).toBeVisible();
+});
+
+it("picks up a newly added gateway embedding model from the setup dialog", async () => {
+  const user = userEvent.setup();
+  let refreshed = false;
+  network.mockImplementation(async (input, init) => {
+    const { path, method } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience") return Response.json({ mode: "unconfigured", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: defaultConfig, sample_limit: 3 });
+    if (path === "/lens/admin/gateway/refresh" && method === "POST") {
+      refreshed = true;
+      return Response.json({ configured: true, connected: true });
+    }
+    if (path === "/lens/company/models") return Response.json({
+      status: "ready", decision: ["judge"], chat: ["gpt-7-luna", "gpt-7-astra"], embedding: refreshed ? ["vectors"] : [],
+    });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  await user.click(await screen.findByRole("button", { name: "Set up models" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("combobox", { name: "Embedding model" })).toBeDisabled();
+  await user.click(dialog.getByRole("button", { name: "Refresh models" }));
+  await waitFor(() => expect(dialog.getByRole("combobox", { name: "Embedding model" })).toHaveTextContent("vectors"));
+  expect(dialog.getByRole("button", { name: "Save and analyze recent work" })).toBeEnabled();
+});
+
+it("finds a team's skill for the selected day while usage totals are unavailable", async () => {
+  const user = userEvent.setup();
+  const date = "2024-04-03";
+  const requests: string[] = [];
+  network.mockImplementation(async (input, init) => {
+    const { path, query } = await readRequest(input, init);
+    requests.push(path);
+    if (path === "/lens/workspace/experience") return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/models") return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+      ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+    } });
+    if (path === "/lens/company/dashboard") return Response.json({}, { status: 503 });
+    if (path === "/lens/company/skills/audiences") {
+      return Response.json(query.get("date") === date && query.get("search") === "design" ? [
+        { value: "team:Design", label: "Design", caption: "" },
+      ] : []);
+    }
+    if (path === "/lens/company/skills" && query.get("date") !== date) return Response.json({
+      status: "failed", retrying: true, reason: "rate_limited", skill: null,
+    });
+    if (path === "/lens/company/skills") return Response.json({
+      status: "ready", date, cluster_count: query.get("scope") === "team:Design" ? 3 : 0,
+      eligible_trace_count: 20, skill: query.get("scope") === "team:Design" ? {
+        title: "Review handoff", text: "Review the handoff checklist.",
+        evidence: {
+          trace_count: 5, user_count: 3, team_count: 1, input_tokens: 60,
+          examples: ["first", "second"].map(id => ({
+            trace_ref: id, trace_id: id, instruction: "Start by checking the review notes.", input_tokens: 12,
+          })),
+        },
+        token_estimate: { tokens_per_30_days: 250, skill_tokens: 10, method: "" },
+      } : null,
+    });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?tab=opportunities&skill_date=" + date,
+  });
+  expect(await screen.findByText(/Organization-wide · 0 clusters/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Skill audience: Everyone" }));
+  await user.type(screen.getByRole("textbox", { name: "Find a user or team" }), "design");
+  await user.click(await screen.findByRole("button", { name: "Design" }));
+  expect(await screen.findByText("For Design · 3 clusters across 20 traces")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Skill audience: Design" })).toBeVisible();
+  expect(screen.getByText("Repeated in 5 traces from 3 people.")).toBeVisible();
+  expect(screen.getByText("Start by checking the review notes.")).toBeVisible();
+  await user.click(screen.getByText("Also seen in 1 other trace"));
+  expect(screen.getByRole("button", { name: "Trace second" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Skill date (UTC)"), { target: { value: new Date().toISOString().slice(0, 10) } });
+  expect(await screen.findByText("Model rate limit reached. Lens will retry automatically.")).toBeVisible();
+  expect(requests).not.toContain("/lens/company/dashboard");
+});
+
+it("opens the new daily skill after midnight and keeps a selected past day", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const midnight = new Date();
+    midnight.setUTCHours(24, 0, 0, 0);
+    const before = new Date(midnight.getTime() - 30_000);
+    vi.setSystemTime(before);
+    renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+      searchParams: "?demo=true&experience=company&tab=opportunities",
+    });
+    const date = await screen.findByLabelText("Skill date (UTC)");
+    const previous = before.toISOString().slice(0, 10);
+    expect(date).toHaveValue(previous);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(date).toHaveValue(midnight.toISOString().slice(0, 10));
+    fireEvent.change(date, { target: { value: previous } });
+    vi.setSystemTime(midnight.getTime() + 86_400_000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(date).toHaveValue(previous);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the breakdown usable during backfill and shows exact totals when ready", async () => {
+  setupIntersectionMocking(vi.fn);
+  const user = userEvent.setup();
+  let rolled = false;
+  const totals = { ...emptyMetrics(), sessions: 12, calls: 120, priced: 120, spend: 1200 };
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/models") return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, analysis_pause: {
+      reason: "rate_limited", retry_at: new Date(Date.now() + 60_000).toISOString(),
+    }, config: {
+      ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+    } });
+    if (path === "/lens/company/breakdown") return Response.json({ rows:
+      ["Prepare a handoff", "Debugging", "Testing", "Documentation", "Review", "Planning", "Research"]
+        .map((name) => ({ kind: "work", name, traces: 5, responses: 0, priced: 0, spend: 0 })),
+    });
+    if (path === "/lens/company/dashboard") return Response.json(rolled ? {
+      exact: { ready: true }, totals, groups: { work: { "Prepare a handoff": totals } },
+      top_sessions: [], user_teams: {}, work_top_models: {}, opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0,
+    } : { exact: { ready: false, progress: { processed: 3, total: 7 } } });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  expect(await screen.findByText("Preparing usage totals. 3 of 7 days processed.")).toBeVisible();
+  expect(screen.getByText("Decision model rate limit reached. Lens will retry automatically.")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Prepare a handoff" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Research" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "View all 7 work types" }));
+  expect(await screen.findByRole("button", { name: "Research" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Overview" }));
+  expect(screen.queryByText("Recorded spend")).toBeNull();
+  rolled = true;
+  expect(await screen.findByText("Recorded spend", {}, { timeout: 8000 })).toBeVisible();
+  expect(screen.queryByText("Preparing usage totals. 3 of 7 days processed.")).toBeNull();
+}, 12000);
+
+it("opens traces before setup and unlocks analytics immediately after saving all four roles", async () => {
+  setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();
   const onUrlUpdate = vi.fn();
   renderWithProviders(
@@ -1999,6 +2185,26 @@ it("keeps company demo browsing local while selecting a team, date range, and li
       onUrlUpdate,
     },
   );
+  expect(await screen.findByRole("heading", { name: "Set up your models" })).toBeVisible();
+  const nav = within(screen.getByRole("tablist", { name: "Lens" }));
+  expect(nav.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Traces", "Work", "Potential Skills", "Signals", "Settings"]);
+  for (const name of ["Work", "Potential Skills", "Signals"]) {
+    const locked = nav.getByRole("tab", { name });
+    expect(locked).toHaveAttribute("aria-disabled", "true");
+    expect(locked).toHaveAccessibleDescription("Set up your models to start using Lens");
+  }
+  await user.click(nav.getByRole("tab", { name: "Work" }));
+  expect(nav.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+  await user.click(nav.getByRole("tab", { name: "Traces" }));
+  expect(await screen.findByRole("heading", { name: "Traces", level: 1 })).toBeVisible();
+  await user.click(nav.getByRole("tab", { name: "Overview" }));
+  await user.click(screen.getByRole("button", { name: "Set up models" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("combobox", { name: "Decision model" })).toHaveTextContent("Demo decision");
+  expect(dialog.getByRole("combobox", { name: "Embedding model" })).toHaveTextContent("Demo embedding");
+  await user.click(dialog.getByRole("button", { name: "Save models" }));
+  expect(await screen.findByRole("button", { name: "Explore these sessions" })).toBeVisible();
+  expect(nav.getByRole("tab", { name: "Work" })).not.toHaveAttribute("aria-disabled", "true");
   await user.click(
     await screen.findByRole("button", { name: "Filter users: All users" }),
   );
@@ -2016,28 +2222,13 @@ it("keeps company demo browsing local while selecting a team, date range, and li
   const start = screen.getByLabelText("Start date") as HTMLInputElement;
   const end = screen.getByLabelText("End date") as HTMLInputElement;
   expect((Date.parse(end.value) - Date.parse(start.value)) / 86400000 + 1).toBe(
-    30,
+    7,
   );
-  await user.click(screen.getByRole("button", { name: "Last 7 days" }));
+  await user.click(screen.getByRole("button", { name: "Last 30 days" }));
   await expectUrl(onUrlUpdate, (params) =>
     expect(
       Date.parse(params.get("end")!) - Date.parse(params.get("start")!),
-    ).toBe(6 * 86400000),
-  );
-  expect(
-    screen.getByText("Work breakdown requires a decision model."),
-  ).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Configure models" }));
-  expect(
-    within(screen.getByRole("dialog")).getByRole("combobox", {
-      name: "Decision model",
-    }),
-  ).toHaveTextContent("GPT Luna");
-  await user.click(screen.getByRole("button", { name: "Save model" }));
-  await waitFor(() =>
-    expect(
-      screen.queryByText("Work breakdown requires a decision model."),
-    ).not.toBeInTheDocument(),
+    ).toBe(29 * 86400000),
   );
   expect(network).not.toHaveBeenCalled();
 });

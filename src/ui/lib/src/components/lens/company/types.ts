@@ -9,6 +9,8 @@ export interface Experience {
   name: string;
 }
 export interface Models {
+  status?: "loading" | "failed" | "ready";
+  embedding: string[];
   decision: string[];
   chat: string[];
 }
@@ -20,10 +22,16 @@ export type CompanySignal = { id: string; name: string } & (
 export interface Config {
   categories: string[];
   disabled_categories?: string[];
+  embedding_model?: string;
+  efficient_model?: string;
+  smart_model?: string;
   signals: CompanySignal[];
   model: string;
 }
 export interface Configuration {
+  analysis_pause?: { reason: "rate_limited" | "unavailable"; retry_at: string } | null;
+  recent_sample?: { size: number; processed: number } | null;
+  sample_limit?: number;
   revision: number;
   config: Config;
 }
@@ -51,17 +59,47 @@ export interface TopSession {
   work: string;
   metrics: Metrics;
 }
+export interface Breakdown {
+  sample_size?: number;
+  rows: { kind: "work" | "model"; name: string; traces: number; responses: number; priced: number; spend: number; latest?: [string, string] }[];
+}
+export type DashboardResponse = Dashboard | {
+  exact: { ready: false; progress?: { processed: number; total: number } | null };
+  totals?: null;
+};
+
+export function preparationStatus(response?: DashboardResponse) {
+  if (response?.exact?.ready !== false) return undefined;
+  const progress = response.exact.progress;
+  if (!progress) return "Preparing totals for this date range. They will appear here automatically.";
+  if (progress.processed === progress.total) return "Combining daily totals for this date range…";
+  return `Preparing usage totals. ${progress.processed} of ${progress.total} ${progress.total === 1 ? "day" : "days"} processed.`;
+}
+
+export function completedDashboard(response?: DashboardResponse): Dashboard | undefined {
+  if (response?.exact?.ready === false) return undefined;
+  return response?.totals ? response : undefined;
+}
+
 export interface Dashboard {
+  exact?: { ready: true; as_of?: string | null; covered_from?: string | null };
   top_sessions: TopSession[];
   user_teams: Record<string, string[]>;
   totals: Metrics;
-  groups: Partial<Record<Dimension, Record<string, Metrics>>>;
+  groups: Partial<Record<Dimension, Record<string, Metrics & { traces?: number }>>>;
   work_top_models: Record<string, string>;
   opportunities: Record<string, Opportunity>;
   signals: Record<string, number>;
   updated: number;
   savings: number;
   metadata_savings: number;
+}
+export function isWorkCategory(name: string) {
+  return name !== "Gateway only" && name !== "Awaiting analysis" && name !== "Not classified";
+}
+export function hasModelBreakdown(data: Dashboard) {
+  return data.totals.sessions > 0 && Object.keys(data.groups.models ?? {}).length > 0
+    && !Object.keys(data.groups.work ?? {}).some(isWorkCategory);
 }
 export interface MatchPage {
   data: { trace_id: string; trace_ref: string }[];
@@ -116,3 +154,25 @@ export const defaultConfig: Config = {
     },
   ],
 };
+
+export interface DailySkills {
+  date: string;
+  status: "unconfigured" | "unavailable" | "pending" | "running" | "failed" | "ready";
+  window: { start: string; end: string };
+  retrying?: boolean;
+  eligible_trace_count: number;
+  cluster_count: number;
+  reason: string | null;
+  skill: {
+    title: string;
+    text: string;
+    evidence: {
+      trace_count: number;
+      user_count: number;
+      team_count: number;
+      input_tokens: number;
+      examples: { trace_ref: string; trace_id: string; instruction: string; input_tokens: number }[];
+    };
+    token_estimate: { tokens_per_30_days: number; net_tokens_per_30_days?: number; skill_tokens: number; method: string };
+  } | null;
+}

@@ -2691,6 +2691,7 @@ dependencies = [
  "litellm-traces-cache",
  "litellm-traces-clickhouse",
  "litellm-tracing",
+ "moka",
  "percent-encoding",
  "prost",
  "rand 0.8.7",
