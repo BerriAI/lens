@@ -126,7 +126,7 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
                         .unwrap_or(u32::MAX)
                 })
                 .build(),
-            dashboard_slot: Semaphore::new(1),
+            dashboard_slot: Semaphore::new(2),
             breakdown_slots: Semaphore::new(2),
         }))
 }

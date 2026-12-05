@@ -12,6 +12,7 @@ const COVERAGE: &str = "company/usage-days";
 const LEASE: &str = "company/usage-worker";
 const ROLL_TIMEOUT: Duration = Duration::from_secs(120);
 const RECENT_DAYS: u64 = 2;
+const LAYOUT: &str = "2:";
 const FULL_SCAN_EVERY: u32 = 10;
 const DIRECT_RESPONSES: u64 = 250_000;
 const MAX_REST: Duration = Duration::from_secs(30);
@@ -89,6 +90,9 @@ impl Coverage {
         let mut as_of = None;
         for day in start.max(first).iter_days().take_while(|day| *day <= end) {
             let state = self.days.get(&day)?;
+            if !state.fingerprint.starts_with(LAYOUT) {
+                return None;
+            }
             latest = latest.max(state.data_at);
             if session_counts && state.repeats_at < latest {
                 return None;
@@ -124,10 +128,10 @@ fn next_step(
         .chain([NaiveDate::MIN]);
     for start in starts {
         let dirty = prints.range(start..).find(|(day, print)| {
-            coverage
-                .days
-                .get(day)
-                .is_none_or(|state| state.fingerprint != **print && state.data_at <= due_before)
+            coverage.days.get(day).is_none_or(|state| {
+                state.fingerprint != **print
+                    && (state.data_at <= due_before || !state.fingerprint.starts_with(LAYOUT))
+            })
         });
         if let Some((day, _)) = dirty {
             return Some(Step::Data(*day));
@@ -169,12 +173,21 @@ fn fingerprints(
             (
                 day,
                 (
-                    format!("{}:{}:{}:{}:{received}", same.0, before.1, same.1, after.1),
+                    format!(
+                        "{LAYOUT}{}:{}:{}:{}:{received}",
+                        same.0, before.1, same.1, after.1
+                    ),
                     same.0 > 0,
                 ),
             )
         })
         .collect()
+}
+
+fn relaid(state: &DayState, fingerprint: &str) -> bool {
+    !state.fingerprint.starts_with(LAYOUT)
+        && fingerprint.strip_prefix(LAYOUT) == Some(state.fingerprint.as_str())
+        && state.repeats_at >= state.data_at
 }
 
 fn bucket_count(sessions: u64, bucket_sessions: u64) -> u64 {
@@ -238,7 +251,12 @@ impl UsageWorker {
         progress.lease = Some(lease);
         let (mut snapshot, mut coverage) = coverage(&self.store).await?;
         let today = Utc::now().date_naive();
-        let full = progress.scans.is_multiple_of(FULL_SCAN_EVERY) || coverage.backfilling(today);
+        let full = progress.scans.is_multiple_of(FULL_SCAN_EVERY)
+            || coverage.backfilling(today)
+            || coverage
+                .days
+                .values()
+                .any(|state| !state.fingerprint.starts_with(LAYOUT));
         progress.scans = progress.scans.wrapping_add(1);
         let recent = today - Days::new(RECENT_DAYS);
         let since = if full {
@@ -282,32 +300,43 @@ impl UsageWorker {
         ) else {
             return Ok(None);
         };
-        let day = match step {
+        let repeats = match step {
             Step::Data(day) => {
                 let (fingerprint, active) = found.get(&day).cloned().unwrap_or_default();
                 let as_of = Utc::now().timestamp_millis();
-                if active || coverage.days.contains_key(&day) {
+                let previous = coverage.days.get(&day).cloned();
+                if active || previous.is_some() {
                     self.roll_data(&mut progress.lease, day).await?;
                 }
+                let relaid = previous.filter(|state| relaid(state, &fingerprint));
+                let settled = relaid.is_some();
                 coverage.days.insert(
                     day,
-                    DayState {
-                        fingerprint,
-                        as_of,
-                        data_at: Utc::now().timestamp_millis(),
-                        repeats_at: 0,
-                    },
+                    relaid.map_or_else(
+                        || DayState {
+                            fingerprint: fingerprint.clone(),
+                            as_of,
+                            data_at: Utc::now().timestamp_millis(),
+                            repeats_at: 0,
+                        },
+                        |state| DayState {
+                            fingerprint: fingerprint.clone(),
+                            ..state
+                        },
+                    ),
                 );
                 snapshot = self.checkpoint(snapshot, &coverage).await?;
-                day
+                (!settled).then_some(day)
             }
-            Step::Repeats(day) => day,
+            Step::Repeats(day) => Some(day),
         };
-        let bucket_sessions = self.bucket_sessions >> progress.failures.min(8);
-        self.roll_repeats(&mut progress.lease, day, bucket_sessions)
-            .await?;
-        if let Some(state) = coverage.days.get_mut(&day) {
-            state.repeats_at = Utc::now().timestamp_millis();
+        if let Some(day) = repeats {
+            let bucket_sessions = self.bucket_sessions >> progress.failures.min(8);
+            self.roll_repeats(&mut progress.lease, day, bucket_sessions)
+                .await?;
+            if let Some(state) = coverage.days.get_mut(&day) {
+                state.repeats_at = Utc::now().timestamp_millis();
+            }
         }
         self.store
             .commit(vec![Change {
@@ -467,7 +496,7 @@ mod tests {
     }
     fn rolled(fingerprint: &str, data_at: i64, repeats_at: i64) -> DayState {
         DayState {
-            fingerprint: fingerprint.into(),
+            fingerprint: format!("{LAYOUT}{fingerprint}"),
             as_of: data_at,
             data_at,
             repeats_at,
@@ -579,13 +608,43 @@ mod tests {
     }
 
     #[rstest]
+    #[case::window_with_the_older_layout(0, 2, None)]
+    #[case::window_after_the_older_layout(1, 2, Some(20))]
+    fn a_day_rolled_in_an_older_layout_is_not_exact_until_it_is_rolled_again(
+        mut covered: Coverage,
+        #[case] start: u64,
+        #[case] end: u64,
+        #[case] expected: Option<i64>,
+    ) {
+        covered.days.get_mut(&day(0)).unwrap().fingerprint = "a".into();
+        assert_eq!(covered.as_of(day(start), day(end)), expected);
+    }
+
+    #[rstest]
+    #[case::same_data_in_the_older_layout("a", 5, 6, true)]
+    #[case::data_changed_since_the_older_layout("b", 5, 6, false)]
+    #[case::session_repeats_still_pending("a", 5, 0, false)]
+    fn only_an_unchanged_settled_day_keeps_its_session_repeats_across_a_layout_change(
+        #[case] stored: &str,
+        #[case] data_at: i64,
+        #[case] repeats_at: i64,
+        #[case] expected: bool,
+    ) {
+        let state = DayState {
+            fingerprint: stored.into(),
+            ..rolled("", data_at, repeats_at)
+        };
+        assert_eq!(relaid(&state, &format!("{LAYOUT}a")), expected);
+    }
+
+    #[rstest]
     fn nothing_is_exact_before_the_first_scan() {
         assert_eq!(Coverage::default().as_of(day(0), day(1), true), None);
     }
 
     fn prints(days: &[(u64, &str)]) -> BTreeMap<NaiveDate, String> {
         days.iter()
-            .map(|(offset, print)| (day(*offset), (*print).to_owned()))
+            .map(|(offset, print)| (day(*offset), format!("{LAYOUT}{print}")))
             .collect()
     }
 
@@ -621,6 +680,20 @@ mod tests {
     ) {
         let found = prints(&[(0, "a"), (1, "a"), (2, "b")]);
         assert_eq!(next_step(&covered, &found, day(2), due_before), expected);
+    }
+
+    #[rstest]
+    fn a_day_rolled_in_an_older_layout_is_rerolled_without_waiting_for_the_refresh_interval(
+        mut covered: Coverage,
+    ) {
+        if let Some(state) = covered.days.get_mut(&day(1)) {
+            state.fingerprint = "a".into();
+        }
+        let found = prints(&[(0, "a"), (1, "a"), (2, "a")]);
+        assert_eq!(
+            next_step(&covered, &found, day(2), 0),
+            Some(Step::Data(day(1)))
+        );
     }
 
     #[rstest]

@@ -1262,3 +1262,144 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
     assert_eq!(rounded(&refreshed), rounded(&direct));
     assert_ne!(rounded(&refreshed), rounded(&rolled));
 }
+
+#[rstest]
+#[case::everyone("")]
+#[case::one_team("&scope=team:engineering")]
+#[case::one_person("&scope=user:owner")]
+#[tokio::test]
+async fn rolled_top_sessions_and_savings_equal_the_direct_read_after_resends_and_corrections(
+    #[future(awt)] database: Database,
+    #[case] filter: &str,
+) {
+    use litellm_storage_clickhouse::state::Change;
+
+    let server = database.serve(false).await;
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read(company::POLICY).await.unwrap(),
+            value: json!({"mode":"company","company_since_ms":0}),
+        }])
+        .await
+        .unwrap();
+    let today = chrono::Utc::now().date_naive();
+    let (earlier, later) = (today - chrono::Days::new(2), today - chrono::Days::new(1));
+    let trace = |index: usize| format!("{index:032x}");
+    let call = |index: usize, step: usize| format!("call-{index}-{step}");
+    let at = |index: usize, step: usize| {
+        if index == 5 && step == 0 {
+            format!("{earlier} 23:59:5{step}")
+        } else {
+            format!("{later} 0{index}:00:0{step}")
+        }
+    };
+    let spans: Vec<Value> = (1..=6)
+        .flat_map(|index| (0..2).map(move |step| (index, step)))
+        .map(|(index, step)| {
+            span(
+                &trace(index),
+                "owner",
+                &at(index, step),
+                step as u8,
+                json!({"SpanAttributes":{"gen_ai.operation.name":"chat","gen_ai.response.id":call(index, step)}}),
+            )
+        })
+        .collect();
+    insert(&database, "otel_traces", &spans).await;
+    let spend = |index: usize, step: usize, extra: Value| {
+        let mut row = json!({"request_id":call(index, step),"response_id":call(index, step),"team_id":"engineering","api_key":"key",
+            "user":"owner","trace_id":trace(index),"start_time":at(index, step),"end_time":at(index, step),
+            "spend":index as f64 + step as f64 / 4.0,"prompt_tokens":100 * index,"completion_tokens":10,
+            "model":if step == 0 { "example-small" } else { "example-large" },"status":"success"});
+        row.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        row
+    };
+    let responses: Vec<Value> = (1..=6)
+        .flat_map(|index| (0..2).map(move |step| (index, step)))
+        .map(|(index, step)| spend(index, step, json!({})))
+        .chain([
+            spend(2, 1, json!({})),
+            spend(3, 0, json!({"status":"failure"})),
+        ])
+        .collect();
+    insert(&database, "spend_logs", &responses).await;
+
+    let path =
+        format!("/lens/company/dashboard?start={earlier}&end={later}&work_models=false{filter}");
+    let worker = company::UsageWorker {
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+        refresh: Duration::ZERO,
+        owner: "rollup-test".into(),
+        bucket_sessions: 1,
+    };
+    let (status, direct) = read(&server, ADMIN, &path).await;
+    assert_eq!(
+        (status, &direct["exact"]["source"]),
+        (200, &json!("direct"))
+    );
+    worker.settle().await.unwrap();
+    let (status, rolled) = read(&server, ADMIN, &path).await;
+    assert_eq!(
+        (status, &rolled["exact"]["source"]),
+        (200, &json!("rollup"))
+    );
+    assert_eq!(rounded(&rolled), rounded(&direct));
+    assert_eq!(rolled["totals"]["calls"], 12);
+    assert_eq!(rolled["totals"]["sessions"], 6);
+    assert_eq!(rolled["groups"]["models"]["example-small"]["sessions"], 6);
+    assert_eq!(rolled["groups"]["days"][later.to_string()]["sessions"], 6);
+    assert_eq!(rolled["groups"]["days"][earlier.to_string()]["sessions"], 1);
+    let leaders = |body: &Value| -> Vec<(String, f64)> {
+        body["top_sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["id"].as_str().unwrap().to_owned(),
+                    row["metrics"]["spend"].as_f64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        leaders(&rolled),
+        [
+            (trace(6), 12.25),
+            (trace(5), 10.25),
+            (trace(4), 8.25),
+            (trace(3), 6.25)
+        ]
+    );
+
+    insert(
+        &database,
+        "spend_logs",
+        &[spend(
+            1,
+            0,
+            json!({"spend":40.0,"end_time":format!("{later} 01:00:09")}),
+        )],
+    )
+    .await;
+    worker.settle().await.unwrap();
+    let (_, corrected) = read(&server, ADMIN, &path).await;
+    assert_eq!(corrected["exact"]["source"], "rollup");
+    assert_eq!(corrected["totals"]["calls"], 12);
+    assert_eq!(leaders(&corrected)[0], (trace(1), 41.25));
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read("company/usage-days").await.unwrap(),
+            value: Value::Null,
+        }])
+        .await
+        .unwrap();
+    let (_, direct) = read(&server, ADMIN, &path).await;
+    assert_eq!(direct["exact"]["source"], "direct");
+    assert_eq!(rounded(&corrected), rounded(&direct));
+}

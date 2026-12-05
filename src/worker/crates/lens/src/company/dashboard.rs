@@ -4,7 +4,7 @@ use litellm_storage_clickhouse::Parameter;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, btree_map::Entry},
     sync::{Arc, OnceLock},
 };
 
@@ -22,6 +22,20 @@ struct Facet {
     updated: i64,
     savings: f64,
     metadata_savings: f64,
+}
+impl Facet {
+    fn absorb(&mut self, other: Self) {
+        self.metrics += other.metrics;
+        self.traces += other.traces;
+        self.users += other.users;
+        self.dollars += other.dollars;
+        self.team_dollars.0.extend(other.team_dollars.0);
+        self.team_dollars.1.extend(other.team_dollars.1);
+        self.teams.extend(other.teams);
+        self.updated = self.updated.max(other.updated);
+        self.savings += other.savings;
+        self.metadata_savings += other.metadata_savings;
+    }
 }
 #[derive(Default, Deserialize, Serialize)]
 struct Metrics {
@@ -139,6 +153,7 @@ pub(super) struct Window<'a> {
     pub rolled: Option<i64>,
 }
 pub(super) const MATCH_PAGE: u64 = 50;
+const TOP_SESSIONS: usize = 4;
 fn price(model: &str, key: &str) -> Option<f64> {
     static CATALOG: OnceLock<Option<Arc<lens_analysis::Catalog>>> = OnceLock::new();
     let catalog = CATALOG
@@ -427,42 +442,76 @@ pub(super) async fn read(
     include_work_models: bool,
 ) -> Result<Value, Error> {
     let mut params = scored_params(state, window, config).await?;
-    params.insert("top_limit".into(), Parameter::Unsigned(4));
+    params.insert("top_limit".into(), Parameter::Unsigned(TOP_SESSIONS as u64));
     let storage = state.storage.config.storage();
     let reader = storage.reader().for_aggregation();
-    let (summary, gateway) = if window.rolled.is_some() {
-        (
-            include_str!("rolled_summary.sql"),
-            include_str!("rolled_gateway.sql"),
+    let scored_top = |tail: &str| scored_sql(window, config, tail);
+    let (captured, grouped, top) = if window.rolled.is_some() {
+        let flags = flags_sql(config);
+        let traces = concat!(
+            include_str!("rolled_sources.sql"),
+            include_str!("rolled_traces.sql")
         )
-    } else {
-        (
-            include_str!("summary.sql"),
-            concat!(
-                include_str!("usage_sources.sql"),
-                include_str!("gateway_summary.sql")
+        .replace("/*FLAGS*/", &flags);
+        let (traces, captures, ledger, opportunities, grouped, top) = tokio::try_join!(
+            read_rows::<Facet>(state, &reader, &traces, &params),
+            read_rows::<Facet>(
+                state,
+                &reader,
+                concat!(
+                    include_str!("rolled_sources.sql"),
+                    include_str!("rolled_captures.sql")
+                ),
+                &params
             ),
-        )
-    };
-    let summary = scored_sql(window, config, summary);
-    let top = if window.rolled.is_some() {
-        concat!(
-            ", top_rows AS (SELECT * FROM scored WHERE ref IN (SELECT ref FROM scored WHERE notEmpty(ref) GROUP BY ref ORDER BY sum(spend) DESC, ref LIMIT {top_limit:UInt64})) ",
-            include_str!("top.sql")
-        )
+            read_rows::<Facet>(state, &reader, include_str!("rolled_ledger.sql"), &params),
+            read_rows::<Facet>(
+                state,
+                &reader,
+                include_str!("rolled_opportunities.sql"),
+                &params
+            ),
+            read_rows::<GatewayFacet>(state, &reader, include_str!("rolled_gateway.sql"), &params),
+            read_rows::<Top>(state, &reader, include_str!("rolled_top.sql"), &params),
+        )?;
+        let top = if top.len() < TOP_SESSIONS {
+            let sql = scored_top(concat!(
+                ", top_rows AS (SELECT * FROM scored WHERE ref IN (SELECT ref FROM scored WHERE notEmpty(ref) GROUP BY ref ORDER BY sum(spend) DESC, ref LIMIT {top_limit:UInt64})) ",
+                include_str!("top.sql")
+            ));
+            read_rows::<Top>(state, &reader, &sql, &params).await?
+        } else {
+            top
+        };
+        let captured = [traces, captures, ledger, opportunities]
+            .into_iter()
+            .flatten()
+            .collect();
+        (captured, grouped, top)
     } else {
-        concat!(
+        let summary = scored_top(include_str!("summary.sql"));
+        let top = scored_top(concat!(
             ", top_rows AS (SELECT * FROM scored) ",
             include_str!("top.sql")
-        )
+        ));
+        let gateway = concat!(
+            include_str!("usage_sources.sql"),
+            include_str!("gateway_summary.sql")
+        );
+        let captured: Vec<Facet> = read_rows(state, &reader, &summary, &params).await?;
+        let grouped = read_rows::<GatewayFacet>(state, &reader, gateway, &params).await?;
+        (captured, grouped, rows::<Top>(state, &top, &params).await?)
     };
-    let top = scored_sql(window, config, top);
-    let captured = read_rows::<Facet>(state, &reader, &summary, &params).await?;
-    let mut facets: BTreeMap<_, _> = captured
-        .into_iter()
-        .map(|row| ((row.dim.clone(), row.label.clone()), row))
-        .collect();
-    for group in read_rows::<GatewayFacet>(state, &reader, gateway, &params).await? {
+    let mut facets: BTreeMap<(String, String), Facet> = BTreeMap::new();
+    for row in captured {
+        match facets.entry((row.dim.clone(), row.label.clone())) {
+            Entry::Vacant(slot) => {
+                slot.insert(row);
+            }
+            Entry::Occupied(mut slot) => slot.get_mut().absorb(row),
+        }
+    }
+    for group in grouped {
         let facet = facets
             .entry((group.dim.clone(), group.label.clone()))
             .or_insert_with(|| Facet {
@@ -473,11 +522,6 @@ pub(super) async fn read(
         facet.metrics += group.metrics;
         facet.teams.extend(group.teams);
     }
-    let top = if window.rolled.is_some() {
-        read_rows::<Top>(state, &reader, &top, &params).await?
-    } else {
-        rows::<Top>(state, &top, &params).await?
-    };
     let work_top_models = if include_work_models {
         work_models(state, window, config).await?
     } else {
