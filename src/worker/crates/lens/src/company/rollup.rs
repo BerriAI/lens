@@ -343,33 +343,48 @@ impl UsageWorker {
 
     async fn roll_repeats(&self, day: NaiveDate, bucket_sessions: u64) -> Result<(), Error> {
         #[derive(Deserialize)]
-        struct Sessions {
+        struct SessionRange {
+            view: u8,
+            first: (String, String),
+            last: (String, String),
             sessions: u64,
         }
-        let day_text = BTreeMap::from([("day".into(), Parameter::Text(day.to_string()))]);
-        let sessions = super::analysis::rows::<Sessions>(
+        let target = bucket_sessions.max(1);
+        let params = BTreeMap::from([
+            ("day".into(), Parameter::Text(day.to_string())),
+            ("target".into(), Parameter::Unsigned(target)),
+        ]);
+        let ranges = super::analysis::rows::<SessionRange>(
             &self.state,
-            "SELECT count() AS sessions FROM lens_company_usage \
-             WHERE Day=toDate({day:String}) AND Derived=0 AND Kind='session' \
-             SETTINGS output_format_json_quote_64bit_integers=0",
-            &day_text,
+            include_str!("roll_ranges.sql"),
+            &params,
         )
-        .await?
-        .first()
-        .map_or(0, |row| row.sessions);
-        let buckets = bucket_count(sessions, bucket_sessions);
+        .await?;
         self.write("TRUNCATE TABLE {db}.lens_company_usage_stage", None)
             .await?;
-        for bucket in 0..buckets {
-            self.run(
-                include_str!("roll_repeats.sql"),
-                &[
-                    ("day", Parameter::Text(day.to_string())),
-                    ("buckets", Parameter::Unsigned(buckets)),
-                    ("bucket", Parameter::Unsigned(bucket)),
-                ],
-            )
-            .await?;
+        self.write(
+            "INSERT INTO {db}.lens_company_usage_stage (Day, Derived, Kind) VALUES (toDate({day:String}),1,'rolled')",
+            Some(day),
+        )
+        .await?;
+        for range in ranges {
+            let buckets = bucket_count(range.sessions, target);
+            for bucket in 0..buckets {
+                self.run(
+                    include_str!("roll_repeats.sql"),
+                    &[
+                        ("day", Parameter::Text(day.to_string())),
+                        ("view", Parameter::Unsigned(range.view.into())),
+                        ("first_team", Parameter::Text(range.first.0.clone())),
+                        ("first_user", Parameter::Text(range.first.1.clone())),
+                        ("last_team", Parameter::Text(range.last.0.clone())),
+                        ("last_user", Parameter::Text(range.last.1.clone())),
+                        ("buckets", Parameter::Unsigned(buckets)),
+                        ("bucket", Parameter::Unsigned(bucket)),
+                    ],
+                )
+                .await?;
+            }
         }
         self.publish(day, 1).await
     }
