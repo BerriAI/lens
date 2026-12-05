@@ -202,6 +202,9 @@ impl UsageWorker {
                     spent.clamp(Duration::from_millis(100), MAX_REST)
                 }
                 Ok(None) => Duration::from_secs(60),
+                Err(Error::StateStorage(litellm_storage_clickhouse::Error::StateConflict)) => {
+                    Duration::from_secs(60)
+                }
                 Err(_) => {
                     progress.failures = progress.failures.saturating_add(1);
                     tracing::warn!("Company usage rollup will retry");
@@ -285,7 +288,7 @@ impl UsageWorker {
                 let (fingerprint, active) = found.get(&day).cloned().unwrap_or_default();
                 let as_of = Utc::now().timestamp_millis();
                 if active || coverage.days.contains_key(&day) {
-                    self.roll_data(day).await?;
+                    self.roll_data(&mut progress.lease, day).await?;
                 }
                 coverage.days.insert(
                     day,
@@ -300,7 +303,8 @@ impl UsageWorker {
             }
             Step::Repeats(day) => day,
         };
-        self.roll_repeats(day, self.bucket_sessions >> progress.failures.min(8))
+        let bucket_sessions = self.bucket_sessions >> progress.failures.min(8);
+        self.roll_repeats(&mut progress.lease, day, bucket_sessions)
             .await?;
         if let Some(state) = coverage.days.get_mut(&day) {
             state.repeats_at = Utc::now().timestamp_millis();
@@ -314,20 +318,34 @@ impl UsageWorker {
         Ok(Some(started.elapsed()))
     }
 
-    async fn write(&self, sql: &str, day: Option<NaiveDate>) -> Result<(), Error> {
+    async fn write(
+        &self,
+        lease: &mut Option<Snapshot>,
+        sql: &str,
+        day: Option<NaiveDate>,
+    ) -> Result<(), Error> {
         let params: Vec<_> = day
             .map(|day| ("day", Parameter::Text(day.to_string())))
             .into_iter()
             .collect();
-        self.run(sql, &params).await
+        self.run(lease, sql, &params).await
     }
 
-    async fn run(&self, sql: &str, params: &[(&str, Parameter)]) -> Result<(), Error> {
+    async fn run(
+        &self,
+        lease: &mut Option<Snapshot>,
+        sql: &str,
+        params: &[(&str, Parameter)],
+    ) -> Result<(), Error> {
+        *lease = lead(&self.store, LEASE, &self.owner, lease.take()).await?;
+        if lease.is_none() {
+            return Err(litellm_storage_clickhouse::Error::StateConflict.into());
+        }
         let storage = self.state.storage.config.storage();
         let sql = sql.replace("{db}", &format!("`{}`", storage.database()));
         Ok(execute_parameterized_statement(
             &self.state.storage.client,
-            &storage.writer().for_backfill(),
+            &storage.writer().for_backfill(ROLL_TIMEOUT),
             &sql,
             params,
             ROLL_TIMEOUT,
@@ -335,9 +353,13 @@ impl UsageWorker {
         .await?)
     }
 
-    async fn publish(&self, day: NaiveDate, derived: u8) -> Result<(), Error> {
-        self.write(
-            &format!(
+    async fn publish(
+        &self,
+        lease: &mut Option<Snapshot>,
+        day: NaiveDate,
+        derived: u8,
+    ) -> Result<(), Error> {
+        self.write(lease, &format!(
                 "ALTER TABLE {{db}}.lens_company_usage REPLACE PARTITION ('{day}',{derived}) FROM {{db}}.lens_company_usage_stage"
             ),
             None,
@@ -345,24 +367,30 @@ impl UsageWorker {
         .await
     }
 
-    async fn roll_data(&self, day: NaiveDate) -> Result<(), Error> {
-        self.write("TRUNCATE TABLE {db}.lens_company_usage_rows", None)
+    async fn roll_data(&self, lease: &mut Option<Snapshot>, day: NaiveDate) -> Result<(), Error> {
+        self.write(lease, "TRUNCATE TABLE {db}.lens_company_usage_rows", None)
             .await?;
-        self.write(include_str!("roll_rows.sql"), Some(day)).await?;
-        self.write("TRUNCATE TABLE {db}.lens_company_usage_stage", None)
+        self.write(lease, include_str!("roll_rows.sql"), Some(day))
             .await?;
-        self.write(include_str!("roll_usage.sql"), Some(day))
+        self.write(lease, "TRUNCATE TABLE {db}.lens_company_usage_stage", None)
             .await?;
-        self.write(include_str!("roll_sessions.sql"), Some(day))
+        self.write(lease, include_str!("roll_usage.sql"), Some(day))
             .await?;
-        self.write(include_str!("roll_session_counts.sql"), Some(day))
+        self.write(lease, include_str!("roll_sessions.sql"), Some(day))
             .await?;
-        self.publish(day, 0).await?;
-        self.write("TRUNCATE TABLE {db}.lens_company_usage_rows", None)
+        self.write(lease, include_str!("roll_session_counts.sql"), Some(day))
+            .await?;
+        self.publish(lease, day, 0).await?;
+        self.write(lease, "TRUNCATE TABLE {db}.lens_company_usage_rows", None)
             .await
     }
 
-    async fn roll_repeats(&self, day: NaiveDate, bucket_sessions: u64) -> Result<(), Error> {
+    async fn roll_repeats(
+        &self,
+        lease: &mut Option<Snapshot>,
+        day: NaiveDate,
+        bucket_sessions: u64,
+    ) -> Result<(), Error> {
         #[derive(Deserialize)]
         struct SessionRange {
             view: u8,
@@ -381,10 +409,9 @@ impl UsageWorker {
             &params,
         )
         .await?;
-        self.write("TRUNCATE TABLE {db}.lens_company_usage_stage", None)
+        self.write(lease, "TRUNCATE TABLE {db}.lens_company_usage_stage", None)
             .await?;
-        self.write(
-            "INSERT INTO {db}.lens_company_usage_stage (Day, Derived, Kind) VALUES (toDate({day:String}),1,'rolled')",
+        self.write(lease, "INSERT INTO {db}.lens_company_usage_stage (Day, Derived, Kind) VALUES (toDate({day:String}),1,'rolled')",
             Some(day),
         )
         .await?;
@@ -392,6 +419,7 @@ impl UsageWorker {
             let buckets = bucket_count(range.sessions, target);
             for bucket in 0..buckets {
                 self.run(
+                    lease,
                     include_str!("roll_repeats.sql"),
                     &[
                         ("day", Parameter::Text(day.to_string())),
@@ -407,7 +435,7 @@ impl UsageWorker {
                 .await?;
             }
         }
-        self.publish(day, 1).await
+        self.publish(lease, day, 1).await
     }
 }
 

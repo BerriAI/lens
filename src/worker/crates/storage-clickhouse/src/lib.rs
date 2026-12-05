@@ -135,8 +135,25 @@ impl Connection {
         connection
     }
 
-    pub fn for_backfill(&self) -> Self {
+    pub fn for_backfill(&self, timeout: std::time::Duration) -> Self {
         let mut connection = self.clone();
+        let limit = self
+            .url
+            .query_pairs()
+            .filter(|(name, _)| name == "max_execution_time")
+            .filter_map(|(_, value)| value.parse::<f64>().ok())
+            .filter(|seconds| *seconds > 0.0)
+            .fold(timeout.as_secs_f64(), f64::min);
+        connection
+            .url
+            .query_pairs_mut()
+            .clear()
+            .extend_pairs(
+                self.url
+                    .query_pairs()
+                    .filter(|(name, _)| name != "max_execution_time"),
+            )
+            .append_pair("max_execution_time", &limit.to_string());
         for (name, value) in [
             ("max_threads", "1"),
             ("max_insert_threads", "1"),

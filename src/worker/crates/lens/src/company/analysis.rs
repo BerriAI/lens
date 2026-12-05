@@ -151,14 +151,17 @@ pub(super) async fn lead(
     owner: &str,
     held: Option<Snapshot>,
 ) -> Result<Option<Snapshot>, Error> {
-    let now = Utc::now().timestamp_millis();
-    if let Some(lease) = held
-        && lease.value["until"].as_i64().unwrap_or(0) - now > LEASE_MS / 2
-        && store.read(key).await?.head == lease.head
-    {
-        return Ok(Some(lease));
-    }
     let previous = store.read(key).await?;
+    let now = Utc::now().timestamp_millis();
+    if let Some(lease) = held {
+        let until = lease.value["until"].as_i64().unwrap_or(0);
+        if lease.head != previous.head || until <= now {
+            return Ok(None);
+        }
+        if until - now > LEASE_MS / 2 {
+            return Ok(Some(lease));
+        }
+    }
     if !claimable(&previous.value, owner, now) {
         return Ok(None);
     }
