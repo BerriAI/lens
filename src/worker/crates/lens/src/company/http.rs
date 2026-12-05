@@ -587,9 +587,16 @@ async fn view(
     if matches!(
         view,
         View::Dashboard(DashboardPart::Full | DashboardPart::Usage)
-    ) && coverage.pending(start, end)
+    ) && super::policy(&app.auth.sessions.0).await?.mode.company()
     {
-        return Ok(Json(json!({"exact":{"ready":false},"totals":null})).into_response());
+        let stored = if coverage.scanned() {
+            0
+        } else {
+            dashboard::stored_responses(&app.worker, start, end).await
+        };
+        if coverage.pending(start, end, stored) {
+            return Ok(Json(json!({"exact":{"ready":false},"totals":null})).into_response());
+        }
     }
     let rolled = coverage.as_of(start, end);
     let window = dashboard::Window {

@@ -896,6 +896,7 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
         store: database.sessions.clone(),
         refresh: Duration::ZERO,
         owner: "rollup-test".into(),
+        bucket_sessions: 1,
     };
     let (status, direct) = read(&server, ADMIN, &path).await;
     assert_eq!(

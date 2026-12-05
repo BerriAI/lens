@@ -14,6 +14,7 @@ const ROLL_TIMEOUT: Duration = Duration::from_secs(120);
 const RECENT_DAYS: u64 = 2;
 const FULL_SCAN_EVERY: u32 = 10;
 const DIRECT_RESPONSES: u64 = 250_000;
+const MAX_REST: Duration = Duration::from_secs(30);
 const PRIORITY_DAYS: [u64; 3] = [7, 30, 90];
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -30,6 +31,8 @@ pub(super) struct Coverage {
     days: BTreeMap<NaiveDate, DayState>,
     #[serde(default)]
     volume: BTreeMap<NaiveDate, u64>,
+    #[serde(default)]
+    scanned: bool,
 }
 
 impl Coverage {
@@ -42,15 +45,20 @@ impl Coverage {
         })
     }
 
-    pub(super) fn pending(&self, start: NaiveDate, end: NaiveDate) -> bool {
-        start <= end
-            && self.as_of(start, end).is_none()
-            && self
-                .volume
+    pub(super) fn pending(&self, start: NaiveDate, end: NaiveDate, stored: u64) -> bool {
+        let responses = if self.scanned {
+            self.volume
                 .range(start..=end)
                 .map(|(_, count)| count)
                 .sum::<u64>()
-                > DIRECT_RESPONSES
+        } else {
+            stored
+        };
+        start <= end && self.as_of(start, end).is_none() && responses > DIRECT_RESPONSES
+    }
+
+    pub(super) fn scanned(&self) -> bool {
+        self.scanned
     }
 
     pub(super) fn as_of(&self, start: NaiveDate, end: NaiveDate) -> Option<i64> {
@@ -147,18 +155,24 @@ fn fingerprints(
         .collect()
 }
 
+fn bucket_count(sessions: u64, bucket_sessions: u64) -> u64 {
+    sessions.div_ceil(bucket_sessions.max(1)).max(1)
+}
+
 #[derive(Clone)]
 pub struct UsageWorker {
     pub state: Arc<State>,
     pub store: ClickHouseState,
     pub refresh: Duration,
     pub owner: String,
+    pub bucket_sessions: u64,
 }
 
 #[derive(Default)]
 struct Progress {
     lease: Option<Snapshot>,
     scans: u32,
+    failures: u32,
 }
 
 impl UsageWorker {
@@ -166,9 +180,13 @@ impl UsageWorker {
         let mut progress = Progress::default();
         loop {
             let delay = match self.advance(&mut progress).await {
-                Ok(true) => Duration::from_millis(100),
-                Ok(false) => Duration::from_secs(60),
+                Ok(Some(spent)) => {
+                    progress.failures = 0;
+                    spent.clamp(Duration::from_millis(100), MAX_REST)
+                }
+                Ok(None) => Duration::from_secs(60),
                 Err(_) => {
+                    progress.failures = progress.failures.saturating_add(1);
                     tracing::warn!("Company usage rollup will retry");
                     Duration::from_secs(60)
                 }
@@ -179,20 +197,21 @@ impl UsageWorker {
 
     pub async fn settle(&self) -> Result<(), Error> {
         let mut progress = Progress::default();
-        while self.advance(&mut progress).await? {}
+        while self.advance(&mut progress).await?.is_some() {}
         Ok(())
     }
 
-    async fn advance(&self, progress: &mut Progress) -> Result<bool, Error> {
+    async fn advance(&self, progress: &mut Progress) -> Result<Option<Duration>, Error> {
         if !policy(&self.store).await?.mode.company() {
-            return Ok(false);
+            return Ok(None);
         }
+        let started = std::time::Instant::now();
         let Some(lease) = lead(&self.store, LEASE, &self.owner, progress.lease.take()).await?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         progress.lease = Some(lease);
-        let (snapshot, mut coverage) = coverage(&self.store).await?;
+        let (mut snapshot, mut coverage) = coverage(&self.store).await?;
         let today = Utc::now().date_naive();
         let full = progress.scans.is_multiple_of(FULL_SCAN_EVERY) || coverage.backfilling(today);
         progress.scans = progress.scans.wrapping_add(1);
@@ -218,9 +237,17 @@ impl UsageWorker {
             if let Some(first) = coverage.first {
                 coverage.days.retain(|day, _| *day >= first);
             }
+            coverage.scanned = true;
+            self.store
+                .commit(vec![Change {
+                    previous: snapshot,
+                    value: serde_json::to_value(&coverage)?,
+                }])
+                .await?;
+            snapshot = self.store.read(COVERAGE).await?;
         }
         let Some(first) = coverage.first else {
-            return Ok(false);
+            return Ok(None);
         };
         let from = if full { first } else { recent.max(first) };
         let found = fingerprints(&activity, from, today);
@@ -234,7 +261,7 @@ impl UsageWorker {
             today,
             Utc::now().timestamp_millis() - self.refresh.as_millis() as i64,
         ) else {
-            return Ok(false);
+            return Ok(None);
         };
         let day = match step {
             Step::Data(day) => {
@@ -256,7 +283,8 @@ impl UsageWorker {
             }
             Step::Repeats(day) => day,
         };
-        self.roll_repeats(day).await?;
+        self.roll_repeats(day, self.bucket_sessions >> progress.failures.min(8))
+            .await?;
         if let Some(state) = coverage.days.get_mut(&day) {
             state.repeats_at = Utc::now().timestamp_millis();
         }
@@ -266,21 +294,25 @@ impl UsageWorker {
                 value: serde_json::to_value(&coverage)?,
             }])
             .await?;
-        Ok(true)
+        Ok(Some(started.elapsed()))
     }
 
     async fn write(&self, sql: &str, day: Option<NaiveDate>) -> Result<(), Error> {
-        let storage = self.state.storage.config.storage();
-        let sql = sql.replace("{db}", &format!("`{}`", storage.database()));
         let params: Vec<_> = day
             .map(|day| ("day", Parameter::Text(day.to_string())))
             .into_iter()
             .collect();
+        self.run(sql, &params).await
+    }
+
+    async fn run(&self, sql: &str, params: &[(&str, Parameter)]) -> Result<(), Error> {
+        let storage = self.state.storage.config.storage();
+        let sql = sql.replace("{db}", &format!("`{}`", storage.database()));
         Ok(execute_parameterized_statement(
             &self.state.storage.client,
-            storage.writer(),
+            &storage.writer().for_backfill(),
             &sql,
-            &params,
+            params,
             ROLL_TIMEOUT,
         )
         .await?)
@@ -309,11 +341,36 @@ impl UsageWorker {
             .await
     }
 
-    async fn roll_repeats(&self, day: NaiveDate) -> Result<(), Error> {
+    async fn roll_repeats(&self, day: NaiveDate, bucket_sessions: u64) -> Result<(), Error> {
+        #[derive(Deserialize)]
+        struct Sessions {
+            sessions: u64,
+        }
+        let day_text = BTreeMap::from([("day".into(), Parameter::Text(day.to_string()))]);
+        let sessions = super::analysis::rows::<Sessions>(
+            &self.state,
+            "SELECT count() AS sessions FROM lens_company_usage \
+             WHERE Day=toDate({day:String}) AND Derived=0 AND Kind='session' \
+             SETTINGS output_format_json_quote_64bit_integers=0",
+            &day_text,
+        )
+        .await?
+        .first()
+        .map_or(0, |row| row.sessions);
+        let buckets = bucket_count(sessions, bucket_sessions);
         self.write("TRUNCATE TABLE {db}.lens_company_usage_stage", None)
             .await?;
-        self.write(include_str!("roll_repeats.sql"), Some(day))
+        for bucket in 0..buckets {
+            self.run(
+                include_str!("roll_repeats.sql"),
+                &[
+                    ("day", Parameter::Text(day.to_string())),
+                    ("buckets", Parameter::Unsigned(buckets)),
+                    ("bucket", Parameter::Unsigned(bucket)),
+                ],
+            )
             .await?;
+        }
         self.publish(day, 1).await
     }
 }
@@ -344,6 +401,7 @@ mod tests {
                 (day(2), rolled("a", 30, 31)),
             ]),
             volume: BTreeMap::from([(day(3), DIRECT_RESPONSES), (day(4), 1)]),
+            scanned: true,
         }
     }
 
@@ -357,7 +415,33 @@ mod tests {
         #[case] end: u64,
         #[case] expected: bool,
     ) {
-        assert_eq!(covered.pending(day(start), day(end)), expected);
+        assert_eq!(covered.pending(day(start), day(end), 0), expected);
+    }
+
+    #[rstest]
+    #[case::empty_day(0, 250_000, 1)]
+    #[case::one_full_bucket(250_000, 250_000, 1)]
+    #[case::high_cardinality_day(2_000_001, 250_000, 9)]
+    #[case::after_repeated_failures(2_000_000, 976, 2050)]
+    fn repeats_are_rolled_in_bounded_session_buckets(
+        #[case] sessions: u64,
+        #[case] bucket_sessions: u64,
+        #[case] expected: u64,
+    ) {
+        assert_eq!(bucket_count(sessions, bucket_sessions), expected);
+    }
+
+    #[rstest]
+    #[case::few_stored_responses(DIRECT_RESPONSES, false)]
+    #[case::many_stored_responses(DIRECT_RESPONSES + 1, true)]
+    fn a_window_waits_before_the_first_scan_only_when_storage_is_large(
+        #[case] stored: u64,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(
+            Coverage::default().pending(day(0), day(6), stored),
+            expected
+        );
     }
 
     #[rstest]
@@ -423,6 +507,7 @@ mod tests {
             first: Some(day(0)),
             days: BTreeMap::new(),
             volume: BTreeMap::new(),
+            scanned: false,
         };
         assert_eq!(
             next_step(&coverage, &prints(dirty), day(today), 1_000_000),

@@ -121,6 +121,7 @@ impl Application {
         self.usage_worker = Some(crate::company::UsageWorker {
             refresh: std::time::Duration::from_secs(60),
             owner: uuid::Uuid::new_v4().to_string(),
+            bucket_sessions: 250_000,
             state: state.clone(),
             store: self.authentication.sessions.0.clone(),
         });
