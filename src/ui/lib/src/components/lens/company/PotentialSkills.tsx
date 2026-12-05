@@ -2,7 +2,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useQueryState, parseAsString } from "nuqs";
 import { apiClient } from "../../../lib/http/requests";
 import { copyToClipboard } from "../../../utils/dataUtils";
 import { Button } from "../../ui/button";
@@ -12,7 +11,9 @@ import { includesOwner, type DemoEntry } from "./demo";
 
 const number = (value: number) => value.toLocaleString();
 const counted = (n: number, noun: string) =>
-  number(n) + " " + noun + (n === 1 ? "" : "s");
+  number(n) +
+  " " +
+  (n === 1 ? noun : noun === "person" ? "people" : noun + "s");
 function download(text: string) {
   const url = URL.createObjectURL(
     new Blob([text], { type: "text/markdown;charset=utf-8" }),
@@ -40,7 +41,16 @@ function demoSkills(
   const clusters = [...repeats.values()]
     .filter((group) => group.length > 1)
     .sort((a, b) => b.length - a.length);
-  const group = clusters[0];
+  const group = clusters.find((rows) => {
+    if (scope === "all")
+      return (
+        new Set(rows.map((r) => r.team)).size > 1 &&
+        new Set(rows.map((r) => r.person)).size > 1
+      );
+    if (scope.startsWith("team:"))
+      return new Set(rows.map((r) => r.person)).size > 1;
+    return true;
+  });
   const title = group?.[0].title ?? "";
   const skill =
     title && group
@@ -57,14 +67,12 @@ function demoSkills(
             user_count: new Set(group.map((r) => r.person)).size,
             team_count: new Set(group.map((r) => r.team)).size,
             input_tokens: Math.ceil(title.length / 4) * group.length,
-            examples: group
-              .slice(0, 3)
-              .map((r) => ({
-                trace_id: r.id,
-                trace_ref: r.id,
-                instruction: r.title,
-                input_tokens: Math.ceil(r.title.length / 4),
-              })),
+            examples: group.slice(0, 3).map((r) => ({
+              trace_id: r.id,
+              trace_ref: r.id,
+              instruction: r.title,
+              input_tokens: Math.ceil(r.title.length / 4),
+            })),
           },
           token_estimate: {
             tokens_per_30_days: 0,
@@ -79,7 +87,11 @@ function demoSkills(
     window: { start: isoDay(start), end: isoDay(end - dayMs) },
     eligible_trace_count: rows.length,
     cluster_count: clusters.length,
-    reason: skill ? null : "no_cohesive_cluster",
+    reason: skill
+      ? null
+      : clusters.length
+        ? "no_audience_match"
+        : "no_cohesive_cluster",
     skill,
   };
 }
@@ -88,23 +100,19 @@ export function PotentialSkills({
   scope,
   token,
   today,
+  date,
+  setDate,
   sample,
   openTrace,
 }: {
   scope: string;
   token: string;
   today: string;
+  date: string;
+  setDate: (date: string) => void;
   sample: DemoEntry[] | null;
   openTrace: (id: string, ref: string) => void;
 }) {
-  const [selected, setDate] = useQueryState("skill_date", parseAsString);
-  const date =
-    selected &&
-    /^\d{4}-\d{2}-\d{2}$/.test(selected) &&
-    selected <= today &&
-    Number.isFinite(Date.parse(selected))
-      ? selected
-      : today;
   const query = useQuery({
     queryKey: ["company-skills", token, scope, date],
     queryFn: ({ signal }) =>
@@ -120,18 +128,34 @@ export function PotentialSkills({
     refetchInterval: (q) =>
       q.state.data?.status === "pending" || q.state.data?.status === "running"
         ? 15_000
-        : q.state.data?.status === "failed"
+        : q.state.data?.status === "failed" &&
+            date === today &&
+            q.state.data.retrying !== false
           ? 60_000
           : false,
   });
   const report = sample ? demoSkills(sample, scope, date) : query.data;
   const [copyError, setCopyError] = useState(false);
+  const organization = scope === "all";
+  const team = scope.startsWith("team:");
+  const audience = organization
+    ? "the organization"
+    : team
+      ? "this team"
+      : "this person";
+  const audienceLabel = organization
+    ? "Organization-wide"
+    : scope === "self"
+      ? "For you"
+      : "For " + scope.replace(/^(team|user):/, "");
   const countsReady = report?.status === "ready";
   const skill = report?.skill;
+  const netTokens = skill?.token_estimate.net_tokens_per_30_days;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/25 px-4 py-2 text-sm">
         <span>
+          {audienceLabel} ·{" "}
           {countsReady
             ? counted(report.cluster_count, "cluster") +
               " across " +
@@ -168,9 +192,12 @@ export function PotentialSkills({
         <p role="status" className="text-sm text-muted-foreground">
           {
             {
+              unavailable: "No skill discovery was recorded for this day.",
               pending: "Waiting for daily skill discovery.",
               running: "Looking for repeated instructions in your traces…",
-              failed: "Skill discovery was interrupted.",
+              failed: report.retrying
+                ? "Skill discovery was interrupted. Lens will retry automatically."
+                : "Skill discovery did not finish for this day.",
               unconfigured: "Set up your models to enable skill discovery.",
             }[report.status]
           }
@@ -180,8 +207,14 @@ export function PotentialSkills({
           <h2 className="font-semibold">No skill suggested for this day</h2>
           <p className="text-sm text-muted-foreground">
             {report.reason === "too_few_sessions"
-              ? "There were too few completed traces in this scope."
-              : "Lens looks for instructions that recur across separate traces."}
+              ? "There were too few traces with user input in the previous seven days."
+              : report.reason === "evidence_removed"
+                ? "The supporting traces are no longer available for this audience."
+                : report.reason === "no_audience_match"
+                  ? "The repeated instructions did not support a reusable skill for " +
+                    audience +
+                    "."
+                  : "Lens looks for instructions that recur across separate traces."}
           </p>
         </section>
       ) : (
@@ -191,7 +224,12 @@ export function PotentialSkills({
               <h2 className="text-lg font-semibold">{skill.title}</h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 Repeated in {counted(skill.evidence.trace_count, "trace")}{" "}
-                across {counted(skill.evidence.user_count, "user")}.
+                {organization && skill.evidence.team_count > 1
+                  ? "across " + counted(skill.evidence.team_count, "team")
+                  : team || organization
+                    ? "from " + counted(skill.evidence.user_count, "person")
+                    : "from this person"}
+                .
               </p>
             </div>
             <Button size="sm" onClick={() => download(skill.text)}>
@@ -204,23 +242,24 @@ export function PotentialSkills({
                 {number(skill.evidence.input_tokens)}
               </strong>
               <span className="text-sm text-muted-foreground">
-                Repeated instruction tokens
+                Estimated repeated instruction tokens
               </span>
             </div>
-            {!sample && (
+            {!sample && netTokens !== undefined && (
               <div>
-                <strong className="block">
-                  {number(skill.token_estimate.tokens_per_30_days)}
-                </strong>
+                <strong className="block">{number(Math.abs(netTokens))}</strong>
                 <span className="text-sm text-muted-foreground">
-                  Estimated tokens saved per 30 days
+                  {netTokens < 0
+                    ? "Additional tokens per 30 days with skill"
+                    : "Estimated tokens saved per 30 days"}
                 </span>
               </div>
             )}
           </div>
           {!sample && (
             <p className="text-xs text-muted-foreground">
-              {skill.token_estimate.method}
+              {counted(skill.token_estimate.skill_tokens, "token")} to load this
+              skill. {skill.token_estimate.method}
             </p>
           )}
           <div className="space-y-2">

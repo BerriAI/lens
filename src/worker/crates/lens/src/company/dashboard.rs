@@ -390,20 +390,51 @@ pub(super) async fn matches(
     key: &str,
     offset: u64,
 ) -> Result<Value, Error> {
-    let mut params = scored_params(state, window, config).await?;
+    let mut params = window_params(window, config);
     params.insert("kind".into(), Parameter::Text(kind.into()));
     params.insert("key".into(), Parameter::Text(key.into()));
     params.insert("limit".into(), Parameter::Unsigned(MATCH_PAGE + 1));
     params.insert("offset".into(), Parameter::Unsigned(offset));
+    params.insert(
+        "modeled".into(),
+        Parameter::Unsigned(u64::from(!config.model.is_empty())),
+    );
+    if matches!(kind, "work" | "signal") {
+        #[derive(Deserialize)]
+        struct Candidate {
+            #[serde(flatten)]
+            row: Match,
+            crosses_start: u8,
+        }
+        let sql = concat!(
+            include_str!("usage_sources.sql"),
+            include_str!("capture_matches.sql")
+        )
+        .replace("/*FLAGS*/", &flags_sql(config));
+        let page: Vec<Candidate> = rows(state, &sql, &params).await?;
+        if !page.iter().any(|entry| entry.crosses_start != 0) {
+            return Ok(match_page(
+                page.into_iter().map(|entry| entry.row).collect(),
+                offset,
+            ));
+        }
+    }
+    params.extend(scored_params(state, window, config).await?);
     let sql = scored_sql(config, include_str!("matches.sql"));
-    let mut found = rows::<Match>(state, &sql, &params).await?;
+    Ok(match_page(
+        rows::<Match>(state, &sql, &params).await?,
+        offset,
+    ))
+}
+
+fn match_page(mut found: Vec<Match>, offset: u64) -> Value {
     let next = (found.len() as u64 > MATCH_PAGE).then(|| (offset + MATCH_PAGE).to_string());
     found.truncate(MATCH_PAGE as usize);
     let data: Vec<_> = found
         .into_iter()
         .map(|m| json!({"trace_id":m.id,"trace_ref":m.trace_ref}))
         .collect();
-    Ok(json!({"data":data,"next_cursor":next}))
+    json!({"data":data,"next_cursor":next})
 }
 fn flagged(row: &Flagged, config: &super::Config) -> BTreeMap<String, f64> {
     config

@@ -346,6 +346,8 @@ pub enum EmbedError {
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum DiscoveryError {
+    #[error("the model is rate limited")]
+    RateLimited(Option<u64>),
     #[error("the {0} model call failed")]
     Provider(&'static str),
     #[error("the {0} model returned an unusable reply")]

@@ -31,7 +31,8 @@ import {
   type Configuration,
   type Experience,
   type Models,
-  type Dashboard,
+  completedDashboard,
+  type DashboardResponse,
   type Breakdown,
 } from "./types";
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
@@ -94,6 +95,8 @@ export function CompanyWorkspace({
         };
   });
   const today = isoDay(now);
+  const [selectedSkillDate, setSkillDate] = useQueryState("skill_date", parseAsString);
+  const skillDate = selectedSkillDate && validPeriod({ start: selectedSkillDate, end: selectedSkillDate }, today) ? selectedSkillDate : today;
   const custom = { start: periodQuery.start ?? "", end: periodQuery.end ?? "" };
   const period = validPeriod(custom, today) ? custom : trailingDays(periodQuery.days === 30 ? 30 : 7, today);
   const startMs = Date.parse(period.start),
@@ -154,23 +157,24 @@ export function CompanyWorkspace({
     enabled: !route.demo,
     retry: false,
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      apiClient.get<Dashboard>("/lens/company/dashboard", {
+      apiClient.get<DashboardResponse>("/lens/company/dashboard", {
         accessToken: token,
         signal, timeoutMs: 30_000,
         query: { scope: s, start: period.start, end: period.end, work_models: false },
       }),
-    refetchInterval: 60000,
+    refetchInterval: (q: { state: { data?: DashboardResponse } }) => q.state.data?.exact?.ready === false ? 5000 : 60000,
   });
   const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || active === "signals") });
   const directory = useQuery({
     ...query("all"),
-    enabled: !route.demo && modeled && experience.can_scope && active !== "settings" && (directoryOpen || scope !== "all") && !(scope === "all" && (needsDashboard || active === "signals")),
+    enabled: !route.demo && modeled && experience.can_scope && active !== "settings" && active !== "opportunities" && (directoryOpen || scope !== "all") && !(scope === "all" && (needsDashboard || active === "signals")),
   });
   const demo = useMemo(
     () => (sample && conf ? demoDashboard(sample, scope, startMs, endMs, conf, modeled, now) : null),
     [sample, scope, startMs, endMs, conf, modeled, now],
   );
-  const data = demo?.dashboard ?? live.data;
+  const data = demo?.dashboard ?? completedDashboard(live.data);
+  const directoryData = completedDashboard(directory.data);
   const range = { scope, start: period.start, end: period.end };
   const first = useQuery({
     queryKey: ["company-breakdown", token, range],
@@ -205,7 +209,7 @@ export function CompanyWorkspace({
   };
   const options = useMemo(() => {
     if (!experience.can_scope) return [{ value: "self", label: experience.name ?? "My usage" }];
-    const org = scope === "all" ? data ?? directory.data : directory.data;
+    const org = scope === "all" ? data ?? directoryData : directoryData;
     const teams = sample ? [...new Set(sample.map((r) => r.team))] : Object.keys(org?.groups.teams ?? {});
     const users = sample ? [...new Set(sample.map((r) => r.person))] : Object.keys(org?.groups.users ?? {});
     return [
@@ -230,7 +234,7 @@ export function CompanyWorkspace({
               : (sample?.find((e) => e.person === v)?.team ?? org?.user_teams?.[v]?.join(", ")),
         })),
     ];
-  }, [sample, data, scope, directory.data, experience, route.demo]);
+  }, [sample, data, scope, directoryData, experience, route.demo]);
   const navigate = (tab: LensTab) => {
     if (!modeled && requiresModels(tab)) return;
     route.setTab(tab);
@@ -251,7 +255,9 @@ export function CompanyWorkspace({
     void setScope(s);
   };
   const picker = (
-    <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope} onOpenChange={setDirectoryOpen} loading={directoryOpen && directory.isFetching && !directory.data && !data} />
+    <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope} onOpenChange={setDirectoryOpen}
+      skillAudience={!route.demo && active === "opportunities" ? { token, date: skillDate } : undefined}
+      loading={directoryOpen && directory.isFetching && !directoryData && !data} />
   );
   const nav = {
     company: {
@@ -369,7 +375,7 @@ export function CompanyWorkspace({
                   </div>
                 ) : loading ? (
                   <p role="status" className="p-5 text-sm text-muted-foreground">
-                    {first.data?.rows?.length && (active === "overview" || active === "work") ? "Loading usage details…" : "Loading company usage…"}
+                    {live.data?.exact?.ready === false ? "Preparing totals for this date range. They will appear here automatically." : first.data?.rows?.length && needsDashboard ? "Loading usage details…" : "Loading company usage…"}
                   </p>
                 ) : (
                   <>
@@ -446,7 +452,7 @@ export function CompanyWorkspace({
                           />
                         )}
                         {active === "opportunities" && (
-                          <PotentialSkills scope={scope} token={token} today={today} sample={sample} openTrace={openTrace} />
+                          <PotentialSkills scope={scope} token={token} today={today} date={skillDate} setDate={setSkillDate} sample={sample} openTrace={openTrace} />
                         )}
                         {active === "signals" && traceApi && (
                           <TracesApiContext.Provider value={traceApi}>

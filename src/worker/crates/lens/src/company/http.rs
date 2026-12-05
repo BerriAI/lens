@@ -61,6 +61,7 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
         .route("/lens/company/dashboard", get(usage))
         .route("/lens/company/breakdown", get(breakdown))
         .route("/lens/company/work-models", get(work_models))
+        .route("/lens/company/skills/audiences", get(skill_audiences))
         .route("/lens/company/matches", get(matched))
         .route("/lens/company/flags", get(flagged))
         .route("/lens/company/config", get(config))
@@ -510,7 +511,7 @@ async fn usage_dashboard(
         return read.await;
     };
     let key = DashboardKey {
-        generation: generation,
+        generation,
         part,
         user: window.user.to_owned(),
         team: window.team.to_owned(),
@@ -568,6 +569,38 @@ struct SkillFilter {
     scope: String,
     date: Option<chrono::NaiveDate>,
 }
+#[derive(Deserialize)]
+struct AudienceFilter {
+    date: Option<chrono::NaiveDate>,
+    #[serde(default)]
+    search: String,
+}
+
+fn skill_date(requested: Option<chrono::NaiveDate>) -> Result<chrono::NaiveDate, Failure> {
+    let today = chrono::Utc::now().date_naive();
+    let date = requested.unwrap_or(today);
+    (chrono::DateTime::UNIX_EPOCH.date_naive()..=today)
+        .contains(&date)
+        .then_some(date)
+        .ok_or_else(|| invalid("Choose a date through today (UTC)"))
+}
+
+async fn skill_audiences(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<AudienceFilter>,
+) -> Result<Json<Vec<Value>>, Failure> {
+    if !admin(&identity(&app, &headers, Method::GET).await?) {
+        return Err(forbidden());
+    }
+    if query.search.len() > 512 {
+        return Err(invalid("Shorten your search"));
+    }
+    Ok(Json(
+        super::skills::audiences(&app.worker, skill_date(query.date)?, query.search.trim()).await?,
+    ))
+}
+
 async fn skills(
     auth: Arc<Authentication<Sessions>>,
     models: crate::gateway::Models,
@@ -579,11 +612,7 @@ async fn skills(
         .await
         .map_err(|_| Failure(StatusCode::UNAUTHORIZED, "Sign in to Lens"))?;
     let (user, team) = scope(&who, &query.scope)?;
-    let today = chrono::Utc::now().date_naive();
-    let date = query.date.unwrap_or(today);
-    if date > today || date < chrono::DateTime::UNIX_EPOCH.date_naive() {
-        return Err(invalid("Choose a date through today (UTC)"));
-    }
+    let date = skill_date(query.date)?;
     let entity = super::skills::Entity { user, team };
     Ok(Json(
         super::skills::read(worker, &auth.sessions.0, &models, entity, date).await?,

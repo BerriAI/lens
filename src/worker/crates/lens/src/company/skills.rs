@@ -1,18 +1,18 @@
+mod discovery;
+
 use super::{CompanyWorker, Config, analysis, configuration, policy};
 use crate::{Error, State, gateway::Models, task_profiles::gateway};
 use chrono::{NaiveDate, Utc};
 use lens_contract::worker::{ModelRequest, ModelRequestPrompt, ModelRequestPurpose};
-use lens_profiles::clustering::{self, MAX_POINTS, MIN_POINTS};
+use lens_profiles::clustering::MAX_POINTS;
+use lens_signals::{DecisionRequest, Decisions, DecisionsError};
 use litellm_storage_clickhouse::{
     Parameter,
     state::{Change, ClickHouseState, Snapshot},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::time::Duration;
 
 pub use crate::{
     error::DiscoveryError,
@@ -26,40 +26,12 @@ const LEASE_MS: i64 = 900_000;
 const BUDGET: Duration = Duration::from_secs(600);
 pub const MAX_ATTEMPTS: u32 = 5;
 const INPUT_CHARACTERS: u64 = 4_000;
-const EXTRACT_BATCH: usize = 10;
-const INSTRUCTION_CHARACTERS: std::ops::RangeInclusive<usize> = 24..=800;
-const MIN_CLUSTER: usize = 5;
-const MIN_COHESION: f64 = 0.75;
-const AUTHORING_EXAMPLES: usize = 12;
-const EVIDENCE_EXAMPLES: usize = 5;
-const SKILL_CHARACTERS: usize = 20_000;
-const ESTIMATE_METHOD: &str = "Observed instruction tokens in the window, scaled to 30 days. Assumes the skill replaces every repeat at the observed rate and does not subtract the tokens spent loading the skill.";
-
-const EXTRACT_PROMPT: &str = "Each numbered item is what one person typed to an AI agent in one session.
-For every item, find the standing instruction the person had to explain: a convention, preference, procedure or piece of background the agent would need again in later sessions.
-Copy that instruction word for word from the item, as one contiguous passage of at most 600 characters. Never paraphrase, merge or correct it.
-Use an empty string when the item only describes a one-off task.
-
-Reply with only a JSON object {\"instructions\": [...]} holding one string per item, in the same order.
-
-Items:
-";
-
-const AUTHOR_PROMPT: &str = "Several people gave an AI agent the same kind of instruction in separate sessions. Their instructions are numbered below.
-Write one SKILL.md that teaches the agent this once, so nobody has to explain it again.
-
-Rules:
-- Start with YAML front matter between two --- lines holding name (lowercase words joined by hyphens, at most 64 characters) and description (one sentence saying when to use the skill).
-- Follow with short imperative steps the agent can act on. Keep only what the instructions agree on.
-- Never include names of people, companies, repositories or files, and never include credentials, addresses or identifiers.
-- Reply with only the SKILL.md text.
-
-Instructions:
-";
+const ESTIMATE_METHOD: &str = "Based on the sampled traces over seven days, assuming one skill load replaces each repeated explanation. Token counts are estimated from text length.";
 
 #[derive(Clone, Debug, Deserialize)]
 struct Session {
     reference: String,
+    signature: String,
     id: String,
     team: String,
     users: Vec<String>,
@@ -72,6 +44,8 @@ enum Reason {
     TooFewSessions,
     TooFewInstructions,
     NoCohesiveCluster,
+    NoAudienceMatch,
+    EvidenceRemoved,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -103,6 +77,8 @@ struct Skill {
     text: String,
     evidence: Evidence,
     token_estimate: Estimate,
+    #[serde(default)]
+    sources: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -127,6 +103,8 @@ enum Record {
     },
     Ready {
         draft: Draft,
+        #[serde(default)]
+        audience_checked: bool,
     },
 }
 
@@ -187,262 +165,18 @@ fn complete(config: &Config) -> bool {
     .all(|model| !model.is_empty())
 }
 
-fn tokens(text: &str) -> u64 {
-    (text.chars().count() as u64).div_ceil(4)
-}
-
-fn squashed(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn json_object(reply: &str) -> &str {
-    match (reply.find('{'), reply.rfind('}')) {
-        (Some(start), Some(end)) if end > start => &reply[start..=end],
-        _ => reply,
-    }
-}
-
-/// Keeps a quote only when it appears in what the person typed, so evidence is never model-written.
-fn observed(text: &str, quote: &str) -> Option<String> {
-    let quote = squashed(quote);
-    (INSTRUCTION_CHARACTERS.contains(&quote.chars().count()) && squashed(text).contains(&quote))
-        .then_some(quote)
-}
-
-async fn instructions(
-    language: &impl Language,
-    model: &str,
-    sessions: &[Session],
-) -> Result<Vec<Option<String>>, DiscoveryError> {
-    #[derive(Deserialize)]
-    struct Reply {
-        instructions: Vec<String>,
-    }
-    let mut found = Vec::with_capacity(sessions.len());
-    for batch in sessions.chunks(EXTRACT_BATCH) {
-        let items: Vec<String> = batch
-            .iter()
-            .enumerate()
-            .map(|(index, session)| {
-                format!(
-                    "{index}. {}",
-                    serde_json::to_string(&session.text).unwrap_or_default()
-                )
-            })
-            .collect();
-        let reply = language
-            .complete(model, format!("{EXTRACT_PROMPT}{}", items.join("\n")))
-            .await?;
-        let reply = serde_json::from_str::<Reply>(json_object(&reply))
-            .ok()
-            .filter(|reply| reply.instructions.len() == batch.len())
-            .ok_or(DiscoveryError::InvalidReply("efficient"))?;
-        found.extend(
-            batch
-                .iter()
-                .zip(&reply.instructions)
-                .map(|(session, quote)| observed(&session.text, quote)),
-        );
-    }
-    Ok(found)
-}
-
-async fn embedded(
-    embeddings: &impl Embeddings,
-    model: &str,
-    texts: &[String],
-) -> Result<Vec<Vec<f32>>, DiscoveryError> {
-    let mut vectors = Vec::with_capacity(texts.len());
-    for batch in texts.chunks(gateway::EMBED_BATCH) {
-        let reply = embeddings.embed(model, batch).await?;
-        if reply.len() != batch.len() {
-            return Err(crate::error::EmbedError::InvalidReply.into());
-        }
-        vectors.extend(reply);
-    }
-    Ok(vectors)
-}
-
-fn similarities(vectors: &[&Vec<f32>]) -> Vec<f64> {
-    let unit = |vector: &[f64]| {
-        let norm = vector.iter().map(|value| value * value).sum::<f64>().sqrt();
-        vector
-            .iter()
-            .map(|value| if norm > 0.0 { value / norm } else { 0.0 })
-            .collect::<Vec<_>>()
-    };
-    let units: Vec<Vec<f64>> = vectors
-        .iter()
-        .map(|vector| {
-            unit(
-                &vector
-                    .iter()
-                    .map(|value| f64::from(*value))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    let width = units.first().map_or(0, Vec::len);
-    let centroid = unit(
-        &(0..width)
-            .map(|axis| units.iter().map(|vector| vector[axis]).sum::<f64>())
-            .collect::<Vec<_>>(),
-    );
-    units
-        .iter()
-        .map(|vector| vector.iter().zip(&centroid).map(|(a, b)| a * b).sum())
-        .collect()
-}
-
-/// The largest cluster, weighted by how alike its members are, among those big and tight enough.
-fn selected(labels: &[Option<usize>], vectors: &[Vec<f32>]) -> Option<Vec<(usize, f64)>> {
-    let mut clusters: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (index, label) in labels.iter().enumerate() {
-        if let Some(label) = label {
-            clusters.entry(*label).or_default().push(index);
-        }
-    }
-    clusters
-        .into_values()
-        .filter(|members| members.len() >= MIN_CLUSTER)
-        .filter_map(|members| {
-            let alike = similarities(
-                &members
-                    .iter()
-                    .map(|index| &vectors[*index])
-                    .collect::<Vec<_>>(),
-            );
-            let cohesion = alike.iter().sum::<f64>() / alike.len() as f64;
-            (cohesion >= MIN_COHESION).then(|| {
-                let mut ranked: Vec<(usize, f64)> = members.into_iter().zip(alike).collect();
-                ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-                (ranked.len() as f64 * cohesion, ranked)
-            })
-        })
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, ranked)| ranked)
-}
-
-fn skill_text(reply: &str) -> Option<(String, String)> {
-    let text = reply.trim();
-    let (front, body) = text.strip_prefix("---")?.split_once("\n---")?;
-    let field = |name: &str| {
-        front
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .map(|value| value.trim().trim_matches(['"', '\'']))
-            .filter(|value| !value.is_empty())
-    };
-    let name = field("name:")?;
-    field("description:")?;
-    let mut title = name.replace(['-', '_'], " ");
-    if let Some(first) = title.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    (!body.trim().is_empty() && text.chars().count() <= SKILL_CHARACTERS)
-        .then(|| (title, text.to_owned()))
-}
-
-async fn compose(
-    language: &impl Language,
-    embeddings: &impl Embeddings,
-    config: &Config,
-    sessions: Vec<Session>,
-) -> Result<Draft, DiscoveryError> {
-    let empty = |cluster_count, reason| Draft {
-        eligible_trace_count: sessions.len(),
-        cluster_count,
-        reason: Some(reason),
-        skill: None,
-    };
-    if sessions.len() < MIN_POINTS {
-        return Ok(empty(0, Reason::TooFewSessions));
-    }
-    let quotes: Vec<(usize, String)> = instructions(language, &config.efficient_model, &sessions)
-        .await?
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, quote)| Some((index, quote?)))
-        .collect();
-    if quotes.len() < MIN_POINTS {
-        return Ok(empty(0, Reason::TooFewInstructions));
-    }
-    let texts: Vec<String> = quotes.iter().map(|(_, quote)| quote.clone()).collect();
-    let vectors = embedded(embeddings, &config.embedding_model, &texts).await?;
-    let layout = clustering::cluster(&vectors).map_err(|_| DiscoveryError::Clustering)?;
-    let cluster_count = layout
-        .labels
-        .iter()
-        .flatten()
-        .collect::<BTreeSet<_>>()
-        .len();
-    let Some(ranked) = selected(&layout.labels, &vectors) else {
-        return Ok(empty(cluster_count, Reason::NoCohesiveCluster));
-    };
-    let chosen: Vec<(&Session, &str)> = ranked
-        .iter()
-        .map(|(position, _)| {
-            let (index, quote) = &quotes[*position];
-            (&sessions[*index], quote.as_str())
-        })
-        .collect();
-    let numbered: Vec<String> = chosen
-        .iter()
-        .take(AUTHORING_EXAMPLES)
-        .enumerate()
-        .map(|(index, (_, quote))| {
-            format!(
-                "{index}. {}",
-                serde_json::to_string(quote).unwrap_or_default()
-            )
-        })
-        .collect();
-    let reply = language
-        .complete(
-            &config.smart_model,
-            format!("{AUTHOR_PROMPT}{}", numbered.join("\n")),
-        )
-        .await?;
-    let (title, text) = skill_text(&reply).ok_or(DiscoveryError::InvalidReply("smart"))?;
-    let input_tokens: u64 = chosen.iter().map(|(_, quote)| tokens(quote)).sum();
-    let evidence = Evidence {
-        trace_count: chosen.len(),
-        user_count: chosen
-            .iter()
-            .flat_map(|(session, _)| &session.users)
-            .collect::<BTreeSet<_>>()
-            .len(),
-        team_count: chosen
-            .iter()
-            .map(|(session, _)| &session.team)
-            .collect::<BTreeSet<_>>()
-            .len(),
-        input_tokens,
-        examples: chosen
-            .iter()
-            .take(EVIDENCE_EXAMPLES)
-            .map(|(session, quote)| Example {
-                trace_ref: session.reference.clone(),
-                trace_id: session.id.clone(),
-                instruction: (*quote).to_owned(),
-                input_tokens: tokens(quote),
-            })
-            .collect(),
-    };
-    Ok(Draft {
-        eligible_trace_count: sessions.len(),
-        cluster_count,
-        reason: None,
-        skill: Some(Skill {
-            token_estimate: Estimate {
-                tokens_per_30_days: input_tokens * PROJECTION_DAYS / WINDOW_DAYS,
-                skill_tokens: tokens(&text),
-            },
-            title,
-            text,
-            evidence,
-        }),
-    })
+pub(super) async fn audiences(
+    state: &State,
+    date: NaiveDate,
+    search: &str,
+) -> Result<Vec<Value>, Error> {
+    let params = [
+        ("start".into(), Parameter::Text(window(date).0.to_string())),
+        ("end".into(), Parameter::Text(date.to_string())),
+        ("search".into(), Parameter::Text(search.into())),
+    ]
+    .into();
+    analysis::rows(state, include_str!("skills/audiences.sql"), &params).await
 }
 
 enum Claim {
@@ -453,7 +187,14 @@ enum Claim {
 fn next_attempt(record: Option<&Record>, owner: &str, now: i64) -> Result<u32, Attempt> {
     let (attempts, free) = match record {
         None => return Ok(1),
-        Some(Record::Ready { .. }) => return Err(Attempt::Ready),
+        Some(Record::Ready {
+            audience_checked: true,
+            ..
+        }) => return Err(Attempt::Ready),
+        Some(Record::Ready {
+            audience_checked: false,
+            ..
+        }) => return Ok(1),
         Some(Record::Running {
             owner: holder,
             until,
@@ -538,7 +279,7 @@ async fn sessions(
 pub async fn draft(
     state: &State,
     store: &ClickHouseState,
-    language: &impl Language,
+    language: &(impl Language + Decisions),
     embeddings: &impl Embeddings,
     entity: &Entity,
     date: NaiveDate,
@@ -558,19 +299,39 @@ pub async fn draft(
         let sessions = sessions(state, entity, date, setting.company_since_ms)
             .await
             .map_err(|_| DiscoveryError::StateUnavailable)?;
-        compose(language, embeddings, &config, sessions).await
+        discovery::compose(language, embeddings, &config, entity, sessions).await
     };
     let outcome = tokio::time::timeout(BUDGET, work)
         .await
         .unwrap_or(Err(DiscoveryError::TimedOut));
     let (record, attempt) = match outcome {
-        Ok(draft) => (Record::Ready { draft }, Attempt::Ready),
+        Ok(draft) => (
+            Record::Ready {
+                draft,
+                audience_checked: true,
+            },
+            Attempt::Ready,
+        ),
         Err(error) => {
+            let (failures, delay_ms) = match error {
+                DiscoveryError::RateLimited(hint) => (
+                    attempts.saturating_sub(1),
+                    i64::try_from(hint.unwrap_or(0))
+                        .unwrap_or(i64::MAX)
+                        .saturating_mul(1000)
+                        .max(analysis::retry_delay_ms(attempts)),
+                ),
+                DiscoveryError::Embedding(crate::error::EmbedError::Rejected(429)) => (
+                    attempts.saturating_sub(1),
+                    analysis::retry_delay_ms(attempts),
+                ),
+                _ => (attempts, analysis::retry_delay_ms(attempts)),
+            };
             tracing::warn!(%error, attempts, "Potential skill draft failed");
             (
                 Record::Failed {
-                    attempts,
-                    retry_at: Utc::now().timestamp_millis() + analysis::retry_delay_ms(attempts),
+                    attempts: failures,
+                    retry_at: Utc::now().timestamp_millis().saturating_add(delay_ms),
                 },
                 Attempt::Failed,
             )
@@ -589,31 +350,95 @@ pub async fn draft(
     }
 }
 
-fn view(date: NaiveDate, configured: bool, stored: &Value) -> Result<Value, Error> {
-    let record: Option<Record> = serde_json::from_value(stored.clone())?;
+async fn evidence_available(
+    state: &State,
+    record: Option<&Record>,
+    since_ms: i64,
+) -> Result<bool, Error> {
+    let Some(Record::Ready {
+        draft,
+        audience_checked: true,
+    }) = record
+    else {
+        return Ok(false);
+    };
+    let Some(skill) = &draft.skill else {
+        return Ok(false);
+    };
+    if skill.sources.is_empty() {
+        return Ok(false);
+    }
+    #[derive(Deserialize)]
+    struct Count {
+        matching: usize,
+    }
+    let (ids, signatures) = skill.sources.iter().cloned().unzip();
+    let params = [
+        ("ids".into(), Parameter::Strings(ids)),
+        ("signatures".into(), Parameter::Strings(signatures)),
+        ("since".into(), Parameter::Integer(since_ms)),
+    ]
+    .into();
+    let rows: Vec<Count> = analysis::rows(state, include_str!("supporting.sql"), &params).await?;
+    Ok(rows
+        .first()
+        .is_some_and(|row| row.matching == skill.sources.len()))
+}
+
+fn view(
+    date: NaiveDate,
+    configured: bool,
+    record: Option<Record>,
+    evidence_available: bool,
+) -> Result<Value, Error> {
     let (start, end) = window(date);
+    let today = Utc::now().date_naive();
     let status = match (&record, configured) {
-        (Some(Record::Ready { .. }), _) => "ready",
+        (
+            Some(Record::Ready {
+                audience_checked: true,
+                ..
+            }),
+            _,
+        ) => "ready",
+        (Some(Record::Running { .. } | Record::Failed { .. }), _) if date < today => "failed",
+        _ if date < today => "unavailable",
         (_, false) => "unconfigured",
-        (None, _) => "pending",
+        (None | Some(Record::Ready { .. }), _) => "pending",
         (Some(Record::Running { .. }), _) => "running",
         (Some(Record::Failed { .. }), _) => "failed",
     };
+    let retrying = date == today
+        && configured
+        && matches!(record, Some(Record::Failed { attempts, .. }) if attempts < MAX_ATTEMPTS);
     let mut body = json!({
-        "date": date, "status": status, "window": {"start": start, "end": end},
+        "date": date, "status": status, "retrying": retrying, "window": {"start": start, "end": end},
         "eligible_trace_count": 0, "cluster_count": 0, "reason": null, "skill": null,
     });
-    let Some(Record::Ready { draft }) = record else {
+    let Some(Record::Ready {
+        draft,
+        audience_checked: true,
+    }) = record
+    else {
         return Ok(body);
     };
     body["eligible_trace_count"] = json!(draft.eligible_trace_count);
     body["cluster_count"] = json!(draft.cluster_count);
     body["reason"] = json!(draft.reason);
     if let Some(skill) = draft.skill {
+        if !evidence_available {
+            body["reason"] = json!(Reason::EvidenceRemoved);
+            return Ok(body);
+        }
+        let net_tokens = ((skill.evidence.input_tokens as i64)
+            - (skill.token_estimate.skill_tokens * skill.evidence.trace_count as u64) as i64)
+            * PROJECTION_DAYS as i64
+            / WINDOW_DAYS as i64;
         let mut evidence = serde_json::to_value(skill.evidence)?;
         evidence["kind"] = json!("observed");
         let mut estimate = serde_json::to_value(skill.token_estimate)?;
         estimate["kind"] = json!("estimated");
+        estimate["net_tokens_per_30_days"] = json!(net_tokens);
         estimate["method"] = json!(ESTIMATE_METHOD);
         body["skill"] = json!({"title": skill.title, "text": skill.text, "evidence": evidence, "token_estimate": estimate});
     }
@@ -622,7 +447,8 @@ fn view(date: NaiveDate, configured: bool, stored: &Value) -> Result<Value, Erro
 
 fn available(models: &Models, config: &Config) -> bool {
     let chat = models.analysis().models();
-    chat.contains(&config.efficient_model)
+    (chat.contains(&config.model) || models.evaluation().models().contains(&config.model))
+        && chat.contains(&config.efficient_model)
         && chat.contains(&config.smart_model)
         && models.embedding_models().contains(&config.embedding_model)
 }
@@ -638,9 +464,12 @@ pub(super) async fn read(
     date: NaiveDate,
 ) -> Result<Value, Error> {
     let (_, config) = configuration(store).await?;
-    let configured = policy(store).await?.mode.company() && complete(&config);
+    let setting = policy(store).await?;
+    let configured = setting.mode.company() && complete(&config);
     let stored = store.read(&entity.key(date)).await?;
-    let record: Option<Record> = serde_json::from_value(stored.value.clone())?;
+    let record: Option<Record> = serde_json::from_value(stored.value)?;
+    let has_evidence =
+        evidence_available(&state, record.as_ref(), setting.company_since_ms).await?;
     let now = Utc::now();
     if configured
         && date == now.date_naive()
@@ -660,10 +489,21 @@ pub(super) async fn read(
             }
         });
     }
-    view(date, configured, &stored.value)
+    view(date, configured, record, has_evidence)
 }
 
 struct Gateway<'a>(&'a Models);
+
+impl Decisions for Gateway<'_> {
+    async fn complete(&self, request: &DecisionRequest) -> Result<Value, DecisionsError> {
+        crate::signals::SignalModels {
+            analysis: self.0.analysis(),
+            evaluation: self.0.evaluation(),
+        }
+        .complete(request)
+        .await
+    }
+}
 
 impl Language for Gateway<'_> {
     async fn complete(&self, model: &str, prompt: String) -> Result<String, DiscoveryError> {
@@ -687,7 +527,14 @@ impl Language for Gateway<'_> {
             .complete_with_gateway_metadata(&prepared, &gateway::InternalMetadata::new())
             .await
             .map(|completion| completion.result.content)
-            .map_err(|_| DiscoveryError::Provider("language"))
+            .map_err(|error| match error {
+                lens_analysis::Error::Provider {
+                    status: 429,
+                    retry_after,
+                    ..
+                } => DiscoveryError::RateLimited(retry_after),
+                _ => DiscoveryError::Provider("language"),
+            })
     }
 }
 
@@ -746,41 +593,6 @@ mod tests {
     use super::*;
     use rstest::rstest;
 
-    const TYPED: &str = "Always run the checks\n  before shipping anything. Then fix item 4.";
-
-    #[rstest]
-    #[case::verbatim("Always run the checks before shipping anything.", true)]
-    #[case::reflowed("Always run the   checks\nbefore shipping anything.", true)]
-    #[case::paraphrased("Run every check before you ship anything at all.", false)]
-    #[case::too_short("Always run the checks", false)]
-    #[case::empty("", false)]
-    fn only_passages_the_person_typed_count_as_evidence(#[case] quote: &str, #[case] kept: bool) {
-        assert_eq!(observed(TYPED, quote).is_some(), kept);
-    }
-
-    #[rstest]
-    #[case::complete(
-        "---\nname: release-checklist\ndescription: Use before shipping.\n---\nRun the checks.",
-        Some("Release checklist")
-    )]
-    #[case::quoted_name(
-        "---\nname: \"code_review\"\ndescription: Use on reviews.\n---\nAsk twice.",
-        Some("Code review")
-    )]
-    #[case::no_description("---\nname: release-checklist\n---\nRun the checks.", None)]
-    #[case::no_name("---\ndescription: Use before shipping.\n---\nRun the checks.", None)]
-    #[case::no_steps(
-        "---\nname: release-checklist\ndescription: Use before shipping.\n---\n",
-        None
-    )]
-    #[case::no_front_matter("Run the checks.", None)]
-    fn a_skill_needs_named_front_matter_and_instructions(
-        #[case] reply: &str,
-        #[case] title: Option<&str>,
-    ) {
-        assert_eq!(skill_text(reply).map(|(title, _)| title).as_deref(), title);
-    }
-
     fn running(owner: &str, until: i64, attempts: u32) -> Option<Record> {
         Some(Record::Running {
             owner: owner.into(),
@@ -807,36 +619,5 @@ mod tests {
         #[case] expected: Result<u32, Attempt>,
     ) {
         assert_eq!(next_attempt(record.as_ref(), "me", 100), expected);
-    }
-
-    fn group(axis: usize, size: usize, spread: f32) -> Vec<Vec<f32>> {
-        (0..size)
-            .map(|index| {
-                let mut vector = vec![0.0; 6];
-                vector[axis] = 1.0;
-                vector[(axis + 1 + index % 5) % 6] += spread;
-                vector
-            })
-            .collect()
-    }
-
-    #[rstest]
-    #[case::larger_tight_group(group(0, 6, 0.1), group(3, 9, 0.1), Some(9))]
-    #[case::scattered_group_loses(group(0, 6, 0.1), group(3, 9, 2.0), Some(6))]
-    #[case::too_small(group(0, 4, 0.1), group(3, 4, 0.1), None)]
-    fn the_selected_cluster_is_large_and_cohesive(
-        #[case] first: Vec<Vec<f32>>,
-        #[case] second: Vec<Vec<f32>>,
-        #[case] size: Option<usize>,
-    ) {
-        let labels: Vec<Option<usize>> = std::iter::repeat_n(Some(0), first.len())
-            .chain(std::iter::repeat_n(Some(1), second.len()))
-            .chain([None])
-            .collect();
-        let vectors = [first, second, vec![vec![1.0; 6]]].concat();
-
-        let chosen = selected(&labels, &vectors);
-
-        assert_eq!(chosen.map(|members| members.len()), size);
     }
 }

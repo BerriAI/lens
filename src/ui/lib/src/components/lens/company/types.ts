@@ -62,7 +62,15 @@ export interface Breakdown {
   sample_size?: number;
   rows: { kind: "work" | "model"; name: string; traces: number; responses: number; priced: number; spend: number; latest?: [string, string] }[];
 }
+export type DashboardResponse = Dashboard | { exact: { ready: false }; totals?: null };
+
+export function completedDashboard(response?: DashboardResponse): Dashboard | undefined {
+  if (response?.exact?.ready === false) return undefined;
+  return response?.totals ? response : undefined;
+}
+
 export interface Dashboard {
+  exact?: { ready: true; as_of?: string | null; covered_from?: string | null };
   top_sessions: TopSession[];
   user_teams: Record<string, string[]>;
   totals: Metrics;
@@ -135,8 +143,9 @@ export const defaultConfig: Config = {
 
 export interface DailySkills {
   date: string;
-  status: "unconfigured" | "pending" | "running" | "failed" | "ready";
+  status: "unconfigured" | "unavailable" | "pending" | "running" | "failed" | "ready";
   window: { start: string; end: string };
+  retrying?: boolean;
   eligible_trace_count: number;
   cluster_count: number;
   reason: string | null;
@@ -150,6 +159,6 @@ export interface DailySkills {
       input_tokens: number;
       examples: { trace_ref: string; trace_id: string; instruction: string; input_tokens: number }[];
     };
-    token_estimate: { tokens_per_30_days: number; skill_tokens: number; method: string };
+    token_estimate: { tokens_per_30_days: number; net_tokens_per_30_days?: number; skill_tokens: number; method: string };
   } | null;
 }

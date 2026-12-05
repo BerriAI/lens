@@ -266,6 +266,43 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
 
 #[rstest]
 #[tokio::test]
+async fn a_work_drilldown_includes_an_older_trace_only_with_usage_in_the_period(
+    #[future(awt)] database: Database,
+) {
+    company::initialize(&database.sessions, &SourceReader(database.state.clone()))
+        .await
+        .unwrap();
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let before = format!("{} 23:59:59", day.pred_opt().unwrap());
+    let after = format!("{day} 00:05:00");
+    let newer = "cccccccccccccccccccccccccccccccc";
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &before, 0, json!({})),
+            span(OWNED, "owner", &after, 1, json!({})),
+            span(UNBILLED, "owner", &before, 0, json!({})),
+            span(UNBILLED, "owner", &after, 1, json!({})),
+            span(newer, "owner", &after, 0, json!({})),
+        ],
+    )
+    .await;
+    insert(&database, "spend_logs", &[json!({"request_id":"one","response_id":"one","team_id":"engineering","api_key":"key","user":"owner","trace_id":OWNED,"start_time":after,"model":"example","spend":0.5})]).await;
+    let path =
+        format!("/lens/company/matches?start={day}&end={day}&match=work:Awaiting%20analysis");
+    let (status, result) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        result["data"],
+        json!([{"trace_id":newer,"trace_ref":reference(newer)}, {"trace_id":OWNED,"trace_ref":reference(OWNED)}])
+    );
+    assert_eq!(result["next_cursor"], Value::Null);
+}
+
+#[rstest]
+#[tokio::test]
 async fn company_top_model_uses_attributed_calls_in_the_selected_range(
     #[future(awt)] database: Database,
 ) {
