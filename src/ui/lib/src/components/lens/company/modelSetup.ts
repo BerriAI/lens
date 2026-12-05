@@ -36,9 +36,10 @@ export function requiresModels(tab: string) {
 }
 
 export function missingModels(config: Config, models?: Models) {
+  const verified = models?.status === "loading" || models?.status === "failed" ? undefined : models;
   return modelRoles.filter(
     ({ key, catalog }) =>
-      !config[key] || (models && !models[catalog]?.includes(config[key]!)),
+      !config[key] || (verified && !verified[catalog]?.includes(config[key]!)),
   );
 }
 

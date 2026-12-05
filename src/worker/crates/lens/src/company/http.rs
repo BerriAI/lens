@@ -12,6 +12,7 @@ use axum::{
 use bytes::Bytes;
 use lens_auth::Authentication;
 use lens_contract::auth::{Identity, Role};
+use lens_server::models::ModelCatalog;
 use litellm_storage_clickhouse::{sessions::Sessions, state::Change};
 use moka::future::Cache;
 use serde::Deserialize;
@@ -46,14 +47,60 @@ pub fn models_router(
     let config_auth = auth.clone();
     let config_models = models.clone();
     let (skill_auth, skill_models, skill_worker) = (auth.clone(), models.clone(), worker.clone());
-    Router::new().route("/lens/company/skills", get(move |headers: HeaderMap, Query(query): Query<SkillFilter>| skills(skill_auth.clone(), skill_models.clone(), skill_worker.clone(), headers, query))).route("/lens/company/config",axum::routing::put(move |headers:HeaderMap,Json(input):Json<Save>|save(config_auth.clone(),config_models.clone(),worker.clone(),wake.clone(),headers,input)))
-    .route("/lens/company/models",get(move |headers:HeaderMap|{
-        let auth=auth.clone();let models=models.clone();
-        async move {
-            lens_server::auth::identity(&auth,&headers,&Method::GET).await.map_err(|_|forbidden())?;
-            Ok::<_,Failure>(Json(json!({"decision":models.evaluation().models(),"chat":models.analysis().models(),"embedding":models.embedding_models()})))
-        }
-    }))
+    Router::new()
+        .route(
+            "/lens/company/skills",
+            get(
+                move |headers: HeaderMap, Query(query): Query<SkillFilter>| {
+                    skills(
+                        skill_auth.clone(),
+                        skill_models.clone(),
+                        skill_worker.clone(),
+                        headers,
+                        query,
+                    )
+                },
+            ),
+        )
+        .route(
+            "/lens/company/config",
+            axum::routing::put(move |headers: HeaderMap, Json(input): Json<Save>| {
+                save(
+                    config_auth.clone(),
+                    config_models.clone(),
+                    worker.clone(),
+                    wake.clone(),
+                    headers,
+                    input,
+                )
+            }),
+        )
+        .route(
+            "/lens/company/models",
+            get(move |headers: HeaderMap| {
+                let auth = auth.clone();
+                let models = models.clone();
+                async move {
+                    lens_server::auth::identity(&auth, &headers, &Method::GET)
+                        .await
+                        .map_err(|_| forbidden())?;
+                    let gateway = models.gateway();
+                    let status = if !gateway.configured || gateway.connected {
+                        "ready"
+                    } else if gateway.error.is_some() {
+                        "failed"
+                    } else {
+                        "loading"
+                    };
+                    Ok::<_, Failure>(Json(json!({
+                        "status": status,
+                        "decision": models.evaluation().models(),
+                        "chat": models.analysis().models(),
+                        "embedding": models.embedding_models(),
+                    })))
+                }
+            }),
+        )
 }
 pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) -> Router {
     Router::new()

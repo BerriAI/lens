@@ -110,7 +110,6 @@ impl Application {
             let (base, key) = authentication.settings.connected_model_gateway()?;
             crate::gateway::GatewayConfig::new(&base, key).ok()
         });
-        models.refresh().await;
         let company_wake = crate::wake::Wake::default();
         self.router = self.router.merge(crate::company::models_router(
             self.authentication.clone(),
@@ -119,12 +118,12 @@ impl Application {
             company_wake.clone(),
         ));
         self.company_worker = Some(crate::company::CompanyWorker {
-            wake: company_wake,
+            wake: company_wake.clone(),
             state: state.clone(),
             store: self.authentication.sessions.0.clone(),
             models: models.clone(),
         });
-        tokio::spawn(reconnect(models.clone()));
+        tokio::spawn(reconnect(models.clone(), company_wake));
         self.optimizations.configure(&models)?;
         let signals = crate::signals::SignalsWorker {
             repository: crate::signals::CachedSignals::new(
@@ -287,8 +286,8 @@ impl Application {
     }
 }
 
-async fn reconnect(models: crate::gateway::Models) {
-    let mut delay = GATEWAY_RETRY;
+async fn reconnect(models: crate::gateway::Models, wake: crate::wake::Wake) {
+    let mut delay = std::time::Duration::ZERO;
     let mut waiting = false;
     loop {
         tokio::time::sleep(delay).await;
@@ -299,6 +298,7 @@ async fn reconnect(models: crate::gateway::Models) {
         }
         let status = models.refresh().await;
         if loaded(&status) {
+            wake.notify();
             if waiting {
                 tracing::info!("Lens loaded the gateway models");
             }
@@ -316,7 +316,7 @@ async fn reconnect(models: crate::gateway::Models) {
             );
         }
         waiting = true;
-        delay = (delay * 2).min(GATEWAY_RETRY_LIMIT);
+        delay = (delay * 2).clamp(GATEWAY_RETRY, GATEWAY_RETRY_LIMIT);
     }
 }
 

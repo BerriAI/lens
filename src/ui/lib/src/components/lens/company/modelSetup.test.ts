@@ -55,4 +55,11 @@ describe("gateway model roles", () => {
       }).map((role) => role.key),
     ).toEqual(["embedding_model", "smart_model"]);
   });
+
+  it.each(["loading", "failed"] as const)("keeps saved roles usable while discovery is %s", (status) => {
+    const models = { status, decision: [], chat: [], embedding: [] };
+    const saved = { ...defaultConfig, model: "judge", efficient_model: "fast", smart_model: "author", embedding_model: "vectors" };
+    expect(missingModels(saved, models)).toEqual([]);
+    expect(missingModels({ ...saved, embedding_model: "" }, models).map(role => role.key)).toEqual(["embedding_model"]);
+  });
 });

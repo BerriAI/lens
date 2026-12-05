@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { ChevronRight, Plus } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
@@ -38,7 +39,7 @@ export function ModelSetup({
   close: () => void;
   demo: boolean;
   canManage: boolean;
-  refresh: () => void;
+  refresh: () => Promise<void>;
   sampleLimit?: number;
   catalogState: "loading" | "failed" | "ready";
 }) {
@@ -46,6 +47,7 @@ export function ModelSetup({
   const [overrides, setOverrides] = useState<Partial<ModelSelection>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const reload = useMutation({ mutationFn: refresh });
   const selection = (key: ModelRole, choices: string[]) => {
     const value = overrides[key] ?? config[key];
     return value && choices.includes(value) ? value : recommendedModel(key, choices);
@@ -106,7 +108,12 @@ export function ModelSetup({
                 {!demo && catalogState === "ready" && !fields.some((field) => field.choices.length) && (
                   <><GatewayConnection />{GatewaySetup && <details><summary>Set up your gateway</summary><GatewaySetup /></details>}</>
                 )}
-                {catalogState !== "loading" && <Button variant="outline" size="sm" onClick={refresh}>Refresh models</Button>}
+                {!demo && catalogState !== "loading" && (catalogState === "failed" || fields.some(field => field.choices.length > 0)) && (
+                  <Button variant="outline" size="sm" disabled={reload.isPending} onClick={() => reload.mutate()}>
+                    {reload.isPending ? "Refreshing…" : "Refresh models"}
+                  </Button>
+                )}
+                {reload.isError && <p role="alert">Could not refresh the gateway models. Try again.</p>}
               </div>
             )}
             <p className="text-xs text-muted-foreground">

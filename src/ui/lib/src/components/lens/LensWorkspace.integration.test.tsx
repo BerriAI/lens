@@ -2016,6 +2016,31 @@ it("keeps signal rules and model settings usable when the usage query fails", as
   expect(screen.getByRole("combobox", { name: "Decision model" })).toHaveTextContent("Example");
 });
 
+it("picks up a newly added gateway embedding model from the setup dialog", async () => {
+  const user = userEvent.setup();
+  let refreshed = false;
+  network.mockImplementation(async (input, init) => {
+    const { path, method } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience") return Response.json({ mode: "unconfigured", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: defaultConfig, sample_limit: 3 });
+    if (path === "/lens/admin/gateway/refresh" && method === "POST") {
+      refreshed = true;
+      return Response.json({ configured: true, connected: true });
+    }
+    if (path === "/lens/company/models") return Response.json({
+      status: "ready", decision: ["judge"], chat: ["gpt-7-luna", "gpt-7-astra"], embedding: refreshed ? ["vectors"] : [],
+    });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  await user.click(await screen.findByRole("button", { name: "Set up models" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("combobox", { name: "Embedding model" })).toBeDisabled();
+  await user.click(dialog.getByRole("button", { name: "Refresh models" }));
+  await waitFor(() => expect(dialog.getByRole("combobox", { name: "Embedding model" })).toHaveTextContent("vectors"));
+  expect(dialog.getByRole("button", { name: "Save and analyze recent work" })).toBeEnabled();
+});
+
 it("finds a team's skill for the selected day while usage totals are unavailable", async () => {
   const user = userEvent.setup();
   const date = "2024-04-03";

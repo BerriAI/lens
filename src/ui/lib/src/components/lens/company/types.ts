@@ -9,6 +9,7 @@ export interface Experience {
   name: string;
 }
 export interface Models {
+  status?: "loading" | "failed" | "ready";
   embedding: string[];
   decision: string[];
   chat: string[];

@@ -10,7 +10,7 @@ import { LensSidebar } from "../LensSidebar";
 import { GatewayFrameNavigation } from "../GatewayFrameNavigation";
 import { LensPageActionsContext } from "../ui/LensPageHeader";
 import { useLensRoute, LENS_TABS, type LensTab } from "../route";
-import { useLensAccessToken } from "../data/LensServices";
+import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { useTracesApi, TracesApiContext } from "../traces/api";
 import { useOpenTraceRouting } from "../traces/routing";
 import AgentTracesPage from "../traces/list/AgentTracesPage";
@@ -54,6 +54,7 @@ export function CompanyWorkspace({
   toggle: ReactNode;
 }) {
   const token = useLensAccessToken();
+  const api = useLensApi();
   const host = useLensHost();
   const route = useLensRoute();
   const trace = useOpenTraceRouting();
@@ -129,7 +130,7 @@ export function CompanyWorkspace({
     enabled: !route.demo,
     retry: false,
     queryFn: ({ signal }) => apiClient.get<Models>("/lens/company/models", { accessToken: token, signal, timeoutMs: 15_000 }),
-    refetchInterval: modelDialog ? 5000 : 60000,
+    refetchInterval: (q) => modelDialog || q.state.data?.status === "loading" ? 5000 : 60000,
   });
   const savedConfig = route.demo
     ? demoStatus === "off"
@@ -500,13 +501,16 @@ export function CompanyWorkspace({
                       <ModelSetup
                         config={conf}
                         models={catalog ?? noModels}
-                        catalogState={catalog ? "ready" : models.isError ? "failed" : "loading"}
+                        catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
                         sampleLimit={!recentSample?.size ? liveConfig.data?.sample_limit : undefined}
                         save={save}
                         demo={route.demo}
                         canManage={experience.can_manage}
                         close={() => setModelDialog(false)}
-                        refresh={() => void models.refetch()}
+                        refresh={async () => {
+                          await api.refreshGateway();
+                          await models.refetch({ throwOnError: true });
+                        }}
                       />
                     )}
                   </>
