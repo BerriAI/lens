@@ -16,6 +16,7 @@ WITH captures AS (
           WHERE start_time >= toDateTime({start:String},'UTC') AND start_time < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
             AND (empty({team:String}) OR team_id={team:String}) AND (empty({user:String}) OR user={user:String})
             AND NOT arrayExists(x -> startsWith(x,'litellm-lens'),request_tags)
+            /*SPEND_FILTER*/
 ), linked_spend AS (
     SELECT l.*, coalesce(nullIf(c.ref,''),nullIf(k.linked_ref,''),'') AS ref
     FROM scoped_spend AS l

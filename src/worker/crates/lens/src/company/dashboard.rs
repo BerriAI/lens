@@ -395,6 +395,17 @@ pub(super) async fn matches(
     params.insert("key".into(), Parameter::Text(key.into()));
     params.insert("limit".into(), Parameter::Unsigned(MATCH_PAGE + 1));
     params.insert("offset".into(), Parameter::Unsigned(offset));
+    if kind == "model" {
+        let sql = concat!(
+            include_str!("usage_sources.sql"),
+            include_str!("model_matches.sql")
+        )
+        .replace("/*SPEND_FILTER*/", include_str!("model_spend_keys.sql"));
+        return Ok(match_page(
+            rows::<Match>(state, &sql, &params).await?,
+            offset,
+        ));
+    }
     params.insert(
         "modeled".into(),
         Parameter::Unsigned(u64::from(!config.model.is_empty())),

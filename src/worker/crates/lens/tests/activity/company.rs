@@ -266,6 +266,67 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
 
 #[rstest]
 #[tokio::test]
+async fn model_drilldown_uses_corrected_billing_then_falls_back_to_unbilled_traces(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let at = format!("{day} 12:00:00");
+    let linked = "cccccccccccccccccccccccccccccccc";
+    let captured = |id, model, response| {
+        span(
+            id,
+            "owner",
+            &at,
+            1,
+            json!({
+                "SpanAttributes":{"gen_ai.operation.name":"chat","gen_ai.request.model":model,"gen_ai.response.id":response}
+            }),
+        )
+    };
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            captured(OWNED, "wanted", "corrected-response"),
+            captured(UNBILLED, "wanted", "no-bill"),
+            captured(linked, "different", "linked-response"),
+        ],
+    )
+    .await;
+    let bill = |request, response, trace_id, model, second| {
+        json!({
+            "request_id":request, "response_id":response, "trace_id":trace_id, "team_id":"engineering",
+            "api_key":"key","user":"owner","start_time":at,"end_time":format!("{day} 12:00:{second:02}"),"model":model
+        })
+    };
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            bill("corrected", "corrected-response", OWNED, "wanted", 1),
+            bill("corrected", "corrected-response", OWNED, "different", 2),
+            bill("linked", "linked-response", "", "wanted", 1),
+        ],
+    )
+    .await;
+    let path =
+        format!("/lens/company/matches?start={day}&end={day}&match=model:wanted&scope=user:owner");
+    let (status, page) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    let mut ids: Vec<_> = page["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["trace_id"].as_str().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [UNBILLED, linked]);
+    assert_eq!(page["next_cursor"], Value::Null);
+}
+
+#[rstest]
+#[tokio::test]
 async fn a_work_drilldown_includes_an_older_trace_only_with_usage_in_the_period(
     #[future(awt)] database: Database,
 ) {
