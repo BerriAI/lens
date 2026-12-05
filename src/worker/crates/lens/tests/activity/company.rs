@@ -18,7 +18,7 @@ fn reference(trace: &str) -> String {
         .collect()
 }
 
-fn span(trace: &str, user: &str, at: &str, id: u8, extra: Value) -> Value {
+pub(super) fn span(trace: &str, user: &str, at: &str, id: u8, extra: Value) -> Value {
     let mut row = json!({
         "Timestamp": at, "TraceId": trace, "SpanId": format!("{id:016x}"),
         "ParentSpanId": if id == 0 { String::new() } else { format!("{:016x}", 0) },
@@ -31,7 +31,7 @@ fn span(trace: &str, user: &str, at: &str, id: u8, extra: Value) -> Value {
     row
 }
 
-async fn insert(database: &Database, table: &str, rows: &[Value]) {
+pub(super) async fn insert(database: &Database, table: &str, rows: &[Value]) {
     let storage = &database.state.storage;
     let body: Vec<String> = rows.iter().map(Value::to_string).collect();
     execute_statement(
@@ -65,7 +65,7 @@ async fn analyzed(database: &Database) -> Vec<Value> {
         .clone()
 }
 
-async fn read(server: &Server, credential: &str, path: &str) -> (u16, Value) {
+pub(super) async fn read(server: &Server, credential: &str, path: &str) -> (u16, Value) {
     let response = server
         .client
         .get(server.url.join(path).unwrap())

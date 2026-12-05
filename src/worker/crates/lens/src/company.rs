@@ -1,6 +1,7 @@
 pub(crate) mod analysis;
 mod dashboard;
 mod http;
+pub mod skills;
 
 pub use analysis::CompanyWorker;
 pub(crate) use http::analysis_policy;
