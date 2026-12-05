@@ -27,7 +27,7 @@ it("shows the exact model with the most calls for the work type in the selected 
   const entries = [
     entry("standard-1", day, standard, 1, 100),
     entry("standard-2", day + 1, standard, 1, 100),
-    entry("fast-1", day + 2, fast, 3, 1),
+    { ...entry("fast-1", day + 2, fast, 3, 1), effort: "high", serviceTier: "priority" },
     entry("standard-3", nextDay, standard, 1, 100),
   ];
   const chart = (start: number, end: number) => (
@@ -51,7 +51,7 @@ it("shows the exact model with the most calls for the work type in the selected 
 
   const { rerender } = render(chart(day, nextDay));
   expect(screen.getByRole("columnheader", { name: "Most used model" })).toBeInTheDocument();
-  expect(within(screen.getByRole("row", { name: /Debugging/ })).getByRole("cell", { name: fast }))
+  expect(within(screen.getByRole("row", { name: /Debugging/ })).getByRole("cell", { name: fast + " · high · priority" }))
     .toBeInTheDocument();
 
   rerender(chart(nextDay, nextDay + 86_400_000));
