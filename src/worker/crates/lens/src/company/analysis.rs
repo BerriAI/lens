@@ -145,6 +145,38 @@ pub(super) async fn model_status(
     })
 }
 
+pub(super) async fn lead(
+    store: &ClickHouseState,
+    key: &str,
+    owner: &str,
+    held: Option<Snapshot>,
+) -> Result<Option<Snapshot>, Error> {
+    let now = Utc::now().timestamp_millis();
+    if let Some(lease) = held
+        && lease.value["until"].as_i64().unwrap_or(0) - now > LEASE_MS / 2
+        && store.read(key).await?.head == lease.head
+    {
+        return Ok(Some(lease));
+    }
+    let previous = store.read(key).await?;
+    if !claimable(&previous.value, owner, now) {
+        return Ok(None);
+    }
+    let value = json!({"owner":owner,"until":now+LEASE_MS});
+    match store
+        .commit(vec![Change {
+            previous,
+            value: value.clone(),
+        }])
+        .await
+    {
+        Err(litellm_storage_clickhouse::Error::StateConflict) => return Ok(None),
+        outcome => outcome?,
+    }
+    let snapshot = store.read(key).await?;
+    Ok((snapshot.value == value).then_some(snapshot))
+}
+
 #[derive(Default)]
 struct Progress {
     parallel: usize,

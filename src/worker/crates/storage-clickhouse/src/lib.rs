@@ -135,6 +135,17 @@ impl Connection {
         connection
     }
 
+    pub fn for_rollup(&self) -> Self {
+        let mut connection = self.clone();
+        if !self.restricted_reader && !self.url.query_pairs().any(|(key, _)| key == "max_threads") {
+            connection
+                .url
+                .query_pairs_mut()
+                .append_pair("max_threads", "2");
+        }
+        connection
+    }
+
     pub fn url(&self) -> &Url {
         &self.url
     }
