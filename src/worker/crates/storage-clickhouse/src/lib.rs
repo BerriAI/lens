@@ -118,6 +118,23 @@ impl Connection {
         Ok(connection)
     }
 
+    pub fn for_aggregation(&self) -> Self {
+        let mut connection = self.clone();
+        if !self.restricted_reader {
+            for (name, value) in [
+                ("max_threads", "1"),
+                ("max_block_size", "4096"),
+                ("max_bytes_before_external_group_by", "16777216"),
+                ("max_bytes_before_external_sort", "16777216"),
+            ] {
+                if !self.url.query_pairs().any(|(key, _)| key == name) {
+                    connection.url.query_pairs_mut().append_pair(name, value);
+                }
+            }
+        }
+        connection
+    }
+
     pub fn url(&self) -> &Url {
         &self.url
     }

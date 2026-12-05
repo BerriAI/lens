@@ -156,6 +156,7 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
 
     let worker = tokio::spawn(
         company::CompanyWorker {
+            wake: Default::default(),
             state: database.state.clone(),
             store: database.sessions.clone(),
             models: Models::new(Vec::new(), Vec::new(), None, None).unwrap(),
@@ -212,6 +213,31 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         team_id: Some("engineering".into()),
         ..Default::default()
     });
+    let overview = format!("/lens/company/dashboard?{range}&work_models=false");
+    let (status, lighter) = read(&server, ADMIN, &overview).await;
+    assert_eq!(status, 200);
+    let mut expected = usage.clone();
+    expected["work_top_models"] = json!({});
+    assert_eq!(lighter, expected);
+    let work_models = format!("/lens/company/work-models?{range}");
+    assert_eq!(
+        read(&server, ADMIN, &work_models).await,
+        (200, usage["work_top_models"].clone())
+    );
+    let breakdown = format!("/lens/company/breakdown?{range}");
+    let own_models = json!({"rows":[{
+        "kind":"model","name":"example-small","traces":0,"responses":1,"priced":1,"spend":1
+    }]});
+    assert_eq!(
+        read(&server, &colleague, &breakdown).await,
+        (200, own_models)
+    );
+    assert_eq!(
+        read(&server, &colleague, &format!("{breakdown}&scope=all"))
+            .await
+            .0,
+        403
+    );
     let matches = format!("/lens/company/matches?{range}&match=signal:tool-errors");
     assert_eq!(
         read(&server, ADMIN, &matches).await,
@@ -378,4 +404,123 @@ async fn company_reads_reject_invalid_requests(
 ) {
     let server = database.serve(false).await;
     assert_eq!(read(&server, ADMIN, path).await.0, expected);
+}
+
+#[rstest]
+#[tokio::test]
+async fn provider_cooldown_survives_restart_and_preserves_finished_work(
+    #[future(awt)] database: Database,
+) {
+    use lens_decisions::{Deployment, Provider, Secret};
+    use litellm_storage_clickhouse::state::Change;
+    use std::sync::{Arc, Mutex};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
+
+    let server = database.serve(false).await;
+    let provider = MockServer::start().await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    Mock::given(method("POST"))
+        .respond_with(move |_: &Request| {
+            let mut times = observed.lock().unwrap();
+            times.push(std::time::Instant::now());
+            if times.len() == 2 {
+                ResponseTemplate::new(429).insert_header("Retry-After", "2")
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({"answers":{
+                    "work":{"type":"choice","choice":"Debugging","confidence":1.0},
+                    "routine":{"type":"noul","noul":0.2},"offline":{"type":"noul","noul":0.1}
+                }}))
+            }
+        })
+        .mount(&provider)
+        .await;
+    let models = Models::new(
+        vec![],
+        vec![Deployment {
+            name: "judge".into(),
+            model: "typesafe/jev-latest".into(),
+            provider: Provider::Typesafe,
+            max_input_tokens: None,
+            api_base: Some(provider.uri().parse().unwrap()),
+            api_key: Some(Secret::new("synthetic-test-key")),
+        }],
+        None,
+        None,
+    )
+    .unwrap();
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let at = format!("{day} 12:00:00");
+    let traces: Vec<_> = (1..=5)
+        .map(|n| {
+            span(
+                &format!("{n:032x}"),
+                "owner",
+                &at,
+                0,
+                json!({"Input":"Inspect the failing tests"}),
+            )
+        })
+        .collect();
+    insert(&database, "otel_traces", &traces).await;
+    database
+        .sessions
+        .commit(vec![
+            Change {
+                previous: database.sessions.read(company::POLICY).await.unwrap(),
+                value: json!({"mode":"company","company_since_ms":0}),
+            },
+            Change {
+                previous: database.sessions.read("company/config").await.unwrap(),
+                value: json!({"model":"judge","categories":["Debugging"],"signals":[]}),
+            },
+        ])
+        .await
+        .unwrap();
+    let service = company::CompanyWorker {
+        wake: Default::default(),
+        models,
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+    };
+    let first = tokio::spawn(service.clone().serve());
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let (_, config) = read(&server, ADMIN, "/lens/company/config").await;
+            if config["analysis_pause"]["reason"] == "rate_limited" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap();
+    first.abort();
+    let _ = first.await;
+    let (_, summary) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/company/breakdown?start={day}&end={day}"),
+    )
+    .await;
+    assert_eq!(summary["rows"][0]["traces"], 2);
+    assert_eq!(summary["rows"][0]["name"], "Debugging");
+    let replacement = tokio::spawn(service.serve());
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if analyzed(&database).await.len() == 5 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    replacement.abort();
+    let _ = replacement.await;
+    let (_, config) = read(&server, ADMIN, "/lens/company/config").await;
+    assert!(config["analysis_pause"].is_null());
+    let times = calls.lock().unwrap();
+    assert_eq!(times.len(), 6);
+    assert!(times[3].duration_since(times[1]) >= Duration::from_secs(2));
 }

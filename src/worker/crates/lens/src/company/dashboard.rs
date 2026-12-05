@@ -1,4 +1,4 @@
-use super::analysis::rows;
+use super::analysis::{read_rows, rows};
 use crate::{Error, State};
 use litellm_storage_clickhouse::Parameter;
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Facet {
     dim: String,
     label: String,
@@ -23,7 +23,7 @@ struct Facet {
     savings: f64,
     metadata_savings: f64,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Metrics {
     spend: f64,
     input: u64,
@@ -32,6 +32,26 @@ struct Metrics {
     calls: u64,
     priced: u64,
     sessions: u64,
+}
+impl std::ops::AddAssign for Metrics {
+    fn add_assign(&mut self, other: Self) {
+        self.spend += other.spend;
+        self.input += other.input;
+        self.output += other.output;
+        self.cached += other.cached;
+        self.calls += other.calls;
+        self.priced += other.priced;
+        self.sessions += other.sessions;
+    }
+}
+
+#[derive(Deserialize)]
+struct GatewayFacet {
+    dim: String,
+    label: String,
+    #[serde(flatten)]
+    metrics: Metrics,
+    teams: Vec<String>,
 }
 #[derive(Deserialize)]
 struct Top {
@@ -193,21 +213,34 @@ fn scored_sql(config: &super::Config, tail: &str) -> String {
         include_str!("usage.sql").replace("/*FLAGS*/", &flags_sql(config))
     )
 }
-pub(super) async fn read(
+pub(super) async fn breakdown(
     state: &State,
     window: &Window<'_>,
     config: &super::Config,
 ) -> Result<Value, Error> {
-    let params = scored_params(state, window, config).await?;
-    let summary = scored_sql(config, include_str!("summary.sql"));
-    let top = scored_sql(config, include_str!("top.sql"));
-    let facets = rows::<Facet>(state, &summary, &params).await?;
-    let top = rows::<Top>(state, &top, &params).await?;
+    let sql = concat!(
+        include_str!("usage_sources.sql"),
+        include_str!("breakdown.sql")
+    );
+    let params = window_params(window, config);
+    Ok(json!({"rows": rows::<Value>(state, sql, &params).await?}))
+}
+
+pub(super) async fn work_models(
+    state: &State,
+    window: &Window<'_>,
+    config: &super::Config,
+) -> Result<Value, Error> {
+    let mut params = window_params(window, config);
+    params.insert(
+        "modeled".into(),
+        Parameter::Unsigned(u64::from(!config.model.is_empty())),
+    );
     let work_models = concat!(
         include_str!("usage_sources.sql"),
         include_str!("work_models.sql")
     );
-    let work_top_models: BTreeMap<_, _> = rows::<WorkModel>(state, work_models, &params)
+    let models: BTreeMap<_, _> = rows::<WorkModel>(state, work_models, &params)
         .await?
         .into_iter()
         .map(|row| {
@@ -220,14 +253,52 @@ pub(super) async fn read(
             (row.work, label)
         })
         .collect();
+    Ok(json!(models))
+}
+pub(super) async fn read(
+    state: &State,
+    window: &Window<'_>,
+    config: &super::Config,
+    include_work_models: bool,
+) -> Result<Value, Error> {
+    let params = scored_params(state, window, config).await?;
+    let summary = scored_sql(config, include_str!("summary.sql"));
+    let top = scored_sql(config, include_str!("top.sql"));
+    let reader = state.storage.config.storage().reader().for_aggregation();
+    let captured = read_rows::<Facet>(state, &reader, &summary, &params).await?;
+    let mut facets: BTreeMap<_, _> = captured
+        .into_iter()
+        .map(|row| ((row.dim.clone(), row.label.clone()), row))
+        .collect();
+    let gateway = concat!(
+        include_str!("usage_sources.sql"),
+        include_str!("gateway_summary.sql")
+    );
+    for group in read_rows::<GatewayFacet>(state, &reader, gateway, &params).await? {
+        let facet = facets
+            .entry((group.dim.clone(), group.label.clone()))
+            .or_insert_with(|| Facet {
+                dim: group.dim,
+                label: group.label,
+                ..Default::default()
+            });
+        facet.metrics += group.metrics;
+        facet.teams.extend(group.teams);
+    }
+    let top = rows::<Top>(state, &top, &params).await?;
+    let work_top_models = if include_work_models {
+        work_models(state, window, config).await?
+    } else {
+        json!({})
+    };
     let mut totals =
         json!({"spend":0.0,"input":0,"output":0,"cached":0,"calls":0,"priced":0,"sessions":0});
-    let mut groups: BTreeMap<String, BTreeMap<String, Metrics>> = BTreeMap::new();
+    let mut groups: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     let mut opportunities = BTreeMap::new();
     let mut signals = BTreeMap::new();
     let mut user_teams = BTreeMap::new();
     let (mut updated, mut savings, mut metadata_savings) = (0, 0., 0.);
-    for facet in facets {
+    for facet in facets.into_values() {
         match facet.dim.as_str() {
             "totals" => {
                 updated = facet.updated;
@@ -255,12 +326,15 @@ pub(super) async fn read(
                 {
                     let mut teams = facet.teams;
                     teams.sort_unstable();
+                    teams.dedup();
                     user_teams.insert(facet.label.clone(), teams);
                 }
+                let mut metrics = json!(facet.metrics);
+                metrics["traces"] = json!(facet.traces);
                 groups
                     .entry(facet.dim)
                     .or_default()
-                    .insert(facet.label, facet.metrics);
+                    .insert(facet.label, metrics);
             }
         }
     }

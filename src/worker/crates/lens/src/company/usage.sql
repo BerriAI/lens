@@ -1,8 +1,7 @@
 , ledger AS (
     SELECT l.team_id AS team,l.user AS user, toString(toDate(l.start_time,'UTC')) AS day,
            coalesce(nullIf(l.model,''),l.model_group) AS model,
-           l.ref AS ref,
-           if(ref!='', ref, hex(SHA256(toJSONString(tuple(l.team_id,l.api_key,l.user,coalesce(nullIf(l.session_id,''),l.request_id)))))) AS session,
+           l.ref AS ref, l.ref AS session,
            count() AS calls, count(l.spend) AS priced, sum(ifNull(l.spend,0)) AS spend,
            sum(l.prompt_tokens) AS input, sum(l.completion_tokens) AS output, sum(l.cache_read_tokens) AS cached,
            sumIf(ifNull(l.spend,0),l.status='failure') AS failed_cost,
@@ -10,6 +9,7 @@
            sum(greatest(toInt64(least(h.InputHints[l.response_id][2],l.prompt_tokens))-l.cache_read_tokens,0)) AS page_candidate
     FROM linked_spend l
     LEFT JOIN (SELECT TraceRef,InputHints FROM lens_company_work FINAL) h ON l.ref=h.TraceRef
+    WHERE notEmpty(l.ref)
     GROUP BY team,user,day,model,ref,session
 ), combined AS (
     SELECT *, 1 AS billed FROM ledger

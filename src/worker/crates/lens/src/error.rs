@@ -136,6 +136,8 @@ pub enum Error {
     #[error(transparent)]
     Evaluation(#[from] lens_decisions::Error),
     #[error(transparent)]
+    Decision(#[from] lens_signals::DecisionsError),
+    #[error(transparent)]
     Authentication(#[from] lens_auth::Error),
     #[error("Lens ingestion credential storage failed")]
     Ingestion(#[from] lens_auth::IngestionError),

@@ -188,6 +188,8 @@ impl Default for Config {
     }
 }
 const CONFIG: &str = "company/config";
+const RECENT_SAMPLE: &str = "company/recent-sample";
+const SAMPLE_SIZE: usize = 12;
 async fn configuration(store: &ClickHouseState) -> Result<(u64, Config), crate::Error> {
     let snapshot = store.read(CONFIG).await?;
     let config = if snapshot.value.is_null() {

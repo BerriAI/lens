@@ -118,7 +118,7 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
           (await sessionApi.get("/auth/session", {
             cache: "no-store",
             accessToken: auth?.accessToken,
-            signal,
+            signal, timeoutMs: 15_000,
           })),
       );
     },
@@ -211,7 +211,7 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
   );
 }
 
-function OpeningLens() {
+export function OpeningLens() {
   return (
     <p role="status" className="p-8 text-sm text-muted-foreground">
       Opening Lens…

@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { useLensHost } from "../../../host/LensHost";
 import { defaultConfig } from "./types";
 import type { CompanySignal, Config, Field, Models } from "./types";
-export type Save = (config: Config) => Promise<void>;
+export type Save = (config: Config, analyzeRecent?: boolean) => Promise<void>;
 const fieldLabels: Record<Field, string> = {
   tool_errors: "Step errors",
   tool_calls: "Tool calls",
@@ -28,6 +28,8 @@ export function ModelSetup({
   demo,
   canManage,
   refresh,
+  sampleLimit,
+  catalogState,
 }: {
   config: Config;
   models: Models;
@@ -36,9 +38,11 @@ export function ModelSetup({
   demo: boolean;
   canManage: boolean;
   refresh: () => void;
+  sampleLimit?: number;
+  catalogState: "loading" | "failed" | "ready";
 }) {
-  const choices = [...new Set([...models.decision, ...models.chat])];
-  const recommended = choices.find((m) => /luna|haiku|mini|nano|flash/i.test(m)) ?? models.decision[0];
+  const choices = models.chat.includes(config.model) ? [...models.decision, config.model] : models.decision;
+  const recommended = choices[0];
   const { GatewaySetup } = useLensHost();
   const [selected, setModel] = useState(config.model);
   const model = choices.includes(selected) ? selected : (recommended ?? "");
@@ -50,15 +54,15 @@ export function ModelSetup({
         <DialogHeader>
           <DialogTitle>Configure analysis models</DialogTitle>
           <DialogDescription>
-            Choose a lightweight model for work categories, decision signals, and savings recommendations.
+            Choose a gateway decision model to classify work and answer questions about each trace.
           </DialogDescription>
         </DialogHeader>
         {canManage ? (
           <>
-            {!demo && (
+            {!demo && !choices.length && catalogState === "ready" && (
               <>
                 <GatewayConnection />
-                {choices.length === 0 && GatewaySetup && (
+                {GatewaySetup && (
                   <details className="text-sm">
                     <summary className="cursor-pointer font-medium">Set up your gateway</summary>
                     <GatewaySetup />
@@ -82,12 +86,13 @@ export function ModelSetup({
               </Select>
             </label>
             <p className="text-xs text-muted-foreground">
-              {recommended ? "Recommended on your gateway: " + recommended + ". " : ""}A lightweight decision
-              model or chat model such as GPT Luna or Claude Haiku is enough.
+              {sampleLimit
+                ? `Lens will use this model for up to ${sampleLimit} recent completed sessions and for new work. These calls are billed through your gateway.`
+                : "Lens uses this model to categorize completed sessions. Calls are billed through your gateway."}
             </p>
             {!choices.length && (
               <div className="space-y-2 text-sm">
-                Connect a model on your LiteLLM gateway, then refresh the available models.{" "}
+                {catalogState === "loading" ? "Loading gateway models…" : catalogState === "failed" ? "Could not load gateway models." : "Add a decision model to your LiteLLM gateway, then refresh this list."}{" "}
                 <Button variant="outline" size="sm" onClick={refresh}>
                   Refresh models
                 </Button>
@@ -99,7 +104,7 @@ export function ModelSetup({
                 onClick={async () => {
                   setBusy(true);
                   try {
-                    await save({ ...config, model });
+                    await save({ ...config, model }, !!sampleLimit);
                     close();
                   } catch (e) {
                     setError((e as Error).message);
@@ -108,7 +113,7 @@ export function ModelSetup({
                   }
                 }}
               >
-                Save model
+                {busy ? "Saving…" : sampleLimit ? "Save and analyze recent work" : "Save model"}
               </Button>
             </div>
           </>
@@ -196,13 +201,17 @@ export function Categories({ config, save, close }: { config: Config; save: Save
 export function Signals({
   config,
   counts,
+  analyzed,
+  openSetup,
   save,
   manage,
   demo,
   openTraces,
 }: {
   config: Config;
-  counts: Record<string, number>;
+  counts?: Record<string, number>;
+  analyzed?: number;
+  openSetup: () => void;
   save: Save;
   manage: boolean;
   demo: boolean;
@@ -257,7 +266,14 @@ export function Signals({
           </div>
         )}
       </div>
-      <div className="divide-y rounded-lg border">
+      {config.signals.some((signal) => signal.kind === "decision") && !config.model && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <p>Connect a decision model to start evaluating these questions.</p>
+          {manage && <Button variant="outline" size="sm" onClick={openSetup}>Configure analysis model</Button>}
+        </div>
+      )}
+      {config.signals.length === 0 && <p className="text-sm text-muted-foreground">No trace signals configured.</p>}
+      <div className={config.signals.length ? "divide-y rounded-lg border" : undefined}>
         {config.signals.map((s) => (
           <div className="flex items-center gap-3 px-4 py-3" key={s.id}>
             <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(s)}>
@@ -269,9 +285,15 @@ export function Signals({
               </span>
             </button>
             <span className="text-xs text-muted-foreground">
-              {(counts[s.id] ?? 0).toLocaleString()} {counts[s.id] === 1 ? "match" : "matches"}
+              {s.kind === "decision" && !config.model
+                ? "Model required"
+                : !counts
+                  ? "Count unavailable"
+                  : s.kind === "decision" && analyzed !== undefined
+                    ? analyzed === 0 ? "No analyzed traces" : `${(counts[s.id] ?? 0).toLocaleString()} of ${analyzed.toLocaleString()} analyzed traces`
+                    : `${(counts[s.id] ?? 0).toLocaleString()} ${counts[s.id] === 1 ? "match" : "matches"}`}
             </span>
-            <Button variant="ghost" size="sm" onClick={() => openTraces(s.id)}>
+            <Button variant="ghost" size="sm" disabled={!counts?.[s.id]} onClick={() => openTraces(s.id)}>
               View traces <ChevronRight />
             </Button>
           </div>

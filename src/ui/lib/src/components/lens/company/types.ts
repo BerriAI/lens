@@ -24,6 +24,9 @@ export interface Config {
   model: string;
 }
 export interface Configuration {
+  analysis_pause?: { reason: "rate_limited" | "unavailable"; retry_at: string } | null;
+  recent_sample?: { size: number; processed: number } | null;
+  sample_limit?: number;
   revision: number;
   config: Config;
 }
@@ -51,11 +54,14 @@ export interface TopSession {
   work: string;
   metrics: Metrics;
 }
+export interface Breakdown {
+  rows: { kind: "work" | "model"; name: string; traces: number; responses: number; priced: number; spend: number }[];
+}
 export interface Dashboard {
   top_sessions: TopSession[];
   user_teams: Record<string, string[]>;
   totals: Metrics;
-  groups: Partial<Record<Dimension, Record<string, Metrics>>>;
+  groups: Partial<Record<Dimension, Record<string, Metrics & { traces?: number }>>>;
   work_top_models: Record<string, string>;
   opportunities: Record<string, Opportunity>;
   signals: Record<string, number>;

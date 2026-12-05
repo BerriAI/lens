@@ -10,6 +10,17 @@ afterEach(() => {
 });
 
 describe("Lens session requests", () => {
+  it("lets an interrupted session read be retried after its deadline", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce((_input, init) => new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true }),
+      ))
+      .mockResolvedValueOnce(Response.json({ user_role: "proxy_admin" }));
+    const api = createApiClient({ getBaseUrl: () => "https://lens.example", fetchImpl: fetcher });
+    await expect(api.get("/auth/session", { timeoutMs: 1 })).rejects.toMatchObject({ name: "AbortError" });
+    await expect(api.get("/auth/session", { timeoutMs: 1000 })).resolves.toEqual({ user_role: "proxy_admin" });
+  });
+
   it.each(["", "explicit-bearer"])("preserves an explicitly selected legacy token %j", async (accessToken) => {
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       const request = new Request(input, init);

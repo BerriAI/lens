@@ -46,10 +46,11 @@ export function ExperienceBoundary({
     queryKey: key,
     enabled: !route.demo,
     retry: false,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
         return await apiClient.get<Experience>("/lens/workspace/experience", {
           accessToken: token,
+          signal, timeoutMs: 15_000,
         });
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) return null;

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithProviders, testQueryClient } from "../../../tests/test-utils";
 import { readRequest, requestPath } from "../../../tests/lens-test-utils";
 import { LensWorkspace } from "./LensWorkspace";
+import { defaultConfig } from "./company/types";
 import { lensKeys } from "./data/queries";
 import { createLensDemoData } from "./data/demo/fixtures";
 import { LensHostProvider } from "../../host/LensHost";
@@ -1989,6 +1990,31 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
   }
 });
 
+it("keeps signal rules and model settings usable when the usage query fails", async () => {
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true, user_id: "example", name: "Example" });
+    if (path === "/lens/company/breakdown") return Response.json({ rows: [{
+      kind: "model", name: "Measured model", traces: 0, responses: 127, priced: 127, spend: 42,
+    }] });
+    if (path === "/lens/company/dashboard") return Response.json({}, { status: 503 });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: { ...defaultConfig, model: "Example" } });
+    if (path === "/lens/company/models") return Response.json({ decision: ["Example"], chat: ["Lightweight chat"] });
+    return defaultResponse(path, true);
+  });
+  const user = userEvent.setup();
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  expect(await screen.findByText("Company usage could not be loaded for this date range.")).toBeVisible();
+  expect(await screen.findByRole("row", { name: "Measured model 127 $42.00" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Signals" }));
+  expect(await screen.findByRole("button", { name: "Add signal" })).toBeVisible();
+  expect(screen.getAllByText("Count unavailable")).toHaveLength(defaultConfig.signals.length);
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  await user.click(await screen.findByRole("button", { name: "Configure models" }));
+  expect(screen.getByRole("combobox", { name: "Decision model" })).toHaveTextContent("Example");
+});
+
 it("keeps company demo browsing local while selecting a team, date range, and lightweight model", async () => {
   const user = userEvent.setup();
   const onUrlUpdate = vi.fn();
@@ -2016,29 +2042,23 @@ it("keeps company demo browsing local while selecting a team, date range, and li
   const start = screen.getByLabelText("Start date") as HTMLInputElement;
   const end = screen.getByLabelText("End date") as HTMLInputElement;
   expect((Date.parse(end.value) - Date.parse(start.value)) / 86400000 + 1).toBe(
-    30,
+    7,
   );
-  await user.click(screen.getByRole("button", { name: "Last 7 days" }));
+  await user.click(screen.getByRole("button", { name: "Last 30 days" }));
   await expectUrl(onUrlUpdate, (params) =>
     expect(
       Date.parse(params.get("end")!) - Date.parse(params.get("start")!),
-    ).toBe(6 * 86400000),
+    ).toBe(29 * 86400000),
   );
-  expect(
-    screen.getByText("Work breakdown requires a decision model."),
-  ).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Configure models" }));
+  expect(screen.getByRole("heading", { name: "Usage by model" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Configure analysis model" }));
   expect(
     within(screen.getByRole("dialog")).getByRole("combobox", {
       name: "Decision model",
     }),
   ).toHaveTextContent("GPT Luna");
   await user.click(screen.getByRole("button", { name: "Save model" }));
-  await waitFor(() =>
-    expect(
-      screen.queryByText("Work breakdown requires a decision model."),
-    ).not.toBeInTheDocument(),
-  );
+  expect(await screen.findByRole("button", { name: "Explore these sessions" })).toBeVisible();
   expect(network).not.toHaveBeenCalled();
 });
 

@@ -111,11 +111,15 @@ impl Application {
             crate::gateway::GatewayConfig::new(&base, key).ok()
         });
         models.refresh().await;
+        let company_wake = crate::wake::Wake::default();
         self.router = self.router.merge(crate::company::models_router(
             self.authentication.clone(),
             models.clone(),
+            state.clone(),
+            company_wake.clone(),
         ));
         self.company_worker = Some(crate::company::CompanyWorker {
+            wake: company_wake,
             state: state.clone(),
             store: self.authentication.sessions.0.clone(),
             models: models.clone(),

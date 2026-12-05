@@ -1,9 +1,10 @@
 "use client";
 import { useState, type ReactNode } from "react";
+import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { ArrowRight, ChevronRight, LockKeyhole } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/tabs";
 import { Button } from "../../ui/button";
-import type { Dashboard, Dimension, Metrics, TopSession } from "./types";
+import type { Breakdown, Configuration, Dashboard, Dimension, Metrics, TopSession } from "./types";
 export const usd = (n: number) =>
   n.toLocaleString("en-US", {
     style: "currency",
@@ -84,6 +85,26 @@ function Panel({ title, action, children }: { title: string; action?: ReactNode;
     </section>
   );
 }
+export function FirstBreakdown({ data, openWork }: { data: Breakdown; openWork: (name: string) => void }) {
+  const work = data.rows.filter((row) => row.kind === "work");
+  const rows = work.length ? work : data.rows.filter((row) => row.kind === "model");
+  if (!rows.length) return null;
+  return (
+    <Panel title={work.length ? "Work breakdown" : "Usage by model"}>
+      <table className="org-table">
+        <thead><tr><th>{work.length ? "Work type" : "Model"}</th><th>{work.length ? "Classified traces" : "Gateway responses"}</th>{!work.length && <th>Recorded spend</th>}</tr></thead>
+        <tbody>{rows.map((row) => (
+          <tr key={row.name}>
+            <td>{row.kind === "work" ? <button className="font-medium hover:underline" onClick={() => openWork(row.name)}>{row.name}</button> : row.name}</td>
+            <td>{(row.kind === "work" ? row.traces : row.responses).toLocaleString()}</td>
+            {row.kind === "model" && <td>{row.priced ? dollars(row.spend) : "—"}</td>}
+          </tr>
+        ))}</tbody>
+      </table>
+    </Panel>
+  );
+}
+
 function LinkAction({ children, go }: { children: ReactNode; go: () => void }) {
   return (
     <Button size="sm" variant="link" onClick={go}>
@@ -273,6 +294,11 @@ export function Opportunities({
 interface ChartProps {
   data: Dashboard;
   workOnly: boolean;
+  recentSample?: Configuration["recent_sample"];
+  analysisPause?: Configuration["analysis_pause"];
+  workModelsStatus?: "loading" | "failed";
+  retryWorkModels: () => void;
+  canSample: boolean;
   modeled: boolean;
   days: number;
   startMs: number;
@@ -290,6 +316,11 @@ interface ChartProps {
 export function UsageCharts({
   data,
   workOnly,
+  recentSample,
+  analysisPause,
+  workModelsStatus,
+  retryWorkModels,
+  canSample,
   modeled,
   days,
   startMs,
@@ -304,9 +335,9 @@ export function UsageCharts({
   openTraces,
   onEdit,
 }: ChartProps) {
-  const [metric, setMetric] = useState<Metric>("spend"),
-    [org, setOrg] = useState<"teams" | "users">("teams"),
-    [workDim, setWorkDim] = useState<"work" | "models">("work"),
+  const [metric, setMetric] = useState<Metric>(data.totals.priced ? "spend" : "sessions"),
+    [org, setOrg] = useState<"teams" | "users">(() => Object.keys(data.groups.teams ?? {}).some((t) => t !== "Unattributed") ? "teams" : "users"),
+    [workDim, setWorkDim] = useQueryState("group_by", parseAsStringLiteral(["work", "models"] as const).withDefault("work")),
     [expanded, setExpanded] = useState(false);
   const m = data.totals;
   const measure = (
@@ -320,8 +351,59 @@ export function UsageCharts({
   const workRows = Object.entries(data.groups.work ?? {}).sort(
     (a, b) => value(b[1], metric) - value(a[1], metric),
   );
-  const locked = (
-    <Locked title="Work breakdown" reason="Work breakdown requires a decision model." open={openSetup} />
+  const work = data.groups.work ?? {};
+  const coverageLabels = ["Gateway only", "Awaiting analysis", "Not classified"];
+  const categories = workRows.filter(([name]) => !coverageLabels.includes(name));
+  const showModels = !categories.length && m.sessions > 0 && Object.keys(data.groups.models ?? {}).length > 0;
+  const breakdownRows = showModels
+    ? Object.entries(data.groups.models ?? {}).sort((a, b) => value(b[1], metric) - value(a[1], metric))
+    : categories;
+  const openBreakdown = () => {
+    void setWorkDim(showModels ? "models" : "work");
+    navigate("work");
+  };
+  const categorizedSpend = categories.reduce((sum, [, row]) => sum + row.spend, 0);
+  const categorizedSessions = categories.reduce((sum, [, row]) => sum + row.sessions, 0);
+  const leadingCategory = [...categories].sort((a, b) => categorizedSpend ? b[1].spend - a[1].spend : b[1].sessions - a[1].sessions)[0];
+  const pending = work["Awaiting analysis"]?.sessions ?? 0;
+  const withoutTrace = work["Gateway only"]?.sessions ?? 0;
+  const noContent = work["Not classified"]?.sessions ?? 0;
+  const coverage = (
+    <div className="space-y-2 text-sm text-muted-foreground">
+      {analysisPause && <p role="status">
+        {analysisPause.reason === "rate_limited" ? "Decision model rate limit reached." : "Decision model temporarily unavailable."} Lens will retry automatically.
+      </p>}
+      {recentSample && recentSample.size > recentSample.processed && (
+        <p role="status">{recentSample.processed} of {recentSample.size} recent workspace sessions analyzed. Results update here.</p>
+      )}
+      {recentSample?.size === 0 && <p>No eligible sessions were found in the last 30 days. Sessions become eligible after 30 minutes without activity.</p>}
+      {pending > 0 && <p>{counted(pending, "recorded session")} without a work category.</p>}
+      {noContent > 0 && <p>{counted(noContent, "session")} had no captured content to classify.</p>}
+      {withoutTrace > 0 && <p>Trace not available for {counted(withoutTrace, "session")}. Usage is included in the totals.</p>}
+      {!modeled && pending > 0 && <p>A gateway model can identify work from captured session content.</p>}
+      {(!modeled || (canSample && !recentSample?.size)) && pending > 0 && (
+        <Button size="sm" variant="outline" onClick={openSetup}>{modeled ? "Analyze recent sessions" : "Configure analysis model"}</Button>
+      )}
+      {!m.sessions && <p>No usage in this date range.</p>}
+    </div>
+  );
+  const breakdown = (
+    <Panel title={showModels ? "Usage by model" : "Work breakdown"} action={!workOnly && <LinkAction go={openBreakdown}>View all</LinkAction>}>
+      {!!breakdownRows.length && (
+        <div className="eff-bars mb-3">
+          {breakdownRows.slice(0, 6).map(([name, row], i) => {
+            const drill = showModels ? () => onModel(name) : () => onWork(name);
+            const Row = showModels && (row.traces === 0 || name === "Unattributed") ? "div" : "button";
+            return <Row key={name} className="eff-bar-row" onClick={Row === "button" ? drill : undefined}>
+              <span>{name}</span>
+              <span className="eff-bar"><i style={{ width: percent(value(row, metric), value(breakdownRows[0][1], metric)), background: palette[i] }} /></span>
+              <b>{fmt(value(row, metric), metric)}</b>
+            </Row>;
+          })}
+        </div>
+      )}
+      {coverage}
+    </Panel>
   );
   const table = (dim: Dimension, full: boolean) => {
     const showTopModel = full && dim === "work";
@@ -355,7 +437,8 @@ export function UsageCharts({
                 "Spend",
                 ...(full ? ["Cached input"] : []),
               ].map((t) => (
-                <th key={t}>{t}</th>
+                <th key={t}>{t}{t === "Most used model" && workModelsStatus === "loading" && <small role="status">Loading…</small>}
+                  {t === "Most used model" && workModelsStatus === "failed" && <Button size="sm" variant="link" onClick={retryWorkModels}>Retry</Button>}</th>
               ))}
             </tr>
           </thead>
@@ -363,15 +446,15 @@ export function UsageCharts({
             {(full || expanded ? rows : rows.slice(0, 5)).map(([name, r], i) => (
               <tr key={name}>
                 <td>
-                  {name === "Unattributed" ? (
-                    name
+                  {name === "Unattributed" || (dim === "work" && name === "Gateway only") || (dim === "models" && r.traces === 0) ? (
+                    dim === "work" && name === "Gateway only" ? "Trace not available" : name
                   ) : (
                     <button className="text-left font-medium hover:underline" onClick={() => select(name)}>
                       {name}
                     </button>
                   )}
                   {dim === "users" && <small>{data.user_teams?.[name]?.join(", ")}</small>}
-                  {dim === "teams" && (
+                  {dim === "teams" && name !== "Unattributed" && (
                     <small>
                       {counted(Object.values(data.user_teams ?? {}).filter((t) => t.includes(name)).length, "user")}
                     </small>
@@ -427,22 +510,61 @@ export function UsageCharts({
             )}
           </div>
         </div>
-        {!modeled && workDim === "work" ? (
-          locked
-        ) : (
-          <section className="lens-panel">{table(workDim, true)}</section>
+        {workDim === "work" && (pending > 0 || withoutTrace > 0 || noContent > 0 || !m.sessions || recentSample || analysisPause) && (
+          <section className="lens-panel p-4">{coverage}</section>
         )}
+        {(workDim === "models" || m.sessions > 0) && <section className="lens-panel">{table(workDim, true)}</section>}
       </>
     );
   const stats = [
     ["Recorded spend", m.priced ? dollars(m.spend) : "—", m.priced.toLocaleString() + " priced responses"],
-    ["Sessions", m.sessions.toLocaleString(), counted(Object.keys(data.groups.users ?? {}).length, "user")],
+    ["Sessions", m.sessions.toLocaleString(), counted(Object.keys(data.groups.users ?? {}).filter((name) => name !== "Unattributed").length, "identified user")],
     ["Total tokens", compact(m.input + m.output), m.calls.toLocaleString() + " model responses"],
     ["Cached input share", percent(m.cached, m.input), "Weighted by input tokens"],
   ];
   const by = scope.startsWith("team:") ? "users" : org;
+  const top = data.top_sessions?.[0];
+  const model = Object.entries(data.groups.models ?? {}).filter(([name]) => name !== "Unattributed")
+    .sort((a, b) => m.spend ? b[1].spend - a[1].spend : b[1].calls - a[1].calls)[0];
+  const insight = leadingCategory
+    ? {
+        title: categorizedSpend
+          ? `${leadingCategory[0]} accounts for ${percent(leadingCategory[1].spend, categorizedSpend)} of categorized spend`
+          : `${leadingCategory[0]} is the most common work in categorized sessions`,
+        detail: `${counted(leadingCategory[1].sessions, "session")} in this category. Lens has categorized ${counted(categorizedSessions, "session")} in this period.`,
+        action: "Explore these sessions",
+        go: () => onWork(leadingCategory[0]),
+      }
+    : top && top.metrics.spend > 0
+      ? {
+          title: `${dollars(top.metrics.spend)} in one session`,
+          detail: `${top.title || "Recorded session"} · ${counted(top.metrics.calls, "model response")}. This is the highest-spend session with a recorded trace in this period.`,
+          action: "Inspect this session",
+          go: () => onTrace(top),
+        }
+      : model && (m.spend || m.calls)
+        ? {
+            title: m.spend ? `${model[0]} accounts for ${percent(model[1].spend, m.spend)} of recorded spend` : `${model[0]} handled ${counted(model[1].calls, "model response")}`,
+            detail: `${counted(model[1].calls, "model response")} on this model in the selected period.`,
+            action: "Compare models",
+            go: () => { void setWorkDim("models"); navigate("work"); },
+          }
+        : null;
   return (
     <>
+      {insight && (
+        <section className="lens-panel space-y-2 p-5">
+          <h2 className="text-xl font-semibold tracking-tight">{insight.title}</h2>
+          <p className="text-sm text-muted-foreground">{insight.detail}</p>
+          <Button variant="link" size="sm" className="px-0" onClick={insight.go}>{insight.action}<ArrowRight /></Button>
+        </section>
+      )}
+      <div className="eff-grid">
+        {breakdown}
+        <Panel title="Usage over time" action={measure}>
+          <Trend {...{ data, metric, days, startMs }} />
+        </Panel>
+      </div>
       <div className="lens-panel eff-kpis">
         {stats.map(([label, num, detail]) => (
           <div key={label}>
@@ -451,37 +573,6 @@ export function UsageCharts({
             <small>{detail}</small>
           </div>
         ))}
-      </div>
-      <div className="eff-grid">
-        <Panel title="Usage over time" action={measure}>
-          <Trend {...{ data, metric, days, startMs }} />
-        </Panel>
-        {modeled ? (
-          <Panel
-            title="Work breakdown"
-            action={<LinkAction go={() => navigate("work")}>View all</LinkAction>}
-          >
-            <div className="eff-bars">
-              {workRows.slice(0, 6).map(([name, r], i) => (
-                <button key={name} onClick={() => onWork(name)}>
-                  <span>{name}</span>
-                  <span className="eff-bar">
-                    <i
-                      style={{
-                        width: percent(value(r, metric), value(workRows[0][1], metric)),
-                        background: palette[i],
-                      }}
-                    />
-                  </span>
-                  <b>{fmt(value(r, metric), metric)}</b>
-                </button>
-              ))}
-              {!workRows.length && <p className="eff-muted">No usage in this period.</p>}
-            </div>
-          </Panel>
-        ) : (
-          locked
-        )}
       </div>
       {canScope && (scope === "all" || scope.startsWith("team:")) && (
         <section className="lens-panel">
