@@ -79,7 +79,8 @@ export const RUN_FILTER_PARSERS = {
   q: parseAsString.withDefault(""),
   agent: parseAsString.withDefault(""),
   status: parseAsStringLiteral(["all", "ok", "error"]).withDefault("all"),
-  internal: parseAsBoolean.withDefault(false),
+  internal: parseAsBoolean,
+  match: parseAsString,
   sort: parseAsStringLiteral(["start", "last_activity"]).withDefault("start"),
   ...TIME_RANGE_PARSERS,
 };
@@ -238,17 +239,17 @@ export function useLocalRunSelection(initialSpanId: string | null): RunSelection
 }
 
 export function useRunFilterRouting() {
-  const [{ q, agent, status, internal, sort }, setParams] = useQueryStates(RUN_FILTER_PARSERS);
+  const [{ q, agent, status, internal, match, sort }, setParams] = useQueryStates(RUN_FILTER_PARSERS);
   return {
     query: q,
     agent: agent === ALL_AGENTS ? "" : agent,
     status,
-    includeInternal: internal,
+    includeInternal: internal ?? Boolean(match),
     sort,
     setQuery: (query: string) => void setParams({ q: query }),
     setAgent: (agent: string) => void setParams({ agent }),
     setStatus: (status: "all" | "ok" | "error") => void setParams({ status }),
-    setIncludeInternal: (internal: boolean) => void setParams({ internal }),
+    setIncludeInternal: (include: boolean) => void setParams({ internal: include === Boolean(match) ? null : include }),
     setSort: (sort: TraceSort) => void setParams({ sort }),
   };
 }

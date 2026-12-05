@@ -15,7 +15,7 @@ import { LensPageActionsContext } from "../ui/LensPageHeader";
 import { useLensRoute, LENS_TABS, type LensTab } from "../route";
 import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { useTracesApi, TracesApiContext } from "../traces/api";
-import { useOpenTraceRouting } from "../traces/routing";
+import { RUN_FILTER_PARSERS, useOpenTraceRouting } from "../traces/routing";
 import AgentTracesPage from "../traces/list/AgentTracesPage";
 import { SetupOverview } from "./SetupOverview";
 import { missingModels, noModels, requiresModels } from "./modelSetup";
@@ -73,10 +73,8 @@ export function CompanyWorkspace({
   });
   const [demoStatus, setDemoStatus] = useQueryState("demo_models", demoState);
   const [params, setParams] = useQueryStates({
-    match: parseAsString,
+    ...RUN_FILTER_PARSERS,
     group_by: parseAsStringLiteral(["work", "models"] as const),
-    from: parseAsInteger,
-    to: parseAsInteger,
   });
   const [modelDialog, setModelDialog] = useState(false);
   const [categories, setCategories] = useState(false);
@@ -254,7 +252,7 @@ export function CompanyWorkspace({
     route.setTab(tab);
     if (tab !== "traces") {
       trace.openTrace(null);
-      void setParams({ match: null });
+      if (params.match) void setParams({ match: null, internal: null });
     }
     host.navigation?.onNavigate();
   };
@@ -295,7 +293,7 @@ export function CompanyWorkspace({
   const filter = rest.join(":");
   const openMatches = (kind: string, key: string) => {
     trace.openTrace(null);
-    void setParams({ match: kind + ":" + key, from: null, to: null });
+    void setParams({ match: kind + ":" + key, from: null, to: null, q: null, agent: null, status: null, internal: null });
     route.setTab("traces");
   };
   const openTrace = (id: string, ref: string) => {
@@ -409,7 +407,7 @@ export function CompanyWorkspace({
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => void setParams({ match: null })}
+                              onClick={() => void setParams({ match: null, internal: null })}
                             >
                               {kind === "signal"
                                 ? (conf.signals.find((s) => s.id === filter)?.name ?? filter)

@@ -2214,6 +2214,9 @@ it("opens the traces behind an insight for the same person and date range", asyn
   setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();
   const range = { start: "2024-04-03", end: "2024-04-09", scope: "user:analyst" };
+  const summaries = createLensDemoData(Date.parse("2024-04-06")).runs.slice(0, 2).map(({ trace }, index) => ({
+    ...trace.summary, llm_calls: 0, tool_calls: 0, input_preview: `Captured startup failure ${index + 1}`,
+  }));
   const matches: URLSearchParams[] = [];
   network.mockImplementation(async (input, init) => {
     const { path, query } = await readRequest(input, init);
@@ -2229,21 +2232,32 @@ it("opens the traces behind an insight for the same person and date range", asyn
     }
     if (path === "/lens/company/matches") {
       matches.push(query);
-      return Response.json({ data: [], summaries: [], next_cursor: null });
+      return Response.json({ data: [], summaries: query.get("include_internal") === "true" ? summaries : [], next_cursor: null });
     }
+    if (path === "/v1/traces") return Response.json({ data: summaries, next_cursor: null });
     return defaultResponse(path, true);
   });
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
-    searchParams: "?tab=insights&company_scope=user%3Aanalyst&start=2024-04-03&end=2024-04-09",
+    searchParams: "?tab=insights&company_scope=user%3Aanalyst&start=2024-04-03&end=2024-04-09&q=unrelated&agent=unrelated&status=ok&internal=false",
   });
   await user.click(await screen.findByText("Review billed failures"));
   expect(screen.getByText("1 user · 2 traces")).toBeVisible();
   expect(screen.getByText("Design · $8")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "View supporting traces" }));
-  expect(await screen.findByRole("button", { name: /Review billed failures · Clear filter/ })).toBeVisible();
+  const clear = await screen.findByRole("button", { name: /Review billed failures · Clear filter/ });
+  expect(await screen.findByText("Captured startup failure 1")).toBeVisible();
+  expect(screen.getByText("Captured startup failure 2")).toBeVisible();
+  const toggle = screen.getByRole("switch", { name: "Internal traces" });
+  expect(toggle).toBeChecked();
+  await user.click(toggle);
   await waitFor(() => expect(matches.map(query => Object.fromEntries(query))).toContainEqual({
     ...range, match: "opportunity:failures", summaries: "true", include_internal: "false",
   }));
+  await waitFor(() => expect(screen.queryByText("Captured startup failure 1")).not.toBeInTheDocument());
+  await user.click(toggle);
+  expect(await screen.findByText("Captured startup failure 1")).toBeVisible();
+  await user.click(clear);
+  expect(screen.getByRole("switch", { name: "Internal traces" })).not.toBeChecked();
 });
 
 it("opens traces from the model breakdown while scoped totals are still preparing", async () => {
