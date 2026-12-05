@@ -33,6 +33,7 @@ import {
   type Experience,
   type Models,
   completedDashboard,
+  preparationStatus,
   type DashboardResponse,
   type Breakdown,
 } from "./types";
@@ -384,7 +385,7 @@ export function CompanyWorkspace({
                   </div>
                 ) : loading ? (
                   <p role="status" className="p-5 text-sm text-muted-foreground">
-                    {!conf ? "Loading workspace settings…" : live.data?.exact?.ready === false ? "Preparing totals for this date range. They will appear here automatically." : first.data?.rows?.length && needsDashboard ? "Loading usage details…" : "Loading company usage…"}
+                    {!conf ? "Loading workspace settings…" : preparationStatus(live.data) ?? (first.data?.rows?.length && needsDashboard ? "Loading usage details…" : "Loading company usage…")}
                   </p>
                 ) : (
                   <>

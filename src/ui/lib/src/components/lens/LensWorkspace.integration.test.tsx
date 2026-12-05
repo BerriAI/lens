@@ -2155,17 +2155,17 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
     if (path === "/lens/company/dashboard") return Response.json(rolled ? {
       exact: { ready: true }, totals, groups: { work: { "Prepare a handoff": totals } },
       top_sessions: [], user_teams: {}, work_top_models: {}, opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0,
-    } : { exact: { ready: false } });
+    } : { exact: { ready: false, progress: { processed: 3, total: 7 } } });
     return defaultResponse(path, true);
   });
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
-  expect(await screen.findByText("Preparing totals for this date range. They will appear here automatically.")).toBeVisible();
+  expect(await screen.findByText("Preparing usage totals. 3 of 7 days processed.")).toBeVisible();
   expect(screen.getByText("Decision model rate limit reached. Lens will retry automatically.")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Prepare a handoff" })).toBeVisible();
   expect(screen.queryByText("Recorded spend")).toBeNull();
   rolled = true;
   expect(await screen.findByText("Recorded spend", {}, { timeout: 8000 })).toBeVisible();
-  expect(screen.queryByText("Preparing totals for this date range. They will appear here automatically.")).toBeNull();
+  expect(screen.queryByText("Preparing usage totals. 3 of 7 days processed.")).toBeNull();
 }, 12000);
 
 it("opens traces before setup and unlocks analytics immediately after saving all four roles", async () => {

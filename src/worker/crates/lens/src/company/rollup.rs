@@ -35,6 +35,12 @@ pub(super) struct Coverage {
     scanned: bool,
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+pub(super) struct Preparation {
+    processed: usize,
+    total: usize,
+}
+
 impl Coverage {
     fn backfilling(&self, today: NaiveDate) -> bool {
         self.first.is_none_or(|first| {
@@ -59,6 +65,17 @@ impl Coverage {
 
     pub(super) fn scanned(&self) -> bool {
         self.scanned
+    }
+
+    pub(super) fn preparation(&self, start: NaiveDate, end: NaiveDate) -> Option<Preparation> {
+        let first = start.max(self.first?);
+        if first > end {
+            return None;
+        }
+        Some(Preparation {
+            processed: self.days.range(first..=end).count(),
+            total: (end - first).num_days() as usize + 1,
+        })
     }
 
     pub(super) fn as_of(&self, start: NaiveDate, end: NaiveDate) -> Option<i64> {
@@ -435,6 +452,20 @@ mod tests {
         #[case] expected: bool,
     ) {
         assert_eq!(covered.pending(day(start), day(end), 0), expected);
+    }
+
+    #[rstest]
+    #[case::before_first_response(0, 0, None)]
+    #[case::requested_window(2, 4, Some(Preparation { processed: 1, total: 3 }))]
+    #[case::from_first_response(0, 3, Some(Preparation { processed: 2, total: 3 }))]
+    fn preparation_counts_saved_days_inside_the_available_window(
+        mut covered: Coverage,
+        #[case] start: u64,
+        #[case] end: u64,
+        #[case] expected: Option<Preparation>,
+    ) {
+        covered.first = Some(day(1));
+        assert_eq!(covered.preparation(day(start), day(end)), expected);
     }
 
     #[rstest]

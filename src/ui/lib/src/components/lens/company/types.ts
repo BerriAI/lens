@@ -63,7 +63,18 @@ export interface Breakdown {
   sample_size?: number;
   rows: { kind: "work" | "model"; name: string; traces: number; responses: number; priced: number; spend: number; latest?: [string, string] }[];
 }
-export type DashboardResponse = Dashboard | { exact: { ready: false }; totals?: null };
+export type DashboardResponse = Dashboard | {
+  exact: { ready: false; progress?: { processed: number; total: number } | null };
+  totals?: null;
+};
+
+export function preparationStatus(response?: DashboardResponse) {
+  if (response?.exact?.ready !== false) return undefined;
+  const progress = response.exact.progress;
+  if (!progress) return "Preparing totals for this date range. They will appear here automatically.";
+  if (progress.processed === progress.total) return "Combining daily totals for this date range…";
+  return `Preparing usage totals. ${progress.processed} of ${progress.total} ${progress.total === 1 ? "day" : "days"} processed.`;
+}
 
 export function completedDashboard(response?: DashboardResponse): Dashboard | undefined {
   if (response?.exact?.ready === false) return undefined;

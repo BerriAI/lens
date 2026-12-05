@@ -595,7 +595,11 @@ async fn view(
             dashboard::stored_responses(&app.worker, start, end).await
         };
         if coverage.pending(start, end, stored) {
-            return Ok(Json(json!({"exact":{"ready":false},"totals":null})).into_response());
+            let progress = coverage.preparation(start, end);
+            return Ok(
+                Json(json!({"exact":{"ready":false,"progress":progress},"totals":null}))
+                    .into_response(),
+            );
         }
     }
     let rolled = coverage.as_of(start, end);
