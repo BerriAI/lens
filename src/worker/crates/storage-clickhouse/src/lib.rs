@@ -140,6 +140,10 @@ impl Connection {
         for (name, value) in [
             ("max_threads", "1"),
             ("max_insert_threads", "1"),
+            ("max_block_size", "4096"),
+            ("max_insert_block_size", "65536"),
+            ("min_insert_block_size_rows", "65536"),
+            ("min_insert_block_size_bytes", "8388608"),
             ("max_memory_usage", "536870912"),
             ("max_bytes_before_external_group_by", "67108864"),
             ("max_bytes_before_external_sort", "67108864"),
