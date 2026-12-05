@@ -2,7 +2,7 @@ import { ApiError } from "../../../lib/http/client";
 import { apiClient } from "../../../lib/http/requests";
 import type { TracesApi } from "../traces/api";
 import type { Trace, TracePage, TraceConversationPage, SpanErrorPage, SpanDetail } from "../traces/types";
-import { demoRun, demoSummary, includesOwner, type DemoEntry, type DemoIndex } from "./demo";
+import { demoAgent, demoRun, demoSummary, includesOwner, type DemoEntry, type DemoIndex } from "./demo";
 import type { Config, MatchPage, TraceFlags } from "./types";
 export interface CompanyTraceScope {
   scope: string;
@@ -50,7 +50,11 @@ export function companyTraces(
       if (scoped) {
         const start = Number(w.cursor ?? 0);
         const matches = scoped.filter(
-          (e) => e.time >= w.startMs && e.time < w.endMs && (!selection || selection.has(e.id)),
+          (e) =>
+            e.time >= w.startMs && e.time < w.endMs &&
+            (!selection || selection.has(e.id)) &&
+            (f.includeInternal || e.metrics.calls > 0 || e.tools > 0) &&
+            (!f.agent || demoAgent(e) === f.agent),
         );
         if (f.sort === "last_activity") {
           matches.sort((a, b) => (b.time + b.metrics.calls * 6000) - (a.time + a.metrics.calls * 6000) || b.id.localeCompare(a.id));
@@ -63,7 +67,15 @@ export function companyTraces(
       if (match) {
         const page = await request<MatchPage>(
           "/lens/company/matches",
-          { ...window, match, summaries: true, cursor: w.cursor ?? undefined },
+          {
+            ...window,
+            match,
+            summaries: true,
+            cursor: w.cursor ?? undefined,
+            agent: f.agent || undefined,
+            include_internal: f.includeInternal,
+            sort: f.sort === "last_activity" ? f.sort : undefined,
+          },
           abort,
         );
         const next = page.next_cursor;

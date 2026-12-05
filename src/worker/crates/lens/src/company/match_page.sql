@@ -1,0 +1,11 @@
+  AND ({include_internal:UInt8}=1 OR c.calls>0 OR c.tools>0)
+  AND (empty({agent:String}) OR (c.team,c.owner_key,c.id) IN (
+      SELECT TeamId,ApiKeyHash,TraceId FROM otel_traces
+      WHERE AgentName={agent:String}
+        AND Timestamp >= (SELECT min(started) FROM captures)
+        AND Timestamp <= (SELECT max(ended) FROM captures)
+        AND (empty({team:String}) OR TeamId={team:String})
+        AND (empty({user:String}) OR UserId={user:String})))
+ORDER BY if({last_activity:UInt8}=1,c.ended,c.started) DESC,c.ref
+LIMIT {limit:UInt64} OFFSET {offset:UInt64}
+SETTINGS output_format_json_quote_64bit_integers=0

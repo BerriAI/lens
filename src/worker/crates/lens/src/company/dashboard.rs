@@ -538,15 +538,32 @@ pub(super) async fn read(
         json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"work_top_models":work_top_models,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings,"exact":{"ready":true,"source":if window.rolled.is_some() {"rollup"} else {"direct"},"as_of":window.rolled.and_then(chrono::DateTime::from_timestamp_millis).map(|at| at.to_rfc3339())}}),
     )
 }
+pub(super) struct MatchList<'a> {
+    pub offset: u64,
+    pub agent: &'a str,
+    pub include_internal: bool,
+    pub last_activity: bool,
+}
+
 pub(super) async fn matches(
     state: &State,
     window: &Window<'_>,
     config: &super::Config,
     kind: &str,
     key: &str,
-    offset: u64,
+    list: MatchList<'_>,
 ) -> Result<MatchPage, Error> {
+    let offset = list.offset;
     let mut params = window_params(window, config);
+    params.insert("agent".into(), Parameter::Text(list.agent.into()));
+    params.insert(
+        "include_internal".into(),
+        Parameter::Unsigned(u64::from(list.include_internal)),
+    );
+    params.insert(
+        "last_activity".into(),
+        Parameter::Unsigned(u64::from(list.last_activity)),
+    );
     params.insert("kind".into(), Parameter::Text(kind.into()));
     params.insert("key".into(), Parameter::Text(key.into()));
     params.insert("limit".into(), Parameter::Unsigned(MATCH_PAGE + 1));
@@ -556,14 +573,14 @@ pub(super) async fn matches(
             concat!(
                 include_str!("rolled_sources.sql"),
                 ", model_bills AS (SELECT hex(raw) AS ref, if(empty(model),'Unattributed',toString(model)) AS name FROM linked_rows) ",
-                include_str!("model_matches.sql")
+                include_str!("model_matches.sql"), include_str!("match_page.sql")
             )
             .to_owned()
         } else {
             concat!(
                 include_str!("usage_sources.sql"),
                 ", model_bills AS (SELECT ref, coalesce(nullIf(model,''),nullIf(model_group,''),'Unattributed') AS name FROM linked_spend WHERE notEmpty(ref)) ",
-                include_str!("model_matches.sql")
+                include_str!("model_matches.sql"), include_str!("match_page.sql")
             )
             .replace("/*SPEND_FILTER*/", include_str!("model_spend_keys.sql"))
         };
@@ -585,7 +602,8 @@ pub(super) async fn matches(
         }
         let sql = concat!(
             include_str!("usage_sources.sql"),
-            include_str!("capture_matches.sql")
+            include_str!("capture_matches.sql"),
+            include_str!("match_page.sql")
         )
         .replace("/*FLAGS*/", &flags_sql(config));
         let page: Vec<Candidate> = rows(state, &sql, &params).await?;
@@ -597,7 +615,11 @@ pub(super) async fn matches(
         }
     }
     params.extend(scored_params(state, window, config).await?);
-    let sql = scored_sql(window, config, include_str!("matches.sql"));
+    let sql = scored_sql(
+        window,
+        config,
+        concat!(include_str!("matches.sql"), include_str!("match_page.sql")),
+    );
     Ok(match_page(
         rows::<Match>(state, &sql, &params).await?,
         offset,

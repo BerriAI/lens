@@ -103,9 +103,12 @@ export function companyDemo(now: number): DemoEntry[] {
     }
   return entries.sort((a, b) => b.time - a.time);
 }
+export function demoAgent(e: DemoEntry) {
+  return e.team === "Engineering" ? "Codex" : "Workspace assistant";
+}
 function scene(e: DemoEntry) {
   return {
-    agent: e.team === "Engineering" ? "Codex" : "Workspace assistant",
+    agent: demoAgent(e),
     question: e.title,
     tool: e.team === "Engineering" ? "read_file" : "search_records",
     result: "Found the requested records.",

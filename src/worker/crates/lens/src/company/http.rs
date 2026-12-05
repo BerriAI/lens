@@ -474,6 +474,10 @@ struct Filter {
     #[serde(default)]
     cursor: Option<u64>,
     #[serde(default)]
+    agent: String,
+    include_internal: Option<bool>,
+    sort: Option<litellm_traces::request::TraceSort>,
+    #[serde(default)]
     refs: String,
     #[serde(default)]
     search: String,
@@ -647,8 +651,13 @@ async fn view(
         }
         View::Matches => {
             let (kind, key) = selection(&query.matching)?;
-            let offset = query.cursor.unwrap_or(0);
-            let mut page = dashboard::matches(state, &window, &config, kind, key, offset).await?;
+            let list = dashboard::MatchList {
+                offset: query.cursor.unwrap_or(0),
+                agent: &query.agent,
+                include_internal: query.include_internal.unwrap_or(true),
+                last_activity: query.sort == Some(litellm_traces::request::TraceSort::LastActivity),
+            };
+            let mut page = dashboard::matches(state, &window, &config, kind, key, list).await?;
             if query.summaries {
                 page.load_summaries(state, &window).await?;
             }
@@ -869,6 +878,9 @@ mod tests {
             end: end.map(|d| d.parse().unwrap()),
             matching: String::new(),
             cursor: None,
+            agent: String::new(),
+            include_internal: None,
+            sort: None,
             refs: String::new(),
             search: String::new(),
             gateway: None,

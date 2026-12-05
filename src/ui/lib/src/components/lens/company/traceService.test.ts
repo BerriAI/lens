@@ -17,7 +17,7 @@ beforeEach(() => {
   network.mockReset();
 });
 
-it("includes internal runs only when requested and preserves the selected agent", async () => {
+it.each([null, "work:Support"])("includes internal runs on request and preserves the agent for %s", async (match) => {
   const data = [
     { trace_id: "chat", agent: "support", internal: false },
     { trace_id: "startup", agent: "support", internal: true },
@@ -29,13 +29,31 @@ it("includes internal runs only when requested and preserves the selected agent"
       (!query.get("agent") || query.get("agent") === run.agent) &&
       (query.get("include_internal") === "true" || !run.internal),
     );
-    return reply({ data: runs, next_cursor: null });
+    return reply({ data: runs, summaries: runs, next_cursor: null });
   });
-  const api = companyTraces(base, "token", { ...period, match: null }, null, defaultConfig);
+  const api = companyTraces(base, "token", { ...period, match }, null, defaultConfig);
   const list = async (includeInternal: boolean) =>
     (await api.list(window, { agent: "support", includeInternal, sort: "start" })).data.map((r) => r.trace_id);
   expect(await list(false)).toEqual(["chat"]);
   expect(await list(true)).toEqual(["chat", "startup"]);
+});
+
+it("filters sample drilldowns by agent and internal runs before pagination", async () => {
+  const now = Date.parse("2026-05-30T12:00:00Z");
+  const [entry] = companyDemo(now);
+  const normal = { ...entry, id: "model", team: "Engineering" };
+  const startup = { ...normal, id: "startup", tools: 0, metrics: { ...normal.metrics, calls: 0 } };
+  const other = Array.from({ length: 55 }, (_, i) => ({ ...normal, id: String(i), team: "Operations" }));
+  const rows = [...other, normal, startup];
+  const match = "work:Support";
+  const index = { matches: { [match]: rows.map((row) => row.id) }, scores: {} };
+  const api = companyTraces(base, "token", { ...period, scope: "all", match }, { rows, index }, defaultConfig);
+  const list = (includeInternal: boolean) =>
+    api.list({ startMs: 0, endMs: now + 1 }, { agent: "Codex", includeInternal, sort: "start" });
+  const page = await list(false);
+  expect(page.data.map((row) => row.trace_id)).toEqual(["model"]);
+  expect(page.next_cursor).toBeNull();
+  expect((await list(true)).data.map((row) => row.trace_id)).toEqual(["model", "startup"]);
 });
 
 it("recognizes existing trace history when the workspace has only internal runs", async () => {

@@ -129,7 +129,7 @@ impl App {
         &self,
         headers: &HeaderMap,
         definition: &mut Definition,
-    ) -> Result<Option<String>, Failure> {
+    ) -> Result<[String; 2], Failure> {
         let identity = lens_server::auth::identity(&self.auth, headers, &Method::POST)
             .await
             .map_err(|_| Failure(StatusCode::UNAUTHORIZED, "Sign in to Lens"))?;
@@ -169,8 +169,8 @@ impl App {
             return Err(invalid("Check the signal name, question and answer type."));
         }
         definition.answer.validate().map_err(invalid)?;
-        let writer = if matches!(definition.surface, Surface::Company | Surface::CompanyDemo) {
-            let (decision, smart) = crate::company::signal_models(&self.auth.sessions.0)
+        let writers = if matches!(definition.surface, Surface::Company | Surface::CompanyDemo) {
+            let (decision, writers) = crate::company::signal_models(&self.auth.sessions.0)
                 .await
                 .map_err(|_| unavailable())?;
             if matches!(definition.surface, Surface::CompanyDemo) {
@@ -181,9 +181,9 @@ impl App {
                     ));
                 }
             }
-            Some(smart).filter(|model| !model.is_empty())
+            writers
         } else {
-            None
+            Default::default()
         };
         if !self
             .models
@@ -196,7 +196,7 @@ impl App {
                 "Choose an available evaluation model for this signal.",
             ));
         }
-        Ok(writer)
+        Ok(writers)
     }
     async fn tuning_state(
         &self,
@@ -290,23 +290,29 @@ fn scope() -> Scope {
     }
 }
 
+fn question_writer<'a>(
+    available: &'a [String],
+    preferred: &[String],
+    judge: &str,
+) -> Option<&'a String> {
+    preferred
+        .iter()
+        .map(String::as_str)
+        .chain([judge])
+        .find_map(|name| available.iter().find(|model| model.as_str() == name))
+        .or_else(|| available.first())
+}
+
 async fn question(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(body): Json<Proposal>,
 ) -> Result<Json<Value>, Failure> {
     let mut d = body.definition;
-    let preferred_writer = app.authorize(&headers, &mut d).await?;
+    let preferred_writers = app.authorize(&headers, &mut d).await?;
     let analysis = app.models.analysis();
     let writers = analysis.models();
-    let writer = match preferred_writer {
-        Some(name) => writers.iter().find(|model| **model == name),
-        None => writers
-            .iter()
-            .find(|model| **model == d.model)
-            .or(writers.first()),
-    }
-    .ok_or_else(|| {
+    let writer = question_writer(&writers, &preferred_writers, &d.model).ok_or_else(|| {
         invalid("Choose an available chat model in Settings to write the signal question.")
     })?;
     let mut seen = HashSet::new();
@@ -493,8 +499,26 @@ fn written_question(content: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::written_question;
+    use super::{question_writer, written_question};
     use rstest::rstest;
+
+    #[rstest]
+    #[case(&["chat", "judge", "efficient", "smart"], Some("smart"))]
+    #[case(&["chat", "judge", "efficient"], Some("efficient"))]
+    #[case(&["chat", "judge"], Some("judge"))]
+    #[case(&["chat"], Some("chat"))]
+    #[case(&[], None)]
+    fn chooses_an_available_question_writer(
+        #[case] catalog: &[&str],
+        #[case] expected: Option<&str>,
+    ) {
+        let catalog: Vec<_> = catalog.iter().map(|model| (*model).to_owned()).collect();
+        let configured = ["smart".to_owned(), "efficient".to_owned()];
+        assert_eq!(
+            question_writer(&catalog, &configured, "judge").map(String::as_str),
+            expected
+        );
+    }
 
     #[rstest]
     #[case::structured(

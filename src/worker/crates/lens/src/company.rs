@@ -187,9 +187,9 @@ async fn configuration(store: &ClickHouseState) -> Result<(u64, Config), crate::
 
 pub(crate) async fn signal_models(
     store: &ClickHouseState,
-) -> Result<(String, String), crate::Error> {
+) -> Result<(String, [String; 2]), crate::Error> {
     let (_, config) = configuration(store).await?;
-    Ok((config.model, config.smart_model))
+    Ok((config.model, [config.smart_model, config.efficient_model]))
 }
 fn stored_config(mut value: serde_json::Value) -> Result<Config, serde_json::Error> {
     if value.is_null() {

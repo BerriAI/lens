@@ -341,6 +341,75 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
 
 #[rstest]
 #[tokio::test]
+async fn drilldowns_filter_before_paging_and_sort_by_the_requested_time(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let mut spans = Vec::new();
+    let mut bills = Vec::new();
+    for i in 0..55 {
+        let id = format!("{i:032x}");
+        let minute = match i {
+            0 => 1,
+            1 => 2,
+            _ => 3,
+        };
+        let at = format!("{day} 12:{minute:02}:00");
+        spans.push(span(
+            &id,
+            "owner",
+            &at,
+            0,
+            json!({
+                "AgentName":if i==2 {"other"} else {"support"},
+                "ObservationType":if i<3 {"llm"} else {"chain"},
+                "Duration":if i==0 {240_000_000_000_u64} else {1_000_000_000},
+                "Model":"example-model",
+            }),
+        ));
+        bills.push(json!({
+            "request_id":id,"response_id":id,"trace_id":id,"team_id":"engineering","api_key":"key",
+            "user":"owner","start_time":at,"end_time":at,"model":"example-model","spend":0.5,"status":"failure"
+        }));
+    }
+    insert(&database, "otel_traces", &spans).await;
+    insert(&database, "spend_logs", &bills).await;
+    for selection in [
+        "model:example-model",
+        "work:Awaiting%20analysis",
+        "opportunity:failures",
+    ] {
+        let path = format!(
+            "/lens/company/matches?start={day}&end={day}&scope=user:owner&match={selection}&agent=support"
+        );
+        for (sort, expected) in [("start", [1, 0]), ("last_activity", [0, 1])] {
+            let (status, page) = read(
+                &server,
+                ADMIN,
+                &format!("{path}&include_internal=false&sort={sort}"),
+            )
+            .await;
+            assert_eq!(status, 200, "{selection}: {page}");
+            assert_eq!(
+                page["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["trace_id"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                expected.map(|i| format!("{i:032x}")),
+                "{selection}/{sort}"
+            );
+            assert!(page["next_cursor"].is_null());
+        }
+        let (_, page) = read(&server, ADMIN, &format!("{path}&include_internal=true")).await;
+        assert_eq!(page["next_cursor"], "50", "{selection}: {page}");
+    }
+}
+
+#[rstest]
+#[tokio::test]
 async fn model_drilldown_uses_corrected_billing_then_falls_back_to_unbilled_traces(
     #[future(awt)] database: Database,
 ) {

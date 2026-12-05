@@ -2242,7 +2242,7 @@ it("opens the traces behind an insight for the same person and date range", asyn
   await user.click(screen.getByRole("button", { name: "View supporting traces" }));
   expect(await screen.findByRole("button", { name: /Review billed failures · Clear filter/ })).toBeVisible();
   await waitFor(() => expect(matches.map(query => Object.fromEntries(query))).toContainEqual({
-    ...range, match: "opportunity:failures", summaries: "true",
+    ...range, match: "opportunity:failures", summaries: "true", include_internal: "false",
   }));
 });
 
