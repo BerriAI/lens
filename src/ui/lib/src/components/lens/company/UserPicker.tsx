@@ -46,7 +46,7 @@ export function UserPicker({
     staleTime: 30_000,
     retry: false,
     queryFn: lookup ? ({ signal }) => apiClient.get<ScopeOption[]>(lookup.path, {
-      accessToken: lookup.token, query: { ...lookup.query, search }, signal,
+      accessToken: lookup.token, query: { ...lookup.query, search }, signal, timeoutMs: 20_000,
     }) : skipToken,
   });
   const current = options.find((o) => o.value === value);

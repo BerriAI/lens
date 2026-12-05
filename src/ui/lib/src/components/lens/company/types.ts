@@ -1,3 +1,4 @@
+import type { TraceSummary } from "../traces/types";
 import type { Signal } from "../model/types";
 export type Mode = "company" | "developer" | "both" | "unconfigured";
 export interface Experience {
@@ -102,6 +103,7 @@ export function hasModelBreakdown(data: Dashboard) {
     && !Object.keys(data.groups.work ?? {}).some(isWorkCategory);
 }
 export interface MatchPage {
+  summaries?: TraceSummary[];
   data: { trace_id: string; trace_ref: string }[];
   next_cursor: string | null;
 }

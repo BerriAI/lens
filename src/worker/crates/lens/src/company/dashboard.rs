@@ -4,7 +4,7 @@ use litellm_storage_clickhouse::Parameter;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, OnceLock},
 };
 
@@ -73,11 +73,53 @@ struct WorkModel {
     work: String,
     model: (String, String, String),
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Match {
-    #[serde(rename = "ref")]
+    #[serde(rename(deserialize = "ref"))]
     trace_ref: String,
-    id: String,
+    #[serde(rename(deserialize = "id"))]
+    trace_id: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct MatchPage {
+    data: Vec<Match>,
+    next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summaries: Option<Vec<litellm_traces::TraceSummary>>,
+}
+
+impl MatchPage {
+    pub(super) async fn load_summaries(
+        &mut self,
+        state: &State,
+        window: &Window<'_>,
+    ) -> Result<(), Error> {
+        let access = litellm_traces::query::named::ReadAccessParams {
+            all_teams: window.user.is_empty() && window.team.is_empty(),
+            user_id: window.user.to_owned(),
+            team_ids: (!window.team.is_empty())
+                .then(|| window.team.to_owned())
+                .into_iter()
+                .collect(),
+        };
+        let (ids, refs): (Vec<_>, Vec<_>) = self
+            .data
+            .iter()
+            .map(|row| (row.trace_id.clone(), row.trace_ref.clone()))
+            .unzip();
+        let mut summaries = HashMap::new();
+        if !refs.is_empty() {
+            let _slot = crate::wait_for_read_slot(state.read_slots.acquire()).await?;
+            let rows = state
+                .storage
+                .matched_summaries(&access, &ids, &refs)
+                .await?;
+            summaries.extend(rows.into_iter().map(|row| (row.trace_ref.clone(), row)));
+        }
+        self.summaries = Some(refs.iter().filter_map(|r| summaries.remove(r)).collect());
+        Ok(())
+    }
 }
 #[derive(Deserialize)]
 struct Flagged {
@@ -491,7 +533,7 @@ pub(super) async fn matches(
     kind: &str,
     key: &str,
     offset: u64,
-) -> Result<Value, Error> {
+) -> Result<MatchPage, Error> {
     let mut params = window_params(window, config);
     params.insert("kind".into(), Parameter::Text(kind.into()));
     params.insert("key".into(), Parameter::Text(key.into()));
@@ -550,14 +592,14 @@ pub(super) async fn matches(
     ))
 }
 
-fn match_page(mut found: Vec<Match>, offset: u64) -> Value {
-    let next = (found.len() as u64 > MATCH_PAGE).then(|| (offset + MATCH_PAGE).to_string());
+fn match_page(mut found: Vec<Match>, offset: u64) -> MatchPage {
+    let next_cursor = (found.len() as u64 > MATCH_PAGE).then(|| (offset + MATCH_PAGE).to_string());
     found.truncate(MATCH_PAGE as usize);
-    let data: Vec<_> = found
-        .into_iter()
-        .map(|m| json!({"trace_id":m.id,"trace_ref":m.trace_ref}))
-        .collect();
-    json!({"data":data,"next_cursor":next})
+    MatchPage {
+        data: found,
+        next_cursor,
+        summaries: None,
+    }
 }
 fn flagged(row: &Flagged, config: &super::Config) -> BTreeMap<String, f64> {
     config

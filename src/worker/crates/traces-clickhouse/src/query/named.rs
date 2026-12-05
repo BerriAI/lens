@@ -267,7 +267,10 @@ impl Query for ListTraces {
     type Params = ListTracesParams;
     type Row = ListTracesRow;
 
-    const SQL: &'static str = include_str!("../../query/list_traces.sql");
+    const SQL: &'static str = concat!(
+        include_str!("../../query/list_traces.sql"),
+        include_str!("../../query/list_trace_rows.sql")
+    );
 }
 
 #[derive(Deserialize, Serialize)]

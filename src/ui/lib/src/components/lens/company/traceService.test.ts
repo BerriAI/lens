@@ -43,8 +43,22 @@ it("lists a filtered view from the server's matches and skips traces that can no
     start: "2026-05-01",
     end: "2026-05-30",
     match: "signal:tool-errors",
+    summaries: "true",
   });
   expect(requested().some((url) => url.pathname.endsWith("/v1/traces"))).toBe(false);
+});
+
+it("opens a Work drill-down from the summaries returned with its matches", async () => {
+  const summary = { trace_id: "kept", trace_ref: "REF-KEPT", name: "Fix build", llm_calls: 3 };
+  network.mockResolvedValueOnce(reply({
+    data: [{ trace_id: "kept", trace_ref: "REF-KEPT" }],
+    summaries: [summary],
+    next_cursor: "50",
+  }));
+  const api = companyTraces(base, "token", { ...period, match: "work:Debugging" }, null, defaultConfig);
+
+  await expect(api.list(window, { sort: "start" })).resolves.toEqual({ data: [summary], next_cursor: "50" });
+  expect(network).toHaveBeenCalledOnce();
 });
 
 it.each([403, 503])("keeps the filtered page retryable when a trace read returns %i", async (status) => {

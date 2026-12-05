@@ -250,6 +250,29 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         read(&server, &colleague, &matches).await,
         (200, json!({"data":[],"next_cursor":null}))
     );
+    let summary_path = format!("{matches}&summaries=true");
+    let (status, page) = read(&server, ADMIN, &summary_path).await;
+    assert_eq!(status, 200);
+    let summary = &page["summaries"][0];
+    assert_eq!(summary["trace_ref"], owned);
+    assert_eq!(summary["name"], "fixture");
+    let detail = database
+        .state
+        .storage
+        .read(
+            serde_json::from_value(json!({
+                "operation":"trace","scope":{"all_teams":1,"user_id":"","team_ids":[]},
+                "trace_id":OWNED,"trace_ref":owned
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(detail["summary"]["trace_ref"], owned);
+    assert_eq!(summary, &detail["summary"]);
+    let (status, own_page) = read(&server, &colleague, &summary_path).await;
+    assert_eq!(status, 200);
+    assert_eq!(own_page["summaries"], json!([]));
     let flags = format!("/lens/company/flags?{range}&refs={owned},{unbilled}");
     assert_eq!(
         read(&server, ADMIN, &flags).await,
@@ -323,6 +346,16 @@ async fn model_drilldown_uses_corrected_billing_then_falls_back_to_unbilled_trac
     ids.sort_unstable();
     assert_eq!(ids, [UNBILLED, linked]);
     assert_eq!(page["next_cursor"], Value::Null);
+    let (status, listed) = read(&server, ADMIN, &format!("{path}&summaries=true")).await;
+    assert_eq!(status, 200);
+    let references = |rows: &Value| -> Vec<Value> {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["trace_ref"].clone())
+            .collect()
+    };
+    assert_eq!(references(&listed["summaries"]), references(&page["data"]));
 }
 
 #[rstest]
@@ -697,13 +730,16 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     let (_, initial) = read(&server, ADMIN, "/lens/company/config").await;
     let saved = server.client.put(server.url.join("/lens/company/config").unwrap())
         .bearer_auth(ADMIN)
-        .json(&json!({"analyze_recent":true,"revision":initial["revision"],"config":{
+        .json(&json!({"return_config":true,"analyze_recent":true,"revision":initial["revision"],"config":{
             "model":"judge","embedding_model":"vector","efficient_model":"writer","smart_model":"writer",
             "categories":["Debugging"],"signals":[]
         }}))
         .send().await.unwrap();
-    assert_eq!(saved.status(), 204);
+    assert_eq!(saved.status(), 200);
+    let confirmed: Value = saved.json().await.unwrap();
     let (_, saved) = read(&server, ADMIN, "/lens/company/config").await;
+    assert_eq!(confirmed["revision"], saved["revision"]);
+    assert_eq!(confirmed["config"], saved["config"]);
     assert_eq!(saved["recent_sample"]["size"], 5);
     let service = company::CompanyWorker {
         wake: Default::default(),

@@ -3,10 +3,12 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { parseAsString, parseAsStringLiteral, useQueryState, useQueryStates, parseAsInteger } from "nuqs";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs } from "@base-ui/react/tabs";
+import { isEqual } from "es-toolkit";
 import { Button } from "../../ui/button";
 import { useLensHost } from "../../../host/LensHost";
 import { useNow } from "../../../hooks/useNow";
 import { apiClient } from "../../../lib/http/requests";
+import { ApiError } from "../../../lib/http/client";
 import { LensSidebar } from "../LensSidebar";
 import { GatewayFrameNavigation } from "../GatewayFrameNavigation";
 import { LensPageActionsContext } from "../ui/LensPageHeader";
@@ -195,11 +197,25 @@ export function CompanyWorkspace({
       writeDemoState(browserDemoStorage(), "company-settings", next);
       await setDemoStatus("on");
     } else {
-      await apiClient.put("/lens/company/config", {
+      const revision = liveConfig.data?.revision;
+      const confirmed = await apiClient.put<Configuration | undefined>("/lens/company/config", {
         accessToken: token,
-        body: { config: next, revision: liveConfig.data?.revision, ...(analyzeRecent && { analyze_recent: true }) },
+        timeoutMs: 30_000,
+        body: { config: next, revision, return_config: true, ...(analyzeRecent && { analyze_recent: true }) },
+      }).catch(async (error: unknown) => {
+        if (error instanceof ApiError && error.status < 500 && error.status !== 409) throw error;
+        const check = await liveConfig.refetch();
+        if (check.isSuccess && revision !== undefined && check.data.revision > revision
+          && isEqual(check.data.config, next) && (!analyzeRecent || check.data.recent_sample)) return check.data;
+        if (error instanceof ApiError) throw error;
+        throw new Error("Could not confirm the save. Check your selections and try again.");
       });
-      await Promise.all([cache.invalidateQueries({ queryKey: cfgKey }), cache.invalidateQueries({ queryKey: ["workspace-experience", token] })]);
+      if (confirmed) {
+        await cache.cancelQueries({ queryKey: cfgKey });
+        cache.setQueryData<Configuration>(cfgKey, { ...confirmed, sample_limit: liveConfig.data?.sample_limit });
+      }
+      const refreshSettings = Promise.all([cache.invalidateQueries({ queryKey: cfgKey }), cache.invalidateQueries({ queryKey: ["workspace-experience", token] })]);
+      if (!confirmed) await refreshSettings;
       void cache.invalidateQueries({ queryKey: ["company-work-models", token] });
       void cache.invalidateQueries({ queryKey: ["company-breakdown", token] });
       void cache.invalidateQueries({ queryKey: ["company-dashboard", token] });

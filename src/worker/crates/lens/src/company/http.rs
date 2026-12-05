@@ -294,6 +294,8 @@ async fn config(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<
 struct Save {
     #[serde(default)]
     analyze_recent: bool,
+    #[serde(default)]
+    return_config: bool,
     revision: u64,
     config: serde_json::Map<String, Value>,
 }
@@ -304,7 +306,7 @@ async fn save(
     wake: crate::wake::Wake,
     headers: HeaderMap,
     input: Save,
-) -> Result<StatusCode, Failure> {
+) -> Result<Response, Failure> {
     if lens_server::auth::identity(&auth, &headers, &Method::PUT)
         .await
         .map_err(|_| forbidden())?
@@ -442,7 +444,11 @@ async fn save(
     }
     auth.sessions.0.commit(changes).await?;
     wake.notify();
-    Ok(StatusCode::NO_CONTENT)
+    if input.return_config {
+        Ok(Json(json!({"revision": input.revision + 1, "config": config})).into_response())
+    } else {
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
 }
 #[derive(Deserialize)]
 struct Filter {
@@ -450,6 +456,8 @@ struct Filter {
     scope: String,
     days: Option<u32>,
     work_models: Option<bool>,
+    #[serde(default)]
+    summaries: bool,
     start: Option<chrono::NaiveDate>,
     end: Option<chrono::NaiveDate>,
     #[serde(default, rename = "match")]
@@ -631,7 +639,11 @@ async fn view(
         View::Matches => {
             let (kind, key) = selection(&query.matching)?;
             let offset = query.cursor.unwrap_or(0);
-            dashboard::matches(state, &window, &config, kind, key, offset).await?
+            let mut page = dashboard::matches(state, &window, &config, kind, key, offset).await?;
+            if query.summaries {
+                page.load_summaries(state, &window).await?;
+            }
+            return Ok(Json(page).into_response());
         }
         View::Flags => dashboard::flags(state, &window, &config, references(&query.refs)?).await?,
     };
@@ -843,6 +855,7 @@ mod tests {
             scope: String::new(),
             days,
             work_models: None,
+            summaries: false,
             start: start.map(|d| d.parse().unwrap()),
             end: end.map(|d| d.parse().unwrap()),
             matching: String::new(),

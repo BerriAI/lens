@@ -26,7 +26,7 @@ export function companyTraces(
     path: string,
     query: Record<string, string | number | boolean | undefined>,
     signal?: AbortSignal,
-  ) => apiClient.get<T>(path, { accessToken: token, headers, query, signal });
+  ) => apiClient.get<T>(path, { accessToken: token, headers, query, signal, timeoutMs: 30_000 });
   const scoped = rows?.filter((e) => includesOwner(e, scope));
   const byId = new Map(scoped?.map((e) => [e.id, e]));
   const lookup = (id: string) => {
@@ -60,15 +60,20 @@ export function companyTraces(
       if (match) {
         const page = await request<MatchPage>(
           "/lens/company/matches",
-          { ...window, match, cursor: w.cursor ?? undefined },
+          { ...window, match, summaries: true, cursor: w.cursor ?? undefined },
           abort,
         );
         const next = page.next_cursor;
         if (next !== null && (!/^\d+$/.test(next) || BigInt(next) <= BigInt(w.cursor ?? "0"))) {
           throw new Error("Lens returned an invalid trace cursor.");
         }
-        const found = await Promise.all(page.data.map((r) => summary(r, abort)));
-        return { data: found.filter((s) => s !== null), next_cursor: next };
+        if (page.summaries) return { data: page.summaries, next_cursor: next };
+        const data = [];
+        for (let i = 0; i < page.data.length; i += 4) {
+          const batch = await Promise.all(page.data.slice(i, i + 4).map((r) => summary(r, abort)));
+          data.push(...batch.filter((s) => s !== null));
+        }
+        return { data, next_cursor: next };
       }
       return request<TracePage>(
         "/v1/traces",

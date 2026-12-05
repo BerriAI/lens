@@ -35,7 +35,7 @@ export interface paths {
     };
     "/lens/company/config": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
-        put: { requestBody: { content: { "application/json": { config: import("../../components/lens/company/types").Config; revision: number; analyze_recent?: boolean } } }; responses: { 204: { content?: never } } };
+        put: { requestBody: { content: { "application/json": { config: import("../../components/lens/company/types").Config; revision: number; analyze_recent?: boolean; return_config?: boolean } } }; responses: { 200: { content: { "application/json": Pick<import("../../components/lens/company/types").Configuration, "revision" | "config"> } }; 204: { content?: never } } };
     };
     "/lens/company/skills": {
         get: { parameters: { query?: { scope?: string; date?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DailySkills } } } };
@@ -59,7 +59,7 @@ export interface paths {
         get: { parameters: { query?: { scope?: string; days?: number; start?: string; end?: string; work_models?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DashboardResponse } } } };
     };
     "/lens/company/matches": {
-        get: { parameters: { query: { match: string; scope?: string; start?: string; end?: string; cursor?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").MatchPage } } } };
+        get: { parameters: { query: { match: string; summaries?: boolean; scope?: string; start?: string; end?: string; cursor?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").MatchPage } } } };
     };
     "/lens/company/flags": {
         get: { parameters: { query: { refs: string; scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").TraceFlags } } } };

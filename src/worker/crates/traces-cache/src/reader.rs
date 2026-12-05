@@ -10,10 +10,10 @@ use crate::{
     spend::spend,
 };
 use litellm_traces::{
-    SpanDetail, SpanErrorPage, SpanEvent, Trace, TracePage,
+    SpanDetail, SpanErrorPage, SpanEvent, Trace, TracePage, TraceSummary,
     query::named::{
-        ListTracesParams, ReadAccessParams, SpanDetailParams, SpanErrorParams, TraceIdentityParams,
-        TraceSpansParams,
+        ListTracesParams, ListTracesRow, ReadAccessParams, SpanDetailParams, SpanErrorParams,
+        TraceIdentityParams, TraceSpansParams,
     },
     request::{TRACE_PAGE_SIZE_MAX, TRACE_PAGE_SIZE_MIN},
     resolve_trace, to_ui_content,
@@ -128,36 +128,44 @@ impl TraceReader {
                 };
                 encode_cursor(&(position, &last.trace_ref))
             });
-        let data = {
-            let stored = match store.summaries(access, &page).await {
-                Ok(summaries) => summaries,
-                Err(error) => {
-                    tracing::warn!(%error, "stored trace summaries unavailable");
-                    Vec::new()
-                }
-            };
-            let mut summaries: HashMap<_, _> = stored
-                .into_iter()
-                .map(|summary| (summary.trace_ref.clone(), summary))
-                .collect();
-            let unresolved: Vec<_> = page
-                .iter()
-                .filter(|row| !summaries.contains_key(&row.trace_ref))
-                .cloned()
-                .collect();
-            for batch in run_batches(&unresolved) {
-                summaries.extend(
-                    list_summaries(self, store, access, batch)
-                        .await?
-                        .into_iter()
-                        .map(|summary| (summary.trace_ref.clone(), summary)),
-                );
-            }
-            page.iter()
-                .filter_map(|row| summaries.remove(&row.trace_ref))
-                .collect()
-        };
+        let data = self.page_summaries(store, access, &page).await?;
         Ok(TracePage { data, next_cursor })
+    }
+
+    pub async fn page_summaries<S: TraceStore>(
+        &self,
+        store: &S,
+        access: &ReadAccessParams,
+        page: &[ListTracesRow],
+    ) -> Result<Vec<TraceSummary>, ReadError<S::Error>> {
+        let stored = match store.summaries(access, page).await {
+            Ok(summaries) => summaries,
+            Err(error) => {
+                tracing::warn!(%error, "stored trace summaries unavailable");
+                Vec::new()
+            }
+        };
+        let mut summaries: HashMap<_, _> = stored
+            .into_iter()
+            .map(|summary| (summary.trace_ref.clone(), summary))
+            .collect();
+        let unresolved: Vec<_> = page
+            .iter()
+            .filter(|row| !summaries.contains_key(&row.trace_ref))
+            .cloned()
+            .collect();
+        for batch in run_batches(&unresolved) {
+            summaries.extend(
+                list_summaries(self, store, access, batch)
+                    .await?
+                    .into_iter()
+                    .map(|summary| (summary.trace_ref.clone(), summary)),
+            );
+        }
+        Ok(page
+            .iter()
+            .filter_map(|row| summaries.remove(&row.trace_ref))
+            .collect())
     }
 
     pub async fn get_trace<S: TraceStore>(
