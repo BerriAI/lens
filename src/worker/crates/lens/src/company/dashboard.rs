@@ -351,7 +351,8 @@ pub(super) async fn read(
     config: &super::Config,
     include_work_models: bool,
 ) -> Result<Value, Error> {
-    let params = scored_params(state, window, config).await?;
+    let mut params = scored_params(state, window, config).await?;
+    params.insert("top_limit".into(), Parameter::Unsigned(4));
     let storage = state.storage.config.storage();
     let (summary, gateway, reader) = if window.rolled.is_some() {
         (
@@ -370,7 +371,18 @@ pub(super) async fn read(
         )
     };
     let summary = scored_sql(window, config, summary);
-    let top = scored_sql(window, config, include_str!("top.sql"));
+    let top = if window.rolled.is_some() {
+        concat!(
+            ", top_rows AS (SELECT * FROM scored WHERE ref IN (SELECT ref FROM scored WHERE notEmpty(ref) GROUP BY ref ORDER BY sum(spend) DESC, ref LIMIT {top_limit:UInt64})) ",
+            include_str!("top.sql")
+        )
+    } else {
+        concat!(
+            ", top_rows AS (SELECT * FROM scored) ",
+            include_str!("top.sql")
+        )
+    };
+    let top = scored_sql(window, config, top);
     let captured = read_rows::<Facet>(state, &reader, &summary, &params).await?;
     let mut facets: BTreeMap<_, _> = captured
         .into_iter()
