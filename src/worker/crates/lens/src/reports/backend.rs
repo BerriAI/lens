@@ -994,10 +994,19 @@ mod tests {
                     .find(|(key, _)| key == "query")
                     .map(|(_, value)| value.into_owned())
                     .unwrap_or_default();
-                if query.starts_with("SELECT") && query.contains("FROM lens_state_heads") {
+                let requests_report = std::str::from_utf8(&request.body)
+                    .unwrap()
+                    .contains(r#""report/test""#);
+                if requests_report
+                    && query.starts_with("SELECT")
+                    && query.contains("FROM lens_state_heads")
+                {
                     return ResponseTemplate::new(200).set_body_string(format!("{head}\n"));
                 }
-                if query.starts_with("SELECT") && query.contains("FROM lens_state_blobs") {
+                if requests_report
+                    && query.starts_with("SELECT")
+                    && query.contains("FROM lens_state_blobs")
+                {
                     return ResponseTemplate::new(200).set_body_string(format!("{blob}\n"));
                 }
                 ResponseTemplate::new(200)
