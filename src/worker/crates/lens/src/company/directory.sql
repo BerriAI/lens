@@ -9,12 +9,11 @@ FROM (
     UNION ALL
     SELECT a.1 AS kind, a.2 AS label, team
     FROM (
-        SELECT toString(team_id) AS team, user
-        FROM spend_logs
-        WHERE {gateway:UInt8} = 1
-          AND toDate(start_time, 'UTC') BETWEEN toDate({start:String}) AND toDate({end:String})
-          AND NOT position(concat('\n', arrayStringConcat(request_tags, '\n')), '\nlitellm-lens') > 0
-        GROUP BY team_id, user
+        SELECT toString(TeamId) AS team, User AS user
+        FROM lens_scope_days
+        WHERE {gateway:UInt8} = 1 AND NOT Filled
+          AND Day BETWEEN toDate({start:String}) AND toDate({end:String})
+        GROUP BY TeamId, User
     )
     ARRAY JOIN [('team', team), ('user', user)] AS a
 )

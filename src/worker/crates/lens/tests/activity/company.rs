@@ -559,6 +559,52 @@ async fn admins_find_scopes_in_the_period_without_usage_totals(
 
 #[rstest]
 #[tokio::test]
+async fn gateway_people_from_before_the_upgrade_are_found_once_their_days_are_filled(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive() - chrono::Days::new(5);
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            json!({"request_id":"historical","response_id":"historical","team_id":"finance","api_key":"key","user":"analyst","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"internal","response_id":"internal","team_id":"lens","api_key":"key","user":"judge","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5,"request_tags":["litellm-lens-analysis"]}),
+        ],
+    )
+    .await;
+    let storage = &database.state.storage;
+    execute_statement(
+        &storage.client,
+        storage.config.storage().writer(),
+        &format!(
+            "TRUNCATE TABLE `{}`.lens_scope_days",
+            storage.config.storage().database()
+        ),
+        Duration::from_secs(30),
+    )
+    .await
+    .unwrap();
+    let path = format!("/lens/company/directory?start={day}&end={day}");
+    let before = read(&server, ADMIN, &path).await.1;
+
+    company::fill_scopes(&database.state).await.unwrap();
+    company::fill_scopes(&database.state).await.unwrap();
+
+    assert_eq!(
+        (before, read(&server, ADMIN, &path).await.1),
+        (
+            json!([]),
+            json!([
+                {"value":"team:finance","label":"finance","caption":""},
+                {"value":"user:analyst","label":"analyst","caption":"finance"}
+            ])
+        )
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn a_directory_page_is_capped_per_kind(#[future(awt)] database: Database) {
     let server = database.serve(false).await;
     let day = chrono::Utc::now().date_naive().pred_opt().unwrap();

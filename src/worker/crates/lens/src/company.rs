@@ -2,12 +2,14 @@ pub(crate) mod analysis;
 mod dashboard;
 mod http;
 mod rollup;
+mod scopes;
 pub mod skills;
 
 pub use analysis::CompanyWorker;
 pub(crate) use http::analysis_policy;
 pub use http::{models_router, router};
 pub use rollup::UsageWorker;
+pub use scopes::{fill_scopes, serve_scope_fill};
 
 use chrono::Utc;
 use lens_contract::signals::SignalAnswer;
