@@ -40,10 +40,10 @@ export interface paths {
     "/lens/company/skills": {
         get: { parameters: { query?: { scope?: string; date?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DailySkills } } } };
     };
-    "/lens/company/skills/audiences": {
+    "/lens/admin/company/skills/audiences": {
         get: { parameters: { query?: { date?: string; search?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
     };
-    "/lens/company/directory": {
+    "/lens/admin/company/directory": {
         get: { parameters: { query?: { start?: string; end?: string; search?: string; gateway?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
     };
     "/lens/company/models": {

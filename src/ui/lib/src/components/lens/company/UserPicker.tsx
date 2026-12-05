@@ -13,8 +13,8 @@ export interface ScopeOption {
   caption?: string;
 }
 export type ScopeLookup = { token: string } & (
-  | { path: "/lens/company/skills/audiences"; query: { date: string } }
-  | { path: "/lens/company/directory"; query: { start: string; end: string; gateway: boolean } }
+  | { path: "/lens/admin/company/skills/audiences"; query: { date: string } }
+  | { path: "/lens/admin/company/directory"; query: { start: string; end: string; gateway: boolean } }
 );
 export function UserPicker({
   options,

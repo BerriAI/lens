@@ -2092,7 +2092,7 @@ it("finds a team's skill for the selected day while usage totals are unavailable
       ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
     } });
     if (path === "/lens/company/dashboard") return Response.json({}, { status: 503 });
-    if (path === "/lens/company/skills/audiences") {
+    if (path === "/lens/admin/company/skills/audiences") {
       return Response.json(query.get("date") === date && query.get("search") === "design" ? [
         { value: "team:Design", label: "Design", caption: "" },
       ] : []);
@@ -2278,7 +2278,7 @@ it.each([
       ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
     } : defaultConfig });
     if (path === "/lens/company/dashboard") return Response.json({ exact: { ready: false }, totals: null });
-    if (path === "/lens/company/directory") {
+    if (path === "/lens/admin/company/directory") {
       lookups.push(query.get("gateway") + ":" + query.get("search"));
       return Response.json(query.get("search") === "analyst" ? [
         { value: "user:analyst", label: "analyst", caption: "finance" },
@@ -2313,7 +2313,7 @@ it("can select a team from the loaded Overview when the directory is unavailable
       totals, groups: { teams: { Design: totals } }, top_sessions: [], user_teams: {},
       work_top_models: {}, opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0,
     });
-    if (path === "/lens/company/directory") return new Response(null, { status: 503 });
+    if (path === "/lens/admin/company/directory") return new Response(null, { status: 503 });
     return defaultResponse(path, true);
   });
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, { onUrlUpdate });

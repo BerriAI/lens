@@ -534,7 +534,7 @@ async fn admins_can_find_skill_audiences_in_the_selected_week(#[future(awt)] dat
     let server = workspace(&database, configured()).await;
     let today = chrono::Utc::now().date_naive();
     sessions(&database, today.pred_opt().unwrap()).await;
-    let path = format!("/lens/company/skills/audiences?date={today}&search=EnGin");
+    let path = format!("/lens/admin/company/skills/audiences?date={today}&search=EnGin");
     let (status, options) = read(&server, ADMIN, &path).await;
     assert_eq!(status, 200);
     assert_eq!(
@@ -549,7 +549,7 @@ async fn admins_can_find_skill_audiences_in_the_selected_week(#[future(awt)] dat
     let (_, options) = read(
         &server,
         ADMIN,
-        &format!("/lens/company/skills/audiences?date={earlier}"),
+        &format!("/lens/admin/company/skills/audiences?date={earlier}"),
     )
     .await;
     assert_eq!(options, json!([]));

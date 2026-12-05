@@ -599,7 +599,7 @@ async fn admins_find_scopes_in_the_period_without_usage_totals(
         ],
     )
     .await;
-    let path = format!("/lens/company/directory?start={day}&end={day}{filter}");
+    let path = format!("/lens/admin/company/directory?start={day}&end={day}{filter}");
 
     let (status, options) = read(&server, ADMIN, &path).await;
 
@@ -626,13 +626,13 @@ async fn a_directory_page_is_capped_per_kind(#[future(awt)] database: Database) 
     let (_, options) = read(
         &server,
         ADMIN,
-        &format!("/lens/company/directory?start={day}&end={day}"),
+        &format!("/lens/admin/company/directory?start={day}&end={day}"),
     )
     .await;
     let (_, narrowed) = read(
         &server,
         ADMIN,
-        &format!("/lens/company/directory?start={day}&end={day}&search=user-149"),
+        &format!("/lens/admin/company/directory?start={day}&end={day}&search=user-149"),
     )
     .await;
 
