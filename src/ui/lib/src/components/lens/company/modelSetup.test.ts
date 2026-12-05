@@ -36,6 +36,8 @@ describe("gateway model roles", () => {
       "text-embedding-3-large",
     ],
     ["smart_model", ["arbitrary-alias", "another-alias"], ""],
+    ["efficient_model", ["workspace-chat"], "workspace-chat"],
+    ["smart_model", ["workspace-chat"], "workspace-chat"],
   ])("recommends an available %s", (role, available, expected) => {
     expect(recommendedModel(role, available)).toBe(expected);
   });

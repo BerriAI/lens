@@ -84,8 +84,5 @@ export function recommendedModel(role: ModelRole, choices: readonly string[]) {
     );
     if (match) return match;
   }
-  return (role === "embedding_model" || role === "model") &&
-    choices.length === 1
-    ? choices[0]
-    : "";
+  return choices.length === 1 ? choices[0] : "";
 }
