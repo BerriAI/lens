@@ -138,6 +138,7 @@ impl Connection {
     pub fn for_backfill(&self) -> Self {
         let mut connection = self.clone();
         for (name, value) in [
+            ("max_execution_time", "120"),
             ("max_threads", "1"),
             ("max_insert_threads", "1"),
             ("max_block_size", "4096"),

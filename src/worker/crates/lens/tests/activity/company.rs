@@ -949,9 +949,17 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
         ],
     )
     .await;
+    let standby = company::UsageWorker {
+        owner: "rollup-standby".into(),
+        ..worker.clone()
+    };
+    standby.settle().await.unwrap();
+    let (_, fenced) = read(&server, ADMIN, &path).await;
+    assert_eq!(fenced["exact"], rolled["exact"]);
     worker.settle().await.unwrap();
     let (_, refreshed) = read(&server, ADMIN, &path).await;
     assert_eq!(refreshed["exact"]["source"], "rollup");
+    assert_ne!(refreshed["exact"], rolled["exact"]);
     database
         .sessions
         .commit(vec![Change {
