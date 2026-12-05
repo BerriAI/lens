@@ -109,6 +109,18 @@ export interface paths {
             responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
         };
     };
+    "/lens/admin/signals/tune/question": {
+        post: {
+            requestBody: { content: { "application/json": { definition: import("../../components/lens/settings/signals/tuning").Definition; examples: (import("../../components/lens/settings/signals/tuning").Example & { prediction?: string })[] } } };
+            responses: { 200: { content: { "application/json": { question: string } } } };
+        };
+    };
+    "/lens/admin/signals/tune/score": {
+        post: {
+            requestBody: { content: { "application/json": { definition: import("../../components/lens/settings/signals/tuning").Definition; trace_id: string; trace_ref: string } } };
+            responses: { 200: { content: { "application/json": import("../../components/lens/settings/signals/tuning").Observation } } };
+        };
+    };
     "/lens/admin/signals/alerts": {
         get: {
             responses: { 200: { content: { "application/json": import("./worker").SignalAlertView } } };

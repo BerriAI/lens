@@ -198,6 +198,11 @@ impl Application {
                 self.authentication.clone(),
                 models.clone(),
             ))
+            .merge(crate::signals::tuning::router(
+                self.authentication.clone(),
+                control.sources.clone(),
+                models.clone(),
+            ))
             .merge(lens_server::signals::with_catalog(
                 self.authentication.clone(),
                 signals.repository.uncached(),

@@ -1,3 +1,4 @@
+import type { Signal } from "../model/types";
 export type Mode = "company" | "developer" | "both" | "unconfigured";
 export interface Experience {
   mode: Mode;
@@ -13,7 +14,8 @@ export interface Models {
 }
 export type Field = "tool_errors" | "tool_calls" | "input_tokens" | "output_tokens";
 export type CompanySignal = { id: string; name: string } & (
-  { kind: "decision"; question: string } | { kind: "metadata"; field: Field; minimum: number }
+  | { kind: "decision"; question: string; threshold?: number; answer?: Signal["answer"] }
+  | { kind: "metadata"; field: Field; minimum: number }
 );
 export interface Config {
   categories: string[];

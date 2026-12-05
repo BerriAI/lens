@@ -80,11 +80,29 @@ Lens evaluates signals that share a model together. Selecting different models s
 
 Saved questions and thresholds do not change on upgrade. To adopt a revised built-in question, remove the previous question, select the built-in again, and save. When writing a custom question, ask for one observable condition and say which near misses to exclude
 
+![Manual signal editor with a sample refund question and the default match threshold](screenshots/signal-tuning/manual-editor.png)
+
 Click a signal in the trace list or run header to open the step containing its supporting text. Lens highlights the exact captured passage as a **Flagged excerpt**, so you can inspect what the classifier used to locate the issue
 
 Evidence selection starts alongside yes/no classification in the same Decisions request. Lens keeps the yes/no score and adds a separate question over identified passages, including a no-evidence option. That evidence question contains at most 255 options. For more than 254 passages, Lens asks the model to choose a range, then narrows only the selected ranges until it identifies individual passages. Later passages remain selectable. Large traces can require additional model calls, sharing the original 60-second inference deadline. If a later evidence lookup fails, Lens keeps the completed scores and any passages already found. Lens accepts only passages from the trace content supplied to the model
 
 Signals inspect bounded excerpts, so a highlighted passage is a location to investigate rather than proof of a root cause. Captured text can differ from rendered Markdown or JSON; Lens shows the original excerpt without inventing line numbers for the formatted output. Older classifications and results without a usable passage show an evidence-unavailable message
+
+## Tune a signal from your traces
+
+Open **Tune from traces** in **Alerts > Configure alerts > Model signals** or in the Company workspace’s **Signals** tab. Name the signal, set its answer type and select **Choose traces**. You can also tune an existing signal from its editor. Tuning uses a configured chat model to write the question and an evaluation or chat model to judge it
+
+For example, name a Yes/No signal *Customer requests a refund*. Label a request to reverse a charge **Yes** and a question about the refund policy **No**. Review one trace at a time or use **Select traces** to label a group together. For Choice and Score signals, each trace card shows every configured option or level in order. Pick one to advance, or choose **Undo** to change your last label
+
+Long messages show the beginning and end of the recorded preview. Select **Show more** to read the rest of that preview or **Open trace** to inspect the captured steps
+
+![A sample support trace with Refund request, Policy question and Refund status as the three choices](screenshots/signal-tuning/choices.png)
+
+Choose **Tune signal**. The writer receives the labeled examples. The judge evaluates each proposed question against the captured traces without their labels. Lens tries up to three questions, fits a Yes/No cutoff within the supported range, and shows the best result. An unverified trace has no usable judgment. Open a disagreement to inspect the original trace, or choose **Try fresh traces** to test the same question and cutoff on new examples
+
+![Tuning results for four sample traces, with the fitted cutoff and the generated refund question](screenshots/signal-tuning/results.png)
+
+Choose **Save signal** to apply the tested question and match settings. To turn a saved Yes/No signal into a request guardrail, open its editor in the Gateway dashboard and choose **Export as guardrail**. Export requires a supported Decisions model. You can test the guardrail in the Gateway before attaching it to traffic
 
 ## Use a chat model as the judge
 

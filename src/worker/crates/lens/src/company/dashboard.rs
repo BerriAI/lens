@@ -346,6 +346,8 @@ mod tests {
                 "quote'",
                 Rule::Decision {
                     question: "q".into(),
+                    answer: Default::default(),
+                    threshold: 0.9,
                 },
             ),
             signal(
@@ -359,6 +361,8 @@ mod tests {
                 "judged",
                 Rule::Decision {
                     question: "q".into(),
+                    answer: Default::default(),
+                    threshold: 0.9,
                 },
             ),
         ]));
@@ -400,6 +404,8 @@ mod tests {
                 "judged",
                 Rule::Decision {
                     question: "q".into(),
+                    answer: Default::default(),
+                    threshold: 0.9,
                 },
             ),
         ]);
