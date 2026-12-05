@@ -12,42 +12,42 @@ export interface ScopeOption {
   label: string;
   caption?: string;
 }
+export type ScopeLookup = { token: string } & (
+  | { path: "/lens/company/skills/audiences"; query: { date: string } }
+  | { path: "/lens/company/directory"; query: { start: string; end: string; gateway: boolean } }
+);
 export function UserPicker({
   options,
   value,
   change,
   fixed = false,
-  onOpenChange,
-  loading,
-  skillAudience,
+  lookup,
   label = "Filter users",
 }: {
   options: ScopeOption[];
   value: string;
   change: (value: string) => void;
   fixed?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  loading?: boolean;
-  skillAudience?: { token: string; date: string };
+  lookup?: ScopeLookup;
   label?: string;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
-  const audienceDate = skillAudience?.date;
+  const searchable = !!lookup && open;
   useEffect(() => {
-    if (!audienceDate || !open) return;
+    if (!searchable) return;
     const timer = setTimeout(() => setSearch(query.trim()), 200);
     return () => clearTimeout(timer);
-  }, [query, open, audienceDate]);
-  const audiences = useQuery({
-    queryKey: ["skill-audiences", skillAudience?.token, skillAudience?.date, search],
-    enabled: !!skillAudience && open && !fixed,
+  }, [query, searchable]);
+  const found = useQuery({
+    queryKey: ["scope-lookup", lookup?.token, lookup?.path, lookup?.query, search],
+    enabled: searchable && !fixed,
     staleTime: 30_000,
     retry: false,
-    queryFn: ({ signal }) => apiClient.get<ScopeOption[]>("/lens/company/skills/audiences", {
-      accessToken: skillAudience?.token, query: { date: audienceDate, search }, signal,
-    }),
+    queryFn: ({ signal }) => lookup!.path === "/lens/company/directory"
+      ? apiClient.get<ScopeOption[]>(lookup!.path, { accessToken: lookup!.token, query: { ...lookup!.query, search }, signal })
+      : apiClient.get<ScopeOption[]>(lookup!.path, { accessToken: lookup!.token, query: { ...lookup!.query, search }, signal }),
   });
   const current = options.find((o) => o.value === value);
   const labelText = current?.label ?? value.replace(/^(team|user):/, "");
@@ -59,9 +59,9 @@ export function UserPicker({
     </>
   );
   if (fixed) return <div className="org-picker">{selection}</div>;
-  const searching = skillAudience ? audiences.isFetching || search !== query.trim() : loading;
-  const lookupError = !!skillAudience && audiences.isError;
-  const choices = skillAudience ? [...options.filter(o => o.value === "all"), ...(audiences.data ?? [])] : options;
+  const searching = !!lookup && (found.isFetching || search !== query.trim());
+  const lookupError = !!lookup && found.isError;
+  const choices = lookup ? [...options.filter(o => o.value === "all"), ...(found.data ?? [])] : options;
   const filtered = choices.filter((o) =>
     (o.label + " " + (o.caption ?? "")).toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -74,7 +74,6 @@ export function UserPicker({
       onClick={() => {
         change(o.value);
         setOpen(false);
-        onOpenChange?.(false);
         setQuery("");
       }}
     >
@@ -88,7 +87,6 @@ export function UserPicker({
       open={open}
       onOpenChange={(v) => {
         setOpen(v);
-        onOpenChange?.(v);
         if (!v) setQuery("");
       }}
     >
@@ -124,7 +122,7 @@ export function UserPicker({
                   {rows.slice(0, SHOWN).map(item)}
                   {rows.length > SHOWN && (
                     <p className="px-2 py-1 text-xs text-muted-foreground">
-                      {skillAudience ? "Search to see more." : (rows.length - SHOWN).toLocaleString() + " more. Search to narrow the list."}
+                      {lookup ? "Search to see more." : (rows.length - SHOWN).toLocaleString() + " more. Search to narrow the list."}
                     </p>
                   )}
                 </section>
@@ -132,7 +130,7 @@ export function UserPicker({
             );
           })}
           {searching && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">Loading users and teams…</p>}
-          {lookupError && <p role="alert" className="px-2 py-1 text-sm">Could not load users and teams. <button type="button" className="underline" onClick={() => void audiences.refetch()}>Retry</button></p>}
+          {lookupError && <p role="alert" className="px-2 py-1 text-sm">Could not load users and teams. <button type="button" className="underline" onClick={() => void found.refetch()}>Retry</button></p>}
           {!searching && !lookupError && !filtered.length && (
             <p className="p-2 text-sm text-muted-foreground">No matching users or teams.</p>
           )}

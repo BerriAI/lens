@@ -110,6 +110,7 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
         .route("/lens/company/breakdown", get(breakdown))
         .route("/lens/company/work-models", get(work_models))
         .route("/lens/company/skills/audiences", get(skill_audiences))
+        .route("/lens/company/directory", get(directory))
         .route("/lens/company/matches", get(matched))
         .route("/lens/company/flags", get(flagged))
         .route("/lens/company/config", get(config))
@@ -457,6 +458,9 @@ struct Filter {
     cursor: Option<u64>,
     #[serde(default)]
     refs: String,
+    #[serde(default)]
+    search: String,
+    gateway: Option<bool>,
 }
 fn period(
     query: &Filter,
@@ -659,11 +663,31 @@ async fn skill_audiences(
     if !admin(&identity(&app, &headers, Method::GET).await?) {
         return Err(forbidden());
     }
-    if query.search.len() > 512 {
+    Ok(Json(
+        super::skills::audiences(&app.worker, skill_date(query.date)?, search(&query.search)?)
+            .await?,
+    ))
+}
+
+fn search(text: &str) -> Result<&str, Failure> {
+    if text.len() > 512 {
         return Err(invalid("Shorten your search"));
     }
+    Ok(text.trim())
+}
+
+async fn directory(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Json<Vec<Value>>, Failure> {
+    if !admin(&identity(&app, &headers, Method::GET).await?) {
+        return Err(forbidden());
+    }
+    let (start, end) = period(&query, chrono::Utc::now().date_naive())?;
+    let gateway = query.gateway.unwrap_or(true);
     Ok(Json(
-        super::skills::audiences(&app.worker, skill_date(query.date)?, query.search.trim()).await?,
+        dashboard::directory(&app.worker, start, end, search(&query.search)?, gateway).await?,
     ))
 }
 
@@ -820,6 +844,8 @@ mod tests {
             matching: String::new(),
             cursor: None,
             refs: String::new(),
+            search: String::new(),
+            gateway: None,
         }
     }
 

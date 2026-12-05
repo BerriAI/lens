@@ -2168,6 +2168,42 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
   expect(screen.queryByText("Preparing totals for this date range. They will appear here automatically.")).toBeNull();
 }, 12000);
 
+it.each([
+  ["Overview", "", "true"],
+  ["Work", "?tab=work", "true"],
+  ["Traces", "?tab=traces", "false"],
+])("lets an admin pick a gateway-aware scope on %s while exact totals are preparing", async (_tab, searchParams, gateway) => {
+  setupIntersectionMocking(vi.fn);
+  const user = userEvent.setup();
+  const onUrlUpdate = vi.fn();
+  const lookups: string[] = [];
+  network.mockImplementation(async (input, init) => {
+    const { path, query } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/models") return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+      ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+    } });
+    if (path === "/lens/company/dashboard") return Response.json({ exact: { ready: false }, totals: null });
+    if (path === "/lens/company/directory") {
+      lookups.push(query.get("gateway") + ":" + query.get("search"));
+      return Response.json(query.get("search") === "analyst" ? [
+        { value: "user:analyst", label: "analyst", caption: "finance" },
+      ] : [{ value: "team:engineering", label: "engineering", caption: "" }]);
+    }
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, { searchParams, onUrlUpdate });
+  await user.click(await screen.findByRole("button", { name: "Filter users: All users" }));
+  expect(await screen.findByRole("button", { name: "engineering" })).toBeVisible();
+  await user.type(screen.getByRole("textbox", { name: "Find a user or team" }), "analyst");
+  await user.click(await screen.findByRole("button", { name: /^analyst/ }));
+  expect(await screen.findByRole("button", { name: "Filter users: analyst" })).toBeVisible();
+  expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("company_scope")).toBe("user:analyst");
+  expect(lookups).toEqual([gateway + ":", gateway + ":analyst"]);
+});
+
 it("opens traces before setup and unlocks analytics immediately after saving all four roles", async () => {
   setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();
