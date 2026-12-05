@@ -26,7 +26,7 @@ function TuningHeader({
   onBack,
 }: {
   title: string;
-  description: string;
+  description?: string;
   backLabel: string;
   disabled: boolean;
   onBack: () => void;
@@ -47,7 +47,7 @@ function TuningHeader({
       </Button>
       <div className="min-w-0 [overflow-wrap:anywhere]">
         <h3 className="text-lg font-semibold tracking-tight">{title}</h3>
-        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+        {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
       </div>
     </div>
   );
@@ -63,6 +63,33 @@ function OpenTrace({ run }: { run: TraceSummary }) {
     >
       Open trace <ArrowUpRight className="size-3.5" />
     </a>
+  );
+}
+
+function TracePreview({ run }: { run: TraceSummary }) {
+  const input = previewText(run.input_preview).trim();
+  const output = previewText(run.output_preview ?? "").trim();
+  if (!input && !output)
+    return <p className="flex-1 text-sm text-muted-foreground">No preview recorded.</p>;
+  return (
+    <dl className="flex min-w-0 flex-1 flex-col items-start gap-3 text-base leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+      {input && (
+        <>
+          <dt className="sr-only">Input</dt>
+          <dd className="max-h-52 max-w-[85%] self-end overflow-y-auto rounded-xl rounded-br-sm bg-muted px-4 py-2.5">
+            {input}
+          </dd>
+        </>
+      )}
+      {output && (
+        <>
+          <dt className="sr-only">Output</dt>
+          <dd className="max-h-40 max-w-[85%] overflow-y-auto rounded-xl rounded-bl-sm border px-4 py-2.5">
+            {output}
+          </dd>
+        </>
+      )}
+    </dl>
   );
 }
 
@@ -342,7 +369,6 @@ export function SignalTuner({
       <section className="space-y-5" aria-label="Tuning results">
         <TuningHeader
           title={`${result.correct} of ${judged.length} ${frozen ? "fresh" : "labeled"} traces agree`}
-          description={definition.name}
           backLabel="Edit labels"
           disabled={saving}
           onBack={() => setResult(undefined)}
@@ -411,13 +437,7 @@ export function SignalTuner({
     <section aria-label="Tune from traces" className="space-y-4">
       <TuningHeader
         title={definition.name}
-        description={
-          frozen
-            ? "Label new traces to check the same question."
-            : definition.answer.type === "yes_no"
-              ? "Which traces should this signal match?"
-              : "Choose the answer you expect for each trace."
-        }
+        description={frozen ? "Test the same question on fresh traces." : undefined}
         backLabel={frozen ? "Back to results" : "Signal details"}
         disabled={!!progress || departing}
         onBack={() => {
@@ -511,14 +531,7 @@ export function SignalTuner({
               className="flex min-h-48 flex-col gap-4 rounded-xl border bg-card p-5 shadow-sm sm:p-6"
               key={current.trace_ref}
             >
-              <p className="max-h-52 flex-1 overflow-auto whitespace-pre-wrap break-words text-lg leading-relaxed tracking-tight">
-                {previewText(current.input_preview) || "No input preview recorded."}
-              </p>
-              {current.output_preview && (
-                <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 pl-3 text-sm leading-relaxed text-muted-foreground">
-                  {previewText(current.output_preview)}
-                </p>
-              )}
+              <TracePreview run={current} />
               <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
                 <span className="min-w-0 truncate">
                   {current.agent_names?.[0] || current.name} ·{" "}
@@ -598,13 +611,12 @@ export function SignalTuner({
       <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
         <p role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">
           {progress ||
-            (!eligible
-              ? frozen
+            (!eligible &&
+              (frozen
                 ? "Label a fresh trace to test the question."
                 : definition.answer.type === "yes_no"
                   ? "Label at least one Yes and one No."
-                  : "Label at least two different answers."
-              : "Your configured models will read the labeled traces.")}
+                  : "Label at least two different answers."))}
         </p>
         {progress ? (
           <Button

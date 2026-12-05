@@ -18,7 +18,7 @@ describe("Tune from traces", () => {
         name: "Support",
         agent_names: ["Support assistant"],
         input_preview: text,
-        output_preview: "",
+        output_preview: i === 0 ? "I can start your refund." : "[]",
         start_time: "2026-01-01T12:00:00Z",
         span_count: 1,
       }),
@@ -44,8 +44,12 @@ describe("Tune from traces", () => {
     await user.click(screen.getByRole("button", { name: "Tune from traces" }));
     fireEvent.change(screen.getByLabelText("Signal name"), { target: { value: "Refund request" } });
     await user.click(screen.getByRole("button", { name: "Choose traces" }));
-    await screen.findByText("Return the payment");
+    const exchange = within(await screen.findByRole("article"));
+    expect(exchange.getByText("Return the payment")).toBeVisible();
+    expect(exchange.getByText("I can start your refund.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Yes", exact: true }));
+    await screen.findByText("What is the refund policy?");
+    expect(within(screen.getByRole("article")).queryByText("Output")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Select traces" }));
     const selection = within(screen.getByRole("region", { name: "Tune from traces" }));
     await user.click(selection.getByRole("checkbox", { name: /What is the refund policy/ }));
