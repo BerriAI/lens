@@ -285,11 +285,27 @@ pub(super) async fn work_models(
         "modeled".into(),
         Parameter::Unsigned(u64::from(!config.model.is_empty())),
     );
-    let work_models = concat!(
-        include_str!("usage_sources.sql"),
-        include_str!("work_models.sql")
-    );
-    let models: BTreeMap<_, _> = rows::<WorkModel>(state, work_models, &params)
+    let storage = state.storage.config.storage();
+    let (sql, reader) = if window.rolled.is_some() {
+        (
+            concat!(
+                include_str!("rolled_sources.sql"),
+                include_str!("rolled_work_bills.sql"),
+                include_str!("work_models.sql")
+            ),
+            storage.reader().for_rollup(),
+        )
+    } else {
+        (
+            concat!(
+                include_str!("usage_sources.sql"),
+                ", work_bills AS (SELECT ref, model, response_id, JSONExtractString(metadata,'usage_object','service_tier') AS billed_tier, toUInt64(1) AS weight FROM linked_spend) ",
+                include_str!("work_models.sql")
+            ),
+            storage.reader().clone(),
+        )
+    };
+    let models: BTreeMap<_, _> = read_rows::<WorkModel>(state, &reader, sql, &params)
         .await?
         .into_iter()
         .map(|row| {
@@ -425,11 +441,21 @@ pub(super) async fn matches(
     params.insert("limit".into(), Parameter::Unsigned(MATCH_PAGE + 1));
     params.insert("offset".into(), Parameter::Unsigned(offset));
     if kind == "model" {
-        let sql = concat!(
-            include_str!("usage_sources.sql"),
-            include_str!("model_matches.sql")
-        )
-        .replace("/*SPEND_FILTER*/", include_str!("model_spend_keys.sql"));
+        let sql = if window.rolled.is_some() {
+            concat!(
+                include_str!("rolled_sources.sql"),
+                ", model_bills AS (SELECT hex(raw) AS ref, if(empty(model),'Unattributed',toString(model)) AS name FROM linked_rows) ",
+                include_str!("model_matches.sql")
+            )
+            .to_owned()
+        } else {
+            concat!(
+                include_str!("usage_sources.sql"),
+                ", model_bills AS (SELECT ref, coalesce(nullIf(model,''),nullIf(model_group,''),'Unattributed') AS name FROM linked_spend WHERE notEmpty(ref)) ",
+                include_str!("model_matches.sql")
+            )
+            .replace("/*SPEND_FILTER*/", include_str!("model_spend_keys.sql"))
+        };
         return Ok(match_page(
             rows::<Match>(state, &sql, &params).await?,
             offset,

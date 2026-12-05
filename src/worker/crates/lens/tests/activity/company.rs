@@ -839,14 +839,14 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
                 "colleague",
                 "",
                 format!("{later} 00:10:00"),
-                json!({"session_id":"chat","model":"example-large"}),
+                json!({"session_id":"chat","model":"example-a"}),
             ),
             spend(
                 "chat-3",
                 "colleague",
                 "",
                 format!("{later} 00:20:00"),
-                json!({"session_id":"chat"}),
+                json!({"session_id":"chat","model":"example-a"}),
             ),
             spend(
                 "unpriced",
@@ -883,6 +883,9 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
         (status, &direct["exact"]["source"]),
         (200, &json!("direct"))
     );
+    let matches = path.replace("/dashboard?", "/matches?match=model:example-small&");
+    let (status, direct_matches) = read(&server, ADMIN, &matches).await;
+    assert_eq!(status, 200);
     worker.settle().await.unwrap();
     let (status, rolled) = read(&server, ADMIN, &path).await;
     assert_eq!(
@@ -890,7 +893,9 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
         (200, &json!("rollup"))
     );
     assert_eq!(rounded(&rolled), rounded(&direct));
+    assert_eq!(read(&server, ADMIN, &matches).await, (200, direct_matches));
     if filter.is_empty() {
+        assert_eq!(rolled["work_top_models"]["Gateway only"], "example-a");
         assert_eq!(rolled["totals"]["calls"], 10);
         assert_eq!(rolled["totals"]["sessions"], 6);
         assert_eq!(rolled["groups"]["work"]["Gateway only"]["sessions"], 2);

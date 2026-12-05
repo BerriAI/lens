@@ -24,22 +24,22 @@
 ), calls AS (
     SELECT l.ref AS ref, toString(l.model) AS model, t.effort AS effort,
            coalesce(nullIf(t.served_tier,''),
-                    nullIf(JSONExtractString(l.metadata,'usage_object','service_tier'),''),
-                    t.requested_tier) AS tier
-    FROM linked_spend l
+                    nullIf(l.billed_tier,''),
+                    t.requested_tier) AS tier, l.weight AS weight
+    FROM work_bills l
     LEFT JOIN (SELECT * FROM trace_calls WHERE notEmpty(response_id)) t ON l.ref=t.ref AND l.response_id=t.response_id
     WHERE notEmpty(l.model)
     UNION ALL
     SELECT t.ref, t.model, t.effort,
-           if(empty(t.served_tier), t.requested_tier, t.served_tier) AS tier
+           if(empty(t.served_tier), t.requested_tier, t.served_tier) AS tier, toUInt64(1) AS weight
     FROM trace_calls t
-    LEFT ANTI JOIN (SELECT DISTINCT ref FROM linked_spend WHERE notEmpty(ref)) l ON t.ref=l.ref
+    LEFT ANTI JOIN (SELECT DISTINCT ref FROM work_bills WHERE notEmpty(ref)) l ON t.ref=l.ref
     WHERE t.started >= toDateTime({start:String},'UTC') AND notEmpty(model)
 ), variants AS (
     SELECT multiIf(notEmpty(w.Category), w.Category, empty(c.ref), 'Gateway only',
                    {modeled:UInt8}=1 AND toUnixTimestamp64Milli(w.AnalyzedAt)>0, 'Not classified',
                    'Awaiting analysis') AS work,
-           model, effort, tier, count() AS calls
+           model, effort, tier, sum(weight) AS calls
     FROM calls c
     LEFT JOIN (SELECT * FROM lens_company_work FINAL WHERE Revision={revision:UInt64}) w ON c.ref=w.TraceRef
     GROUP BY work, model, effort, tier
