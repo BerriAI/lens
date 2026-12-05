@@ -22,6 +22,25 @@ const GATEWAY_RELOAD: std::time::Duration = std::time::Duration::from_secs(30);
 const GATEWAY_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 const GATEWAY_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+pub async fn retry_storage_startup<T, E: Into<Error>>(
+    mut operation: impl AsyncFnMut() -> Result<T, E>,
+) -> Result<T, Error> {
+    let mut delay = std::time::Duration::from_secs(1);
+    loop {
+        match operation().await.map_err(Into::into) {
+            Err(error) if error.storage_temporarily_unavailable() => {
+                tracing::warn!(
+                    retry_in_seconds = delay.as_secs(),
+                    "Waiting for Lens storage during startup"
+                );
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(std::time::Duration::from_secs(15));
+            }
+            result => return result,
+        }
+    }
+}
+
 pub struct EvalConfig {
     pub public_url: String,
     pub judge: GatewayJudge,
@@ -146,7 +165,7 @@ impl Application {
         let repository = litellm_storage_clickhouse::investigations::Investigations(
             self.authentication.sessions.0.clone(),
         );
-        repository.initialize().await?;
+        retry_storage_startup(async || repository.initialize().await).await?;
         let token_hash = format!(
             "{:x}",
             Sha256::digest(format!("lens.local.worker.v1\0{seed}"))
@@ -162,9 +181,12 @@ impl Application {
             revoked: false,
             analysis_key_id: (!models.analysis().models().is_empty()).then(|| token_hash.clone()),
         };
-        repository
-            .configure_service_worker(&worker, &token_hash)
-            .await?;
+        retry_storage_startup(async || {
+            repository
+                .configure_service_worker(&worker, &token_hash)
+                .await
+        })
+        .await?;
         let control = crate::local::LocalControl::new(
             repository,
             crate::SourceReader(state),
@@ -376,18 +398,18 @@ pub async fn initialize(
     traces: TraceConfig,
     evals: EvalConfig,
 ) -> Result<Application, Error> {
-    state.storage.ensure_schema().await?;
+    retry_storage_startup(async || state.storage.ensure_schema().await).await?;
     let connection = state.storage.config.storage();
     let store = ClickHouseState::new(state.storage.client.clone(), connection.reader().clone());
-    store
-        .initialize(&format!("/lens/{}", connection.database()))
-        .await?;
-    crate::company::initialize(&store, &crate::SourceReader(state.clone())).await?;
+    let keeper_path = format!("/lens/{}", connection.database());
+    retry_storage_startup(async || store.initialize(&keeper_path).await).await?;
+    let sources = crate::SourceReader(state.clone());
+    retry_storage_startup(async || crate::company::initialize(&store, &sources).await).await?;
     let authentication = Arc::new(Authentication {
         settings,
         sessions: Sessions(store.clone()),
     });
-    authentication.refresh_gateway().await?;
+    retry_storage_startup(async || authentication.refresh_gateway().await).await?;
     let traces_reader = EvalTraces::new(state.storage.client.clone(), connection.reader().clone());
     let optimizations = crate::optimizations::Optimizations::new(state.clone(), store.clone());
     let endpoint_config = std::env::var("LENS_AGENT_ENDPOINTS").unwrap_or_else(|_| "[]".into());

@@ -245,6 +245,35 @@ pub enum Error {
 }
 
 impl Error {
+    pub(crate) fn storage_temporarily_unavailable(&self) -> bool {
+        use litellm_storage_clickhouse::Error as Storage;
+        let storage = match self {
+            Self::StateStorage(error) | Self::Storage(StoreError::Storage(error)) => Some(error),
+            Self::InvestigationStorage(lens_investigations::RepositoryError::Unavailable(
+                error,
+            ))
+            | Self::Authentication(lens_auth::Error::Store(lens_auth::StoreError::Unavailable(
+                error,
+            )))
+            | Self::Ingestion(lens_auth::IngestionError::Store(
+                lens_auth::StoreError::Unavailable(error),
+            )) => error.downcast_ref::<Storage>(),
+            _ => None,
+        };
+        matches!(
+            storage,
+            Some(
+                Storage::Transport
+                    | Storage::SchemaFailed(408 | 429 | 502..=504)
+                    | Storage::QueryFailed(408 | 429 | 502..=504)
+                    | Storage::StateFailed {
+                        status: 408 | 429 | 502..=504,
+                        ..
+                    }
+            )
+        )
+    }
+
     pub fn is_control_failure(&self) -> bool {
         matches!(
             self,
