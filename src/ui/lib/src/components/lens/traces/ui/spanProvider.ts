@@ -1,5 +1,5 @@
 import { useTracesLive } from "../api";
-import { useModelCostMap } from "../../../../hooks/useModelCostMap";
+import { useModelProviders } from "../../../../hooks/useModelProviders";
 import { getProviderLogoAndName } from "../../../provider_info_helpers";
 
 export type ProviderLookup = (model: string) => string | undefined;
@@ -30,6 +30,6 @@ export function resolveSpanProvider(model: string | null, lookup: ProviderLookup
 }
 
 export function useSpanProvider(model: string | null): string | null {
-  const { data } = useModelCostMap(useTracesLive() && model !== null);
+  const { data } = useModelProviders(useTracesLive() && model !== null);
   return resolveSpanProvider(model, costMapLookup(data));
 }

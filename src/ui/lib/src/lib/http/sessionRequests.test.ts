@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { liveLensServices } from "../../components/lens/data/LensServices";
 import { configureLensHttp } from "./configure";
 import { createApiClient } from "./client";
-import { modelCostMap } from "./requests";
+import { modelProviders } from "./requests";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -56,8 +56,9 @@ describe("Lens session requests", () => {
     const services = liveLensServices(accessToken);
     await services.lens.lenses();
     await services.traces.list({ startMs: 1, endMs: 2 }, { agent: "", includeInternal: false });
-    await modelCostMap();
+    await modelProviders();
     expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls.at(-1)?.[0]).toBe("https://gateway.test/lens/model-providers");
   });
 
   it("should bypass cached redirects when checking the browser session", async () => {

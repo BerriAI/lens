@@ -4,6 +4,9 @@
  */
 
 export interface paths {
+    "/lens/model-providers": {
+        get: {responses: {200: {content: {"application/json": Record<string, { litellm_provider: string }>}}}};
+    };
     "/lens/admin/trace-deletions": {
         get: {responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionJob"] | null}}}};
     };
