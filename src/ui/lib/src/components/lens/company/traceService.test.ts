@@ -17,40 +17,52 @@ beforeEach(() => {
   network.mockReset();
 });
 
-it("lists a filtered view from the server's matches and skips traces that can no longer be read", async () => {
+it("lists a filtered view with one summary read that keeps the match order and skips unreadable traces", async () => {
+  const matched = ["second", "gone", "first"].map((id) => ({ trace_id: id, trace_ref: `REF-${id.toUpperCase()}` }));
+  const readable = [matched[0], matched[2]];
   network.mockImplementation(async (input) => {
     const url = new URL(String(input), "http://lens.test");
-    if (url.pathname.endsWith("/lens/company/matches"))
-      return reply({
-        data: [
-          { trace_id: "kept", trace_ref: "REF-KEPT" },
-          { trace_id: "gone", trace_ref: "REF-GONE" },
-        ],
-        next_cursor: "50",
-      });
-    return url.pathname.endsWith("/v1/traces/kept")
-      ? reply({ summary: { trace_id: "kept", trace_ref: "REF-KEPT" }, spans: [], agents: [] })
-      : reply({ detail: "Trace gone not found" }, 404);
+    return url.pathname.endsWith("/lens/company/matches")
+      ? reply({ data: matched, next_cursor: "50" })
+      : reply({ data: readable, next_cursor: null });
   });
   const api = companyTraces(base, "token", { ...period, match: "signal:tool-errors" }, null, defaultConfig);
 
   const page = await api.list(window, { sort: "start" });
 
-  expect(page).toEqual({ data: [{ trace_id: "kept", trace_ref: "REF-KEPT" }], next_cursor: "50" });
-  const matches = requested().find((url) => url.pathname.endsWith("/lens/company/matches"))!;
+  expect(page).toEqual({ data: readable, next_cursor: "50" });
+  const [matches, summaries, ...rest] = requested();
+  expect(rest).toEqual([]);
+  expect(matches.pathname.endsWith("/lens/company/matches")).toBe(true);
   expect(Object.fromEntries(matches.searchParams)).toEqual({
     scope: "team:Engineering",
     start: "2026-05-01",
     end: "2026-05-30",
     match: "signal:tool-errors",
   });
-  expect(requested().some((url) => url.pathname.endsWith("/v1/traces"))).toBe(false);
+  expect(summaries.pathname.endsWith("/v1/traces/summaries")).toBe(true);
+  expect(summaries.searchParams.get("traces")).toBe("second:REF-SECOND,gone:REF-GONE,first:REF-FIRST");
+  expect(new Headers(network.mock.calls[1][1]?.headers).get("x-lens-company-scope")).toBe("team%3AEngineering");
 });
 
-it.each([403, 503])("keeps the filtered page retryable when a trace read returns %i", async (status) => {
+it("reads a full page of 50 matches with a single summary request", async () => {
+  const matched = Array.from({ length: 50 }, (_, i) => ({ trace_id: `t${i}`, trace_ref: `REF-${i}` }));
+  network
+    .mockResolvedValueOnce(reply({ data: matched, next_cursor: "50" }))
+    .mockResolvedValueOnce(reply({ data: matched, next_cursor: null }));
+  const api = companyTraces(base, "token", { ...period, match: "model:gpt" }, null, defaultConfig);
+
+  const page = await api.list(window, { sort: "start" });
+
+  expect(page.data).toEqual(matched);
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(requested()[1].searchParams.get("traces")?.split(",")).toHaveLength(50);
+});
+
+it.each([403, 503])("keeps the filtered page retryable when the summary read returns %i", async (status) => {
   network
     .mockResolvedValueOnce(reply({ data: [{ trace_id: "one", trace_ref: "REF-ONE" }], next_cursor: "50" }))
-    .mockResolvedValueOnce(reply({ detail: "Could not read this trace" }, status));
+    .mockResolvedValueOnce(reply({ detail: "Could not read these traces" }, status));
   const api = companyTraces(base, "token", { ...period, match: "work:Research" }, null, defaultConfig);
 
   await expect(api.list(window, { sort: "start" })).rejects.toMatchObject({ status });
@@ -60,9 +72,9 @@ it("returns the cursor for a deleted page and reads the next page only when requ
   const kept = { trace_id: "kept", trace_ref: "REF-KEPT" };
   network
     .mockResolvedValueOnce(reply({ data: [{ trace_id: "gone", trace_ref: "REF-GONE" }], next_cursor: "50" }))
-    .mockResolvedValueOnce(reply({ detail: "Trace not found" }, 404))
+    .mockResolvedValueOnce(reply({ data: [], next_cursor: null }))
     .mockResolvedValueOnce(reply({ data: [kept], next_cursor: null }))
-    .mockResolvedValueOnce(reply({ summary: kept }));
+    .mockResolvedValueOnce(reply({ data: [kept], next_cursor: null }));
   const api = companyTraces(base, "token", { ...period, match: "work:Research" }, null, defaultConfig);
 
   const first = await api.list(window, { sort: "start" });

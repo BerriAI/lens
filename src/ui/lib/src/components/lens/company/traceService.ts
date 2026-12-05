@@ -1,4 +1,3 @@
-import { ApiError } from "../../../lib/http/client";
 import { apiClient } from "../../../lib/http/requests";
 import type { TracesApi } from "../traces/api";
 import type { Trace, TracePage, TraceConversationPage, SpanErrorPage, SpanDetail } from "../traces/types";
@@ -11,6 +10,7 @@ export interface CompanyTraceScope {
   match: string | null;
   updated: number;
 }
+const SUMMARY_BATCH = 50;
 export function companyTraces(
   base: TracesApi,
   token: string,
@@ -35,14 +35,12 @@ export function companyTraces(
     return demoRun(e);
   };
   const path = (id: string) => "/v1/traces/" + encodeURIComponent(id);
-  const summary = async (r: MatchPage["data"][number], abort?: AbortSignal) => {
-    try {
-      return (await request<Trace>(path(r.trace_id), { trace_ref: r.trace_ref, page_size: 1 }, abort)).summary;
-    } catch (error) {
-      if (!abort?.aborted && error instanceof ApiError && error.status === 404) return null;
-      throw error;
-    }
-  };
+  const summaries = (page: MatchPage["data"], abort?: AbortSignal) =>
+    request<TracePage>(
+      "/v1/traces/summaries",
+      { traces: page.map((r) => `${r.trace_id}:${r.trace_ref}`).join(",") },
+      abort,
+    );
   return {
     ...base,
     live: !rows,
@@ -67,8 +65,11 @@ export function companyTraces(
         if (next !== null && (!/^\d+$/.test(next) || BigInt(next) <= BigInt(w.cursor ?? "0"))) {
           throw new Error("Lens returned an invalid trace cursor.");
         }
-        const found = await Promise.all(page.data.map((r) => summary(r, abort)));
-        return { data: found.filter((s) => s !== null), next_cursor: next };
+        const data: TracePage["data"] = [];
+        for (let at = 0; at < page.data.length; at += SUMMARY_BATCH) {
+          data.push(...(await summaries(page.data.slice(at, at + SUMMARY_BATCH), abort)).data);
+        }
+        return { data, next_cursor: next };
       }
       return request<TracePage>(
         "/v1/traces",

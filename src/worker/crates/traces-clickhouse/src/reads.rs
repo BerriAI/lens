@@ -68,8 +68,22 @@ impl Query for RunCandidates {
     type Row = ListTracesRow;
     const SQL: &'static str = concat!(
         "SELECT * EXCEPT (request_ids), [] AS request_ids FROM (",
-        include_str!("../query/list_traces.sql"),
+        include_str!("../query/list_traces_ranked.sql"),
+        include_str!("../query/list_traces_page.sql"),
         ") ORDER BY if({by_last_activity:UInt8} = 1, start_ms + duration_ms, start_ms) DESC, trace_ref DESC"
+    );
+}
+
+struct SelectedRuns;
+
+impl Query for SelectedRuns {
+    type Params = contracts::SelectedTracesParams;
+    type Row = ListTracesRow;
+    const SQL: &'static str = concat!(
+        "SELECT * EXCEPT (request_ids), [] AS request_ids FROM (",
+        include_str!("../query/selected_traces_ranked.sql"),
+        include_str!("../query/list_traces_page.sql"),
+        ")"
     );
 }
 
@@ -126,6 +140,17 @@ impl TraceStore for ClickHouseTraces {
     ) -> Result<Vec<contracts::ListTracesRow>, StoreError<Self::Error>> {
         let storage_params = ListTracesParams::from(params.clone());
         match fetch::<RunCandidates>(&self.client, &self.connection, &storage_params).await {
+            Ok(rows) => Ok(rows.into_iter().map(|row| row.0).collect()),
+            Err(StorageError::ResponseTooLarge) => Err(StoreError::TooLarge),
+            Err(error) => Err(failed(error)),
+        }
+    }
+
+    async fn selected_runs(
+        &self,
+        params: &contracts::SelectedTracesParams,
+    ) -> Result<Vec<contracts::ListTracesRow>, StoreError<Self::Error>> {
+        match fetch::<SelectedRuns>(&self.client, &self.connection, params).await {
             Ok(rows) => Ok(rows.into_iter().map(|row| row.0).collect()),
             Err(StorageError::ResponseTooLarge) => Err(StoreError::TooLarge),
             Err(error) => Err(failed(error)),

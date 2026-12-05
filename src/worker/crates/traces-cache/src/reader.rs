@@ -10,14 +10,16 @@ use crate::{
     spend::spend,
 };
 use litellm_traces::{
-    SpanDetail, SpanErrorPage, SpanEvent, Trace, TracePage,
+    SpanDetail, SpanErrorPage, SpanEvent, Trace, TracePage, TraceSummary,
     query::named::{
-        ListTracesParams, ReadAccessParams, SpanDetailParams, SpanErrorParams, TraceIdentityParams,
-        TraceSpansParams,
+        ListTracesParams, ListTracesRow, ReadAccessParams, SelectedTracesParams, SpanDetailParams,
+        SpanErrorParams, TraceIdentityParams, TraceSpansParams,
     },
     request::{TRACE_PAGE_SIZE_MAX, TRACE_PAGE_SIZE_MIN},
     resolve_trace, to_ui_content,
 };
+
+const SELECTED_TRACES_MAX: usize = 50;
 
 const SNAPSHOT_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -128,8 +130,52 @@ impl TraceReader {
                 };
                 encode_cursor(&(position, &last.trace_ref))
             });
-        let data = {
-            let stored = match store.summaries(access, &page).await {
+        let data = self.page_summaries(store, access, &page).await?;
+        Ok(TracePage { data, next_cursor })
+    }
+
+    pub async fn selected_summaries<S: TraceStore>(
+        &self,
+        store: &S,
+        access: &ReadAccessParams,
+        traces: &[(String, String)],
+    ) -> Result<Vec<TraceSummary>, ReadError<S::Error>> {
+        if traces.is_empty() {
+            return Ok(Vec::new());
+        }
+        if traces.len() > SELECTED_TRACES_MAX {
+            return Err(ReadError::InvalidParameters);
+        }
+        let params = SelectedTracesParams {
+            access: access.clone(),
+            trace_ids: traces.iter().map(|(id, _)| id.clone()).collect(),
+            trace_refs: traces
+                .iter()
+                .map(|(_, reference)| reference.clone())
+                .collect(),
+        };
+        let mut found: HashMap<_, _> = match store.selected_runs(&params).await {
+            Err(StoreError::TooLarge) => return Err(ReadError::TooLarge),
+            result => result.map_err(map_store_error)?,
+        }
+        .into_iter()
+        .map(|row| (row.trace_ref.clone(), row))
+        .collect();
+        let page: Vec<_> = traces
+            .iter()
+            .filter_map(|(_, reference)| found.remove(reference))
+            .collect();
+        self.page_summaries(store, access, &page).await
+    }
+
+    async fn page_summaries<S: TraceStore>(
+        &self,
+        store: &S,
+        access: &ReadAccessParams,
+        page: &[ListTracesRow],
+    ) -> Result<Vec<TraceSummary>, ReadError<S::Error>> {
+        Ok({
+            let stored = match store.summaries(access, page).await {
                 Ok(summaries) => summaries,
                 Err(error) => {
                     tracing::warn!(%error, "stored trace summaries unavailable");
@@ -156,8 +202,7 @@ impl TraceReader {
             page.iter()
                 .filter_map(|row| summaries.remove(&row.trace_ref))
                 .collect()
-        };
-        Ok(TracePage { data, next_cursor })
+        })
     }
 
     pub async fn get_trace<S: TraceStore>(

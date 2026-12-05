@@ -13,7 +13,7 @@ use lens_server::tracing::{
 };
 use litellm_traces::{
     LogListRequest, OtelLogPage, OtelLogRecord, QueryScope, SpanDetail, SpanErrorPage, Trace,
-    TraceConversationPage, TracePage,
+    TraceConversationPage, TracePage, TraceSummary,
     query::named::ReadAccessParams,
     request::{
         TraceConversationRequest, TraceDetailRequest, TraceErrorPageRequest, TraceSpanRequest,
@@ -95,6 +95,14 @@ impl TraceReader for Reader {
             data: Vec::new(),
             next_cursor: None,
         })
+    }
+    async fn summaries(
+        &self,
+        scope: ReadAccessParams,
+        traces: Vec<(String, String)>,
+    ) -> Result<Vec<TraceSummary>, TraceReadError> {
+        self.record(scope, json!({"traces":traces}))?;
+        Ok(Vec::new())
     }
     async fn logs(
         &self,
@@ -294,6 +302,7 @@ async fn unauthenticated_mcp_requests_are_capped_below_the_shared_body_limit(
 
 #[rstest]
 #[case::list("/v1/traces", 200, true)]
+#[case::summaries("/v1/traces/summaries", 200, true)]
 #[case::detail("/v1/traces/trace-id", 404, true)]
 #[case::span("/v1/traces/trace-id/spans/span-id", 404, true)]
 #[case::unneeded_route("/v1/traces/agents", 401, false)]
@@ -349,6 +358,7 @@ async fn slack_credential_cannot_expand_trace_scope(
 #[case::logs("GET", "/v1/logs", 200)]
 #[case::lens_logs("GET", "/lens/logs", 200)]
 #[case::agents("GET", "/v1/traces/agents", 200)]
+#[case::summaries("GET", "/v1/traces/summaries", 200)]
 #[case::trace("GET", "/v1/traces/trace-id", 404)]
 #[case::conversation("GET", "/v1/traces/trace-id/conversation", 404)]
 #[case::span("GET", "/v1/traces/trace-id/spans/span-id", 404)]
@@ -368,6 +378,7 @@ async fn slack_credential_cannot_expand_trace_scope(
 #[case::page_list("GET", "/lens/v1/traces", 200)]
 #[case::page_logs("GET", "/lens/v1/logs", 200)]
 #[case::page_agents("GET", "/lens/v1/traces/agents", 200)]
+#[case::page_summaries("GET", "/lens/v1/traces/summaries", 200)]
 #[case::page_trace("GET", "/lens/v1/traces/trace-id", 404)]
 #[case::page_conversation("GET", "/lens/v1/traces/trace-id/conversation", 404)]
 #[case::page_span("GET", "/lens/v1/traces/trace-id/spans/span-id", 404)]
@@ -417,6 +428,11 @@ async fn public_reads_use_signed_identity_scope_and_ignore_browser_scope(
 
 #[rstest]
 #[case::list("GET", "/v1/traces", "Not allowed to view agent traces")]
+#[case::summaries(
+    "GET",
+    "/v1/traces/summaries?traces=id:ref",
+    "Not allowed to view agent traces"
+)]
 #[case::logs("GET", "/v1/logs", "Not allowed to view logs")]
 #[case::lens_logs("GET", "/lens/logs", "Not allowed to view logs")]
 #[case::conversation(
@@ -624,6 +640,9 @@ async fn read_failures_preserve_public_status_details_and_retry_headers(
 #[case::list("/v1/traces?start_ms=bad&end_ms=bad", json!(["query","start_ms"]), "int_parsing")]
 #[case::list_internal("/v1/traces?include_internal=maybe", json!(["query","include_internal"]), "bool_parsing")]
 #[case::list_sort("/v1/traces?sort=duration", json!(["query","sort"]), "enum")]
+#[case::summary_without_ref("/v1/traces/summaries?traces=a:ref-a,b", json!(["query","traces"]), "value_error")]
+#[case::summary_empty_ref("/v1/traces/summaries?traces=a:", json!(["query","traces"]), "value_error")]
+#[case::summaries_over_a_page(&format!("/v1/traces/summaries?traces={}", vec!["a:b"; 51].join(",")), json!(["query","traces"]), "too_long")]
 #[case::small_page("/v1/traces/id?page_size=0", json!(["query","page_size"]), "greater_than_equal")]
 #[case::conversation_small_page("/v1/traces/id/conversation?page_size=0", json!(["query","page_size"]), "greater_than_equal")]
 #[case::conversation_large_page("/v1/traces/id/conversation?page_size=51", json!(["query","page_size"]), "less_than_equal")]
@@ -1217,6 +1236,90 @@ async fn mcp_answers_protocol_messages_without_reading(
     assert_eq!(
         (!text.is_empty()).then(|| serde_json::from_str::<Value>(&text).unwrap()),
         expected
+    );
+    assert!(reader.calls.lock().unwrap().is_empty());
+}
+
+#[rstest]
+#[case::unscoped(None, true, "", &[])]
+#[case::workspace(Some("workspace"), true, "", &[])]
+#[case::team(Some("team%3AEngineering"), false, "", &["Engineering"])]
+#[case::person(Some("user%3Auser-b"), false, "user-b", &[])]
+#[tokio::test]
+async fn summaries_read_the_requested_traces_in_order_within_the_company_scope(
+    #[future(awt)] database: Database,
+    #[case] company_scope: Option<&str>,
+    #[case] all_teams: bool,
+    #[case] user_id: &str,
+    #[case] team_ids: &[&str],
+) {
+    let reader = Reader::default();
+    let server = serve(&database, reader.clone()).await;
+    let request = server
+        .client
+        .get(
+            server
+                .url
+                .join("/v1/traces/summaries?traces=second:REF-2,first:REF-1")
+                .unwrap(),
+        )
+        .bearer_auth(ADMIN);
+    let response = match company_scope {
+        Some(scope) => request.header("x-lens-company-scope", scope),
+        None => request,
+    }
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"data":[],"next_cursor":null})
+    );
+    let calls = reader.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].scope.all_teams, all_teams);
+    assert_eq!(calls[0].scope.user_id, user_id);
+    assert_eq!(calls[0].scope.team_ids, team_ids);
+    assert_eq!(
+        calls[0].parameters,
+        json!({"traces":[["second","REF-2"],["first","REF-1"]]})
+    );
+}
+
+#[rstest]
+#[case::another_person("user%3Auser-b")]
+#[case::a_team("team%3AEngineering")]
+#[case::everyone("all")]
+#[tokio::test]
+async fn summaries_refuse_a_company_scope_the_caller_cannot_read(
+    #[future(awt)] database: Database,
+    #[case] company_scope: &str,
+) {
+    let reader = Reader::default();
+    let server = serve(&database, reader.clone()).await;
+    let token = identity::delegated(Identity {
+        user_id: Some("user-a".into()),
+        team_id: Some("primary-team".into()),
+        ..Identity::default()
+    });
+    let response = server
+        .client
+        .get(
+            server
+                .url
+                .join("/v1/traces/summaries?traces=id:ref")
+                .unwrap(),
+        )
+        .bearer_auth(token)
+        .header("x-lens-company-scope", company_scope)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"detail":"This company trace scope is unavailable"})
     );
     assert!(reader.calls.lock().unwrap().is_empty());
 }

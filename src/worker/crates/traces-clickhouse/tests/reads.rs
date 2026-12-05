@@ -1070,3 +1070,99 @@ async fn native_cost_correlation_survives_session_grouping_and_excludes_other_ow
     );
     Ok(())
 }
+
+#[rstest]
+#[tokio::test]
+async fn selected_summaries_match_the_list_in_the_requested_order_within_the_caller_scope(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+) -> TestResult {
+    let fixture = migrated_database?;
+    let client = &fixture.database.client;
+    let writer = Connection::writer(&fixture.database.url)?;
+    let runs = [
+        ("oldest", "team-a", 1_790_000_000_000_i64),
+        ("middle", "team-a", 1_790_086_400_000_i64),
+        ("newest", "team-a", 1_790_172_800_000_i64),
+        ("foreign", "team-b", 1_790_100_000_000_i64),
+    ];
+    insert_rows(
+        client,
+        &writer,
+        DATABASE,
+        InsertTable::OtelTraces,
+        runs.iter()
+            .map(|(trace_id, team, start_ms)| {
+                BTreeMap::from([
+                    ("Timestamp".into(), json!(start_ms * 1_000_000)),
+                    ("TraceId".into(), json!(trace_id)),
+                    ("SpanId".into(), json!("llm-span")),
+                    ("SpanName".into(), json!(format!("run {trace_id}"))),
+                    ("ObservationType".into(), json!("llm")),
+                    ("TeamId".into(), json!(team)),
+                    ("ApiKeyHash".into(), json!("key")),
+                    ("AgentName".into(), json!("planner")),
+                    ("KeyAlias".into(), json!("work")),
+                    ("Duration".into(), json!(1_000_000)),
+                ])
+            })
+            .collect(),
+    )
+    .await?;
+    let connection = Connection::reader(&fixture.database.url, DATABASE)?;
+    let everyone = ReadAccessParams {
+        all_teams: true,
+        user_id: String::new(),
+        team_ids: Vec::new(),
+    };
+    let team_a = ReadAccessParams {
+        all_teams: false,
+        user_id: String::new(),
+        team_ids: vec!["team-a".into()],
+    };
+    let (lister, store) = make_reader(client, connection.clone());
+    let listed = lister
+        .list_traces(
+            &store,
+            &everyone,
+            "",
+            true,
+            false,
+            0,
+            2_000_000_000_000,
+            None,
+            50,
+        )
+        .await?
+        .data;
+    let by_id: BTreeMap<_, _> = listed
+        .iter()
+        .map(|summary| (summary.trace_id.as_str(), summary))
+        .collect();
+    let wanted: Vec<(String, String)> = ["middle", "foreign", "newest", "oldest"]
+        .iter()
+        .map(|id| ((*id).to_owned(), by_id[id].trace_ref.clone()))
+        .chain([("oldest".to_owned(), "0".repeat(64))])
+        .collect();
+
+    let (reader, store) = make_reader(client, connection);
+    let scoped = reader.selected_summaries(&store, &team_a, &wanted).await?;
+    let all = reader
+        .selected_summaries(&store, &everyone, &wanted)
+        .await?;
+
+    let ids = |page: &[litellm_traces::TraceSummary]| -> Vec<String> {
+        page.iter().map(|run| run.trace_id.clone()).collect()
+    };
+    assert_eq!(ids(&scoped), ["middle", "newest", "oldest"]);
+    assert_eq!(ids(&all), ["middle", "foreign", "newest", "oldest"]);
+    assert_eq!(
+        json!(all),
+        json!([
+            by_id["middle"],
+            by_id["foreign"],
+            by_id["newest"],
+            by_id["oldest"]
+        ])
+    );
+    Ok(())
+}

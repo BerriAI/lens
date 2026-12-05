@@ -127,6 +127,43 @@ pub(super) fn list(
     })
 }
 
+pub(super) const SUMMARY_BATCH_MAX: usize = 50;
+
+pub(super) fn summaries(query: Option<&str>) -> Result<Vec<(String, String)>, TraceHttpError> {
+    let params = parameters(query);
+    let value = params.get("traces").map(String::as_str).unwrap_or_default();
+    let traces: Option<Vec<_>> = value
+        .split(',')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            pair.rsplit_once(':')
+                .filter(|(id, reference)| !id.is_empty() && !reference.is_empty())
+                .map(|(id, reference)| (id.to_owned(), reference.to_owned()))
+        })
+        .collect();
+    let location = [json!("query"), json!("traces")];
+    let traces = traces.ok_or_else(|| {
+        DatasetError::Validation(vec![failure(
+            "value_error",
+            &location,
+            "Each trace should be 'trace_id:trace_ref'",
+            json!(value),
+            None,
+        )])
+    })?;
+    if traces.len() > SUMMARY_BATCH_MAX {
+        return Err(DatasetError::Validation(vec![failure(
+            "too_long",
+            &location,
+            format!("List should have at most {SUMMARY_BATCH_MAX} items"),
+            json!(value),
+            Some(json!({"max_length":SUMMARY_BATCH_MAX})),
+        )])
+        .into());
+    }
+    Ok(traces)
+}
+
 pub(super) fn logs(
     query: Option<&str>,
     config: TraceConfig,

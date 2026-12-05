@@ -10,11 +10,11 @@ use std::{
 use litellm_traces::{
     CallEvidenceKind, CallKey, ObservationType, SpanEvent, SpanStatus,
     query::named::{
-        ListTracesParams, ListTracesRow, ReadAccessParams, SpanDetailParams, SpanDetailRow,
-        SpanErrorParams, SpanErrorRow, SpendByResponseIdsParams, SpendByResponseIdsRow,
-        TraceConversationAnchor, TraceConversationAnchorParams, TraceConversationRow,
-        TraceConversationTurnsParams, TraceIdentityParams, TracePageSpansParams, TraceSpansParams,
-        TraceSpansRow,
+        ListTracesParams, ListTracesRow, ReadAccessParams, SelectedTracesParams, SpanDetailParams,
+        SpanDetailRow, SpanErrorParams, SpanErrorRow, SpendByResponseIdsParams,
+        SpendByResponseIdsRow, TraceConversationAnchor, TraceConversationAnchorParams,
+        TraceConversationRow, TraceConversationTurnsParams, TraceIdentityParams,
+        TracePageSpansParams, TraceSpansParams, TraceSpansRow,
     },
 };
 use litellm_traces_cache::{LIVE_TTL, ReadError, StoreError, TraceReader, TraceStore};
@@ -63,6 +63,7 @@ struct State {
     span_detail: Option<SpanDetailRow>,
     span_error: Option<SpanErrorRow>,
     list_runs_too_large_above: Option<u32>,
+    selected_requests: Vec<SelectedTracesParams>,
     trace_too_large_refs: HashSet<String>,
     spend_fails_above_response_ids: Option<usize>,
 }
@@ -263,6 +264,22 @@ impl TraceStore for FakeStore {
             .list_runs
             .iter()
             .take(params.limit as usize)
+            .cloned()
+            .collect())
+    }
+
+    async fn selected_runs(
+        &self,
+        params: &SelectedTracesParams,
+    ) -> Result<Vec<ListTracesRow>, StoreError<Self::Error>> {
+        let mut state = self.state.lock().unwrap();
+        state.selected_requests.push(params.clone());
+        Self::failure(&state, Operation::ListRuns)?;
+        Ok(state
+            .list_runs
+            .iter()
+            .rev()
+            .filter(|row| params.trace_refs.contains(&row.trace_ref))
             .cloned()
             .collect())
     }
@@ -1354,4 +1371,141 @@ async fn a_pinned_cursor_cannot_reopen_a_deleted_trace() {
             .unwrap()
             .is_none()
     );
+}
+
+fn selection(names: &[&str]) -> Vec<(String, String)> {
+    names
+        .iter()
+        .map(|name| ((*name).to_owned(), format!("ref-{name}")))
+        .collect()
+}
+
+fn stored(name: &str) -> litellm_traces::TraceSummary {
+    litellm_traces::resolve_trace(name, &format!("ref-{name}"), &[span(0)], &[])
+        .unwrap()
+        .summary
+}
+
+#[rstest]
+#[tokio::test]
+async fn selected_summaries_follow_the_requested_order_and_skip_unreadable_traces() {
+    let store = FakeStore::default();
+    store.set_list_runs(vec![
+        run("a", "ref-a"),
+        run("b", "ref-b"),
+        run("c", "ref-c"),
+    ]);
+    store.state.lock().unwrap().summaries = vec![stored("a"), stored("b"), stored("c")];
+    store.set_failure(Operation::RunSpans, Failure::Failed);
+    store.set_failure(Operation::TraceSpans, Failure::Failed);
+    let owned = ReadAccessParams {
+        all_teams: false,
+        user_id: "user".into(),
+        team_ids: vec!["team".into()],
+    };
+
+    let summaries = TraceReader::new(usize::MAX)
+        .selected_summaries(&store, &owned, &selection(&["c", "deleted", "a", "b"]))
+        .await
+        .unwrap();
+
+    assert_eq!(summaries, vec![stored("c"), stored("a"), stored("b")]);
+    let state = store.state.lock().unwrap();
+    assert_eq!(state.selected_requests.len(), 1);
+    let request = &state.selected_requests[0];
+    assert_eq!(request.trace_ids, ["c", "deleted", "a", "b"]);
+    assert_eq!(
+        request.trace_refs,
+        ["ref-c", "ref-deleted", "ref-a", "ref-b"]
+    );
+    assert!(!request.access.all_teams);
+    assert_eq!(request.access.user_id, "user");
+    assert_eq!(request.access.team_ids, ["team"]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn selected_summaries_hydrate_a_full_page_in_bounded_reads_and_reuse_them() {
+    let names: Vec<String> = (0..50).map(|index| format!("trace-{index:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let store = FakeStore::default();
+    store.set_list_runs(
+        names
+            .iter()
+            .map(|name| run(name, &format!("ref-{name}")))
+            .collect(),
+    );
+    store.set_run_spans(
+        names
+            .iter()
+            .map(|name| TraceSpansRow {
+                trace_id: (*name).to_owned(),
+                ..span(0)
+            })
+            .collect(),
+    );
+    let reader = TraceReader::new(usize::MAX);
+    let wanted = selection(&names);
+
+    let cold = reader
+        .selected_summaries(&store, &access(), &wanted)
+        .await
+        .unwrap();
+    let cold_reads = store.calls(Operation::RunSpans);
+    let repeat = reader
+        .selected_summaries(&store, &access(), &wanted)
+        .await
+        .unwrap();
+
+    let order: Vec<&str> = cold.iter().map(|run| run.trace_id.as_str()).collect();
+    assert_eq!(order, names);
+    assert_eq!(repeat, cold);
+    assert_eq!(cold_reads, 4);
+    assert_eq!(store.calls(Operation::RunSpans), cold_reads);
+    assert_eq!(store.calls(Operation::TraceSpans), 0);
+}
+
+#[rstest]
+#[case::none(0, true)]
+#[case::full_page(50, true)]
+#[case::over_a_page(51, false)]
+#[tokio::test]
+async fn selected_summaries_accept_at_most_one_page(#[case] count: usize, #[case] accepted: bool) {
+    let store = FakeStore::default();
+    let names: Vec<String> = (0..count).map(|index| index.to_string()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+
+    let result = TraceReader::new(usize::MAX)
+        .selected_summaries(&store, &access(), &selection(&names))
+        .await;
+
+    assert_eq!(result.is_ok(), accepted);
+    assert_eq!(
+        matches!(result, Err(ReadError::InvalidParameters)),
+        !accepted
+    );
+    assert_eq!(
+        store.state.lock().unwrap().selected_requests.len(),
+        usize::from(count == 50)
+    );
+}
+
+#[rstest]
+#[case::unavailable(Failure::Failed, false)]
+#[case::too_large(Failure::TooLarge, true)]
+#[tokio::test]
+async fn selected_summaries_report_a_failed_selection(
+    #[case] failure: Failure,
+    #[case] too_large: bool,
+) {
+    let store = FakeStore::default();
+    store.set_failure(Operation::ListRuns, failure);
+
+    let error = TraceReader::new(usize::MAX)
+        .selected_summaries(&store, &access(), &selection(&["a"]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(matches!(error, ReadError::TooLarge), too_large);
+    assert_eq!(matches!(error, ReadError::Store(_)), !too_large);
 }

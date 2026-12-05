@@ -204,6 +204,14 @@ impl TraceSpansRow {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SelectedTracesParams {
+    #[serde(flatten)]
+    pub access: ReadAccessParams,
+    pub trace_refs: Vec<String>,
+    pub trace_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TracePageSpansParams {
     #[serde(flatten)]
     pub access: ReadAccessParams,

@@ -4,7 +4,7 @@ use chrono::DateTime;
 use lens_server::tracing::{TraceAgent, TraceReadError, TraceReader};
 use litellm_traces::{
     LogListRequest, OtelLogPage, OtelLogRecord, QueryScope, SpanDetail, SpanErrorPage, Trace,
-    TraceConversationPage, TracePage,
+    TraceConversationPage, TracePage, TraceSummary,
     query::named::ReadAccessParams,
     request::{
         CONVERSATION_PAGE_SIZE_DEFAULT, TraceConversationRequest, TraceDetailRequest,
@@ -69,6 +69,20 @@ impl TraceReader for TraceApi {
                 cursor.as_deref(),
                 limit,
             )
+            .await
+            .map_err(read_error)
+    }
+
+    async fn summaries(
+        &self,
+        scope: ReadAccessParams,
+        traces: Vec<(String, String)>,
+    ) -> Result<Vec<TraceSummary>, TraceReadError> {
+        let _permit = self.permit().await?;
+        self.0
+            .storage
+            .reader
+            .selected_summaries(&self.traces(), &scope, &traces)
             .await
             .map_err(read_error)
     }

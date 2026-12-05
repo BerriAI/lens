@@ -267,7 +267,11 @@ impl Query for ListTraces {
     type Params = ListTracesParams;
     type Row = ListTracesRow;
 
-    const SQL: &'static str = include_str!("../../query/list_traces.sql");
+    const SQL: &'static str = concat!(
+        include_str!("../../query/list_traces_ranked.sql"),
+        include_str!("../../query/list_traces_page.sql"),
+        "ORDER BY if({by_last_activity:UInt8} = 1, page.start_ms + page.duration_ms, page.start_ms) DESC, page.trace_ref DESC"
+    );
 }
 
 #[derive(Deserialize, Serialize)]

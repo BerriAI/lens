@@ -1,10 +1,11 @@
 use std::future::Future;
 
 use litellm_traces::query::named::{
-    ListTracesParams, ListTracesRow, SpanDetailParams, SpanDetailRow, SpanErrorParams,
-    SpanErrorRow, SpendByResponseIdsParams, SpendByResponseIdsRow, TraceConversationAnchor,
-    TraceConversationAnchorParams, TraceConversationRow, TraceConversationTurnsParams,
-    TraceIdentityParams, TracePageSpansParams, TraceSpansParams, TraceSpansRow,
+    ListTracesParams, ListTracesRow, SelectedTracesParams, SpanDetailParams, SpanDetailRow,
+    SpanErrorParams, SpanErrorRow, SpendByResponseIdsParams, SpendByResponseIdsRow,
+    TraceConversationAnchor, TraceConversationAnchorParams, TraceConversationRow,
+    TraceConversationTurnsParams, TraceIdentityParams, TracePageSpansParams, TraceSpansParams,
+    TraceSpansRow,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -62,6 +63,12 @@ pub trait TraceStore: Sync {
     fn list_runs(
         &self,
         params: &ListTracesParams,
+    ) -> impl Future<Output = Result<Vec<ListTracesRow>, StoreError<Self::Error>>> + Send;
+
+    /// Returns the list rows of the named traces that `access` can read, in any order.
+    fn selected_runs(
+        &self,
+        params: &SelectedTracesParams,
     ) -> impl Future<Output = Result<Vec<ListTracesRow>, StoreError<Self::Error>>> + Send;
 
     /// Returns spans visible at `snapshot_ms`, sorted by `start_ns`.

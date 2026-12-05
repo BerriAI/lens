@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use lens_auth::{Authentication, ReadScope, SessionRepository, trace_read_scope};
 use litellm_traces::{
     OtelLogPage, OtelLogRecord, QueryScope, SpanDetail, SpanErrorPage, Trace,
-    TraceConversationPage, TracePage,
+    TraceConversationPage, TracePage, TraceSummary,
     query::named::ReadAccessParams,
     request::{
         LogListRequest, TraceConversationRequest, TraceDetailRequest, TraceErrorPageRequest,
@@ -56,6 +56,13 @@ pub trait TraceReader: Send + Sync {
         cursor: Option<String>,
         limit: u32,
     ) -> impl Future<Output = Result<TracePage, TraceReadError>> + Send;
+    /// Summarizes `(trace_id, trace_ref)` pairs in the order given, leaving out traces that
+    /// are deleted or outside `scope`.
+    fn summaries(
+        &self,
+        scope: ReadAccessParams,
+        traces: Vec<(String, String)>,
+    ) -> impl Future<Output = Result<Vec<TraceSummary>, TraceReadError>> + Send;
     fn logs(
         &self,
         scope: QueryScope,
@@ -149,6 +156,10 @@ pub fn router<
             .public_route(&format!("{prefix}/v1/logs"), get(logs::<R, B>))
             .public_route(&format!("{prefix}/v1/logs/{{record_id}}"), get(log::<R, B>))
             .public_route(&format!("{prefix}/v1/traces/agents"), get(agents::<R, B>))
+            .public_route(
+                &format!("{prefix}/v1/traces/summaries"),
+                get(summaries::<R, B>),
+            )
             .public_route(&format!("{prefix}/v1/traces/query"), post(query::<R, B>))
             .public_route(&format!("{prefix}/v1/traces/query/help"), get(help::<R, B>))
             .public_route(
@@ -307,6 +318,25 @@ async fn list<R: SessionRepository, B: TraceReader>(
         .await
         .map_err(|error| read_error(error, app.config))?;
     Ok(Json(page))
+}
+
+async fn summaries<R: SessionRepository, B: TraceReader>(
+    State(app): State<Arc<App<R, B>>>,
+    headers: HeaderMap,
+    method: Method,
+    RawQuery(query): RawQuery,
+) -> Result<Json<TracePage>, TraceHttpError> {
+    let identity = auth::slack_identity(&app.authentication, &headers, &method).await?;
+    let traces = validation::summaries(query.as_deref())?;
+    let data = app
+        .reader
+        .summaries(selected_scope(&identity, &headers)?, traces)
+        .await
+        .map_err(|error| read_error(error, app.config))?;
+    Ok(Json(TracePage {
+        data,
+        next_cursor: None,
+    }))
 }
 
 async fn logs<R: SessionRepository, B: TraceReader>(

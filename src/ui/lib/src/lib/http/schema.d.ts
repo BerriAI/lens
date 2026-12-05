@@ -22975,6 +22975,9 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/traces/summaries": {
+        get: { parameters: { query: { traces: string } }; responses: { 200: { content: { "application/json": components["schemas"]["TracePage"] } } } };
+    };
     "/v1/traces/agents": {
         parameters: {
             query?: never;
