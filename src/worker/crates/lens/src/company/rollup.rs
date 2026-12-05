@@ -336,6 +336,10 @@ impl UsageWorker {
             .await?;
         self.write(include_str!("roll_usage.sql"), Some(day))
             .await?;
+        self.write(include_str!("roll_sessions.sql"), Some(day))
+            .await?;
+        self.write(include_str!("roll_session_counts.sql"), Some(day))
+            .await?;
         self.publish(day, 0).await?;
         self.write("TRUNCATE TABLE {db}.lens_company_usage_rows", None)
             .await
