@@ -1978,7 +1978,7 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
         type: "navigation",
         navigation: expect.objectContaining({
           activeTab: "overview",
-          tabs: expect.arrayContaining([expect.objectContaining({ value: "work" })]),
+          tabs: expect.arrayContaining([expect.objectContaining({ value: "work" }), expect.objectContaining({ value: "insights", label: "Insights" })]),
           currentAgent: null,
           agents: [],
           agentLabel: "User",
@@ -2157,6 +2157,42 @@ it("opens the new daily skill after midnight and keeps a selected past day", asy
   }
 });
 
+it("opens the traces behind an insight for the same person and date range", async () => {
+  setupIntersectionMocking(vi.fn);
+  const user = userEvent.setup();
+  const range = { start: "2024-04-03", end: "2024-04-09", scope: "user:analyst" };
+  const matches: URLSearchParams[] = [];
+  network.mockImplementation(async (input, init) => {
+    const { path, query } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience") return Response.json({ mode: "company", can_manage: true, can_scope: true });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+      ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+    } });
+    if (path === "/lens/company/models") return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    if (path === "/lens/company/dashboard") {
+      const inScope = Object.entries(range).every(([key, value]) => query.get(key) === value);
+      return Response.json({ totals: {}, groups: {}, savings: inScope ? 8 : 0, opportunities: inScope
+        ? { failures: { dollars: 8, traces: 2, users: 1, teams: { Design: 8 } } } : {} });
+    }
+    if (path === "/lens/company/matches") {
+      matches.push(query);
+      return Response.json({ data: [], summaries: [], next_cursor: null });
+    }
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?tab=insights&company_scope=user%3Aanalyst&start=2024-04-03&end=2024-04-09",
+  });
+  await user.click(await screen.findByText("Review billed failures"));
+  expect(screen.getByText("1 user · 2 traces")).toBeVisible();
+  expect(screen.getByText("Design · $8")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "View supporting traces" }));
+  expect(await screen.findByRole("button", { name: /Review billed failures · Clear filter/ })).toBeVisible();
+  await waitFor(() => expect(matches.map(query => Object.fromEntries(query))).toContainEqual({
+    ...range, match: "opportunity:failures", summaries: "true",
+  }));
+});
+
 it("opens traces from the model breakdown while scoped totals are still preparing", async () => {
   setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();
@@ -2262,6 +2298,7 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
 it.each([
   ["Overview", "", "true", true],
   ["Work", "?tab=work", "true", true],
+  ["Insights", "?tab=insights", "true", true],
   ["Traces", "?tab=traces", "false", true],
   ["Traces before model setup", "?tab=traces", "false", false],
 ] as const)("lets an admin pick a scope on %s without waiting for usage totals", async (_tab, searchParams, gateway, configured) => {
@@ -2337,8 +2374,8 @@ it("opens traces before setup and unlocks analytics immediately after saving all
   );
   expect(await screen.findByRole("heading", { name: "Set up your models" })).toBeVisible();
   const nav = within(screen.getByRole("tablist", { name: "Lens" }));
-  expect(nav.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Traces", "Work", "Potential Skills", "Signals", "Settings"]);
-  for (const name of ["Work", "Potential Skills", "Signals"]) {
+  expect(nav.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Traces", "Work", "Insights", "Potential Skills", "Signals", "Settings"]);
+  for (const name of ["Work", "Insights", "Potential Skills", "Signals"]) {
     const locked = nav.getByRole("tab", { name });
     expect(locked).toHaveAttribute("aria-disabled", "true");
     expect(locked).toHaveAccessibleDescription("Set up your models to start using Lens");

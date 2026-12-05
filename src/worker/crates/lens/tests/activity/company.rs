@@ -263,6 +263,20 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
             .0,
         403
     );
+    let insight =
+        format!("/lens/company/matches?{range}&match=opportunity:failures&summaries=true");
+    let (status, evidence) = read(&server, ADMIN, &format!("{insight}&scope=user:owner")).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        evidence["data"],
+        json!([{"trace_id":OWNED,"trace_ref":owned}])
+    );
+    assert_eq!(evidence["summaries"][0]["trace_ref"], owned);
+    assert_eq!(evidence["next_cursor"], Value::Null);
+    assert_eq!(
+        read(&server, &colleague, &insight).await,
+        (200, json!({"data":[],"summaries":[],"next_cursor":null}))
+    );
     let matches = format!("/lens/company/matches?{range}&match=signal:tool-errors");
     assert_eq!(
         read(&server, ADMIN, &matches).await,

@@ -68,6 +68,7 @@ export const COMPANY_ITEMS = [
   { value: "overview", label: "Overview", icon: LayoutDashboard, group: "" },
   { value: "traces", label: "Traces", icon: Activity, group: "" },
   { value: "work", label: "Work", icon: BriefcaseBusiness, group: "" },
+  { value: "insights", label: "Insights", icon: ChartNoAxesColumn, group: "" },
   {
     value: "opportunities",
     label: "Potential Skills",

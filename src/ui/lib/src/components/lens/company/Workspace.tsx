@@ -20,6 +20,7 @@ import AgentTracesPage from "../traces/list/AgentTracesPage";
 import { SetupOverview } from "./SetupOverview";
 import { missingModels, noModels, requiresModels } from "./modelSetup";
 import { PotentialSkills } from "./PotentialSkills";
+import { Insights, insightTitle } from "./Insights";
 import { DecisionModelPause, FirstBreakdown, UsageCharts } from "./Charts";
 import { Categories, ModelSetup, Signals } from "./ConfigPanels";
 import { companyTraces } from "./traceService";
@@ -42,7 +43,7 @@ import {
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
 import { OnboardingProvider } from "../onboarding/OnboardingContext";
 
-const companyTabs = ["overview", "work", "opportunities", "traces", "signals", "settings"];
+const companyTabs = ["overview", "traces", "work", "insights", "opportunities", "signals", "settings"];
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
 const demoSelection = { model: "Demo decision", embedding_model: "Demo embedding", efficient_model: "gpt-6-luna", smart_model: "gpt-6.2-astra" };
 const traceOnlyConfig: Config = { model: "", signals: [], categories: [] };
@@ -146,7 +147,8 @@ export function CompanyWorkspace({
   const modelsLocked = !!savedConfig && missing.length > 0;
   const active = modelsLocked && requiresModels(requested) ? "overview" : requested;
   const conf = savedConfig ?? (active === "traces" ? traceOnlyConfig : undefined);
-  const needsDashboard = modeled && (active === "overview" || active === "work");
+  const showsCharts = active === "overview" || active === "work";
+  const needsDashboard = modeled && (showsCharts || active === "insights");
   const recentSample = route.demo ? undefined : liveConfig.data?.recent_sample;
   const recentProcessed = recentSample?.processed;
   useEffect(() => {
@@ -178,7 +180,7 @@ export function CompanyWorkspace({
   const range = { scope, start: period.start, end: period.end };
   const first = useQuery<Breakdown>({
     queryKey: ["company-breakdown", token, range],
-    enabled: !route.demo && needsDashboard && !data,
+    enabled: !route.demo && modeled && showsCharts && !data,
     retry: false,
     staleTime: 15_000,
     refetchInterval: (q) => live.data?.exact?.ready === false && !q.state.data?.billing ? 15_000 : false,
@@ -373,7 +375,7 @@ export function CompanyWorkspace({
               </header>
               <div className="lens-page-toolbar"><div ref={setPageActions} className="ml-auto" /></div>
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
-                {(failed || loading) && (active === "overview" || active === "work") && first.data?.rows?.length ? (
+                {(failed || loading) && showsCharts && first.data?.rows?.length ? (
                   <div className="mx-auto w-full max-w-[1500px] px-[var(--lens-page-gutter)] pt-5">
                     <FirstBreakdown data={first.data} workPage={active === "work"} viewWork={() => navigate("work")}
                       openMatches={openMatches} openTrace={openTrace} />
@@ -414,7 +416,7 @@ export function CompanyWorkspace({
                             >
                               {kind === "signal"
                                 ? (conf.signals.find((s) => s.id === filter)?.name ?? filter)
-                                : filter}{" "}
+                                : kind === "opportunity" ? insightTitle(filter) : filter}{" "}
                               · Clear filter ×
                             </Button>
                           )}
@@ -452,7 +454,7 @@ export function CompanyWorkspace({
                             openTraces={() => navigate("traces")} openTrace={openTrace} api={traceApi}
                             scopeKey={[token, scope, route.demo]} startMs={startMs} endMs={endMs} />
                         )}
-                        {data && needsDashboard && (
+                        {data && modeled && showsCharts && (
                           <UsageCharts
                             data={workModels.data && active === "work" ? { ...data, work_top_models: workModels.data } : data}
                             workModelsStatus={route.demo || workModels.data || Object.keys(data.work_top_models ?? {}).length > 0 ? undefined : workModels.isError ? "failed" : "loading"}
@@ -474,6 +476,9 @@ export function CompanyWorkspace({
                             onWork={(w) => openMatches("work", w)}
                             onEdit={experience.can_manage ? () => setCategories(true) : undefined}
                           />
+                        )}
+                        {active === "insights" && data && (
+                          <Insights data={data} openTraces={(key) => openMatches("opportunity", key)} />
                         )}
                         {active === "opportunities" && (
                           <PotentialSkills scope={scope} token={token} today={today} date={skillDate} setDate={setSkillDate} sample={sample} openTrace={openTrace} />

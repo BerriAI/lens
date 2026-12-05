@@ -32,7 +32,7 @@ export type ModelSelection = Record<ModelRole, string>;
 export const noModels: Models = { decision: [], chat: [], embedding: [] };
 export const setupHint = "Set up your models to start using Lens";
 export function requiresModels(tab: string) {
-  return tab === "work" || tab === "opportunities" || tab === "signals";
+  return tab === "work" || tab === "insights" || tab === "opportunities" || tab === "signals";
 }
 
 export function missingModels(config: Config, models?: Models) {
