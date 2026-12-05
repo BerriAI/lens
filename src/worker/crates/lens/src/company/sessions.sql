@@ -12,12 +12,20 @@ WITH sessions AS (
     SELECT TeamId, ApiKeyHash, TraceId, argMin(said,(Timestamp,SpanId)) AS text
     FROM (
         SELECT TeamId, ApiKeyHash, TraceId, Timestamp, SpanId,
-               if(startsWith(trimLeft(Input),'['),JSONExtractArrayRaw(Input),JSONExtractArrayRaw(Input,'messages')) AS messages,
-               substringUTF8(arrayStringConcat(arrayMap(m -> JSONExtractString(m,'content'),
-                   arrayFilter(m -> JSONExtractString(m,'role')='user',messages)),'\n'),1,{characters:UInt64}) AS said
+               multiIf(startsWith(trimLeft(Input),'['),JSONExtractArrayRaw(Input),
+                       JSONHas(Input,'messages'),JSONExtractArrayRaw(Input,'messages'),
+                       JSONExtractArrayRaw(Input,'input')) AS messages,
+               arrayFilter(m -> JSONExtractString(m,'role')='user',messages) AS typed,
+               arrayConcat(
+                   if(JSONType(Input,'input')='String' AND NOT startsWith(trimLeft(Input),'['),[JSONExtractString(Input,'input')],[]),
+                   arrayFlatten(arrayMap(m -> if(JSONType(m,'content')='String',[JSONExtractString(m,'content')],
+                       arrayMap(part -> JSONExtractString(part,'text'),
+                           arrayFilter(part -> JSONExtractString(part,'type') IN ('text','input_text'),
+                               JSONExtractArrayRaw(m,'content')))),typed))) AS passages,
+               substringUTF8(arrayStringConcat(arrayFilter(passage -> notEmpty(trimBoth(passage)),passages),'\n'),1,{characters:UInt64}) AS said
         FROM otel_traces
         WHERE Timestamp >= toDateTime({start:String},'UTC') AND Timestamp < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
-          AND ObservationType='llm'
+          AND ObservationType IN ('llm','agent')
           AND (TeamId,ApiKeyHash,TraceId) IN (SELECT team,owner_key,id FROM sessions)
     )
     WHERE notEmpty(trimBoth(said))

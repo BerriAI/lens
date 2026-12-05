@@ -32,8 +32,15 @@ const MIN_CLUSTER: usize = 5;
 const MIN_COHESION: f64 = 0.75;
 const AUTHORING_EXAMPLES: usize = 12;
 const EVIDENCE_EXAMPLES: usize = 5;
+const SUPPORTING_EXAMPLES: usize = AUTHORING_EXAMPLES;
 const SKILL_CHARACTERS: usize = 20_000;
-const ESTIMATE_METHOD: &str = "Observed instruction tokens in the window, scaled to 30 days. Assumes the skill replaces every repeat at the observed rate and does not subtract the tokens spent loading the skill.";
+const ASSUMPTIONS: [&str; 5] = [
+    "Token counts are approximations: characters divided by 4, rounded up, with no tokenizer.",
+    "Observed tokens count only the quoted instruction in each supporting session of the 7 day window.",
+    "People keep repeating the instruction at the observed rate, so window totals are scaled by 30/7.",
+    "With the skill, nobody types the instruction again and the agent loads the whole skill once in each of those sessions.",
+    "Net savings are the avoided instruction tokens minus the skill loading tokens and can be negative.",
+];
 
 const EXTRACT_PROMPT: &str = "Each numbered item is what one person typed to an AI agent in one session.
 For every item, find the standing instruction the person had to explain: a convention, preference, procedure or piece of background the agent would need again in later sessions.
@@ -72,6 +79,8 @@ enum Reason {
     TooFewSessions,
     TooFewInstructions,
     NoCohesiveCluster,
+    NotDrafted,
+    EvidenceRemoved,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -93,7 +102,6 @@ struct Evidence {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct Estimate {
-    tokens_per_30_days: u64,
     skill_tokens: u64,
 }
 
@@ -141,7 +149,6 @@ pub enum Attempt {
     Superseded,
 }
 
-/// The workspace, one team or one person: whoever a draft is for and the only source of its evidence.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entity {
     pub user: String,
@@ -202,7 +209,6 @@ fn json_object(reply: &str) -> &str {
     }
 }
 
-/// Keeps a quote only when it appears in what the person typed, so evidence is never model-written.
 fn observed(text: &str, quote: &str) -> Option<String> {
     let quote = squashed(quote);
     (INSTRUCTION_CHARACTERS.contains(&quote.chars().count()) && squashed(text).contains(&quote))
@@ -294,7 +300,6 @@ fn similarities(vectors: &[&Vec<f32>]) -> Vec<f64> {
         .collect()
 }
 
-/// The largest cluster, weighted by how alike its members are, among those big and tight enough.
 fn selected(labels: &[Option<usize>], vectors: &[Vec<f32>]) -> Option<Vec<(usize, f64)>> {
     let mut clusters: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (index, label) in labels.iter().enumerate() {
@@ -420,7 +425,7 @@ async fn compose(
         input_tokens,
         examples: chosen
             .iter()
-            .take(EVIDENCE_EXAMPLES)
+            .take(SUPPORTING_EXAMPLES)
             .map(|(session, quote)| Example {
                 trace_ref: session.reference.clone(),
                 trace_id: session.id.clone(),
@@ -435,7 +440,6 @@ async fn compose(
         reason: None,
         skill: Some(Skill {
             token_estimate: Estimate {
-                tokens_per_30_days: input_tokens * PROJECTION_DAYS / WINDOW_DAYS,
                 skill_tokens: tokens(&text),
             },
             title,
@@ -533,8 +537,6 @@ async fn sessions(
     analysis::rows(state, include_str!("sessions.sql"), &params).await
 }
 
-/// Drafts the skill for one entity and UTC day. The day's state record is the lock: one caller
-/// holds it while it works, and a ready record is never replaced.
 pub async fn draft(
     state: &State,
     store: &ClickHouseState,
@@ -589,11 +591,35 @@ pub async fn draft(
     }
 }
 
-fn view(date: NaiveDate, configured: bool, stored: &Value) -> Result<Value, Error> {
-    let record: Option<Record> = serde_json::from_value(stored.clone())?;
+fn estimate(evidence: &Evidence, skill_tokens: u64) -> Value {
+    let scaled = |value: u64| value * PROJECTION_DAYS / WINDOW_DAYS;
+    let sessions = scaled(evidence.trace_count as u64);
+    let avoided = scaled(evidence.input_tokens);
+    let loading = skill_tokens * sessions;
+    json!({
+        "kind": "estimated",
+        "window_days": WINDOW_DAYS,
+        "projection_days": PROJECTION_DAYS,
+        "sessions_per_30_days": sessions,
+        "avoided_tokens_per_30_days": avoided,
+        "skill_tokens": skill_tokens,
+        "loading_tokens_per_30_days": loading,
+        "tokens_per_30_days": i128::from(avoided) - i128::from(loading),
+        "assumptions": ASSUMPTIONS,
+    })
+}
+
+fn view(
+    date: NaiveDate,
+    today: NaiveDate,
+    configured: bool,
+    record: Option<Record>,
+    supporting: &BTreeSet<String>,
+) -> Result<Value, Error> {
     let (start, end) = window(date);
     let status = match (&record, configured) {
         (Some(Record::Ready { .. }), _) => "ready",
+        _ if date < today => "ready",
         (_, false) => "unconfigured",
         (None, _) => "pending",
         (Some(Record::Running { .. }), _) => "running",
@@ -604,20 +630,77 @@ fn view(date: NaiveDate, configured: bool, stored: &Value) -> Result<Value, Erro
         "eligible_trace_count": 0, "cluster_count": 0, "reason": null, "skill": null,
     });
     let Some(Record::Ready { draft }) = record else {
+        if date < today {
+            body["reason"] = json!(Reason::NotDrafted);
+        }
         return Ok(body);
     };
     body["eligible_trace_count"] = json!(draft.eligible_trace_count);
     body["cluster_count"] = json!(draft.cluster_count);
     body["reason"] = json!(draft.reason);
-    if let Some(skill) = draft.skill {
-        let mut evidence = serde_json::to_value(skill.evidence)?;
-        evidence["kind"] = json!("observed");
-        let mut estimate = serde_json::to_value(skill.token_estimate)?;
-        estimate["kind"] = json!("estimated");
-        estimate["method"] = json!(ESTIMATE_METHOD);
-        body["skill"] = json!({"title": skill.title, "text": skill.text, "evidence": evidence, "token_estimate": estimate});
+    let Some(skill) = draft.skill else {
+        return Ok(body);
+    };
+    let stored = skill.evidence.examples.len();
+    let examples: Vec<&Example> = skill
+        .evidence
+        .examples
+        .iter()
+        .filter(|example| supporting.contains(&example.trace_ref))
+        .collect();
+    if examples.len() < stored.min(MIN_CLUSTER) {
+        body["reason"] = json!(Reason::EvidenceRemoved);
+        return Ok(body);
     }
+    body["skill"] = json!({
+        "title": skill.title,
+        "text": skill.text,
+        "evidence": {
+            "kind": "observed",
+            "trace_count": skill.evidence.trace_count,
+            "user_count": skill.evidence.user_count,
+            "team_count": skill.evidence.team_count,
+            "input_tokens": skill.evidence.input_tokens,
+            "examples": examples.iter().take(EVIDENCE_EXAMPLES).collect::<Vec<_>>(),
+        },
+        "token_estimate": estimate(&skill.evidence, skill.token_estimate.skill_tokens),
+    });
     Ok(body)
+}
+
+async fn supporting(
+    state: &State,
+    entity: &Entity,
+    since_ms: i64,
+    record: Option<&Record>,
+) -> Result<BTreeSet<String>, Error> {
+    #[derive(Deserialize)]
+    struct Row {
+        reference: String,
+    }
+    let Some(Record::Ready {
+        draft: Draft {
+            skill: Some(skill), ..
+        },
+    }) = record
+    else {
+        return Ok(BTreeSet::new());
+    };
+    let references = skill
+        .evidence
+        .examples
+        .iter()
+        .map(|example| example.trace_ref.clone())
+        .collect();
+    let params = [
+        ("references".into(), Parameter::Strings(references)),
+        ("user".into(), Parameter::Text(entity.user.clone())),
+        ("team".into(), Parameter::Text(entity.team.clone())),
+        ("since".into(), Parameter::Integer(since_ms)),
+    ]
+    .into();
+    let rows: Vec<Row> = analysis::rows(state, include_str!("supporting.sql"), &params).await?;
+    Ok(rows.into_iter().map(|row| row.reference).collect())
 }
 
 fn available(models: &Models, config: &Config) -> bool {
@@ -627,9 +710,6 @@ fn available(models: &Models, config: &Config) -> bool {
         && models.embedding_models().contains(&config.embedding_model)
 }
 
-/// Reads an entity's draft for a day. Today's draft for a team or a person is started here, the
-/// first time someone allowed to see that scope asks for it, so the daily worker only ever
-/// drafts the workspace.
 pub(super) async fn read(
     state: std::sync::Arc<State>,
     store: &ClickHouseState,
@@ -638,9 +718,11 @@ pub(super) async fn read(
     date: NaiveDate,
 ) -> Result<Value, Error> {
     let (_, config) = configuration(store).await?;
-    let configured = policy(store).await?.mode.company() && complete(&config);
+    let setting = policy(store).await?;
+    let configured = setting.mode.company() && complete(&config);
     let stored = store.read(&entity.key(date)).await?;
-    let record: Option<Record> = serde_json::from_value(stored.value.clone())?;
+    let record: Option<Record> = serde_json::from_value(stored.value)?;
+    let supporting = supporting(&state, &entity, setting.company_since_ms, record.as_ref()).await?;
     let now = Utc::now();
     if configured
         && date == now.date_naive()
@@ -660,7 +742,7 @@ pub(super) async fn read(
             }
         });
     }
-    view(date, configured, &stored.value)
+    view(date, now.date_naive(), configured, record, &supporting)
 }
 
 struct Gateway<'a>(&'a Models);
