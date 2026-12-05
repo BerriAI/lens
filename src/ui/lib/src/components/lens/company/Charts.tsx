@@ -1,9 +1,11 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
-import { ArrowRight, ChevronRight, LockKeyhole } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/tabs";
 import { Button } from "../../ui/button";
+import { Input } from "../../ui/input";
+import { hasModelBreakdown } from "./types";
 import type { Breakdown, Configuration, Dashboard, Dimension, Metrics, TopSession } from "./types";
 export const usd = (n: number) =>
   n.toLocaleString("en-US", {
@@ -21,20 +23,6 @@ type Metric = "spend" | "sessions" | "tokens";
 const value = (m: Metrics, k: Metric) => (k === "tokens" ? m.input + m.output : m[k]);
 const counted = (n: number, noun: string) => n.toLocaleString() + " " + noun + (n === 1 ? "" : "s");
 const fmt = (n: number, k: Metric) => (k === "spend" ? usd(n) : compact(n));
-export function Locked({ title, reason, open }: { title: string; reason: string; open: () => void }) {
-  return (
-    <section className="flex min-h-44 flex-col justify-between rounded-lg border bg-muted/25 p-5 text-muted-foreground">
-      <h2 className="font-medium">{title}</h2>
-      <div className="space-y-2">
-        <LockKeyhole className="size-4" />
-        <p className="text-sm">{reason}</p>
-        <button className="text-xs underline underline-offset-4" onClick={open}>
-          Model setup
-        </button>
-      </div>
-    </section>
-  );
-}
 const palette = [
   "var(--lens-brand)",
   "var(--lens-cyan)",
@@ -85,12 +73,20 @@ function Panel({ title, action, children }: { title: string; action?: ReactNode;
     </section>
   );
 }
-export function FirstBreakdown({ data, openWork }: { data: Breakdown; openWork: (name: string) => void }) {
+export function FirstBreakdown({ data, openWork, openTrace }: {
+  data: Breakdown;
+  openWork: (name: string) => void;
+  openTrace: (id: string, ref: string) => void;
+}) {
   const work = data.rows.filter((row) => row.kind === "work");
   const rows = work.length ? work : data.rows.filter((row) => row.kind === "model");
   if (!rows.length) return null;
+  const latest = work[0]?.latest;
   return (
-    <Panel title={work.length ? "Work breakdown" : "Usage by model"}>
+    <Panel title={work.length ? "Work breakdown" : data.sample_size ? "Sample of gateway usage" : "Usage by model"} action={latest && (
+      <LinkAction go={() => openTrace(...latest)}>Open latest {work[0].name} trace</LinkAction>
+    )}>
+      {data.sample_size && <p className="mb-2 text-xs text-muted-foreground">Based on {counted(data.sample_size, "gateway response")} in this date range.</p>}
       <table className="org-table">
         <thead><tr><th>{work.length ? "Work type" : "Model"}</th><th>{work.length ? "Classified traces" : "Gateway responses"}</th>{!work.length && <th>Recorded spend</th>}</tr></thead>
         <tbody>{rows.map((row) => (
@@ -186,111 +182,6 @@ function Trend({
     </>
   );
 }
-const names: Record<string, [string, string]> = {
-  batch: [
-    "Batch offline requests",
-    "Replay eligible offline requests at the provider’s published batch rate. Check that delayed results fit the workflow.",
-  ],
-  cache: [
-    "Cache recurring instructions",
-    "Keep identical system instructions at the start of nearby requests. The estimate reprices repeated, uncached prefix text at the published cache-read rate, using four characters per token.",
-  ],
-  pages: [
-    "Fetch large tool results in smaller pages",
-    "Try a 4,096-character first page for large tool results. The estimate prices omitted uncached input at four characters per token. Follow-up pages reduce that saving.",
-  ],
-  failures: [
-    "Review billed failures",
-    "Inspect paid requests that ended in an error. The estimate is the recorded cost of those requests.",
-  ],
-};
-const opName = (id: string) => names[id]?.[0] ?? "Trial " + id.replace("model:", "") + " for routine work";
-export function Opportunities({
-  data,
-  modeled,
-  openSetup,
-  openTraces,
-  summary = false,
-}: {
-  data: Dashboard;
-  modeled: boolean;
-  openSetup: () => void;
-  openTraces: (key: string) => void;
-  summary?: boolean;
-}) {
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const ops = Object.entries(data.opportunities)
-    .filter(([id]) => modeled || ["cache", "pages", "failures"].includes(id))
-    .sort((a, b) => b[1].dollars - a[1].dollars);
-  if (!modeled && !ops.length)
-    return (
-      <Locked
-        title="Opportunities"
-        reason="Model-based opportunities require an analysis model."
-        open={openSetup}
-      />
-    );
-  return (
-    <section className="lens-panel">
-      <div className="flex items-baseline justify-between gap-2 px-4 py-3">
-        {!summary && <h2 className="text-sm font-semibold">Opportunities</h2>}
-        <span className="text-sm tabular-nums text-muted-foreground">
-          Potential savings <b className="text-foreground">{usd(modeled ? data.savings : data.metadata_savings)}</b>
-        </span>
-      </div>
-      {!ops.length && (
-        <p className="px-5 pb-5 text-sm text-muted-foreground">No priced opportunities in this period.</p>
-      )}
-      {(summary ? ops.slice(0, 3) : ops).map(([id, op]) => (
-        <div key={id} className="border-t">
-          <button
-            className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-muted/40"
-            onClick={() => setExpanded(expanded === id ? null : id)}
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">{opName(id)}</span>
-              <small className="text-muted-foreground">
-                {names[id]?.[1]?.split(". ")[0] ?? "Compare recorded usage against a lighter model."}
-              </small>
-            </span>
-            <span className="text-right">
-              <strong className="block text-sm tabular-nums">{dollars(op.dollars)}</strong>
-              <small className="text-muted-foreground">
-                {counted(op.users, "user")} · {counted(op.traces, "session")}
-              </small>
-            </span>
-            <ChevronRight className="size-4 text-muted-foreground" />
-          </button>
-          {expanded === id && (
-            <div className="space-y-3 px-5 pb-4 text-sm">
-              <p>
-                {names[id]?.[1] ??
-                  "Replay a sample on this model and compare quality before changing the route. The estimate reprices the recorded tokens."}
-              </p>
-              <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-                {Object.entries(op.teams)
-                  .sort((a, b) => b[1] - a[1])
-                  .map(([team, n]) => (
-                    <span key={team}>
-                      {team || "Unattributed"} · {usd(n)}
-                    </span>
-                  ))}
-              </div>
-              <Button size="sm" variant="outline" onClick={() => openTraces(id)}>
-                View supporting traces
-              </Button>
-            </div>
-          )}
-        </div>
-      ))}
-      {!modeled && (
-        <p className="border-t px-5 py-3 text-xs text-muted-foreground">
-          Model-based opportunities require an analysis model.
-        </p>
-      )}
-    </section>
-  );
-}
 interface ChartProps {
   data: Dashboard;
   workOnly: boolean;
@@ -310,7 +201,6 @@ interface ChartProps {
   onModel: (s: string) => void;
   navigate: (s: "work" | "traces" | "opportunities") => void;
   onTrace: (s: TopSession) => void;
-  openTraces: (key: string) => void;
   onEdit?: () => void;
 }
 export function UsageCharts({
@@ -332,13 +222,19 @@ export function UsageCharts({
   onModel,
   onTrace,
   navigate,
-  openTraces,
   onEdit,
 }: ChartProps) {
   const [metric, setMetric] = useState<Metric>(data.totals.priced ? "spend" : "sessions"),
     [org, setOrg] = useState<"teams" | "users">(() => Object.keys(data.groups.teams ?? {}).some((t) => t !== "Unattributed") ? "teams" : "users"),
-    [workDim, setWorkDim] = useQueryState("group_by", parseAsStringLiteral(["work", "models"] as const).withDefault("work")),
-    [expanded, setExpanded] = useState(false);
+    [selectedDim, setWorkDim] = useQueryState("group_by", parseAsStringLiteral(["work", "models"] as const)),
+    [paging, setPaging] = useState<{ key: string; offset: number; search: string } | null>(null);
+  const teamSizes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const teams of Object.values(data.user_teams ?? {})) {
+      for (const team of teams) counts.set(team, (counts.get(team) ?? 0) + 1);
+    }
+    return counts;
+  }, [data.user_teams]);
   const m = data.totals;
   const measure = (
     <Switch
@@ -354,7 +250,8 @@ export function UsageCharts({
   const work = data.groups.work ?? {};
   const coverageLabels = ["Gateway only", "Awaiting analysis", "Not classified"];
   const categories = workRows.filter(([name]) => !coverageLabels.includes(name));
-  const showModels = !categories.length && m.sessions > 0 && Object.keys(data.groups.models ?? {}).length > 0;
+  const showModels = hasModelBreakdown(data);
+  const workDim = selectedDim ?? (showModels ? "models" : "work");
   const breakdownRows = showModels
     ? Object.entries(data.groups.models ?? {}).sort((a, b) => value(b[1], metric) - value(a[1], metric))
     : categories;
@@ -364,7 +261,8 @@ export function UsageCharts({
   };
   const categorizedSpend = categories.reduce((sum, [, row]) => sum + row.spend, 0);
   const categorizedSessions = categories.reduce((sum, [, row]) => sum + row.sessions, 0);
-  const leadingCategory = [...categories].sort((a, b) => categorizedSpend ? b[1].spend - a[1].spend : b[1].sessions - a[1].sessions)[0];
+  const leadingCategory = categories.filter(([name]) => name !== "Other")
+    .sort((a, b) => b[1].spend - a[1].spend || b[1].sessions - a[1].sessions)[0];
   const pending = work["Awaiting analysis"]?.sessions ?? 0;
   const withoutTrace = work["Gateway only"]?.sessions ?? 0;
   const noContent = work["Not classified"]?.sessions ?? 0;
@@ -417,6 +315,15 @@ export function UsageCharts({
       models: "Model",
       days: "Day",
     }[dim];
+    const key = JSON.stringify([dim, scope, startMs, days, metric]);
+    const current = paging?.key === key ? paging : undefined;
+    const expanded = full || current !== undefined;
+    const search = current?.search ?? "";
+    const term = search.trim().toLowerCase();
+    const filtered = term ? rows.filter(([name]) => name.toLowerCase().includes(term)) : rows;
+    const size = expanded ? 50 : 5;
+    const last = Math.max(0, Math.floor((filtered.length - 1) / size) * size);
+    const offset = Math.min(current?.offset ?? 0, last);
     const select = (name: string) =>
       dim === "teams" || dim === "users"
         ? onTeam((dim === "teams" ? "team:" : "user:") + name)
@@ -425,6 +332,10 @@ export function UsageCharts({
           : onModel(name);
     return (
       <div className="org-table-scroll">
+        {expanded && rows.length > size && (
+          <Input className="my-2 max-w-xs" aria-label={`Find a ${label.toLowerCase()}`} placeholder={`Find a ${label.toLowerCase()}`}
+            value={search} onChange={(event) => setPaging({ key, offset: 0, search: event.target.value })} />
+        )}
         <table className="org-table">
           <thead>
             <tr>
@@ -443,7 +354,7 @@ export function UsageCharts({
             </tr>
           </thead>
           <tbody>
-            {(full || expanded ? rows : rows.slice(0, 5)).map(([name, r], i) => (
+            {filtered.slice(offset, offset + size).map(([name, r], i) => (
               <tr key={name}>
                 <td>
                   {name === "Unattributed" || (dim === "work" && name === "Gateway only") || (dim === "models" && r.traces === 0) ? (
@@ -456,7 +367,7 @@ export function UsageCharts({
                   {dim === "users" && <small>{data.user_teams?.[name]?.join(", ")}</small>}
                   {dim === "teams" && name !== "Unattributed" && (
                     <small>
-                      {counted(Object.values(data.user_teams ?? {}).filter((t) => t.includes(name)).length, "user")}
+                      {counted(teamSizes.get(name) ?? 0, "user")}
                     </small>
                   )}
                 </td>
@@ -483,9 +394,17 @@ export function UsageCharts({
           </tbody>
         </table>
         {rows.length === 0 && <p className="eff-muted p-4">No usage in this period.</p>}
+        {!!rows.length && !filtered.length && <p role="status" className="eff-muted p-4">No matches.</p>}
+        {expanded && filtered.length > size && (
+          <div className="flex flex-wrap items-center gap-2 p-2">
+            <span className="eff-muted" role="status">{(offset + 1).toLocaleString()}–{Math.min(filtered.length, offset + size).toLocaleString()} of {filtered.length.toLocaleString()}</span>
+            <Button size="sm" variant="outline" disabled={!offset} onClick={() => setPaging({ key, offset: offset - size, search })}>Previous</Button>
+            <Button size="sm" variant="outline" disabled={offset >= last} onClick={() => setPaging({ key, offset: offset + size, search })}>Next</Button>
+          </div>
+        )}
         {!full && rows.length > 5 && (
-          <Button size="sm" variant="link" onClick={() => setExpanded(!expanded)}>
-            {expanded ? "Show fewer" : "Show all " + rows.length + " " + dim}
+          <Button size="sm" variant="link" onClick={() => setPaging(expanded ? null : { key, offset: 0, search: "" })}>
+            {expanded ? "Show fewer" : "View all " + rows.length.toLocaleString() + " " + dim}
           </Button>
         )}
       </div>
@@ -528,10 +447,10 @@ export function UsageCharts({
     .sort((a, b) => m.spend ? b[1].spend - a[1].spend : b[1].calls - a[1].calls)[0];
   const insight = leadingCategory
     ? {
-        title: categorizedSpend
+        title: leadingCategory[1].spend > 0
           ? `${leadingCategory[0]} accounts for ${percent(leadingCategory[1].spend, categorizedSpend)} of categorized spend`
-          : `${leadingCategory[0]} is the most common work in categorized sessions`,
-        detail: `${counted(leadingCategory[1].sessions, "session")} in this category. Lens has categorized ${counted(categorizedSessions, "session")} in this period.`,
+          : `${leadingCategory[0]} in ${counted(leadingCategory[1].sessions, "session")}`,
+        detail: `Lens has categorized ${categorizedSessions.toLocaleString()} of ${counted(categorizedSessions + pending + noContent, "recorded session")} in this period.`,
         action: "Explore these sessions",
         go: () => onWork(leadingCategory[0]),
       }
@@ -581,10 +500,7 @@ export function UsageCharts({
             {scope === "all" && (
               <Switch
                 current={org}
-                change={(v) => {
-                  setOrg(v);
-                  setExpanded(false);
-                }}
+                change={setOrg}
                 label="Compare usage"
                 options={{ teams: "Teams", users: "Users" }}
               />
@@ -593,11 +509,6 @@ export function UsageCharts({
           {table(by, false)}
         </section>
       )}
-      <div className="eff-section">
-        <h3>Opportunities</h3>
-        <LinkAction go={() => navigate("opportunities")}>View all</LinkAction>
-      </div>
-      <Opportunities {...{ data, modeled, openSetup, openTraces }} summary />
       <div className="eff-section">
         <h3>Highest-spend sessions</h3>
         <LinkAction go={() => navigate("traces")}>Open traces</LinkAction>

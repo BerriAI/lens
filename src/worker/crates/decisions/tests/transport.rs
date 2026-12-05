@@ -811,19 +811,21 @@ async fn configuration_failure_is_sanitized_by_the_decisions_trait(request: Deci
 }
 
 #[rstest]
-#[case::seconds("120", Some(120))]
-#[case::invalid("invalid", None)]
-#[case::past_date("Wed, 21 Oct 2015 07:28:00 GMT", Some(0))]
+#[case::seconds("Retry-After", "120", Some(120))]
+#[case::through_gateway("llm_provider-retry-after", "17", Some(17))]
+#[case::invalid("Retry-After", "invalid", None)]
+#[case::past_date("Retry-After", "Wed, 21 Oct 2015 07:28:00 GMT", Some(0))]
 #[tokio::test]
 async fn retry_after_is_preserved_without_replaying_the_request(
     deployment: Deployment,
     request: DecisionRequest,
+    #[case] name: &'static str,
     #[case] header: &str,
     #[case] expected: Option<u64>,
 ) {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", header))
+        .respond_with(ResponseTemplate::new(429).insert_header(name, header))
         .expect(1)
         .mount(&server)
         .await;

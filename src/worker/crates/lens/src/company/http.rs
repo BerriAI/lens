@@ -9,21 +9,20 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use bytes::Bytes;
 use lens_auth::Authentication;
 use lens_contract::auth::{Identity, Role};
 use litellm_storage_clickhouse::{sessions::Sessions, state::Change};
+use moka::future::Cache;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    sync::{Arc, Weak},
-    time::Duration,
-};
-use tokio::sync::{Mutex, OnceCell, Semaphore};
+use std::{collections::HashSet, sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
 
-#[derive(Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 struct DashboardKey {
     part: DashboardPart,
+    generation: u64,
     user: String,
     team: String,
     start: chrono::NaiveDate,
@@ -31,12 +30,10 @@ struct DashboardKey {
     revision: u64,
 }
 
-type PendingDashboard = OnceCell<Result<Value, Failure>>;
-
 pub(super) struct App {
     auth: Arc<Authentication<Sessions>>,
     worker: Arc<crate::State>,
-    dashboard_reads: Mutex<HashMap<DashboardKey, Weak<PendingDashboard>>>,
+    dashboard_reads: Cache<DashboardKey, Bytes>,
     dashboard_slot: Semaphore,
     breakdown_slots: Semaphore,
 }
@@ -53,7 +50,7 @@ pub fn models_router(
         let auth=auth.clone();let models=models.clone();
         async move {
             lens_server::auth::identity(&auth,&headers,&Method::GET).await.map_err(|_|forbidden())?;
-            Ok::<_,Failure>(Json(json!({"decision":models.evaluation().models(),"chat":models.analysis().models()})))
+            Ok::<_,Failure>(Json(json!({"decision":models.evaluation().models(),"chat":models.analysis().models(),"embedding":models.embedding_models()})))
         }
     }))
 }
@@ -69,7 +66,15 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
         .with_state(Arc::new(App {
             auth,
             worker,
-            dashboard_reads: Mutex::default(),
+            dashboard_reads: Cache::builder()
+                .time_to_live(Duration::from_secs(30))
+                .max_capacity(32 * 1024 * 1024)
+                .weigher(|key: &DashboardKey, body: &Bytes| {
+                    (256 + key.team.len() + key.user.len() + body.len())
+                        .try_into()
+                        .unwrap_or(u32::MAX)
+                })
+                .build(),
             dashboard_slot: Semaphore::new(1),
             breakdown_slots: Semaphore::new(2),
         }))
@@ -239,7 +244,7 @@ struct Save {
     #[serde(default)]
     analyze_recent: bool,
     revision: u64,
-    config: Config,
+    config: serde_json::Map<String, Value>,
 }
 async fn save(
     auth: Arc<Authentication<Sessions>>,
@@ -261,7 +266,36 @@ async fn save(
     if previous.head.revision != input.revision {
         return Err(conflict());
     }
-    let config = input.config;
+    let mut fields = input.config;
+    for key in ["embedding_model", "efficient_model", "smart_model"] {
+        if let Some(saved) = previous.value.get(key) {
+            fields.entry(key).or_insert_with(|| saved.clone());
+        }
+    }
+    let config: Config = serde_json::from_value(Value::Object(fields))
+        .map_err(|_| invalid("Check the analysis settings"))?;
+    let chat = models.analysis().models();
+    for (selected, choices, message) in [
+        (
+            &config.embedding_model,
+            &models.embedding_models(),
+            "Select an available gateway embedding model",
+        ),
+        (
+            &config.efficient_model,
+            &chat,
+            "Select an available gateway chat model for the efficient model",
+        ),
+        (
+            &config.smart_model,
+            &chat,
+            "Select an available gateway chat model for the smart model",
+        ),
+    ] {
+        if !selected.is_empty() && !choices.contains(selected) {
+            return Err(Failure(StatusCode::UNPROCESSABLE_ENTITY, message));
+        }
+    }
     if !config.model.is_empty()
         && !models.evaluation().models().contains(&config.model)
         && !(previous.value["model"].as_str() == Some(config.model.as_str())
@@ -322,7 +356,19 @@ async fn save(
         previous,
         value: json!(config),
     }];
-    if input.analyze_recent && !config.model.is_empty() {
+    let ready = config.ready(&models);
+    if ready {
+        let previous = auth.sessions.0.read(POLICY).await?;
+        if previous.value["mode"] == "unconfigured" {
+            let old: Policy =
+                serde_json::from_value(previous.value.clone()).map_err(crate::Error::from)?;
+            changes.push(Change {
+                value: json!(super::switched(&old, Mode::Company, false)),
+                previous,
+            });
+        }
+    }
+    if input.analyze_recent && ready {
         let previous = auth.sessions.0.read(RECENT_SAMPLE).await?;
         if previous.value.as_array().is_none_or(Vec::is_empty) {
             #[derive(Deserialize)]
@@ -430,8 +476,40 @@ async fn usage_dashboard(
     config: &Config,
     revision: u64,
     part: DashboardPart,
-) -> Result<Value, Failure> {
+) -> Result<Bytes, Failure> {
+    let read = async {
+        let slots = if part == DashboardPart::Breakdown {
+            &app.breakdown_slots
+        } else {
+            &app.dashboard_slot
+        };
+        let _permit = tokio::time::timeout(Duration::from_secs(12), slots.acquire())
+            .await
+            .map_err(|_| {
+                Failure(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Company usage is busy. Try again.",
+                )
+            })?
+            .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE, "Lens is restarting"))?;
+        let data = match part {
+            DashboardPart::Breakdown => dashboard::breakdown(&app.worker, window, config).await?,
+            DashboardPart::WorkModels => {
+                dashboard::work_models(&app.worker, window, config).await?
+            }
+            DashboardPart::Full | DashboardPart::Usage => {
+                dashboard::read(&app.worker, window, config, part == DashboardPart::Full).await?
+            }
+        };
+        Ok::<_, Failure>(Bytes::from(
+            serde_json::to_vec(&data).map_err(crate::Error::from)?,
+        ))
+    };
+    let Some(generation) = dashboard::source_version(&app.worker).await else {
+        return read.await;
+    };
     let key = DashboardKey {
+        generation: generation,
         part,
         user: window.user.to_owned(),
         team: window.team.to_owned(),
@@ -439,50 +517,10 @@ async fn usage_dashboard(
         end: window.end,
         revision,
     };
-    let shared = {
-        let mut pending = app.dashboard_reads.lock().await;
-        pending.retain(|_, read| read.strong_count() > 0);
-        let entry = pending.entry(key).or_default();
-        match entry.upgrade() {
-            Some(read) => read,
-            None => {
-                let read = Arc::new(OnceCell::new());
-                *entry = Arc::downgrade(&read);
-                read
-            }
-        }
-    };
-    shared
-        .get_or_init(|| async {
-            let slots = if part == DashboardPart::Breakdown {
-                &app.breakdown_slots
-            } else {
-                &app.dashboard_slot
-            };
-            let _permit = tokio::time::timeout(Duration::from_secs(12), slots.acquire())
-                .await
-                .map_err(|_| {
-                    Failure(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "Company usage is busy. Try again.",
-                    )
-                })?
-                .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE, "Lens is restarting"))?;
-            Ok(match part {
-                DashboardPart::Breakdown => {
-                    dashboard::breakdown(&app.worker, window, config).await?
-                }
-                DashboardPart::WorkModels => {
-                    dashboard::work_models(&app.worker, window, config).await?
-                }
-                DashboardPart::Full | DashboardPart::Usage => {
-                    dashboard::read(&app.worker, window, config, part == DashboardPart::Full)
-                        .await?
-                }
-            })
-        })
+    app.dashboard_reads
+        .try_get_with(key, read)
         .await
-        .clone()
+        .map_err(|error| *error)
 }
 
 async fn view(
@@ -490,7 +528,7 @@ async fn view(
     headers: &HeaderMap,
     query: &Filter,
     view: View,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     let who = identity(app, headers, Method::GET).await?;
     let (user, team) = scope(&who, &query.scope)?;
     let (start, end) = period(query, chrono::Utc::now().date_naive())?;
@@ -502,21 +540,32 @@ async fn view(
     };
     let (revision, config) = configuration(&app.auth.sessions.0).await?;
     let state = &app.worker;
-    Ok(Json(match view {
-        View::Dashboard(part) => usage_dashboard(app, &window, &config, revision, part).await?,
+    let data = match view {
+        View::Dashboard(part) => {
+            let body = usage_dashboard(app, &window, &config, revision, part).await?;
+            return Ok((
+                [
+                    (axum::http::header::CONTENT_TYPE, "application/json"),
+                    (axum::http::header::CACHE_CONTROL, "private, no-store"),
+                ],
+                body,
+            )
+                .into_response());
+        }
         View::Matches => {
             let (kind, key) = selection(&query.matching)?;
             let offset = query.cursor.unwrap_or(0);
             dashboard::matches(state, &window, &config, kind, key, offset).await?
         }
         View::Flags => dashboard::flags(state, &window, &config, references(&query.refs)?).await?,
-    }))
+    };
+    Ok(Json(data).into_response())
 }
 async fn usage(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filter>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     let part = if query.work_models == Some(false) {
         DashboardPart::Usage
     } else {
@@ -528,7 +577,7 @@ async fn breakdown(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filter>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     view(
         &app,
         &headers,
@@ -541,7 +590,7 @@ async fn work_models(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filter>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     view(
         &app,
         &headers,
@@ -554,14 +603,14 @@ async fn matched(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filter>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     view(&app, &headers, &query, View::Matches).await
 }
 async fn flagged(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filter>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Response, Failure> {
     view(&app, &headers, &query, View::Flags).await
 }
 

@@ -15,11 +15,15 @@ export function UserPicker({
   value,
   change,
   fixed = false,
+  onOpenChange,
+  loading,
 }: {
   options: ScopeOption[];
   value: string;
   change: (value: string) => void;
   fixed?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  loading?: boolean;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState("");
@@ -44,6 +48,7 @@ export function UserPicker({
       onClick={() => {
         change(o.value);
         setOpen(false);
+        onOpenChange?.(false);
         setQuery("");
       }}
     >
@@ -57,6 +62,7 @@ export function UserPicker({
       open={open}
       onOpenChange={(v) => {
         setOpen(v);
+        onOpenChange?.(v);
         if (!v) setQuery("");
       }}
     >
@@ -98,7 +104,8 @@ export function UserPicker({
               )
             );
           })}
-          {!filtered.length && (
+          {loading && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">Loading users and teams…</p>}
+          {!loading && !filtered.length && (
             <p className="p-2 text-sm text-muted-foreground">No matching users or teams.</p>
           )}
         </div>

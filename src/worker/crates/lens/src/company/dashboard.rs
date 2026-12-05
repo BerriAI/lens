@@ -213,6 +213,22 @@ fn scored_sql(config: &super::Config, tail: &str) -> String {
         include_str!("usage.sql").replace("/*FLAGS*/", &flags_sql(config))
     )
 }
+pub(super) async fn source_version(state: &State) -> Option<u64> {
+    #[derive(Deserialize)]
+    struct Version {
+        version: u64,
+    }
+    let sql = "SELECT groupBitXor(cityHash64(table, name, hash_of_all_files)) AS version \
+               FROM system.parts WHERE database=currentDatabase() AND active \
+               AND table IN ('spend_logs','agent_traces_by_key','lens_company_work','otel_traces') \
+               HAVING count() > 0 SETTINGS output_format_json_quote_64bit_integers=0";
+    rows::<Version>(state, sql, &BTreeMap::new())
+        .await
+        .ok()?
+        .first()
+        .map(|r| r.version)
+}
+
 pub(super) async fn breakdown(
     state: &State,
     window: &Window<'_>,
@@ -223,7 +239,27 @@ pub(super) async fn breakdown(
         include_str!("breakdown.sql")
     );
     let params = window_params(window, config);
-    Ok(json!({"rows": rows::<Value>(state, sql, &params).await?}))
+    let work = rows::<Value>(state, sql, &params).await?;
+    if !work.is_empty() {
+        return Ok(json!({"rows": work}));
+    }
+    let models = concat!(
+        include_str!("usage_sources.sql"),
+        include_str!("breakdown_models.sql")
+    );
+    const PREVIEW_LIMIT: u64 = 2_000;
+    let mut params = params;
+    params.insert("preview_limit".into(), Parameter::Unsigned(PREVIEW_LIMIT));
+    let mut groups = rows::<Value>(state, models, &params).await?;
+    let observed: u64 = groups
+        .iter()
+        .filter_map(|row| row["responses"].as_u64())
+        .sum();
+    groups.truncate(6);
+    if observed == PREVIEW_LIMIT {
+        return Ok(json!({"rows": groups, "sample_size": observed}));
+    }
+    Ok(json!({"rows": groups}))
 }
 
 pub(super) async fn work_models(

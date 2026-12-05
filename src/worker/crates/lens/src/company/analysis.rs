@@ -151,7 +151,6 @@ struct Progress {
     cursor: (i64, String),
     revision: u64,
     failures: HashMap<String, Retry>,
-    lease: Option<Snapshot>,
 }
 
 impl CompanyWorker {
@@ -174,17 +173,12 @@ impl CompanyWorker {
         }
     }
 
-    async fn lead(&self, owner: &str, held: Option<Snapshot>) -> Result<Option<Snapshot>, Error> {
+    async fn lead(&self, owner: &str, previous: Snapshot) -> Result<Option<Snapshot>, Error> {
         let now = Utc::now().timestamp_millis();
-        if let Some(lease) = held
-            && lease.value["until"].as_i64().unwrap_or(0) - now > LEASE_MS / 2
-            && self.store.read(LEASE).await?.head == lease.head
+        if previous.value["owner"] == owner
+            && previous.value["until"].as_i64().unwrap_or(0) - now > LEASE_MS / 2
         {
-            return Ok(Some(lease));
-        }
-        let previous = self.store.read(LEASE).await?;
-        if !claimable(&previous.value, owner, now) {
-            return Ok(None);
+            return Ok(Some(previous));
         }
         let value = json!({"owner":owner,"until":now+LEASE_MS});
         match self
@@ -210,10 +204,7 @@ impl CompanyWorker {
         }
         let (_, config) = configuration(&self.store).await?;
         let revision = config.analysis_revision();
-        if !config.model.is_empty()
-            && !self.models.analysis().models().contains(&config.model)
-            && !self.models.evaluation().models().contains(&config.model)
-        {
+        if !config.model.is_empty() && !config.ready(&self.models) {
             return Ok(idle);
         }
         if progress.revision != revision || progress.failures.len() > MAX_TRACKED_FAILURES {
@@ -221,6 +212,10 @@ impl CompanyWorker {
             progress.cursor = Default::default();
             progress.revision = revision;
             progress.parallel = 1;
+        }
+        let mut previous = self.store.read(LEASE).await?;
+        if !claimable(&previous.value, owner, Utc::now().timestamp_millis()) {
+            return Ok(idle);
         }
         let mut model_pause = if config.model.is_empty() {
             None
@@ -236,10 +231,6 @@ impl CompanyWorker {
             progress.parallel = 1;
             return Ok(remaining.min(idle));
         }
-        let Some(lease) = self.lead(owner, progress.lease.take()).await? else {
-            return Ok(idle);
-        };
-        progress.lease = Some(lease);
         let sample = self.store.read(RECENT_SAMPLE).await?.value;
         let sample = serde_json::from_value::<Option<Vec<String>>>(sample)?.unwrap_or_default();
         let params = BTreeMap::from([
@@ -280,10 +271,9 @@ impl CompanyWorker {
         while !remaining.is_empty() {
             let (chunk, rest) = remaining.split_at(remaining.len().min(progress.parallel.max(1)));
             remaining = rest;
-            let Some(lease) = self.lead(owner, progress.lease.take()).await? else {
+            let Some(lease) = self.lead(owner, previous).await? else {
                 return Ok(idle);
             };
-            progress.lease = Some(lease.clone());
             self.check_current(revision, &lease).await?;
             let results = futures_util::future::join_all(
                 chunk
@@ -339,11 +329,21 @@ impl CompanyWorker {
                     let now = Utc::now();
                     let next = state.cooldown.defer(now, retry_after);
                     let retry_at = next.retry_at.ok_or(Error::Unavailable)?;
-                    self.store.commit(vec![
-                        Change { previous:snapshot, value:json!(ModelPause {cooldown:next, reason:Some(reason)}) },
-                        Change { previous:lease, value:json!({"owner":owner,"until":retry_at.timestamp_millis().min(now.timestamp_millis() + LEASE_MS)}) }
-                    ]).await?;
-                    progress.lease = None;
+                    self.store
+                        .commit(vec![
+                            Change {
+                                previous: snapshot,
+                                value: json!(ModelPause {
+                                    cooldown: next,
+                                    reason: Some(reason)
+                                }),
+                            },
+                            Change {
+                                previous: lease,
+                                value: serde_json::Value::Null,
+                            },
+                        ])
+                        .await?;
                     progress.parallel = 1;
                     return Ok((retry_at - now).to_std().unwrap_or(idle).min(idle));
                 }
@@ -359,6 +359,15 @@ impl CompanyWorker {
                     model_pause = Some((snapshot, state));
                 }
             }
+            previous = lease;
+        }
+        if !full && previous.value["owner"] == owner {
+            self.store
+                .commit(vec![Change {
+                    previous,
+                    value: serde_json::Value::Null,
+                }])
+                .await?;
         }
         progress.cursor = next_cursor(full, last);
         Ok(if full {
@@ -369,8 +378,10 @@ impl CompanyWorker {
     }
 
     async fn check_current(&self, revision: u64, lease: &Snapshot) -> Result<(), Error> {
+        let (_, config) = configuration(&self.store).await?;
         if !policy(&self.store).await?.mode.company()
-            || configuration(&self.store).await?.1.analysis_revision() != revision
+            || config.analysis_revision() != revision
+            || (!config.model.is_empty() && !config.ready(&self.models))
             || self.store.read(&lease.head.key).await?.head != lease.head
         {
             return Err(Error::Unavailable);

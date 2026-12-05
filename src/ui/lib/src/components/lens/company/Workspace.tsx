@@ -14,7 +14,10 @@ import { useLensAccessToken } from "../data/LensServices";
 import { useTracesApi, TracesApiContext } from "../traces/api";
 import { useOpenTraceRouting } from "../traces/routing";
 import AgentTracesPage from "../traces/list/AgentTracesPage";
-import { FirstBreakdown, UsageCharts, Opportunities } from "./Charts";
+import { SetupOverview } from "./SetupOverview";
+import { missingModels, noModels, requiresModels } from "./modelSetup";
+import { PotentialSkills } from "./PotentialSkills";
+import { FirstBreakdown, UsageCharts } from "./Charts";
 import { Categories, ModelSetup, Signals } from "./ConfigPanels";
 import { companyTraces } from "./traceService";
 import { UserPicker } from "./UserPicker";
@@ -23,6 +26,7 @@ import { DateRange, dayMs, isoDay, trailingDays, validPeriod } from "./DateRange
 import { companyDemo, demoDashboard } from "./demo";
 import {
   defaultConfig,
+  hasModelBreakdown,
   type Config,
   type Configuration,
   type Experience,
@@ -34,7 +38,9 @@ import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/
 import { OnboardingProvider } from "../onboarding/OnboardingContext";
 
 const companyTabs = ["overview", "work", "opportunities", "traces", "signals", "settings"];
-const demoModels: Models = { decision: ["GPT Luna"], chat: ["Claude Haiku"] };
+const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
+const demoSelection = { model: "Demo decision", embedding_model: "Demo embedding", efficient_model: "gpt-6-luna", smart_model: "gpt-6.2-astra" };
+const traceOnlyConfig: Config = { model: "", signals: [], categories: [] };
 const daysParser = parseAsInteger.withDefault(7);
 const demoState = parseAsStringLiteral(["on", "off"] as const);
 export function CompanyWorkspace({
@@ -61,19 +67,21 @@ export function CompanyWorkspace({
   const [demoStatus, setDemoStatus] = useQueryState("demo_models", demoState);
   const [params, setParams] = useQueryStates({
     match: parseAsString,
+    group_by: parseAsStringLiteral(["work", "models"] as const),
     from: parseAsInteger,
     to: parseAsInteger,
   });
   const [modelDialog, setModelDialog] = useState(false);
   const [categories, setCategories] = useState(false);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
   const [now] = useState(Date.now);
   const [sampleConfig, setSampleConfig] = useState<Config>(() => {
     const saved = readDemoState(browserDemoStorage(), "company-settings") as Config | null;
     return saved?.categories && saved?.signals
-      ? saved
+      ? { ...demoSelection, ...saved }
       : {
           ...defaultConfig,
-          model: "GPT Luna",
+          ...demoSelection,
           signals: [
             ...defaultConfig.signals,
             {
@@ -91,12 +99,11 @@ export function CompanyWorkspace({
   const startMs = Date.parse(period.start),
     endMs = Date.parse(period.end) + dayMs;
   const days = (endMs - startMs) / dayMs;
-  const active = trace.trace
+  const requested = trace.trace
     ? "traces"
     : route.tab && companyTabs.includes(route.tab)
       ? route.tab
       : "overview";
-  const needsDashboard = active === "overview" || active === "work" || active === "opportunities";
   const cfgKey = ["company-config", token];
   const catalogKey = ["company-models", token];
   const liveConfig = useQuery<Configuration>({
@@ -123,12 +130,15 @@ export function CompanyWorkspace({
   });
   const savedConfig = route.demo
     ? demoStatus === "off"
-      ? { ...sampleConfig, model: "" }
+      ? { ...sampleConfig, model: "", embedding_model: "", efficient_model: "", smart_model: "" }
       : sampleConfig
     : liveConfig.data?.config;
-  const conf = savedConfig ?? (active === "traces" ? { model: "", signals: [], categories: [] } : undefined);
   const catalog = route.demo ? demoModels : models.data;
-  const modeled = !!conf?.model && (!catalog || [...catalog.chat, ...catalog.decision].includes(conf.model));
+  const missing = missingModels(savedConfig ?? traceOnlyConfig, catalog);
+  const modeled = !!savedConfig && !missing.length;
+  const active = !modeled && requiresModels(requested) ? "overview" : requested;
+  const conf = savedConfig ?? (active === "traces" ? traceOnlyConfig : undefined);
+  const needsDashboard = modeled && (active === "overview" || active === "work");
   const recentSample = route.demo ? undefined : liveConfig.data?.recent_sample;
   const recentProcessed = recentSample?.processed;
   useEffect(() => {
@@ -151,10 +161,10 @@ export function CompanyWorkspace({
       }),
     refetchInterval: 60000,
   });
-  const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || active === "signals" || (active === "traces" && experience.can_scope)) });
+  const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || active === "signals") });
   const directory = useQuery({
     ...query("all"),
-    enabled: !route.demo && active !== "settings" && experience.can_scope && scope !== "all",
+    enabled: !route.demo && modeled && experience.can_scope && active !== "settings" && (directoryOpen || scope !== "all") && !(scope === "all" && (needsDashboard || active === "signals")),
   });
   const demo = useMemo(
     () => (sample && conf ? demoDashboard(sample, scope, startMs, endMs, conf, modeled, now) : null),
@@ -164,14 +174,14 @@ export function CompanyWorkspace({
   const range = { scope, start: period.start, end: period.end };
   const first = useQuery({
     queryKey: ["company-breakdown", token, range],
-    enabled: !route.demo && (active === "overview" || active === "work") && !data,
+    enabled: !route.demo && needsDashboard && !data,
     retry: false,
     staleTime: 15_000,
     queryFn: ({ signal }) => apiClient.get<Breakdown>("/lens/company/breakdown", { accessToken: token, signal, timeoutMs: 20_000, query: range }),
   });
   const workModels = useQuery({
     queryKey: ["company-work-models", token, range],
-    enabled: !route.demo && active === "work",
+    enabled: !route.demo && active === "work" && !!data && (params.group_by === "work" || (!params.group_by && !hasModelBreakdown(data))),
     retry: false,
     staleTime: 60_000,
     refetchInterval: 60_000,
@@ -181,13 +191,13 @@ export function CompanyWorkspace({
     if (route.demo) {
       setSampleConfig(next);
       writeDemoState(browserDemoStorage(), "company-settings", next);
-      if (next.model) await setDemoStatus("on");
+      await setDemoStatus("on");
     } else {
       await apiClient.put("/lens/company/config", {
         accessToken: token,
         body: { config: next, revision: liveConfig.data?.revision, ...(analyzeRecent && { analyze_recent: true }) },
       });
-      await cache.invalidateQueries({ queryKey: cfgKey });
+      await Promise.all([cache.invalidateQueries({ queryKey: cfgKey }), cache.invalidateQueries({ queryKey: ["workspace-experience", token] })]);
       void cache.invalidateQueries({ queryKey: ["company-work-models", token] });
       void cache.invalidateQueries({ queryKey: ["company-breakdown", token] });
       void cache.invalidateQueries({ queryKey: ["company-dashboard", token] });
@@ -195,7 +205,7 @@ export function CompanyWorkspace({
   };
   const options = useMemo(() => {
     if (!experience.can_scope) return [{ value: "self", label: experience.name ?? "My usage" }];
-    const org = scope === "all" ? data : directory.data;
+    const org = scope === "all" ? data ?? directory.data : directory.data;
     const teams = sample ? [...new Set(sample.map((r) => r.team))] : Object.keys(org?.groups.teams ?? {});
     const users = sample ? [...new Set(sample.map((r) => r.person))] : Object.keys(org?.groups.users ?? {});
     return [
@@ -222,6 +232,7 @@ export function CompanyWorkspace({
     ];
   }, [sample, data, scope, directory.data, experience, route.demo]);
   const navigate = (tab: LensTab) => {
+    if (!modeled && requiresModels(tab)) return;
     route.setTab(tab);
     if (tab !== "traces") {
       trace.openTrace(null);
@@ -240,15 +251,16 @@ export function CompanyWorkspace({
     void setScope(s);
   };
   const picker = (
-    <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope} />
+    <UserPicker value={scope} options={options} change={chooseScope} fixed={!experience.can_scope} onOpenChange={setDirectoryOpen} loading={directoryOpen && directory.isFetching && !directory.data && !data} />
   );
   const nav = {
     company: {
+      modelsLocked: !modeled,
       label: "User",
       value: scope,
       options,
       onSelect: chooseScope,
-      picker,
+      picker: modeled || scope !== "all" ? picker : null,
     },
     activity: "idle" as const,
     workers: null,
@@ -262,6 +274,10 @@ export function CompanyWorkspace({
     trace.openTrace(null);
     void setParams({ match: kind + ":" + key, from: null, to: null });
     route.setTab("traces");
+  };
+  const openTrace = (id: string, ref: string) => {
+    navigate("traces");
+    trace.openTrace({ traceId: id, traceRef: ref });
   };
   const base = useTracesApi(token);
   const updated = data?.updated ?? 0;
@@ -281,7 +297,6 @@ export function CompanyWorkspace({
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null);
   const refresh = () => (conf ? void live.refetch() : void liveConfig.refetch());
   const showModels = () => setModelDialog(true);
-  const openOp = (key: string) => openMatches("opportunity", key);
   const traceCache = useMemo(
     () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
     [token, scope, params.match, route.demo],
@@ -325,8 +340,8 @@ export function CompanyWorkspace({
                 <div className="lens-company-controls">
                   {active !== "settings" && (
                     <>
-                      {host.gatewayFrameNavigation && picker}
-                      <DateRange period={period} today={today} apply={choosePeriod} />
+                      {host.gatewayFrameNavigation && nav.company.picker}
+                      {active !== "opportunities" && <DateRange period={period} today={today} apply={choosePeriod} />}
                     </>
                   )}
                   {toggle}
@@ -336,7 +351,7 @@ export function CompanyWorkspace({
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
                 {(failed || loading) && (active === "overview" || active === "work") && first.data?.rows?.length ? (
                   <div className="mx-auto w-full max-w-[1500px] px-[var(--lens-page-gutter)] pt-5">
-                    <FirstBreakdown data={first.data} openWork={(name) => openMatches("work", name)} />
+                    <FirstBreakdown data={first.data} openWork={(name) => openMatches("work", name)} openTrace={openTrace} />
                   </div>
                 ) : null}
                 {failed ? (
@@ -348,7 +363,7 @@ export function CompanyWorkspace({
                     {conf && needsDashboard && days > 7 && (
                       <Button variant="link" onClick={() => choosePeriod(trailingDays(7, today))}>View last 7 days</Button>
                     )}
-                    {conf && needsDashboard && (
+                    {active !== "traces" && (
                       <Button variant="link" onClick={() => navigate("traces")}>Open traces</Button>
                     )}
                   </div>
@@ -385,7 +400,7 @@ export function CompanyWorkspace({
                               }}
                               isActive
                               canViewFindings={false}
-                              companySignals={{
+                              companySignals={modeled ? {
                                 threshold: 0.9,
                                 model: conf.model,
                                 signals: conf.signals.map((s) => ({
@@ -394,7 +409,7 @@ export function CompanyWorkspace({
                                   question: s.kind === "decision" ? s.question : s.name,
                                   ...(s.kind === "decision" ? { threshold: s.threshold, answer: s.answer } : {}),
                                 })),
-                              }}
+                              } : undefined}
                               readOnly
                             />
                           </TracesApiContext.Provider>
@@ -402,7 +417,12 @@ export function CompanyWorkspace({
                       </>
                     ) : (
                       <div className="mx-auto w-full max-w-[1500px] space-y-4 px-[var(--lens-page-gutter)] py-5">
-                        {data && (active === "overview" || active === "work") && (
+                        {!modeled && active === "overview" && traceApi && (
+                          <SetupOverview missing={missing} canManage={experience.can_manage} openSetup={showModels}
+                            openTraces={() => navigate("traces")} openTrace={openTrace} api={traceApi}
+                            scopeKey={[token, scope, route.demo]} startMs={startMs} endMs={endMs} />
+                        )}
+                        {data && needsDashboard && (
                           <UsageCharts
                             data={workModels.data && active === "work" ? { ...data, work_top_models: workModels.data } : data}
                             workModelsStatus={route.demo || workModels.data || Object.keys(data.work_top_models ?? {}).length > 0 ? undefined : workModels.isError ? "failed" : "loading"}
@@ -417,28 +437,16 @@ export function CompanyWorkspace({
                             scope={scope}
                             navigate={navigate}
                             onModel={(m) => openMatches("model", m)}
-                            onTrace={(s) => {
-                              navigate("traces");
-                              trace.openTrace({
-                                traceId: s.id,
-                                traceRef: s.ref,
-                              });
-                            }}
+                            onTrace={(s) => openTrace(s.id, s.ref)}
                             canScope={experience.can_scope}
                             openSetup={showModels}
                             onTeam={chooseScope}
                             onWork={(w) => openMatches("work", w)}
-                            openTraces={openOp}
                             onEdit={experience.can_manage ? () => setCategories(true) : undefined}
                           />
                         )}
-                        {data && active === "opportunities" && (
-                          <Opportunities
-                            data={data}
-                            modeled={modeled}
-                            openSetup={showModels}
-                            openTraces={openOp}
-                          />
+                        {active === "opportunities" && (
+                          <PotentialSkills scope={scope} token={token} today={today} sample={sample} openTrace={openTrace} />
                         )}
                         {active === "signals" && traceApi && (
                           <TracesApiContext.Provider value={traceApi}>
@@ -462,7 +470,7 @@ export function CompanyWorkspace({
                             <section className="space-y-3 rounded-lg border p-5">
                               <h2 className="font-semibold">Analysis models</h2>
                               <p className="text-sm text-muted-foreground">
-                                {modeled ? conf.model : "No decision model configured"}
+                                {modeled ? "All four model roles are configured." : "Still needed: " + missing.map((role) => role.label).join(", ")}
                               </p>
                               <Button variant="outline" size="sm" onClick={showModels}>
                                 Configure models
@@ -484,7 +492,7 @@ export function CompanyWorkspace({
                     {modelDialog && (
                       <ModelSetup
                         config={conf}
-                        models={catalog ?? { decision: [], chat: [] }}
+                        models={catalog ?? noModels}
                         catalogState={catalog ? "ready" : models.isError ? "failed" : "loading"}
                         sampleLimit={!recentSample?.size ? liveConfig.data?.sample_limit : undefined}
                         save={save}

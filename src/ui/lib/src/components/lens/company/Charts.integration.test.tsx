@@ -1,4 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders } from "../../../../tests/test-utils";
 import { expect, it, vi } from "vitest";
 import { UsageCharts } from "./Charts";
 import { demoDashboard, type DemoEntry } from "./demo";
@@ -34,6 +36,8 @@ it("shows the exact model with the most calls for the work type in the selected 
     <UsageCharts
       data={demoDashboard(entries, "all", start, end, defaultConfig, true, day).dashboard}
       workOnly
+      canSample={false}
+      retryWorkModels={vi.fn()}
       modeled
       days={1}
       startMs={start}
@@ -45,11 +49,10 @@ it("shows the exact model with the most calls for the work type in the selected 
       onModel={vi.fn()}
       onTrace={vi.fn()}
       navigate={vi.fn()}
-      openTraces={vi.fn()}
     />
   );
 
-  const { rerender } = render(chart(day, nextDay));
+  const { rerender } = renderWithProviders(chart(day, nextDay));
   expect(screen.getByRole("columnheader", { name: "Most used model" })).toBeInTheDocument();
   expect(within(screen.getByRole("row", { name: /Debugging/ })).getByRole("cell", { name: fast + " · high · priority" }))
     .toBeInTheDocument();
@@ -57,4 +60,30 @@ it("shows the exact model with the most calls for the work type in the selected 
   rerender(chart(nextDay, nextDay + 86_400_000));
   expect(within(screen.getByRole("row", { name: /Debugging/ })).getByRole("cell", { name: standard }))
     .toBeInTheDocument();
+});
+
+it("opens gateway-only work on Model and lets an admin find a model outside the first page", async () => {
+  const groups = Object.fromEntries(Array.from({ length: 120 }, (_, index) => [
+    `example-${index + 1}`,
+    { ...emptyMetrics(), calls: 1, sessions: 1, traces: 0 },
+  ]));
+  const totals = { ...emptyMetrics(), sessions: 120, calls: 120 };
+  renderWithProviders(
+    <UsageCharts
+      data={{ groups: { models: groups, work: { "Gateway only": totals } }, totals, top_sessions: [],
+        user_teams: {}, work_top_models: {}, opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0 }}
+      workOnly modeled={false} days={7} startMs={0} canScope scope="all" canSample={false}
+      retryWorkModels={vi.fn()} openSetup={vi.fn()} onTeam={vi.fn()} onWork={vi.fn()} onModel={vi.fn()}
+      navigate={vi.fn()} onTrace={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("tab", { name: "Model" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("cell", { name: "example-115" })).not.toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByRole("cell", { name: "example-51" })).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox", { name: "Find a model" }), { target: { value: "example-115" } });
+  expect(screen.getByRole("cell", { name: "example-115" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Work type" }));
+  expect(await screen.findByRole("cell", { name: "Trace not available" })).toBeVisible();
 });

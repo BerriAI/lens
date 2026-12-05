@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { setupIntersectionMocking } from "react-intersection-observer/test-utils";
 import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ThemeProvider, useTheme } from "next-themes";
@@ -1999,8 +2000,8 @@ it("keeps signal rules and model settings usable when the usage query fails", as
       kind: "model", name: "Measured model", traces: 0, responses: 127, priced: 127, spend: 42,
     }] });
     if (path === "/lens/company/dashboard") return Response.json({}, { status: 503 });
-    if (path === "/lens/company/config") return Response.json({ revision: 1, config: { ...defaultConfig, model: "Example" } });
-    if (path === "/lens/company/models") return Response.json({ decision: ["Example"], chat: ["Lightweight chat"] });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: { ...defaultConfig, model: "Example", embedding_model: "Vector", efficient_model: "Lightweight chat", smart_model: "Smart chat" } });
+    if (path === "/lens/company/models") return Response.json({ decision: ["Example"], chat: ["Lightweight chat", "Smart chat"], embedding: ["Vector"] });
     return defaultResponse(path, true);
   });
   const user = userEvent.setup();
@@ -2015,7 +2016,8 @@ it("keeps signal rules and model settings usable when the usage query fails", as
   expect(screen.getByRole("combobox", { name: "Decision model" })).toHaveTextContent("Example");
 });
 
-it("keeps company demo browsing local while selecting a team, date range, and lightweight model", async () => {
+it("opens traces before setup and unlocks analytics immediately after saving all four roles", async () => {
+  setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();
   const onUrlUpdate = vi.fn();
   renderWithProviders(
@@ -2025,6 +2027,26 @@ it("keeps company demo browsing local while selecting a team, date range, and li
       onUrlUpdate,
     },
   );
+  expect(await screen.findByRole("heading", { name: "Set up your models" })).toBeVisible();
+  const nav = within(screen.getByRole("tablist", { name: "Lens" }));
+  expect(nav.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Traces", "Work", "Potential Skills", "Signals", "Settings"]);
+  for (const name of ["Work", "Potential Skills", "Signals"]) {
+    const locked = nav.getByRole("tab", { name });
+    expect(locked).toHaveAttribute("aria-disabled", "true");
+    expect(locked).toHaveAccessibleDescription("Set up your models to start using Lens");
+  }
+  await user.click(nav.getByRole("tab", { name: "Work" }));
+  expect(nav.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+  await user.click(nav.getByRole("tab", { name: "Traces" }));
+  expect(await screen.findByRole("heading", { name: "Traces", level: 1 })).toBeVisible();
+  await user.click(nav.getByRole("tab", { name: "Overview" }));
+  await user.click(screen.getByRole("button", { name: "Set up models" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("combobox", { name: "Decision model" })).toHaveTextContent("Demo decision");
+  expect(dialog.getByRole("combobox", { name: "Embedding model" })).toHaveTextContent("Demo embedding");
+  await user.click(dialog.getByRole("button", { name: "Save models" }));
+  expect(await screen.findByRole("button", { name: "Explore these sessions" })).toBeVisible();
+  expect(nav.getByRole("tab", { name: "Work" })).not.toHaveAttribute("aria-disabled", "true");
   await user.click(
     await screen.findByRole("button", { name: "Filter users: All users" }),
   );
@@ -2050,15 +2072,6 @@ it("keeps company demo browsing local while selecting a team, date range, and li
       Date.parse(params.get("end")!) - Date.parse(params.get("start")!),
     ).toBe(29 * 86400000),
   );
-  expect(screen.getByRole("heading", { name: "Usage by model" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Configure analysis model" }));
-  expect(
-    within(screen.getByRole("dialog")).getByRole("combobox", {
-      name: "Decision model",
-    }),
-  ).toHaveTextContent("GPT Luna");
-  await user.click(screen.getByRole("button", { name: "Save model" }));
-  expect(await screen.findByRole("button", { name: "Explore these sessions" })).toBeVisible();
   expect(network).not.toHaveBeenCalled();
 });
 

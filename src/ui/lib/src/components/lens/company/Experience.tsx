@@ -2,7 +2,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { parseAsStringLiteral, parseAsString, useQueryStates, useQueryState } from "nuqs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Building2, Bot } from "lucide-react";
 import { Button } from "../../ui/button";
 import { apiClient } from "../../../lib/http/requests";
 import { ApiError } from "../../../lib/http/client";
@@ -14,18 +13,6 @@ import type { Experience, Mode } from "./types";
 type View = "company" | "developer";
 const viewParser = parseAsStringLiteral(["company", "developer"] as const);
 const demoModes = parseAsStringLiteral(["company", "developer", "both", "unconfigured"] as const);
-const choices = [
-  {
-    view: "company",
-    label: "I want to understand how my company uses AI.",
-    icon: Building2,
-  },
-  {
-    view: "developer",
-    label: "I want to improve agents I’m building.",
-    icon: Bot,
-  },
-] as const;
 export function ExperienceBoundary({
   developer,
   renderToggle,
@@ -82,7 +69,7 @@ export function ExperienceBoundary({
   const current: View =
     data?.mode === "both"
       ? ((route.demo ? demoView : view) ?? (stored() === "company" ? "company" : "developer"))
-      : data?.mode === "company"
+      : (data?.mode === "company" || data?.mode === "unconfigured")
         ? "company"
         : "developer";
   const choose = useCallback(
@@ -152,33 +139,6 @@ export function ExperienceBoundary({
       {mutation.error.message}
     </p>
   ) : null;
-  if (data.mode === "unconfigured")
-    return (
-      <main className="lens-workspace flex h-full w-full flex-col bg-background">
-        <header className="flex justify-end border-b p-4">{toggle}</header>
-        <section className="m-auto w-full max-w-xl space-y-5 p-6">
-          <h1 className="text-2xl font-semibold tracking-tight">What are you using Lens for?</h1>
-          {data.can_manage ? (
-            choices.map(({ view: next, label, icon: Icon }) => (
-              <button
-                key={next}
-                disabled={mutation.isPending}
-                onClick={() => select(next, next)}
-                className="flex w-full items-center gap-4 rounded-lg border bg-card p-5 text-left font-medium hover:bg-muted focus-visible:ring-2"
-              >
-                <Icon className="size-5 text-muted-foreground" />
-                {label}
-                <ArrowRight className="ml-auto size-4" />
-              </button>
-            ))
-          ) : (
-            <p>Your workspace administrator can select an experience.</p>
-          )}
-          <p className="text-sm text-muted-foreground">You can switch this in Settings.</p>
-          {error}
-        </section>
-      </main>
-    );
   const settings =
     (data.can_manage && !readOnly) || data.mode === "both" ? (
       <ModeSettings
@@ -212,7 +172,7 @@ function ModeSettings({
   busy: boolean;
   error: ReactNode;
 }) {
-  const [mode, setMode] = useState<Mode>(data.mode);
+  const [mode, setMode] = useState<Mode>(data.mode === "unconfigured" ? "company" : data.mode);
   const [backfill, setBackfill] = useState(false);
   return (
     <section className="rounded-lg border bg-card p-5 text-sm">

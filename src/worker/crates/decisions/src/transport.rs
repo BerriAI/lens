@@ -45,13 +45,15 @@ fn resolve(config: Deployment, catalog: &Catalog) -> Result<Resolved, Error> {
     {
         return Err(Error::MissingCredential { model: config.name });
     }
-    if catalog.lookup(&config.model).is_some_and(|entry| {
-        entry
-            .entry
-            .info()
-            .mode
-            .is_some_and(|mode| mode != Mode::Evaluation)
-    }) {
+    if config.provider != Provider::DecisionsCompatible
+        && catalog.lookup(&config.model).is_some_and(|entry| {
+            entry
+                .entry
+                .info()
+                .mode
+                .is_some_and(|mode| mode != Mode::Evaluation)
+        })
+    {
         return Err(Error::ModelSurface {
             model: config.model,
         });
@@ -230,6 +232,7 @@ impl EvaluationModels {
         let retry_after_seconds = response
             .headers()
             .get(reqwest::header::RETRY_AFTER)
+            .or_else(|| response.headers().get("llm_provider-retry-after"))
             .and_then(|value| value.to_str().ok())
             .and_then(|value| {
                 value.parse().ok().or_else(|| {

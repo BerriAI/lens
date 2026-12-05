@@ -9,6 +9,7 @@ export interface Experience {
   name: string;
 }
 export interface Models {
+  embedding: string[];
   decision: string[];
   chat: string[];
 }
@@ -20,6 +21,9 @@ export type CompanySignal = { id: string; name: string } & (
 export interface Config {
   categories: string[];
   disabled_categories?: string[];
+  embedding_model?: string;
+  efficient_model?: string;
+  smart_model?: string;
   signals: CompanySignal[];
   model: string;
 }
@@ -55,7 +59,8 @@ export interface TopSession {
   metrics: Metrics;
 }
 export interface Breakdown {
-  rows: { kind: "work" | "model"; name: string; traces: number; responses: number; priced: number; spend: number }[];
+  sample_size?: number;
+  rows: { kind: "work" | "model"; name: string; traces: number; responses: number; priced: number; spend: number; latest?: [string, string] }[];
 }
 export interface Dashboard {
   top_sessions: TopSession[];
@@ -68,6 +73,11 @@ export interface Dashboard {
   updated: number;
   savings: number;
   metadata_savings: number;
+}
+export function hasModelBreakdown(data: Dashboard) {
+  const coverage = ["Gateway only", "Awaiting analysis", "Not classified"];
+  return data.totals.sessions > 0 && Object.keys(data.groups.models ?? {}).length > 0
+    && Object.keys(data.groups.work ?? {}).every((name) => coverage.includes(name));
 }
 export interface MatchPage {
   data: { trace_id: string; trace_ref: string }[];
@@ -122,3 +132,24 @@ export const defaultConfig: Config = {
     },
   ],
 };
+
+export interface DailySkills {
+  date: string;
+  status: "unconfigured" | "pending" | "running" | "failed" | "ready";
+  window: { start: string; end: string };
+  eligible_trace_count: number;
+  cluster_count: number;
+  reason: string | null;
+  skill: {
+    title: string;
+    text: string;
+    evidence: {
+      trace_count: number;
+      user_count: number;
+      team_count: number;
+      input_tokens: number;
+      examples: { trace_ref: string; trace_id: string; instruction: string; input_tokens: number }[];
+    };
+    token_estimate: { tokens_per_30_days: number; skill_tokens: number; method: string };
+  } | null;
+}

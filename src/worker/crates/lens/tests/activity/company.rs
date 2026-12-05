@@ -412,6 +412,7 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     #[future(awt)] database: Database,
 ) {
     use lens_decisions::{Deployment, Provider, Secret};
+    use lens_server::models::ModelCatalog;
     use litellm_storage_clickhouse::state::Change;
     use std::sync::{Arc, Mutex};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
@@ -425,7 +426,7 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
             let mut times = observed.lock().unwrap();
             times.push(std::time::Instant::now());
             if times.len() == 2 {
-                ResponseTemplate::new(429).insert_header("Retry-After", "2")
+                ResponseTemplate::new(429).insert_header("llm_provider-retry-after", "2")
             } else {
                 ResponseTemplate::new(200).set_body_json(json!({"answers":{
                     "work":{"type":"choice","choice":"Debugging","confidence":1.0},
@@ -433,6 +434,14 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
                 }}))
             }
         })
+        .mount(&provider)
+        .await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path("/model_group/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[
+            {"model_group":"vector","mode":"embedding"},
+            {"model_group":"writer","mode":"chat","input_cost_per_token":0.0,"output_cost_per_token":0.0,"max_output_tokens":8192}
+        ]})))
         .mount(&provider)
         .await;
     let models = Models::new(
@@ -446,9 +455,13 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
             api_key: Some(Secret::new("synthetic-test-key")),
         }],
         None,
-        None,
+        Some(
+            litellm_lens::gateway::GatewayConfig::new(&provider.uri(), "synthetic-test-key".into())
+                .unwrap(),
+        ),
     )
     .unwrap();
+    assert!(models.refresh().await.connected);
     let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
     let at = format!("{day} 12:00:00");
     let traces: Vec<_> = (1..=5)
@@ -472,7 +485,7 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
             },
             Change {
                 previous: database.sessions.read("company/config").await.unwrap(),
-                value: json!({"model":"judge","categories":["Debugging"],"signals":[]}),
+                value: json!({"model":"judge","embedding_model":"vector","efficient_model":"writer","smart_model":"writer","categories":["Debugging"],"signals":[]}),
             },
         ])
         .await
@@ -505,10 +518,20 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     .await;
     assert_eq!(summary["rows"][0]["traces"], 2);
     assert_eq!(summary["rows"][0]["name"], "Debugging");
-    let replacement = tokio::spawn(service.serve());
+    let latest = summary["rows"][0]["latest"].as_array().unwrap();
+    assert_eq!(latest[1], reference(latest[0].as_str().unwrap()));
+    let replacement = tokio::spawn(service.clone().serve());
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {
-            if analyzed(&database).await.len() == 5 {
+            if analyzed(&database).await.len() == 5
+                && database
+                    .sessions
+                    .read("company/worker")
+                    .await
+                    .unwrap()
+                    .value
+                    .is_null()
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -520,7 +543,29 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     let _ = replacement.await;
     let (_, config) = read(&server, ADMIN, "/lens/company/config").await;
     assert!(config["analysis_pause"].is_null());
+    insert(
+        &database,
+        "otel_traces",
+        &[span(
+            OWNED,
+            "owner",
+            &at,
+            0,
+            json!({"Input":"Review a second failure"}),
+        )],
+    )
+    .await;
+    let restart = tokio::spawn(service.serve());
+    tokio::time::timeout(Duration::from_secs(12), async {
+        while analyzed(&database).await.len() != 6 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    restart.abort();
+    let _ = restart.await;
     let times = calls.lock().unwrap();
-    assert_eq!(times.len(), 6);
+    assert_eq!(times.len(), 7);
     assert!(times[3].duration_since(times[1]) >= Duration::from_secs(2));
 }

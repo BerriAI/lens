@@ -34,6 +34,9 @@ export interface paths {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
         put: { requestBody: { content: { "application/json": { config: import("../../components/lens/company/types").Config; revision: number; analyze_recent?: boolean } } }; responses: { 204: { content?: never } } };
     };
+    "/lens/company/skills": {
+        get: { parameters: { query?: { scope?: string; date?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DailySkills } } } };
+    };
     "/lens/company/models": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Models } } } };
     };

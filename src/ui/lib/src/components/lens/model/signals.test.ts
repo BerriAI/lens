@@ -34,6 +34,7 @@ describe("chatJudgeModels", () => {
       { model_group: "sonnet", providers: ["anthropic"], mode: "chat" },
       { model_group: "decisions-model", providers: ["typesafe"], mode: "decisions" },
       { model_group: "embeddings", providers: ["openai"], mode: "embedding" },
+      { model_group: "decisions-model", providers: ["openai"], mode: "chat" },
       { model_group: "haiku", providers: ["anthropic"], mode: "chat" },
     ];
 
