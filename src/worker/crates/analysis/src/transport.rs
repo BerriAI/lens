@@ -159,6 +159,27 @@ impl AnalysisModels {
         body: &ModelRequest,
         options: PrepareOptions<'_>,
     ) -> Result<PreparedAnalysis, Error> {
+        self.prepare_turn(alias, body, options, None).await
+    }
+
+    pub async fn prepare_with_initial_output_limit(
+        &self,
+        alias: &str,
+        body: &ModelRequest,
+        options: PrepareOptions<'_>,
+        initial_output_limit: NonZeroU64,
+    ) -> Result<PreparedAnalysis, Error> {
+        self.prepare_turn(alias, body, options, Some(initial_output_limit))
+            .await
+    }
+
+    async fn prepare_turn(
+        &self,
+        alias: &str,
+        body: &ModelRequest,
+        options: PrepareOptions<'_>,
+        initial_output_limit: Option<NonZeroU64>,
+    ) -> Result<PreparedAnalysis, Error> {
         let group = self.models.get(alias).ok_or_else(|| Error::UnknownModel {
             model: alias.into(),
         })?;
@@ -211,9 +232,11 @@ impl AnalysisModels {
                     Some(prompt_tokens),
                 )
                 .map_or(configured, |capacity| capacity.max(configured));
-                let output_tokens = options.minimum_output_tokens.map_or(configured, |minimum| {
-                    configured.max(minimum.get()).min(ceiling)
-                });
+                let initial =
+                    initial_output_limit.map_or(configured, |limit| configured.min(limit.get()));
+                let output_tokens = options
+                    .minimum_output_tokens
+                    .map_or(initial, |minimum| initial.max(minimum.get()).min(ceiling));
                 Ok((
                     DeploymentEstimate {
                         prices: deployment.prices,

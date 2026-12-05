@@ -257,7 +257,7 @@ impl Error {
             self,
             Self::Request(_)
                 | Self::Control {
-                    status: 429 | 502 | 503 | 504,
+                    status: 429 | 500 | 502 | 503 | 504,
                     ..
                 }
         )

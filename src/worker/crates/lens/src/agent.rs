@@ -60,6 +60,23 @@ struct Turn<T> {
     result: Option<T>,
 }
 
+impl<T: Output> Turn<T> {
+    fn continues(&self) -> bool {
+        !self.tools.is_empty() || self.checkpoint.is_some()
+    }
+
+    fn validate(&self, report: bool) -> Option<String> {
+        let has_final_result = self.result.is_some() && !(report && !self.tools.is_empty());
+        if self.continues() == has_final_result {
+            return Some("Return tools and/or a checkpoint with result=null, or a final result without tools or checkpoint".into());
+        }
+        if self.checkpoint.as_ref().is_some_and(|c| c.is_empty()) {
+            return Some("Checkpoint must not be empty".into());
+        }
+        None
+    }
+}
+
 pub fn checks(claim: &wire::Claim) -> Result<Vec<wire::Check>, Error> {
     let mut checks: Vec<_> = claim
         .job
@@ -427,30 +444,35 @@ async fn run_inner<T: Output>(
     if allow_delegation {
         prompt["delegation_instructions"] = json!(delegation::INSTRUCTIONS);
     }
+    let initial_evidence = if report.is_some() && allow_delegation {
+        workspace.compact_evidence().await?
+    } else {
+        Vec::new()
+    };
     if report.is_some() {
         prompt["report_evidence_instructions"] = json!(query::INSTRUCTIONS);
+    } else {
+        prompt["evidence_scope"] = json!(
+            "Omit execution_id for the whole sample; omit span_ids for all spans in the selected scope. Optional char_start and char_end select a zero-based character range without default truncation."
+        );
     }
-    let initial = json!({"instructions": prompt, "evidence": [], "supplied": assignment.supplied, "existing_findings": existing});
+    let initial = json!({"instructions": prompt, "evidence": initial_evidence, "supplied": assignment.supplied, "existing_findings": existing});
     let mut journal = Journal::new(&initial).await?;
     let preserve_context = history_id.is_some();
     let result = async {
     let mut request = model::request(assignment.purpose, prompt)?;
     let task_message = model::message(wire::ModelMessageRole::System, request.prompt.to_string());
-    request.messages = vec![task_message.clone(), model::message(wire::ModelMessageRole::User, json!({"initial_evidence": [], "supplied": assignment.supplied, "existing_findings": existing}).to_string())];
+    let first_evidence = json!({"initial_evidence": initial_evidence, "supplied": assignment.supplied, "existing_findings": existing});
+    request.messages = vec![task_message.clone(), model::message(wire::ModelMessageRole::User, first_evidence.to_string())];
     let mut compacted = false;
     let mut rejected = 0;
-    let mut inspected = false;
+    let mut inspected = !initial_evidence.is_empty();
     let mut history_characters = 16 * 1024;
     let mut repeated_tools = BTreeMap::<String, u8>::new();
     loop {
         tracker.change("model", true).await?;
-        let result = model::structured_schema::<Turn<T>>(&workspace.client, request.clone(), T::SCHEMA, &contract, |turn| {
-            if (turn.tools.is_empty() && turn.checkpoint.is_none()) != turn.result.is_some() {
-                return Some("Return tools and/or a checkpoint with result=null, or a final result without tools or checkpoint".into());
-            }
-            if turn.checkpoint.as_ref().is_some_and(|c| c.is_empty()) { return Some("Checkpoint must not be empty".into()); }
-            None
-        }, preserve_context.then_some(&mut journal)).await;
+        let result = model::structured_schema::<Turn<T>>(&workspace.client, request.clone(), T::SCHEMA, &contract,
+            |turn| turn.validate(report.is_some()), preserve_context.then_some(&mut journal)).await;
         tracker.change("model", false).await?;
         let (turn, responded) = match result {
             Err(Error::Context(previous)) if !compacted => {
@@ -475,7 +497,7 @@ async fn run_inner<T: Output>(
             result => result?,
         };
         compacted = false;
-        if let Some(mut result) = turn.result {
+        if !turn.continues() && let Some(mut result) = turn.result {
             let rejections = if !inspected
                 && (report.is_some() || result.unsupported_without_reading())
             {
@@ -541,7 +563,12 @@ async fn run_inner<T: Output>(
                 wire::ModelMessageRole::User,
                 json!({"journal_turns": journal.turns.len()}).to_string(),
             ));
-            request.messages.push(model::message(wire::ModelMessageRole::System, json!({"instruction": "Some parts of your result were rejected. Return the complete result again with each rejected part corrected or removed. For a rejected citation, copy the supporting text character for character from recorded_text_near_quote or from a tool result, keep execution_id and span_id of the span that contains it, and remove the claim if the recording does not support it. Tools remain available. Continue using the task response_schema.", "rejected": reports}).to_string()));
+            let instruction = if report.is_some() && rejections[0].target == Target::Unread {
+                "Continue with tools and result=null. Read original evidence before returning any findings. Catalog metadata and aggregate queries alone do not count as reading original evidence."
+            } else {
+                "Some parts of your result were rejected. Return the complete result again with each rejected part corrected or removed. For a rejected citation, copy the supporting text character for character from recorded_text_near_quote or from a tool result, keep execution_id and span_id of the span that contains it, and remove the claim if the recording does not support it. Tools remain available. Continue using the task response_schema."
+            };
+            request.messages.push(model::message(wire::ModelMessageRole::System, json!({"instruction": instruction, "rejected": reports}).to_string()));
             continue;
         }
         let mut results = Vec::new();

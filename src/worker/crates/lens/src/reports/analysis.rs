@@ -12,13 +12,15 @@ use tokio::sync::Semaphore;
 
 use super::{
     Request, Template,
-    backend::{ReportBackend, ReportProgress},
+    backend::{ReportBackend, ReportProgress, prepare_model},
 };
 use crate::{
     SourceReader,
     activity::Tracker,
     agent::{self, Assignment},
+    control::JobClient,
     evidence::Workspace,
+    model,
     storage::ReportMetrics,
 };
 
@@ -27,6 +29,12 @@ const ANALYSIS_SCOPE: &str = include_str!("scope.md");
 const SYSTEM: &str = concat!(include_str!("scope.md"), "\n\n", include_str!("prompt.md"));
 const INVALID_REPLY: &str =
     "The analysis model returned an incomplete or invalid report. Run it again.";
+const REPORT_SCHEMA: &str = "LensReport";
+const SUMMARY_LIMIT: usize = 800;
+const HEADING_LIMIT: usize = 140;
+const OBSERVATION_LIMIT: usize = 1400;
+const RECOMMENDATION_LIMIT: usize = 900;
+const VERIFICATION_LIMIT: usize = 900;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(super) struct Citation {
@@ -74,17 +82,23 @@ impl Prepared {
 }
 
 fn schema() -> Value {
+    let prose = |limit: usize| {
+        json!({
+            "type": "string", "minLength": 1, "maxLength": limit,
+            "description": format!("Use no more than {limit} characters.")
+        })
+    };
     json!({
         "type": "object", "additionalProperties": false,
         "required": ["summary", "sections"],
         "properties": {
-            "summary": {"type": "string"},
+            "summary": prose(SUMMARY_LIMIT),
             "sections": {"type": "array", "items": {
                 "type": "object", "additionalProperties": false,
                 "required": ["heading", "observation", "recommendation", "verification", "citations"],
                 "properties": {
-                    "heading": {"type": "string"}, "observation": {"type": "string"},
-                    "recommendation": {"type": "string"}, "verification": {"type": "string"},
+                    "heading": prose(HEADING_LIMIT), "observation": prose(OBSERVATION_LIMIT),
+                    "recommendation": prose(RECOMMENDATION_LIMIT), "verification": prose(VERIFICATION_LIMIT),
                     "citations": {"type": "array", "items": {"type": "integer"}}
                 }
             }}
@@ -110,6 +124,8 @@ fn focus(template: Template) -> &'static str {
 }
 
 fn synthesis(body: Value) -> Result<wire::ModelRequest, &'static str> {
+    let mut body = body;
+    body["response_schema"] = schema();
     Ok(wire::ModelRequest {
         purpose: wire::ModelRequestPurpose::Investigate,
         prompt: body.to_string().try_into().map_err(|_| INVALID_REPLY)?,
@@ -170,20 +186,20 @@ pub(super) async fn prepare(
         "measured_metrics": metrics, "verified_findings": [], "allowed_citations": []
     }))?;
     let schema = schema();
-    let prepared = models
-        .prepare_with(
-            model,
-            &initial,
-            PrepareOptions {
-                response_schema: Some(ResponseSchema {
-                    name: "LensReport",
-                    schema: &schema,
-                }),
-                minimum_output_tokens: None,
-            },
-        )
-        .await
-        .map_err(|_| "Could not prepare the analysis model. Check its configuration.")?;
+    let prepared = prepare_model(
+        &models,
+        model,
+        &initial,
+        PrepareOptions {
+            response_schema: Some(ResponseSchema {
+                name: REPORT_SCHEMA,
+                schema: &schema,
+            }),
+            minimum_output_tokens: None,
+        },
+    )
+    .await
+    .map_err(|_| "Could not prepare the analysis model. Check its configuration.")?;
     if prepared.context_exceeded {
         return Err("The report instructions exceed the analysis model's context window.");
     }
@@ -200,34 +216,64 @@ pub(super) async fn prepare(
     })
 }
 
-fn decode(reply: &str, allowed: &BTreeSet<usize>) -> Result<Document, &'static str> {
+fn validate(document: &Document, allowed: &BTreeSet<usize>) -> Option<String> {
     fn prose(text: &str, limit: usize) -> bool {
         !text.trim().is_empty() && text.chars().count() <= limit
     }
-    let mut document: Document = serde_json::from_str(reply).map_err(|_| INVALID_REPLY)?;
-    if !prose(&document.summary, 800) {
-        return Err(INVALID_REPLY);
+    if !prose(&document.summary, SUMMARY_LIMIT) {
+        return Some(format!(
+            "summary must contain 1 to {SUMMARY_LIMIT} nonblank characters."
+        ));
     }
-    for section in &mut document.sections {
-        if !prose(&section.heading, 140)
-            || !prose(&section.observation, 1400)
-            || !prose(&section.recommendation, 900)
-            || !prose(&section.verification, 900)
-            || section.citations.is_empty()
+    for (index, section) in document.sections.iter().enumerate() {
+        for (field, text, limit) in [
+            ("heading", &section.heading, HEADING_LIMIT),
+            ("observation", &section.observation, OBSERVATION_LIMIT),
+            (
+                "recommendation",
+                &section.recommendation,
+                RECOMMENDATION_LIMIT,
+            ),
+            ("verification", &section.verification, VERIFICATION_LIMIT),
+        ] {
+            if !prose(text, limit) {
+                return Some(format!(
+                    "sections[{index}].{field} must contain nonblank text of at most {limit} characters."
+                ));
+            }
+        }
+        if section.citations.is_empty()
             || section
                 .citations
                 .iter()
                 .any(|index| !allowed.contains(index))
         {
-            return Err(INVALID_REPLY);
+            return Some(format!(
+                "sections[{index}].citations must include at least one index, all from allowed_citations."
+            ));
         }
-        section.citations = section
-            .citations
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+    }
+    None
+}
+
+pub(super) async fn write(
+    client: &JobClient,
+    prompt: wire::ModelRequest,
+    allowed: &BTreeSet<usize>,
+) -> Result<Document, &'static str> {
+    let (mut document, _) = model::structured_schema::<Document>(
+        client,
+        prompt,
+        REPORT_SCHEMA,
+        &schema(),
+        |document| validate(document, allowed),
+        None,
+    )
+    .await
+    .map_err(failure)?;
+    for section in &mut document.sections {
+        section.citations.sort_unstable();
+        section.citations.dedup();
     }
     Ok(document)
 }
@@ -413,24 +459,10 @@ pub(super) async fn complete(
         "verified_findings": verified,
         "allowed_citations": allowed.iter().map(|index| json!({"citation": index, "trace_id": prepared.citations[*index].trace_id, "name": prepared.citations[*index].name})).collect::<Vec<_>>()
     }));
-    let schema = schema();
-    let result = async {
-        let result = client
-            .structured_model(
-                &prompt?,
-                Some(ResponseSchema {
-                    name: "LensReport",
-                    schema: &schema,
-                }),
-            )
-            .await
-            .map_err(failure)?;
-        if result.context_exceeded || result.finish_reason.is_some() || result.refusal.is_some() {
-            return Err(INVALID_REPLY);
-        }
-        decode(&result.content, &allowed)
-    }
-    .await;
+    let result = match prompt {
+        Ok(prompt) => write(&client, prompt, &allowed).await,
+        Err(error) => Err(error),
+    };
     let document = finalize(
         result,
         &outcome.findings.findings,
@@ -451,6 +483,11 @@ pub(super) async fn complete(
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    fn decode(reply: &str, allowed: &BTreeSet<usize>) -> Result<Document, String> {
+        let document = serde_json::from_str(reply).map_err(|error| error.to_string())?;
+        validate(&document, allowed).map_or(Ok(document), Err)
+    }
 
     #[rstest]
     #[case::valid("The trace shows a failed tool.", vec![0], true)]
