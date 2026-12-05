@@ -2137,6 +2137,7 @@ it("opens the new daily skill after midnight and keeps a selected past day", asy
 
 it("keeps the breakdown usable during backfill and shows exact totals when ready", async () => {
   setupIntersectionMocking(vi.fn);
+  const user = userEvent.setup();
   let rolled = false;
   const totals = { ...emptyMetrics(), sessions: 12, calls: 120, priced: 120, spend: 1200 };
   network.mockImplementation(async (input) => {
@@ -2149,9 +2150,10 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
     }, config: {
       ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
     } });
-    if (path === "/lens/company/breakdown") return Response.json({ rows: [
-      { kind: "work", name: "Prepare a handoff", traces: 5, responses: 0, priced: 0, spend: 0 },
-    ] });
+    if (path === "/lens/company/breakdown") return Response.json({ rows:
+      ["Prepare a handoff", "Debugging", "Testing", "Documentation", "Review", "Planning", "Research"]
+        .map((name) => ({ kind: "work", name, traces: 5, responses: 0, priced: 0, spend: 0 })),
+    });
     if (path === "/lens/company/dashboard") return Response.json(rolled ? {
       exact: { ready: true }, totals, groups: { work: { "Prepare a handoff": totals } },
       top_sessions: [], user_teams: {}, work_top_models: {}, opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0,
@@ -2162,6 +2164,10 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
   expect(await screen.findByText("Preparing usage totals. 3 of 7 days processed.")).toBeVisible();
   expect(screen.getByText("Decision model rate limit reached. Lens will retry automatically.")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Prepare a handoff" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Research" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "View all 7 work types" }));
+  expect(await screen.findByRole("button", { name: "Research" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Overview" }));
   expect(screen.queryByText("Recorded spend")).toBeNull();
   rolled = true;
   expect(await screen.findByText("Recorded spend", {}, { timeout: 8000 })).toBeVisible();

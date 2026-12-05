@@ -6,5 +6,5 @@ FROM captures c INNER JOIN (
     WHERE Revision = {revision:UInt64} AND notEmpty(Category)
 ) w ON c.ref = w.TraceRef
 WHERE c.started >= toDateTime({start:String}, 'UTC')
-GROUP BY name ORDER BY traces DESC, name LIMIT 6
+GROUP BY name ORDER BY traces DESC, name
 SETTINGS output_format_json_quote_64bit_integers=0

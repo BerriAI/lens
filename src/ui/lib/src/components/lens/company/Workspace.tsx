@@ -362,7 +362,8 @@ export function CompanyWorkspace({
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
                 {(failed || loading) && (active === "overview" || active === "work") && first.data?.rows?.length ? (
                   <div className="mx-auto w-full max-w-[1500px] px-[var(--lens-page-gutter)] pt-5">
-                    <FirstBreakdown data={first.data} openWork={(name) => openMatches("work", name)} openTrace={openTrace} />
+                    <FirstBreakdown data={first.data} workPage={active === "work"} viewWork={() => navigate("work")}
+                      openWork={(name) => openMatches("work", name)} openTrace={openTrace} />
                   </div>
                 ) : null}
                 {(failed || loading) && needsDashboard && liveConfig.data?.analysis_pause && (

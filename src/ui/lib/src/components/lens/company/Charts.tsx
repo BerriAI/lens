@@ -84,13 +84,15 @@ export function DecisionModelPause({ pause }: { pause: Configuration["analysis_p
   );
 }
 
-export function FirstBreakdown({ data, openWork, openTrace }: {
+export function FirstBreakdown({ data, workPage, viewWork, openWork, openTrace }: {
   data: Breakdown;
+  workPage: boolean;
+  viewWork: () => void;
   openWork: (name: string) => void;
   openTrace: (id: string, ref: string) => void;
 }) {
   const work = data.rows.filter((row) => row.kind === "work");
-  const rows = work.length ? work : data.rows.filter((row) => row.kind === "model");
+  const rows = work.length ? (workPage ? work : work.slice(0, 6)) : data.rows.filter((row) => row.kind === "model");
   if (!rows.length) return null;
   const latest = work[0]?.latest;
   return (
@@ -108,6 +110,9 @@ export function FirstBreakdown({ data, openWork, openTrace }: {
           </tr>
         ))}</tbody>
       </table>
+      {!workPage && work.length > rows.length && (
+        <LinkAction go={viewWork}>View all {work.length} work types</LinkAction>
+      )}
     </Panel>
   );
 }
