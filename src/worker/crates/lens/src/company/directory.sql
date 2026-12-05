@@ -7,12 +7,16 @@ FROM (
     WHERE EndTs >= toDateTime({start:String}, 'UTC') AND StartTs < toDateTime({end:String}, 'UTC') + INTERVAL 1 DAY
       AND NOT arrayExists(x -> startsWith(x, 'litellm-lens'), AgentNames)
     UNION ALL
-    SELECT a.1 AS kind, a.2 AS label, toString(team_id) AS team
-    FROM spend_logs
-    ARRAY JOIN [('team', toString(team_id)), ('user', user)] AS a
-    WHERE {gateway:UInt8} = 1
-      AND start_time >= toDateTime({start:String}, 'UTC') AND start_time < toDateTime({end:String}, 'UTC') + INTERVAL 1 DAY
-      AND NOT arrayExists(x -> startsWith(x, 'litellm-lens'), request_tags)
+    SELECT a.1 AS kind, a.2 AS label, team
+    FROM (
+        SELECT toString(team_id) AS team, user
+        FROM spend_logs
+        WHERE {gateway:UInt8} = 1
+          AND toDate(start_time, 'UTC') BETWEEN toDate({start:String}) AND toDate({end:String})
+          AND NOT position(concat('\n', arrayStringConcat(request_tags, '\n')), '\nlitellm-lens') > 0
+        GROUP BY team_id, user
+    )
+    ARRAY JOIN [('team', team), ('user', user)] AS a
 )
 WHERE notEmpty(label)
 GROUP BY kind, label
