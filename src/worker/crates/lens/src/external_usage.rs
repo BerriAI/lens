@@ -17,7 +17,6 @@ use litellm_storage_clickhouse::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 const SNAPSHOT: &str = "external-usage/prototype-v1";
-const OPENAI_THRESHOLD: f64 = 0.000_001;
 const GROK_THRESHOLD: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -135,13 +134,19 @@ impl Snapshot {
         if !can_deliver {
             return;
         }
-        for (source, threshold) in [
-            (Source::OpenaiApi, OPENAI_THRESHOLD),
-            (Source::GrokBotNative, GROK_THRESHOLD),
-        ] {
-            if let Some(spend) =
-                measured_spend(&self.rows, source).filter(|spend| *spend >= threshold)
-            {
+        for source in [Source::OpenaiApi, Source::GrokBotNative] {
+            let Some(spend) = measured_spend(&self.rows, source).filter(|spend| spend.is_finite())
+            else {
+                continue;
+            };
+            let previous = self.alerts.iter().find(|event| {
+                event.source == source && event.period_start == start && event.period_end == end
+            });
+            let threshold = match source {
+                Source::OpenaiApi => previous.map_or(spend / 2.0, |event| event.threshold_usd),
+                _ => GROK_THRESHOLD,
+            };
+            if threshold > 0.0 && spend >= threshold {
                 let id = format!("{source:?}:{start}:{end}:{threshold}");
                 if !self.alerts.iter().any(|event| event.id == id) {
                     self.alerts.push(Alert {
@@ -590,29 +595,34 @@ fn fixtures(start: NaiveDate) -> Result<Vec<Row>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
     use serde_json::json;
 
-    #[test]
+    #[rstest]
     fn repeated_sync_deduplicates_rows_and_preserves_delivered_alerts() {
         let start = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
         let end = start + Days::new(7);
         let mut snapshot = Snapshot::default();
-        let data = || {
+        let data = |spend| {
             let mut rows = fixtures(start).unwrap();
             let mut real = Row::new(Source::OpenaiApi, start, "day".into());
-            real.spend_usd = Some(2.0);
+            real.spend_usd = Some(spend);
             rows.extend([real.clone(), real]);
             rows.push(Row::new(Source::XaiApi, start, "probe".into()));
             rows
         };
-        snapshot.apply(start, end, data(), true);
+        snapshot.apply(start, end, data(2.0), true);
         assert_eq!(snapshot.alerts.len(), 2);
+        assert_eq!(snapshot.alerts[0].source, Source::OpenaiApi);
+        assert_eq!(snapshot.alerts[0].threshold_usd, 1.0);
+        let original_id = snapshot.alerts[0].id.clone();
         snapshot.alerts[0].status = Delivery::Delivered;
         let mut stored = decode(serde_json::to_value(snapshot).unwrap()).unwrap();
-        stored.apply(start, end, data(), true);
+        stored.apply(start, end, data(4.0), true);
         assert_eq!(stored.alerts.len(), 2);
+        assert_eq!(stored.alerts[0].id, original_id);
         assert_eq!(stored.alerts[0].status, Delivery::Delivered);
-        assert_eq!(measured_spend(&stored.rows, Source::OpenaiApi), Some(2.0));
+        assert_eq!(measured_spend(&stored.rows, Source::OpenaiApi), Some(4.0));
         assert_eq!(
             measured_spend(&stored.rows, Source::GrokBotNative),
             Some(3.5)
@@ -627,7 +637,7 @@ mod tests {
         );
     }
 
-    #[test]
+    #[rstest]
     fn normalized_records_and_tool_fixtures_reject_content_fields() {
         let row = Row::new(
             Source::GrokBotNative,
