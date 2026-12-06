@@ -3,7 +3,16 @@
  * Do not make direct changes to the file.
  */
 
+type LensReadUnavailable = { content: { "application/json": { detail: string; code?: "storage_memory_limit" } } };
+
+type LensSessionRead = { responses: {
+    200: { content: { "application/json": { user_id: string; user_role: string; user_name?: string; agent_registration?: boolean; endpoint_evals?: boolean } } };
+    503: LensReadUnavailable;
+} };
+
 export interface paths {
+    "/auth/session": { get: LensSessionRead };
+    "/lens/auth/session": { get: LensSessionRead };
     "/lens/model-providers": {
         get: {responses: {200: {content: {"application/json": Record<string, { litellm_provider: string }>}}}};
     };
@@ -30,39 +39,39 @@ export interface paths {
         };
     };
     "/lens/workspace/experience": {
-        get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Experience } } } };
-        put: { requestBody: { content: { "application/json": {mode:import("../../components/lens/company/types").Mode;revision:number;backfill?:boolean} } }; responses: { 204: { content?: never } } };
+        get: { responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Experience } } } };
+        put: { requestBody: { content: { "application/json": {mode:import("../../components/lens/company/types").Mode;revision:number;backfill?:boolean} } }; responses: { 503: LensReadUnavailable; 204: { content?: never } } };
     };
     "/lens/company/config": {
-        get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
-        put: { requestBody: { content: { "application/json": { config: import("../../components/lens/company/types").Config; revision: number; analyze_recent?: boolean; return_config?: boolean } } }; responses: { 200: { content: { "application/json": Pick<import("../../components/lens/company/types").Configuration, "revision" | "config"> } }; 204: { content?: never } } };
+        get: { responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
+        put: { requestBody: { content: { "application/json": { config: import("../../components/lens/company/types").Config; revision: number; analyze_recent?: boolean; return_config?: boolean } } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": Pick<import("../../components/lens/company/types").Configuration, "revision" | "config"> } }; 204: { content?: never } } };
     };
     "/lens/company/skills": {
-        get: { parameters: { query?: { scope?: string; date?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DailySkills } } } };
+        get: { parameters: { query?: { scope?: string; date?: string } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").DailySkills } } } };
     };
     "/lens/admin/company/skills/audiences": {
-        get: { parameters: { query?: { date?: string; search?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
+        get: { parameters: { query?: { date?: string; search?: string } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
     };
     "/lens/admin/company/directory": {
-        get: { parameters: { query?: { start?: string; end?: string; search?: string; gateway?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
+        get: { parameters: { query?: { start?: string; end?: string; search?: string; gateway?: boolean } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
     };
     "/lens/company/models": {
-        get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Models } } } };
+        get: { responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Models } } } };
     };
     "/lens/company/breakdown": {
-        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Breakdown } } } };
+        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Breakdown } } } };
     };
     "/lens/company/work-models": {
-        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": Record<string,string> } } } };
+        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": Record<string,string> } } } };
     };
     "/lens/company/dashboard": {
-        get: { parameters: { query?: { scope?: string; days?: number; start?: string; end?: string; work_models?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DashboardResponse } } } };
+        get: { parameters: { query?: { scope?: string; days?: number; start?: string; end?: string; work_models?: boolean } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").DashboardResponse } } } };
     };
     "/lens/company/matches": {
-        get: { parameters: { query: { match: string; summaries?: boolean; scope?: string; start?: string; end?: string; cursor?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").MatchPage } } } };
+        get: { parameters: { query: { match: string; summaries?: boolean; scope?: string; start?: string; end?: string; cursor?: string } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").MatchPage } } } };
     };
     "/lens/company/flags": {
-        get: { parameters: { query: { refs: string; scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").TraceFlags } } } };
+        get: { parameters: { query: { refs: string; scope?: string; start?: string; end?: string } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").TraceFlags } } } };
     };
     "/lens/agent-endpoints": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").EndpointCatalog } } } };

@@ -7,6 +7,7 @@ export {
   useGatewayFrameTheme,
   type GatewayFrameAuth,
 } from "./host/gatewayFrame";
+export { WorkspaceReadError, workspaceRetryInterval } from "./components/lens/company/WorkspaceReadError";
 export { configureLensHttp, type LensHttpConfig } from "./lib/http/configure";
 export { hostedApiPath, hostedApiRoot } from "./lib/http/resolveApiBase";
 export { takeSignInToken } from "./components/lens/onboarding/signInLink";

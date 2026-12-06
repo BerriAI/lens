@@ -85,6 +85,7 @@ pub(super) async fn command(
 fn failure(status: u16, code: Option<u32>, text: &str) -> Error {
     let code = code.or_else(|| text.strip_prefix("Code: ")?.split('.').next()?.parse().ok());
     match code {
+        Some(241) => Error::MemoryLimit,
         Some(395) if text.contains("LENS_STATE_CONFLICT") => Error::StateConflict,
         Some(999) if text.to_ascii_lowercase().contains("(node exists)") => Error::StateExists,
         Some(999) if text.to_ascii_lowercase().contains("bad version") => Error::StateConflict,

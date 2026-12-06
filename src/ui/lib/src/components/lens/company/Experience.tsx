@@ -8,6 +8,7 @@ import { ApiError } from "../../../lib/http/client";
 import { useLensAccessToken } from "../data/LensServices";
 import { useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
+import { WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
 import type { Experience, Mode } from "./types";
 
 type View = "company" | "developer";
@@ -17,10 +18,12 @@ export function ExperienceBoundary({
   developer,
   renderToggle,
   readOnly,
+  admin,
 }: {
   developer: (settings: ReactNode, onDemo: (next: boolean) => void) => ReactNode;
   renderToggle: (onChange: (next: boolean) => void) => ReactNode;
   readOnly: boolean;
+  admin: boolean;
 }) {
   const token = useLensAccessToken();
   const route = useLensRoute();
@@ -29,10 +32,11 @@ export function ExperienceBoundary({
   const [demoView, setDemoView] = useQueryState("demo_view", viewParser);
   const cache = useQueryClient();
   const key = useMemo(() => ["workspace-experience", token], [token]);
-  const live = useQuery({
+  const live = useQuery<Experience | null>({
     queryKey: key,
     enabled: !route.demo,
     retry: false,
+    refetchInterval: (q) => workspaceRetryInterval(q.state.error),
     queryFn: async ({ signal }) => {
       try {
         return await apiClient.get<Experience>("/lens/workspace/experience", {
@@ -122,11 +126,13 @@ export function ExperienceBoundary({
     route.setDemo(next);
   };
   const toggle = renderToggle(onDemo);
-  if (!route.demo && live.isError)
+  if (!route.demo && live.errorUpdatedAt > 0 &&
+      (live.data === undefined || (live.isError && !workspaceRetryInterval(live.error))))
     return (
-      <div role="alert" className="m-auto space-y-3">
-        Could not load workspace settings. <Button onClick={() => void live.refetch()}>Retry</Button>
-        {toggle}
+      <div className="m-auto max-w-md p-6">
+        <WorkspaceReadError title="Lens couldn’t open this workspace" error={live.error} admin={admin} retry={() => void live.refetch()}>
+          {toggle}
+        </WorkspaceReadError>
       </div>
     );
   if (!route.demo && live.isPending)

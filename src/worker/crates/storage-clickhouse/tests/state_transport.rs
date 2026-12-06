@@ -48,6 +48,7 @@ fn blob(head: &Head, value: Value) -> String {
 
 #[rstest]
 #[case::application_conflict("Code: 395. LENS_STATE_CONFLICT", Error::StateConflict)]
+#[case::memory_limit("Code: 241. DB::Exception: Memory limit exceeded", Error::MemoryLimit)]
 #[case::other_throw("Code: 395. other error", Error::StateFailed { status: 500, code: Some(395) })]
 #[case::keeper_conflict("Code: 999. Bad version", Error::StateConflict)]
 #[case::already_exists("Code: 999. (Node exists)", Error::StateExists)]
@@ -69,7 +70,7 @@ async fn failures_keep_conflicts_distinct_from_outages(
 
 #[rstest]
 #[case::header("999", "Bad version", Error::StateConflict)]
-#[case::unsuccessful_query("241", "Memory limit exceeded", Error::StateFailed { status: 200, code: Some(241) })]
+#[case::unsuccessful_query("241", "Memory limit exceeded", Error::MemoryLimit)]
 #[tokio::test]
 async fn exception_headers_are_not_success_even_after_http_200(
     #[future(awt)] service: Service,

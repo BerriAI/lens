@@ -419,6 +419,14 @@ impl IntoResponse for DatasetError {
     }
 }
 
+pub fn storage_memory_response(detail: &'static str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(serde_json::json!({"detail": detail, "code": "storage_memory_limit"})),
+    )
+        .into_response()
+}
+
 impl IntoResponse for SessionError {
     fn into_response(self) -> Response {
         use lens_auth::{Error, StoreError};
@@ -431,6 +439,11 @@ impl IntoResponse for SessionError {
                 StatusCode::SERVICE_UNAVAILABLE,
                 serde_json::Value::from("Lens is temporarily unavailable"),
             ),
+            Self::Authentication(Error::Store(store))
+                if litellm_storage_clickhouse::sessions::memory_limited(&store) =>
+            {
+                return storage_memory_response("Lens storage is unavailable");
+            }
             Self::Authentication(error) => {
                 let status = match &error {
                     Error::Unauthorized(_) => StatusCode::UNAUTHORIZED,
@@ -546,6 +559,20 @@ mod session_tests {
     use lens_auth::{Error, StoreError};
     use rstest::rstest;
     use serde_json::{Value, json};
+
+    #[rstest]
+    #[tokio::test]
+    async fn a_session_lookup_can_report_storage_pressure() {
+        let source = litellm_storage_clickhouse::Error::MemoryLimit;
+        let error = Error::Store(StoreError::Unavailable(Box::new(source)));
+        let response = SessionError::from(error).into_response();
+        assert_eq!(response.status(), 503);
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"detail": "Lens storage is unavailable", "code": "storage_memory_limit"})
+        );
+    }
 
     #[rstest]
     #[case::unauthorized(Error::Unauthorized("Sign in to Lens"), 401, "Sign in to Lens")]

@@ -106,6 +106,7 @@ function LensContent(props: Omit<WorkspaceProps, "accessToken">) {
   const route = useLensRoute();
   return (
     <ExperienceBoundary
+      admin={isProxyAdminRole(props.userRole) && !props.readOnly}
       readOnly={props.readOnly}
       renderToggle={(onChange) => (
         <DemoToggle demo={route.demo} onChange={onChange} />

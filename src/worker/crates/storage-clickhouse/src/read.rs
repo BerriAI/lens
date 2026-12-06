@@ -130,6 +130,13 @@ pub async fn execute_read_with_limits(
         .timeout(Duration::from_secs(15))
         .multipart(form);
     let mut response = request.send().await.map_err(|_| Error::Transport)?;
+    if response
+        .headers()
+        .get("x-clickhouse-exception-code")
+        .is_some_and(|code| code == "241")
+    {
+        return Err(Error::MemoryLimit);
+    }
     if !response.status().is_success() {
         if response
             .headers()
@@ -151,6 +158,13 @@ pub async fn execute_read_with_limits(
 
     let json: serde_json::Value =
         serde_json::from_slice(&body).map_err(|_| Error::InvalidResponse)?;
+    if json
+        .get("exception")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|exception| exception.starts_with("Code: 241."))
+    {
+        return Err(Error::MemoryLimit);
+    }
     if json.get("exception").is_some() || !json.get("data").is_some_and(serde_json::Value::is_array)
     {
         return Err(Error::InvalidResponse);

@@ -2017,7 +2017,44 @@ it("creates a Choice signal in the company demo and reopens its alert and tuning
   expect(tuning.getByRole("button", { name: "Design" })).toBeEnabled();
 });
 
-it("keeps signal rules and model settings usable when the usage query fails", async () => {
+it("reopens the workspace automatically after a confirmed memory limit clears", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const settled = Promise.withResolvers<Response>();
+  network.mockResolvedValueOnce(Response.json({ detail: "Lens storage is unavailable", code: "storage_memory_limit" }, { status: 503 }));
+  network.mockImplementationOnce(() => settled.promise);
+  try {
+    renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+    expect(await screen.findByText(/ClickHouse reached its memory limit/)).toBeVisible();
+    expect(screen.getByText(/check ClickHouse memory usage and running queries/)).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByText("Checking again…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled();
+    settled.resolve(Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true }));
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeVisible();
+    expect(screen.queryByText(/ClickHouse reached/)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("leaves a forbidden workspace for the user to resolve without polling", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  network.mockResolvedValueOnce(Response.json({}, { status: 403 }));
+  try {
+    renderWithProviders(<LensWorkspace accessToken="test" userRole="Internal User" readOnly={true} />);
+    expect(await screen.findByText("Ask your proxy administrator for access.")).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/automatically|ClickHouse/)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  { tab: "overview", body: {}, memory: false },
+  { tab: "work", body: { code: "storage_memory_limit" }, memory: true },
+])("keeps partial usage and navigation on $tab when the usage query fails", async ({ tab, body, memory }) => {
   network.mockImplementation(async (input) => {
     const path = requestPath(input);
     if (path === "/lens/workspace/experience")
@@ -2025,14 +2062,16 @@ it("keeps signal rules and model settings usable when the usage query fails", as
     if (path === "/lens/company/breakdown") return Response.json({ rows: [{
       kind: "model", name: "Measured model", traces: 0, responses: 127, priced: 127, spend: 42,
     }] });
-    if (path === "/lens/company/dashboard") return Response.json({}, { status: 503 });
+    if (path === "/lens/company/dashboard") return Response.json(body, { status: 503 });
     if (path === "/lens/company/config") return Response.json({ revision: 1, config: { ...defaultConfig, signals: [{ id: "review", name: "Review requested", kind: "decision", question: "Was a review requested?" }], model: "Example", embedding_model: "Vector", efficient_model: "Lightweight chat", smart_model: "Smart chat" } });
     if (path === "/lens/company/models") return Response.json({ decision: ["Example"], chat: ["Lightweight chat", "Smart chat"], embedding: ["Vector"] });
     return defaultResponse(path, true);
   });
   const user = userEvent.setup();
-  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
-  expect(await screen.findByText("Company usage could not be loaded for this date range.")).toBeVisible();
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, { searchParams: "?tab=" + tab });
+  expect(await screen.findByRole("heading", { name: "Usage couldn’t load for this date range" })).toBeVisible();
+  if (memory) expect(screen.getByText(/ClickHouse reached its memory limit/)).toBeVisible();
+  else expect(screen.queryByText(/ClickHouse/)).not.toBeInTheDocument();
   expect(await screen.findByRole("row", { name: "Measured model 127 $42.00" })).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "Signals" }));
   expect(await screen.findByRole("button", { name: "Add signal" })).toBeVisible();
