@@ -63,6 +63,50 @@ fn receiver_state(clickhouse: &str, ready: bool) -> Arc<State> {
     state
 }
 
+#[tokio::test]
+async fn startup_retries_a_storage_outage_and_surfaces_a_permission_error() {
+    use litellm_lens::{api, eval_judge::GatewayJudge};
+    let store = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .expect(1)
+        .mount(&store)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&store)
+        .await;
+    let url = store.uri();
+    let state = receiver_state(&url, false);
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        api::initialize(
+            &state,
+            lens_auth::Settings::new(SERVICE_TOKEN, None, &url).unwrap(),
+            Default::default(),
+            Default::default(),
+            api::EvalConfig {
+                public_url: url.clone(),
+                judge: GatewayJudge::new(http_client().unwrap(), url.parse().unwrap(), None, None),
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        result,
+        Err(litellm_lens::Error::Storage(
+            litellm_traces_clickhouse::Error::Storage(
+                litellm_storage_clickhouse::Error::SchemaFailed(403)
+            )
+        ))
+    ));
+    assert!(!state.schema_ready.load(Ordering::Acquire));
+}
+
 async fn serve(clickhouse: &str, ready: bool) -> Server {
     let state = receiver_state(clickhouse, ready);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -246,6 +290,21 @@ async fn internal_reads_refresh_delayed_gateway_amounts(
             "tool_calls": 0, "input_tokens": 1, "output_tokens": 1,
             "models": ["test-model"], "error_count": 0, "request_ids": []
         }]})))
+        .mount(&store)
+        .await;
+    Mock::given(body_string_contains("FROM otel_traces"))
+        .and(body_string_contains(
+            "name=\"param_trace_id\"\r\n\r\ntrace\r\n",
+        ))
+        .and(body_string_contains(
+            "name=\"param_user_id\"\r\n\r\nowner\r\n",
+        ))
+        .and(body_string_contains(
+            "name=\"param_wanted_ref\"\r\n\r\nref\r\n",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"data": [{"trace_ref": "ref"}]})),
+        )
         .mount(&store)
         .await;
     Mock::given(body_string_contains("o.SpanId AS span_id"))

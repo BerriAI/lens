@@ -10,10 +10,10 @@ use crate::{
     spend::spend,
 };
 use litellm_traces::{
-    SpanDetail, SpanErrorPage, SpanEvent, Trace, TracePage,
+    SpanDetail, SpanErrorPage, SpanEvent, Trace, TracePage, TraceSummary,
     query::named::{
-        ListTracesParams, ReadAccessParams, SpanDetailParams, SpanErrorParams, TraceIdentityParams,
-        TraceSpansParams,
+        ListTracesParams, ListTracesRow, ReadAccessParams, SpanDetailParams, SpanErrorParams,
+        TraceIdentityParams, TraceSpansParams,
     },
     request::{TRACE_PAGE_SIZE_MAX, TRACE_PAGE_SIZE_MIN},
     resolve_trace, to_ui_content,
@@ -53,6 +53,12 @@ pub struct TraceReader {
 }
 
 impl TraceReader {
+    pub fn invalidate_all(&self) {
+        self.snapshots.invalidate_all();
+        self.lists.runs.invalidate_all();
+        self.lists.limits.invalidate_all();
+    }
+
     pub fn new(response_bytes: usize) -> Self {
         Self {
             snapshots: SnapshotCache::new(SNAPSHOT_CACHE_BYTES, SNAPSHOT_IDLE),
@@ -122,36 +128,44 @@ impl TraceReader {
                 };
                 encode_cursor(&(position, &last.trace_ref))
             });
-        let data = {
-            let stored = match store.summaries(access, &page).await {
-                Ok(summaries) => summaries,
-                Err(error) => {
-                    tracing::warn!(%error, "stored trace summaries unavailable");
-                    Vec::new()
-                }
-            };
-            let mut summaries: HashMap<_, _> = stored
-                .into_iter()
-                .map(|summary| (summary.trace_ref.clone(), summary))
-                .collect();
-            let unresolved: Vec<_> = page
-                .iter()
-                .filter(|row| !summaries.contains_key(&row.trace_ref))
-                .cloned()
-                .collect();
-            for batch in run_batches(&unresolved) {
-                summaries.extend(
-                    list_summaries(self, store, access, batch)
-                        .await?
-                        .into_iter()
-                        .map(|summary| (summary.trace_ref.clone(), summary)),
-                );
-            }
-            page.iter()
-                .filter_map(|row| summaries.remove(&row.trace_ref))
-                .collect()
-        };
+        let data = self.page_summaries(store, access, &page).await?;
         Ok(TracePage { data, next_cursor })
+    }
+
+    pub async fn page_summaries<S: TraceStore>(
+        &self,
+        store: &S,
+        access: &ReadAccessParams,
+        page: &[ListTracesRow],
+    ) -> Result<Vec<TraceSummary>, ReadError<S::Error>> {
+        let stored = match store.summaries(access, page).await {
+            Ok(summaries) => summaries,
+            Err(error) => {
+                tracing::warn!(%error, "stored trace summaries unavailable");
+                Vec::new()
+            }
+        };
+        let mut summaries: HashMap<_, _> = stored
+            .into_iter()
+            .map(|summary| (summary.trace_ref.clone(), summary))
+            .collect();
+        let unresolved: Vec<_> = page
+            .iter()
+            .filter(|row| !summaries.contains_key(&row.trace_ref))
+            .cloned()
+            .collect();
+        for batch in run_batches(&unresolved) {
+            summaries.extend(
+                list_summaries(self, store, access, batch)
+                    .await?
+                    .into_iter()
+                    .map(|summary| (summary.trace_ref.clone(), summary)),
+            );
+        }
+        Ok(page
+            .iter()
+            .filter_map(|row| summaries.remove(&row.trace_ref))
+            .collect())
     }
 
     pub async fn get_trace<S: TraceStore>(
@@ -244,6 +258,23 @@ impl TraceReader {
     ) -> Result<Arc<Snapshot>, Arc<Miss<S::Error>>> {
         let key = SnapshotKey::new(store.source(), access, trace_id, trace_ref, snapshot_ms)
             .map_err(|error| Arc::new(error.into()))?;
+        if let Some(snapshot) = self.snapshots.get(&key).await {
+            // Another replica can delete the underlying trace while this cursor is pinned.
+            let params = TraceIdentityParams {
+                access: access.clone(),
+                trace_id: trace_id.to_owned(),
+                wanted_ref: trace_ref.to_owned(),
+            };
+            let refs = store
+                .trace_refs(&params)
+                .await
+                .map_err(|error| Arc::new(Miss::Read(map_store_error(error))))?;
+            return refs
+                .into_iter()
+                .any(|id| id == trace_ref)
+                .then_some(snapshot)
+                .ok_or_else(|| Arc::new(Miss::Absent));
+        }
         self.snapshots
             .pinned_or_load(key, snapshot_ms, async {
                 let params = TraceSpansParams {
@@ -376,6 +407,7 @@ pub(super) async fn reference<S: TraceStore>(
     let params = TraceIdentityParams {
         access: access.clone(),
         trace_id: trace_id.to_owned(),
+        wanted_ref: String::new(),
     };
     let identities = store.trace_refs(&params).await.map_err(map_store_error)?;
     if identities.len() > 1 {

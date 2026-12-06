@@ -230,12 +230,20 @@ impl TraceStore for FakeStore {
 
     async fn trace_refs(
         &self,
-        _: &TraceIdentityParams,
+        params: &TraceIdentityParams,
     ) -> Result<Vec<String>, StoreError<Self::Error>> {
         self.calls.trace_refs.fetch_add(1, Ordering::SeqCst);
         let state = self.state.lock().unwrap();
         Self::failure(&state, Operation::TraceRefs)?;
-        Ok(state.trace_refs.clone())
+        if params.wanted_ref.is_empty() {
+            return Ok(state.trace_refs.clone());
+        }
+        Ok(state
+            .trace_spans
+            .contains_key(&params.wanted_ref)
+            .then(|| params.wanted_ref.clone())
+            .into_iter()
+            .collect())
     }
 
     async fn list_runs(
@@ -1323,5 +1331,27 @@ async fn span_detail_pairs_each_stored_event_with_its_time_and_attributes() {
                 attributes: BTreeMap::new(),
             },
         ]
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_pinned_cursor_cannot_reopen_a_deleted_trace() {
+    let store = FakeStore::with_spans("ref", vec![span(0), span(1)]);
+    let reader = TraceReader::new(usize::MAX);
+    let access = access();
+    let page = reader
+        .get_trace_page(&store, &access, "trace", "ref", None, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    let cursor = page.next_cursor.unwrap();
+    store.state.lock().unwrap().trace_spans.remove("ref");
+    assert!(
+        reader
+            .get_trace_page(&store, &access, "trace", "ref", Some(&cursor), 1)
+            .await
+            .unwrap()
+            .is_none()
     );
 }

@@ -21,6 +21,7 @@ import { LensPageHeader } from "../ui/LensPageHeader";
 import { useConnectorRoute, type ConnectorSection } from "../route";
 import { connectorOverview, createConnection, revokeConnection } from "./api";
 import {
+  ADMIN_TOOLS,
   connectionEndpoint,
   connectionStatus,
   MCP_DOCS_URL,
@@ -270,7 +271,7 @@ function LiveConnectors() {
                 </span>
                 <span className="mt-3 block text-xs text-muted-foreground">
                   {data
-                    ? `${data.connections.length} named connections · 5 read-only tools`
+                    ? `${data.connections.length} named connections · Read-only tools`
                     : "Setup, usage, access, and agent instructions"}
                 </span>
               </span>
@@ -414,10 +415,28 @@ function LiveConnectors() {
                   <div className="max-w-4xl space-y-5 py-6">
                     <p className="text-sm text-muted-foreground">
                       MCP (Model Context Protocol) lets your agent call these
-                      Lens tools. They can read traces but cannot modify them
+                      Lens tools. All tools are read-only
                     </p>
                     <dl className="divide-y">
                       {TOOLS.map(([name, description]) => (
+                        <div
+                          key={name}
+                          className="grid gap-1 py-4 sm:grid-cols-[14rem_1fr]"
+                        >
+                          <dt className="font-mono text-sm">{name}</dt>
+                          <dd className="text-sm text-muted-foreground">
+                            {description}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <h3 className="font-semibold">Admin tools</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Proxy admins and read-only admin viewers can use these
+                      tools. Dedicated Lens MCP tokens only read traces.
+                    </p>
+                    <dl className="divide-y">
+                      {ADMIN_TOOLS.map(([name, description]) => (
                         <div
                           key={name}
                           className="grid gap-1 py-4 sm:grid-cols-[14rem_1fr]"

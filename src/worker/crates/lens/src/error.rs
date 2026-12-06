@@ -136,6 +136,8 @@ pub enum Error {
     #[error(transparent)]
     Evaluation(#[from] lens_decisions::Error),
     #[error(transparent)]
+    Decision(#[from] lens_signals::DecisionsError),
+    #[error(transparent)]
     Authentication(#[from] lens_auth::Error),
     #[error("Lens ingestion credential storage failed")]
     Ingestion(#[from] lens_auth::IngestionError),
@@ -243,6 +245,35 @@ pub enum Error {
 }
 
 impl Error {
+    pub(crate) fn storage_temporarily_unavailable(&self) -> bool {
+        use litellm_storage_clickhouse::Error as Storage;
+        let storage = match self {
+            Self::StateStorage(error) | Self::Storage(StoreError::Storage(error)) => Some(error),
+            Self::InvestigationStorage(lens_investigations::RepositoryError::Unavailable(
+                error,
+            ))
+            | Self::Authentication(lens_auth::Error::Store(lens_auth::StoreError::Unavailable(
+                error,
+            )))
+            | Self::Ingestion(lens_auth::IngestionError::Store(
+                lens_auth::StoreError::Unavailable(error),
+            )) => error.downcast_ref::<Storage>(),
+            _ => None,
+        };
+        matches!(
+            storage,
+            Some(
+                Storage::Transport
+                    | Storage::SchemaFailed(408 | 429 | 502..=504)
+                    | Storage::QueryFailed(408 | 429 | 502..=504)
+                    | Storage::StateFailed {
+                        status: 408 | 429 | 502..=504,
+                        ..
+                    }
+            )
+        )
+    }
+
     pub fn is_control_failure(&self) -> bool {
         matches!(
             self,
@@ -257,7 +288,7 @@ impl Error {
             self,
             Self::Request(_)
                 | Self::Control {
-                    status: 429 | 502 | 503 | 504,
+                    status: 429 | 500 | 502 | 503 | 504,
                     ..
                 }
         )
@@ -344,6 +375,8 @@ pub enum EmbedError {
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum DiscoveryError {
+    #[error("the model is rate limited")]
+    RateLimited(Option<u64>),
     #[error("the {0} model call failed")]
     Provider(&'static str),
     #[error("the {0} model returned an unusable reply")]
@@ -364,4 +397,39 @@ pub enum DiscoveryError {
     StateUnavailable,
     #[error(transparent)]
     Embedding(#[from] EmbedError),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TraceDeletionError {
+    #[error("Sign in to Lens to manage traces")]
+    Auth(#[from] lens_auth::Error),
+    #[error("Only gateway administrators can delete traces")]
+    Forbidden,
+    #[error("Select a service or explicitly select all services")]
+    Scope,
+    #[error("This preview has expired or contains no traces. Preview again.")]
+    Expired,
+    #[error("Another trace deletion is in progress")]
+    Busy,
+    #[error("Trace deletion storage is unavailable")]
+    Storage(#[from] litellm_storage_clickhouse::Error),
+    #[error("Trace deletion data is unavailable")]
+    Traces(#[from] litellm_traces_clickhouse::Error),
+    #[error("The deletion record could not be read")]
+    Record(#[from] serde_json::Error),
+}
+impl IntoResponse for TraceDeletionError {
+    fn into_response(self) -> Response {
+        let status = match self {
+            Self::Auth(_) => StatusCode::UNAUTHORIZED,
+            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Scope => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Expired => StatusCode::GONE,
+            Self::Busy | Self::Storage(litellm_storage_clickhouse::Error::StateConflict) => {
+                StatusCode::CONFLICT
+            }
+            _ => StatusCode::SERVICE_UNAVAILABLE,
+        };
+        (status, Json(serde_json::json!({"detail":self.to_string()}))).into_response()
+    }
 }

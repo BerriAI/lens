@@ -34,7 +34,10 @@ fn named_requests_preserve_all_access_cases(
     round_trip::<ListTracesParams>(request(
         json!({"agent": "", "include_internal": 1, "by_last_activity": 1, "start_ms": -1, "end_ms": 10, "cursor_ms": 0, "cursor_trace_id": "", "limit": 100}),
     ));
-    round_trip::<TraceIdentityParams>(request(json!({"trace_id": "trace"})));
+    let legacy: TraceIdentityParams =
+        serde_json::from_value(request(json!({"trace_id": "trace"}))).unwrap();
+    assert!(legacy.wanted_ref.is_empty());
+    round_trip::<TraceIdentityParams>(request(json!({"trace_id": "trace", "wanted_ref": "ref"})));
     round_trip::<TraceSpansParams>(request(json!({"trace_id": "trace", "trace_ref": "ref"})));
     round_trip::<SpanDetailParams>(request(
         json!({"trace_id": "trace", "trace_ref": "ref", "span_id": "span"}),

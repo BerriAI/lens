@@ -122,10 +122,11 @@ async fn models<R: SessionRepository, M: ModelCatalog>(
         data: app
             .models
             .model_groups()
-            .iter()
-            .map(|model| Model {
-                id: model.model_group.clone(),
-            })
+            .into_iter()
+            .map(|model| model.model_group)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|id| Model { id })
             .collect(),
     }))
 }

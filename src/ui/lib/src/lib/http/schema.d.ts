@@ -4,6 +4,66 @@
  */
 
 export interface paths {
+    "/lens/model-providers": {
+        get: {responses: {200: {content: {"application/json": Record<string, { litellm_provider: string }>}}}};
+    };
+    "/lens/admin/trace-deletions": {
+        get: {responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionJob"] | null}}}};
+    };
+    "/lens/admin/trace-deletions/services": {
+        get: {responses: {200: {content: {"application/json": string[]}}}};
+    };
+    "/lens/admin/trace-deletions/preview": {
+        post: {
+            requestBody: {content: {"application/json": {scope: "all"} | {scope: "service"; service: string}}};
+            responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionPreview"]}}};
+        };
+    };
+    "/lens/admin/trace-deletions/{id}": {
+        get: {
+            parameters: { path: { id: string } };
+            responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionJob"]}}};
+        };
+        post: {
+            parameters: {path: {id: string}};
+            responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionJob"]}}; 202: {content: {"application/json": components["schemas"]["TraceDeletionJob"]}}};
+        };
+    };
+    "/lens/workspace/experience": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Experience } } } };
+        put: { requestBody: { content: { "application/json": {mode:import("../../components/lens/company/types").Mode;revision:number;backfill?:boolean} } }; responses: { 204: { content?: never } } };
+    };
+    "/lens/company/config": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
+        put: { requestBody: { content: { "application/json": { config: import("../../components/lens/company/types").Config; revision: number; analyze_recent?: boolean; return_config?: boolean } } }; responses: { 200: { content: { "application/json": Pick<import("../../components/lens/company/types").Configuration, "revision" | "config"> } }; 204: { content?: never } } };
+    };
+    "/lens/company/skills": {
+        get: { parameters: { query?: { scope?: string; date?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DailySkills } } } };
+    };
+    "/lens/admin/company/skills/audiences": {
+        get: { parameters: { query?: { date?: string; search?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
+    };
+    "/lens/admin/company/directory": {
+        get: { parameters: { query?: { start?: string; end?: string; search?: string; gateway?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/UserPicker").ScopeOption[] } } } };
+    };
+    "/lens/company/models": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Models } } } };
+    };
+    "/lens/company/breakdown": {
+        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").Breakdown } } } };
+    };
+    "/lens/company/work-models": {
+        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": Record<string,string> } } } };
+    };
+    "/lens/company/dashboard": {
+        get: { parameters: { query?: { scope?: string; days?: number; start?: string; end?: string; work_models?: boolean } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").DashboardResponse } } } };
+    };
+    "/lens/company/matches": {
+        get: { parameters: { query: { match: string; summaries?: boolean; scope?: string; start?: string; end?: string; cursor?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").MatchPage } } } };
+    };
+    "/lens/company/flags": {
+        get: { parameters: { query: { refs: string; scope?: string; start?: string; end?: string } }; responses: { 200: { content: { "application/json": import("../../components/lens/company/types").TraceFlags } } } };
+    };
     "/lens/agent-endpoints": {
         get: { responses: { 200: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").EndpointCatalog } } } };
         post: {
@@ -65,6 +125,18 @@ export interface paths {
         put: {
             requestBody: { content: { "application/json": import("./worker").CategoryUpdate } };
             responses: { 200: { content: { "application/json": import("./worker").TaxonomyView } } };
+        };
+    };
+    "/lens/admin/signals/tune/question": {
+        post: {
+            requestBody: { content: { "application/json": { definition: import("../../components/lens/settings/signals/tuning").Definition; examples: (import("../../components/lens/settings/signals/tuning").Example & { prediction?: string })[] } } };
+            responses: { 200: { content: { "application/json": { question: string } } } };
+        };
+    };
+    "/lens/admin/signals/tune/score": {
+        post: {
+            requestBody: { content: { "application/json": { definition: import("../../components/lens/settings/signals/tuning").Definition; trace_id: string; trace_ref: string } } };
+            responses: { 200: { content: { "application/json": import("../../components/lens/settings/signals/tuning").Observation } } };
         };
     };
     "/lens/admin/signals/alerts": {
@@ -25396,6 +25468,8 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        TraceDeletionPreview: {id: string; service: string; cutoff_ms: number; count: number};
+        TraceDeletionJob: components["schemas"]["TraceDeletionPreview"] & {status: "running" | "completed" | "failed"; step: number; lease_until_ms: number; cleared_at_ms?: number};
         /**
          * APIKeySecurityScheme
          * @description Defines a security scheme using an API key.

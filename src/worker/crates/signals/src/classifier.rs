@@ -291,9 +291,9 @@ fn score(value: &Value) -> Option<f64> {
         .map(|NoulAnswer::Noul { noul }| noul)
 }
 
-fn primary_question(signal: &Signal) -> Question {
-    let instructions = signal.question.clone();
-    match &signal.answer {
+pub fn primary_question(question: &str, answer: &SignalAnswer) -> Question {
+    let instructions = question.to_owned();
+    match answer {
         SignalAnswer::YesNo => Question::Noul { instructions },
         SignalAnswer::Choice { options, .. } => Question::Choice {
             instructions,
@@ -310,7 +310,7 @@ fn primary_question(signal: &Signal) -> Question {
     }
 }
 
-fn typed_answer(value: &Value, definition: &SignalAnswer) -> Option<TypedAnswer> {
+pub fn typed_answer(value: &Value, definition: &SignalAnswer) -> Option<TypedAnswer> {
     let answer: TypedAnswer = serde_json::from_value(value.clone()).ok()?;
     match (&answer, definition) {
         (TypedAnswer::Choice { choice, confidence }, SignalAnswer::Choice { options, .. })
@@ -431,7 +431,10 @@ async fn attempt(
             .iter()
             .enumerate()
             .flat_map(|(index, signal)| {
-                let score = (signal.id.clone(), primary_question(signal));
+                let score = (
+                    signal.id.clone(),
+                    primary_question(&signal.question, &signal.answer),
+                );
                 let evidence = pending.get(&index).map(|choices| {
                     (
                         evidence_question_id(index),

@@ -13,6 +13,7 @@ macro_rules_attribute::attribute_alias! {
 mod config;
 mod cost_rows;
 pub mod datasets;
+pub mod deletion;
 mod error;
 mod insert;
 mod log_row;

@@ -1,4 +1,5 @@
 import { createApiClient } from "./client";
+import type { paths } from "./schema";
 import {
   getAuthHeaderName, getAuthToken, getRequestBaseUrl, getRequestCredentials, reportError, resolveRequestPath,
 } from "./runtime";
@@ -25,12 +26,9 @@ export const apiClient = createApiClient({
   getCredentials: getRequestCredentials,
   onError: reportError,
 });
-export const modelCostMap = (
-  catalogOnly = false,
-): Promise<Record<string, unknown>> =>
-  apiClient.get("/public/litellm_model_cost_map", {
-    query: { catalog_only: catalogOnly || undefined },
-  });
+type ModelProviders = paths["/lens/model-providers"]["get"]["responses"][200]["content"]["application/json"];
+
+export const modelProviders = (): Promise<ModelProviders> => apiClient.get("/lens/model-providers");
 
 export const agentTraceListCall = async ({
   accessToken,

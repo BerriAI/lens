@@ -69,7 +69,37 @@ impl Query for RunCandidates {
     const SQL: &'static str = concat!(
         "SELECT * EXCEPT (request_ids), [] AS request_ids FROM (",
         include_str!("../query/list_traces.sql"),
+        include_str!("../query/list_trace_rows.sql"),
         ") ORDER BY if({by_last_activity:UInt8} = 1, start_ms + duration_ms, start_ms) DESC, trace_ref DESC"
+    );
+}
+
+#[derive(Serialize)]
+struct MatchedParams<'a> {
+    #[serde(flatten)]
+    access: &'a contracts::ReadAccessParams,
+    ids: &'a [String],
+    refs: &'a [String],
+    start_ms: i64,
+    by_last_activity: u8,
+}
+
+struct MatchedRuns<'a>(std::marker::PhantomData<&'a ()>);
+
+impl<'a> Query for MatchedRuns<'a> {
+    type Params = MatchedParams<'a>;
+    type Row = ListTracesRow;
+    const SQL: &'static str = concat!(
+        "SELECT * EXCEPT (request_ids), [] AS request_ids FROM (",
+        "WITH visible AS (
+            SELECT * FROM agent_traces_by_key FINAL
+            WHERE TraceId IN {ids:Array(String)}
+              AND hex(SHA256(concat(TeamId,char(0),ApiKeyHash,char(0),TraceId))) IN {refs:Array(String)}
+              AND ({all_teams:UInt8}=1 OR has({team_ids:Array(String)},TeamId)
+                   OR (notEmpty({user_id:String}) AND arrayDistinct(UserIds)=[{user_id:String}]))
+        ), ranked AS (SELECT TeamId, ApiKeyHash, TraceId FROM visible)",
+        include_str!("../query/list_trace_rows.sql"),
+        ")"
     );
 }
 
@@ -81,6 +111,28 @@ pub struct ClickHouseTraces {
 impl ClickHouseTraces {
     pub fn new(client: Client, connection: Connection) -> Self {
         Self { client, connection }
+    }
+
+    pub async fn matched_runs(
+        &self,
+        access: &contracts::ReadAccessParams,
+        ids: &[String],
+        refs: &[String],
+    ) -> Result<Vec<contracts::ListTracesRow>, Error> {
+        let params = MatchedParams {
+            access,
+            ids,
+            refs,
+            start_ms: 0,
+            by_last_activity: 0,
+        };
+        Ok(
+            fetch::<MatchedRuns>(&self.client, &self.connection, &params)
+                .await?
+                .into_iter()
+                .map(|row| row.0)
+                .collect(),
+        )
     }
 }
 

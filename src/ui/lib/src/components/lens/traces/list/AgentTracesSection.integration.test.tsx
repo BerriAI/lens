@@ -16,6 +16,7 @@ import { AgentTracesSection } from "./AgentTracesSection";
 import type { TraceFeedbackSummary, TraceFindingCount, TracePage, TraceSummary } from "../types";
 
 vi.mock("../../../../lib/http/requests", () => ({
+  modelProviders: async () => ({}),
   apiClient: { get: vi.fn(), post: vi.fn() },
   agentTraceListCall: vi.fn(),
   sendOtlpTraceCall: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("../detail/run/RunView", () => ({
   ),
 }));
 
+import { previewText } from "../utils";
 import { agentTraceListCall, apiClient, logListCall } from "../../../../lib/http/requests";
 
 const readyService = {
@@ -215,6 +217,42 @@ describe("AgentTracesSection", () => {
     await waitFor(() => expect(agentTraceListCall).toHaveBeenCalledTimes(2));
     act(() => mockAllIsIntersecting(true));
     expect(agentTraceListCall).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets the user continue an empty page with older runs available", async () => {
+    const user = userEvent.setup();
+    vi.mocked(agentTraceListCall)
+      .mockResolvedValueOnce({ data: [], next_cursor: "50" })
+      .mockResolvedValueOnce({ data: runs.slice(0, 1), next_cursor: null });
+    renderSection();
+    const older = await screen.findByRole("button", { name: "Load older runs" });
+    expect(agentTraceListCall).toHaveBeenCalledOnce();
+    await user.click(older);
+    expect(await screen.findByTestId("agent-trace-row")).toBeVisible();
+    expect(vi.mocked(agentTraceListCall).mock.calls[1][0].cursor).toBe("50");
+  });
+
+  it("requires a click after each empty page even with earlier runs still visible", async () => {
+    const user = userEvent.setup();
+    vi.mocked(agentTraceListCall)
+      .mockResolvedValueOnce({ data: runs.slice(0, 1), next_cursor: "50" })
+      .mockResolvedValueOnce({ data: [], next_cursor: "100" })
+      .mockResolvedValueOnce({ data: [], next_cursor: "150" })
+      .mockResolvedValueOnce({ data: runs.slice(1, 2), next_cursor: null });
+    renderSection();
+    expect(await screen.findByTestId("agent-trace-row")).toBeVisible();
+    act(() => mockAllIsIntersecting(true));
+    const older = await screen.findByRole("button", { name: "Load older runs" });
+    expect(agentTraceListCall).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(1);
+    await user.click(older);
+    await waitFor(() => expect(older).toBeEnabled());
+    act(() => mockAllIsIntersecting(true));
+    expect(agentTraceListCall).toHaveBeenCalledTimes(3);
+    await user.click(older);
+    await waitFor(() => expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(2));
+    expect(vi.mocked(agentTraceListCall).mock.calls.map(([query]) => query.cursor))
+      .toEqual([undefined, "50", "100", "150"]);
   });
 
   it("keeps the original time window and loaded rows when another page fails", async () => {
@@ -846,7 +884,7 @@ describe("AgentTracesSection", () => {
       onUrlUpdate,
     });
 
-    expect(await screen.findByTestId("agent-trace-row")).toHaveTextContent(runs[0].trace_id);
+    expect(await screen.findByTestId("agent-trace-row")).toHaveTextContent(previewText(runs[0].input_preview));
     const activity = screen.getByRole("region", { name: "Run activity" });
     expect(activity).toBeVisible();
     expect(screen.getByRole("button", { name: "Hide activity" })).toHaveAttribute("aria-expanded", "true");
@@ -855,7 +893,7 @@ describe("AgentTracesSection", () => {
     expect(activity).not.toBeVisible();
     expect(screen.getByRole("button", { name: "Show activity" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(1);
-    expect(screen.getByTestId("agent-trace-row")).toHaveTextContent(runs[0].trace_id);
+    expect(screen.getByTestId("agent-trace-row")).toHaveTextContent(previewText(runs[0].input_preview));
     expect(onUrlUpdate).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Clear time zoom" }));
 

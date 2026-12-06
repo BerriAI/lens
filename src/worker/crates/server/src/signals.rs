@@ -211,24 +211,31 @@ async fn traces<R: SessionRepository, S: SignalRepository, M: ModelCatalog>(
         body_validation::Model::Feedback(crate::feedback::validation::Model::Summary),
     )?;
     authorize(identity.user_role, false)?;
-    let config = app.repository.get_config().await?;
-    let existing = app.repository.traces(&request.traces).await?;
+    Ok(Json(
+        read_trace_signals(&app.repository, &request.traces).await?,
+    ))
+}
+
+pub async fn read_trace_signals<S: SignalRepository>(
+    repository: &S,
+    traces: &[TraceIdentity],
+) -> Result<Vec<TraceSignals>, SignalError> {
+    let config = repository.get_config().await?;
+    let existing = repository.traces(traces).await?;
     let rows: BTreeMap<_, _> = existing
         .iter()
         .map(|row| ((row.trace_id.as_str(), row.trace_ref.as_str()), row))
         .collect();
-    Ok(Json(
-        request
-            .traces
-            .iter()
-            .map(|trace| {
-                trace_signals(
-                    trace,
-                    rows.get(&(trace.trace_id.as_str(), trace.trace_ref.as_str()))
-                        .copied(),
-                    &config,
-                )
-            })
-            .collect::<Result<_, _>>()?,
-    ))
+    traces
+        .iter()
+        .map(|trace| {
+            trace_signals(
+                trace,
+                rows.get(&(trace.trace_id.as_str(), trace.trace_ref.as_str()))
+                    .copied(),
+                &config,
+            )
+        })
+        .collect::<Result<_, _>>()
+        .map_err(Into::into)
 }

@@ -37,3 +37,32 @@ fn storage_uses_one_url_for_writes_and_bounded_reads() {
 fn storage_rejects_invalid_database(#[case] database: &str) {
     assert!(Storage::new(database.to_owned(), "http://localhost:8123").is_err());
 }
+
+#[rstest]
+#[case::default("", "120")]
+#[case::unbounded("0", "120")]
+#[case::longer_than_lease("900", "120")]
+#[case::shorter_operator_limit("7.5", "7.5")]
+fn backfill_queries_respect_both_server_and_worker_deadlines(
+    #[case] original: &str,
+    #[case] expected: &str,
+) {
+    let connection = Connection::writer(&format!(
+        "http://localhost:8123/?max_execution_time={original}&max_threads=2"
+    ))
+    .unwrap();
+    let bounded = connection.for_backfill(std::time::Duration::from_secs(120));
+    let values: Vec<_> = bounded
+        .url()
+        .query_pairs()
+        .filter(|(key, _)| key == "max_execution_time")
+        .map(|(_, value)| value)
+        .collect();
+    assert_eq!(values, [expected]);
+    assert!(
+        bounded
+            .url()
+            .query_pairs()
+            .any(|(key, value)| key == "max_threads" && value == "2")
+    );
+}

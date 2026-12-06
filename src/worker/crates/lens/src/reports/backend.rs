@@ -1,12 +1,13 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    num::NonZeroU64,
     sync::{Arc, Mutex as StdMutex},
     time::Duration,
 };
 
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use lens_analysis::{AnalysisModels, PrepareOptions, ResponseSchema};
+use lens_analysis::{AnalysisModels, PrepareOptions, PreparedAnalysis, ResponseSchema};
 use lens_contract::investigations::Scope;
 use lens_investigations::AnalysisCheckpoint;
 use litellm_storage_clickhouse::state::ClickHouseState;
@@ -22,6 +23,19 @@ use crate::{
     control::{JobBackend, JobClient},
     wire,
 };
+
+const INITIAL_OUTPUT_TOKENS: NonZeroU64 = NonZeroU64::new(8192).unwrap();
+
+pub(super) async fn prepare_model(
+    models: &AnalysisModels,
+    model: &str,
+    request: &wire::ModelRequest,
+    options: PrepareOptions<'_>,
+) -> Result<PreparedAnalysis, lens_analysis::Error> {
+    models
+        .prepare_with_initial_output_limit(model, request, options, INITIAL_OUTPUT_TOKENS)
+        .await
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct ActiveTask {
@@ -464,26 +478,46 @@ impl ReportBackend {
         request: &wire::ModelRequest,
         schema: Option<ResponseSchema<'_>>,
     ) -> Result<wire::ModelResult, Error> {
-        let prepared = self
-            .models
-            .prepare_with(
-                &self.model,
-                request,
-                PrepareOptions {
-                    response_schema: schema,
-                    minimum_output_tokens: None,
-                },
-            )
-            .await
-            .map_err(provider_error)?;
+        let mut minimum_output_tokens = None;
+        loop {
+            let (result, larger) = self
+                .complete(request, schema, minimum_output_tokens)
+                .await?;
+            let Some(minimum) = larger else {
+                return Ok(result);
+            };
+            minimum_output_tokens = Some(minimum);
+        }
+    }
+
+    async fn complete(
+        &self,
+        request: &wire::ModelRequest,
+        schema: Option<ResponseSchema<'_>>,
+        minimum_output_tokens: Option<NonZeroU64>,
+    ) -> Result<(wire::ModelResult, Option<NonZeroU64>), Error> {
+        let prepared = prepare_model(
+            &self.models,
+            &self.model,
+            request,
+            PrepareOptions {
+                response_schema: schema,
+                minimum_output_tokens,
+            },
+        )
+        .await
+        .map_err(provider_error)?;
         if prepared.context_exceeded {
-            return Ok(wire::ModelResult {
-                content: String::new(),
-                context_exceeded: true,
-                cost: 0.0,
-                finish_reason: None,
-                refusal: None,
-            });
+            return Ok((
+                wire::ModelResult {
+                    content: String::new(),
+                    context_exceeded: true,
+                    cost: 0.0,
+                    finish_reason: None,
+                    refusal: None,
+                },
+                None,
+            ));
         }
         let reservation = self.budget.reserve(prepared.estimate).await?;
         {
@@ -492,6 +526,9 @@ impl ReportBackend {
             state.progress.updated_at = Utc::now();
         }
         self.persist().await?;
+        if !crate::company::developer(&self.store).await {
+            return Err(Error::Unavailable);
+        }
         let completion = self.models.complete(&prepared).await;
         let result = match completion {
             Ok(completion) => {
@@ -500,7 +537,11 @@ impl ReportBackend {
                 state.progress.cost_usd = state.progress.cost_usd.max(spent);
                 state.progress.cost_is_estimate |= completion.cost_is_estimate;
                 state.progress.updated_at = Utc::now();
-                Ok(completion.result)
+                let larger = (completion.result.finish_reason
+                    == Some(wire::ModelResultFinishReason::Length))
+                .then(|| prepared.larger_output())
+                .flatten();
+                Ok((completion.result, larger))
             }
             Err(error) => {
                 drop(reservation);
@@ -932,6 +973,256 @@ mod tests {
             .find(|task| task.role == TaskRole::Main)
             .unwrap();
         assert_eq!(main.status, TaskStatus::Running);
+    }
+
+    #[fixture]
+    async fn model_backend(
+        #[default(false)] catalog_default: bool,
+        #[future(awt)] backend: (ReportBackend, MockServer),
+    ) -> (ReportBackend, MockServer, MockServer) {
+        use sha2::{Digest, Sha256};
+        let (mut backend, storage) = backend;
+        let original = json!({"status":"running"}).to_string();
+        let digest = format!("{:x}", Sha256::digest(original.as_bytes()));
+        let head = json!({"key":"report/test","revision":1,"digest":digest});
+        let blob = json!({"key":"report/test","revision":1,"digest":digest,"data":original});
+        Mock::given(method("POST"))
+            .respond_with(move |request: &wiremock::Request| {
+                let query = request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "query")
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap_or_default();
+                let requests_report = std::str::from_utf8(&request.body)
+                    .unwrap()
+                    .contains(r#""report/test""#);
+                if requests_report
+                    && query.starts_with("SELECT")
+                    && query.contains("FROM lens_state_heads")
+                {
+                    return ResponseTemplate::new(200).set_body_string(format!("{head}\n"));
+                }
+                if requests_report
+                    && query.starts_with("SELECT")
+                    && query.contains("FROM lens_state_blobs")
+                {
+                    return ResponseTemplate::new(200).set_body_string(format!("{blob}\n"));
+                }
+                ResponseTemplate::new(200)
+            })
+            .mount(&storage)
+            .await;
+        let provider = MockServer::start().await;
+        backend.models = Arc::new(
+            AnalysisModels::new(
+                lens_analysis::bundled_catalog().unwrap(),
+                vec![lens_analysis::Deployment {
+                    name: "analysis".into(),
+                    model: "report-fixture-model".into(),
+                    provider: lens_analysis::Provider::Anthropic,
+                    api_base: Some(provider.uri().parse().unwrap()),
+                    api_key: lens_analysis::Secret::new("fixture"),
+                    input_cost_per_token: Some(1e-6),
+                    output_cost_per_token: Some(if catalog_default { 4.5e-6 } else { 1e-4 }),
+                    cache_rates: Default::default(),
+                    capacity: lens_inference::ModelCapacity {
+                        max_input_tokens: NonZeroU64::new(64000),
+                        max_output_tokens: NonZeroU64::new(if catalog_default {
+                            128000
+                        } else {
+                            256
+                        }),
+                    },
+                    output_limits: lens_inference::OutputLimits {
+                        max_tokens: (!catalog_default).then(|| NonZeroU64::new(64).unwrap()),
+                        ..Default::default()
+                    },
+                }],
+                Default::default(),
+            )
+            .unwrap(),
+        );
+        (backend, storage, provider)
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn large_model_limit_leaves_budget_for_both_report_phases(
+        #[with(true)]
+        #[future(awt)]
+        model_backend: (ReportBackend, MockServer, MockServer),
+    ) {
+        let (backend, _storage, provider) = model_backend;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "model":"report-fixture-model", "stop_reason":"end_turn",
+                "content":[{"type":"text","text":"{}"}],
+                "usage":{"input_tokens":40,"output_tokens":20}
+            })))
+            .expect(2)
+            .mount(&provider)
+            .await;
+        let writer = crate::model::request(
+            wire::ModelRequestPurpose::Investigate,
+            json!({"task":"Write the report"}),
+        )
+        .unwrap();
+        let estimate = prepare_model(
+            &backend.models,
+            &backend.model,
+            &writer,
+            PrepareOptions::default(),
+        )
+        .await
+        .unwrap()
+        .estimate;
+        backend.reserve_finalization(estimate).await.unwrap();
+        let review = crate::model::request(
+            wire::ModelRequestPurpose::Investigate,
+            json!({"task":"Read the trace"}),
+        )
+        .unwrap();
+
+        backend.analyze(&review, None).await.unwrap();
+        backend.begin_finalization().await.unwrap();
+        backend.analyze(&writer, None).await.unwrap();
+
+        let progress = backend.snapshot().await;
+        assert_eq!(progress.model_calls, 2);
+        assert!(progress.cost_usd > 0.0 && progress.cost_usd < 1.0);
+    }
+
+    #[rstest]
+    #[case::room_to_retry(1.0, true)]
+    #[case::cannot_reserve_retry(0.02, false)]
+    #[tokio::test]
+    async fn truncated_report_turn_grows_output_within_budget(
+        #[future(awt)] model_backend: (ReportBackend, MockServer, MockServer),
+        #[case] limit: f64,
+        #[case] can_retry: bool,
+    ) {
+        let (mut backend, _storage, provider) = model_backend;
+        Mock::given(method("POST"))
+            .respond_with(|request: &wiremock::Request| {
+                let request: Value = request.body_json().unwrap();
+                let (text, stop, tokens) = if request["max_tokens"] == 64 {
+                    ("{\"findings\":[", "max_tokens", 64)
+                } else {
+                    ("{\"findings\":[]}", "end_turn", 20)
+                };
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "model":"report-fixture-model", "stop_reason":stop,
+                    "content":[{"type":"text","text":text}],
+                    "usage":{"input_tokens":40,"output_tokens":tokens}
+                }))
+            })
+            .mount(&provider)
+            .await;
+        backend.budget = Arc::new(Budget::new(limit));
+        backend.reserve_finalization(0.001).await.unwrap();
+        let request = crate::model::request(
+            wire::ModelRequestPurpose::Investigate,
+            json!({"task":"Return the evidence findings"}),
+        )
+        .unwrap();
+
+        let result = backend.analyze(&request, None).await;
+
+        let expected_allowances = if can_retry { vec![64, 256] } else { vec![64] };
+        let allowances: Vec<_> = provider
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| {
+                request.body_json::<Value>().unwrap()["max_tokens"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(allowances, expected_allowances);
+        if can_retry {
+            let result = result.unwrap();
+            assert_eq!(result.content, "{\"findings\":[]}");
+            assert_eq!(result.finish_reason, None);
+        } else {
+            assert!(matches!(result, Err(Error::ReportBudgetExceeded)));
+        }
+        let progress = backend.snapshot().await;
+        assert_eq!(progress.model_calls, allowances.len() as u64);
+        let cost = if can_retry { 0.00848 } else { 0.00644 };
+        assert!((progress.cost_usd - cost).abs() < 1e-10);
+    }
+
+    #[rstest]
+    #[case::invalid_observation(false)]
+    #[case::transient_provider_error(true)]
+    #[tokio::test]
+    async fn final_writer_retries_before_falling_back(
+        #[future(awt)] model_backend: (ReportBackend, MockServer, MockServer),
+        #[case] provider_error: bool,
+    ) {
+        let (backend, _storage, provider) = model_backend;
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        Mock::given(method("POST"))
+            .respond_with(move |_: &wiremock::Request| {
+                let first = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
+                if first && provider_error {
+                    return ResponseTemplate::new(500).set_body_json(json!({
+                        "type": "error", "error": {"type": "api_error", "message": "Internal server error"}
+                    }));
+                }
+                let observation = if first {
+                    "x".repeat(1401)
+                } else {
+                    "The same checks passed twice.".into()
+                };
+                let report = json!({"summary": "Skip the duplicate checks.", "sections": [{
+                    "heading": "Skip duplicate checks", "observation": observation,
+                    "recommendation": "Keep the first run.", "verification": "Compare the results.",
+                    "citations": [0, 0]
+                }]});
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "model": "report-fixture-model", "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": report.to_string()}],
+                    "usage": {"input_tokens": 40, "output_tokens": 20}
+                }))
+            })
+            .expect(2)
+            .mount(&provider)
+            .await;
+        let client = Arc::new(backend).client(Arc::new(Semaphore::new(1)), 1);
+        let prompt = crate::model::request(
+            wire::ModelRequestPurpose::Investigate,
+            json!({"allowed_citations": [0]}),
+        )
+        .unwrap();
+
+        let document = super::super::analysis::write(&client, prompt, &BTreeSet::from([0]))
+            .await
+            .unwrap();
+
+        let document = serde_json::to_value(document).unwrap();
+        assert!(document.get("incomplete_reason").is_none());
+        assert_eq!(
+            document["sections"][0]["observation"],
+            "The same checks passed twice."
+        );
+        assert_eq!(document["sections"][0]["citations"], json!([0]));
+        let received = provider.received_requests().await.unwrap();
+        if !provider_error {
+            let retry: Value = received[1].body_json().unwrap();
+            let feedback: Value =
+                serde_json::from_str(retry["messages"][2]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert!(
+                feedback["validation_errors"]
+                    .as_str()
+                    .unwrap()
+                    .contains("1400")
+            );
+        }
     }
 
     #[rstest]

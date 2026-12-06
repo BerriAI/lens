@@ -104,6 +104,10 @@ pub enum TraceReadError {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum McpToolError {
+    #[error("This credential cannot read Lens analysis data")]
+    Forbidden,
+    #[error(transparent)]
+    Analysis(#[from] McpAnalysisError),
     #[error("Unknown tool {0}")]
     UnknownTool(String),
     #[error("Invalid arguments: {0}")]
@@ -114,6 +118,14 @@ pub(crate) enum McpToolError {
     Read(#[from] TraceReadError),
     #[error("{resource} not found")]
     Missing { resource: &'static str },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum McpAnalysisError {
+    #[error("{0} not found")]
+    NotFound(&'static str),
+    #[error("Lens analysis data is temporarily unavailable")]
+    Unavailable,
 }
 
 #[derive(Debug, thiserror::Error)]

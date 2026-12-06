@@ -518,12 +518,6 @@ async fn large_runs_remain_complete_under_default_reader_limits(
                     .await?
                     .is_none()
             );
-            client
-                .post(writer.url().clone())
-                .body(format!("TRUNCATE TABLE {DATABASE}.otel_traces"))
-                .send()
-                .await?
-                .error_for_status()?;
         }
         ids.extend(page.spans.into_iter().map(|span| span.span_id));
         cursor = page.next_cursor;

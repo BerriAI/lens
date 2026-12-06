@@ -38,6 +38,14 @@ Open [the restored Lens](http://localhost:4320/ui/) and use the administrator to
 
 For production recovery, use your deployment's public URL and TLS proxy. Keep writers pointed at one deployment during cutover. Exporters can resume using retained tracing keys after you have verified the restored data and routed them to it. Data received after the backup is outside that recovery point.
 
+## Delete retained traces
+
+As a gateway administrator, open **Lens → Traces → Delete traces**. Choose a service or **All services**, then select **Preview deletion**. The count covers the full retained history, including traces outside the page’s time filter. Selecting a service includes every span of each matching trace.
+
+Confirm **Delete … traces** to start the background job. The preview freezes the selection for one hour. You can close the dialog and reopen it to check completion or retry an interrupted job. Lens checks the selected trace IDs again at the end and removes spans that arrived during deletion. New trace IDs stay in Lens. After completion, Lens accepts new spans even if they reuse a deleted ID. Eval runs, spend logs, datasets and backups have separate lifecycles
+
+API clients can post `{"scope":"service","service":"example-worker"}` or `{"scope":"all"}` to `/lens/admin/trace-deletions/preview`. Review the returned count and cutoff, then post to `/lens/admin/trace-deletions/{id}` using the preview ID. Poll `GET /lens/admin/trace-deletions/{id}` for its status. A completed job reports the time of its final storage check in `cleared_at_ms`, in Unix milliseconds
+
 ## Reclaim old state versions
 
 Lens retains the current value of each state record and a revision fence that prevents stale workers from publishing old work. Compaction removes superseded or abandoned payload versions and their derived indexes. It preserves current investigations, datasets, sessions, keys and settings. It does not delete historical product records or change trace retention.

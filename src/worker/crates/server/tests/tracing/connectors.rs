@@ -58,6 +58,39 @@ async fn named(server: &Server, id: &str, token: &str, message: Value) -> reqwes
 
 #[rstest]
 #[tokio::test]
+async fn dedicated_mcp_token_keeps_trace_only_access(#[future(awt)] database: Database) {
+    let server = database
+        .serve_router(false, |auth| {
+            lens_server::tracing::router(auth, Reader::default(), TraceConfig::default())
+                .layer(axum::Extension(AdminTools(Arc::new(Analysis))))
+        })
+        .await;
+    let created = create(&server, ADMIN).await;
+    let id = created["connection"]["id"].as_str().unwrap();
+    let token = created["token"].as_str().unwrap();
+    let result: Value = named(
+        &server,
+        id,
+        token,
+        json!([
+            tool_call("list_traces", json!({})),
+            tool_call("list_findings", json!({}))
+        ]),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(result[0]["result"]["isError"], false);
+    assert_eq!(result[1]["result"]["isError"], true);
+    assert_eq!(
+        result[1]["result"]["content"][0]["text"],
+        "This credential cannot read Lens analysis data"
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn mcp_connection_token_is_once_only_and_revocation_survives_new_connections(
     #[future(awt)] database: Database,
 ) {

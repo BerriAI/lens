@@ -3,6 +3,7 @@ pub mod agent;
 pub mod alert_rules;
 pub mod api;
 pub mod auth;
+pub mod company;
 mod completions;
 pub mod config;
 pub mod control;
@@ -17,6 +18,7 @@ mod ingest;
 pub mod journal;
 pub mod local;
 pub mod local_credentials;
+mod mcp;
 pub mod model;
 pub mod optimizations;
 pub mod pipeline;
@@ -29,6 +31,7 @@ pub mod signals;
 pub mod slack;
 mod storage;
 pub mod task_profiles;
+mod trace_deletion;
 pub mod wake;
 pub mod worker;
 
@@ -165,12 +168,44 @@ pub fn router(state: Arc<State>) -> Router {
     let routes = public.clone().nest("/lens-ingest", public);
     let routes = routes.merge(
         Router::new()
+            .route("/lens/model-providers", get(model_providers))
             .route("/internal/read", post(read))
             .route("/internal/spend", post(spend))
             .route("/internal/feedback", post(feedback))
             .route("/internal/status", get(status)),
     );
     routes.with_state(state).merge(lens_server::router())
+}
+
+async fn model_providers() -> Result<impl axum::response::IntoResponse, Error> {
+    static PROVIDERS: OnceLock<Option<axum::body::Bytes>> = OnceLock::new();
+    let body = PROVIDERS
+        .get_or_init(|| {
+            let catalog = lens_analysis::bundled_catalog().ok()?;
+            let providers: BTreeMap<_, _> = catalog
+                .model_names()
+                .chain(catalog.aliases().keys().map(String::as_str))
+                .filter_map(|name| {
+                    let provider = catalog
+                        .lookup(name)?
+                        .entry
+                        .info()
+                        .litellm_provider
+                        .as_ref()?;
+                    Some((name, serde_json::json!({ "litellm_provider": provider })))
+                })
+                .collect();
+            serde_json::to_vec(&providers).ok().map(Into::into)
+        })
+        .clone()
+        .ok_or(Error::Unavailable)?;
+    Ok((
+        [
+            (http::header::CONTENT_TYPE, "application/json"),
+            (http::header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        body,
+    ))
 }
 
 #[derive(serde::Deserialize)]

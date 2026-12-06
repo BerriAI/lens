@@ -8,6 +8,7 @@ import type { Span, Trace } from "./types";
 import {
   buildTreeRows,
   buildVisibleTree,
+  traceSpans,
   errorSource,
   findTraceSteps,
   fmtMs,
@@ -676,4 +677,16 @@ describe("findTraceSteps", () => {
     ).toEqual(["tool", "framework"]);
     expect(findTraceSteps(spans, "missing", false, false)).toEqual([]);
   });
+});
+
+it("opens paginated traces with repeated span IDs and cyclic parent links", () => {
+  const root = span({ span_id: "root" });
+  const a = span({ span_id: "a", parent_span_id: "b" });
+  const b = span({ span_id: "b", parent_span_id: "a" });
+  const steps = traceSpans([
+    { spans: [root, a] },
+    { spans: [span({ span_id: "root", parent_span_id: "root" }), b] },
+  ]);
+  const ids = buildTreeRows(steps, STATE).filter((row) => row.kind === "span").map((row) => row.id);
+  expect(ids.sort()).toEqual(["a", "b", "root"]);
 });

@@ -1114,6 +1114,8 @@ async fn retention_changes_materialize_existing_rows_and_remain_idempotent(
         serde_json::json!([
             {"name": "agent_traces_by_key"},
             {"name": "lens_call_costs"},
+            {"name": "lens_company_usage"},
+            {"name": "lens_company_work"},
             {"name": "lens_eval_traces"},
             {"name": "lens_feedback"},
             {"name": "lens_task_clusters"},

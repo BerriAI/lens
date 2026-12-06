@@ -47,6 +47,7 @@ interface AgentTracesTableProps {
   isLoading: boolean;
   error: Error | null;
   hasMore: boolean;
+  lastPageEmpty?: boolean;
   isFetching?: boolean;
   /** Rows from the previous range shown while the new one loads: blurred, and never paged further. */
   isPlaceholder?: boolean;
@@ -347,7 +348,7 @@ function OwnerCell({ owner }: { owner: TraceSummary["owner"] }) {
   );
 }
 
-const DEFAULT_VISIBILITY = { owner: false };
+const DEFAULT_VISIBILITY = { owner: false, traceId: false };
 
 const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
   {
@@ -404,6 +405,16 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     cell: ({ row }) => <InputCell run={row.original} />,
   },
   {
+    id: "signals",
+    size: 300,
+    header: () => <SignalsHeader />,
+    cell: ({ row }) => <SignalsCell run={row.original} />,
+    meta: {
+      title: "Signals",
+      renderSkeleton: () => <Skeleton className="h-3 w-16" />,
+    },
+  },
+  {
     id: "output",
     header: "Last Output",
     cell: ({ row }) => <OutputCell run={row.original} />,
@@ -428,16 +439,6 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     header: "Duration",
     cell: ({ row }) => fmtMs(row.original.duration_ms),
     meta: { numeric: true, className: NUM },
-  },
-  {
-    id: "signals",
-    size: 300,
-    header: () => <SignalsHeader />,
-    cell: ({ row }) => <SignalsCell run={row.original} />,
-    meta: {
-      title: "Signals",
-      renderSkeleton: () => <Skeleton className="h-3 w-16" />,
-    },
   },
   {
     id: "agents",
@@ -562,6 +563,7 @@ export function AgentTracesTable({
   isLoading,
   error,
   hasMore,
+  lastPageEmpty = false,
   isFetching = false,
   isPlaceholder,
   onRetry,
@@ -572,7 +574,7 @@ export function AgentTracesTable({
   const settled = !isLoading && !error;
   const isEmpty = settled && !hasMore && traces.length === 0;
   const canContinue = settled && hasMore && !isPlaceholder;
-  const autoContinue = canContinue && traces.length > 0;
+  const autoContinue = canContinue && traces.length > 0 && !lastPageEmpty;
   const { columnVisibility, onColumnVisibilityChange } = usePersistedColumnVisibility(
     "lens-traces",
     DEFAULT_VISIBILITY,
@@ -661,9 +663,9 @@ export function AgentTracesTable({
                     )}
                   </div>
                 )}
-                {canContinue && traces.length === 0 && (
+                {canContinue && !autoContinue && (
                   <div className="flex items-center justify-center gap-3 py-16 text-xs text-muted-foreground">
-                    <span>No loaded runs match these filters.</span>
+                    {traces.length === 0 && <span>No loaded runs match these filters.</span>}
                     <Button size="xs" variant="outline" disabled={isFetching} onClick={onLoadMore}>
                       Load older runs
                     </Button>

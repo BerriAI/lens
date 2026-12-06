@@ -144,14 +144,21 @@ async fn run() -> Result<(), litellm_lens::Error> {
         litellm_lens::task_profiles::discovery_defaults(|name| std::env::var(name).ok()),
     )
     .with_service(state.clone(), config.ingestion_url, config.release);
+    let credentials = application.credentials.clone();
+    if !api::retry_storage_startup(async || credentials.synchronize().await).await? {
+        return Err(litellm_lens::Error::Unavailable);
+    }
     let eval_task = application.evals.start();
     let optimization_task = application.optimizations.start();
     let mut tasks = tokio::task::JoinSet::new();
-    let credentials = application.credentials.clone();
-    if !credentials.synchronize().await? {
-        return Err(litellm_lens::Error::Unavailable);
-    }
     tasks.spawn(credentials.serve());
+    if let Some(company) = application.company_worker.clone() {
+        tasks.spawn(company.clone().draft_skills());
+        tasks.spawn(company.serve());
+    }
+    if let Some(usage) = application.usage_worker.clone() {
+        tasks.spawn(usage.serve());
+    }
     let worker = application
         .local_worker
         .clone()

@@ -208,6 +208,10 @@ impl LocalJob {
                 }
             }
         };
+        if !crate::company::developer(&self.control.repository.0).await {
+            reservation.release().await;
+            return Err(rejected(409, "Developer analysis is paused"));
+        }
         let completion = tokio::select! {
             result=models.complete(&prepared)=>result.map_err(provider_error),
             result=renew=>result,

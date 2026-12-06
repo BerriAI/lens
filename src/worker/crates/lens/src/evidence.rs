@@ -108,7 +108,7 @@ impl Workspace {
         error
     }
 
-    async fn page(
+    async fn fetch_page(
         &self,
         execution: &wire::Execution,
         cursor: &str,
@@ -118,12 +118,25 @@ impl Workspace {
             .client
             .content(&execution.id, cursor, offset)
             .await
-            .map_err(|_| self.incomplete(execution, Error::EvidenceUnavailable))?;
+            .map_err(|_| Error::EvidenceUnavailable)?;
         if page.execution.id != execution.id
             || page.parts.iter().any(|p| p.execution_id != execution.id)
         {
-            return Err(self.incomplete(execution, Error::EvidenceExecutionChanged));
+            return Err(Error::EvidenceExecutionChanged);
         }
+        Ok(page)
+    }
+
+    async fn page(
+        &self,
+        execution: &wire::Execution,
+        cursor: &str,
+        offset: usize,
+    ) -> Result<wire::ExecutionContent, Error> {
+        let page = self
+            .fetch_page(execution, cursor, offset)
+            .await
+            .map_err(|error| self.incomplete(execution, error))?;
         if page.partial
             && !page.parts.iter().any(|p| p.truncated)
             && let Ok(mut partial) = self.partial.lock()
@@ -131,6 +144,42 @@ impl Workspace {
             partial.insert(execution.id.clone());
         }
         Ok(page)
+    }
+
+    pub(crate) async fn compact_evidence(&self) -> Result<Vec<wire::TracePart>, Error> {
+        const MAX_SPANS: i64 = 8;
+        const MAX_BYTES: usize = 16 * 1024;
+        let count = self.executions.iter().try_fold(0i64, |count, execution| {
+            (execution.root_seen && execution.span_count > 0)
+                .then(|| count.checked_add(execution.span_count))
+                .flatten()
+                .filter(|count| *count <= MAX_SPANS)
+        });
+        let Some(count) = count else {
+            return Ok(Vec::new());
+        };
+        let mut parts = Vec::with_capacity(count as usize);
+        let mut bytes = 0;
+        for execution in &self.executions {
+            let Ok(page) = self.fetch_page(execution, "", 1).await else {
+                return Ok(Vec::new());
+            };
+            if page.partial
+                || page.next_cursor.is_some()
+                || page.parts.len() != execution.span_count as usize
+                || page.parts.iter().any(|part| part.truncated)
+            {
+                return Ok(Vec::new());
+            }
+            for part in page.parts {
+                bytes += serde_json::to_vec(&part)?.len();
+                if bytes > MAX_BYTES {
+                    return Ok(Vec::new());
+                }
+                parts.push(part);
+            }
+        }
+        Ok(parts)
     }
 
     fn sources<'a>(

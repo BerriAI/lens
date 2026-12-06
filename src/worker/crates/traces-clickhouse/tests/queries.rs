@@ -591,6 +591,51 @@ async fn typed_trace_cursor_returns_the_next_fixture_trace(
 
 #[rstest]
 #[tokio::test]
+async fn a_recent_trace_page_fits_the_read_budget_on_a_large_history(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+    admin_access: TestResult<contracts::ReadAccessParams>,
+) -> TestResult {
+    let fixture = migrated_database?;
+    let start_ms = 1_700_000_000_000;
+    let history = 20_000;
+    let writer = Connection::writer(&fixture.database.url)?;
+    let seed = format!(
+        "INSERT INTO {DATABASE}.agent_traces_by_key (TeamId, ApiKeyHash, TraceId, RootInput, StartTs, EndTs, LlmCount)
+         SELECT 'team', 'key', toString(number), repeat('x', 4096), ts, ts, 1
+         FROM (SELECT number, fromUnixTimestamp64Milli({start_ms} + toInt64(number)) AS ts FROM numbers({history}))
+         SETTINGS max_threads=1, max_block_size=1024, min_insert_block_size_rows=1024, min_insert_block_size_bytes=1048576"
+    );
+    litellm_storage_clickhouse::execute_statement(
+        &fixture.database.client,
+        &writer,
+        &seed,
+        std::time::Duration::from_secs(30),
+    )
+    .await?;
+    let mut url = writer.url().clone();
+    url.query_pairs_mut()
+        .append_pair("max_threads", "1")
+        .append_pair("max_memory_usage", "16777216");
+    let reader = Connection::reader(url.as_str(), DATABASE)?;
+    let params = ListTracesParams::from(contracts::ListTracesParams {
+        access: admin_access?,
+        agent: String::new(),
+        include_internal: false,
+        by_last_activity: false,
+        start_ms,
+        end_ms: start_ms + history,
+        cursor_ms: 0,
+        cursor_trace_id: String::new(),
+        limit: 1,
+    });
+    let rows = fetch::<ListTraces>(&fixture.database.client, &reader, &params).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0.trace_id, (history - 1).to_string());
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test]
 async fn run_candidates_filter_agents_before_pagination(
     #[future(awt)] migrated_database: TestResult<SeededDatabase>,
 ) -> TestResult {

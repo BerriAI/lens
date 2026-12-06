@@ -35,6 +35,9 @@ impl Endpoints {
 
     pub async fn dispatch_pending(&self) -> Result<(), EvalApiError> {
         let state = self.store.state();
+        if !litellm_storage_clickhouse::workspace::developer(state).await {
+            return Ok(());
+        }
         let mut after = String::new();
         loop {
             let keys = state.keys("eval-endpoint-job/", &after, 100).await?;
@@ -124,6 +127,9 @@ impl Endpoints {
                             followups: case.followups.clone(),
                             meta: Default::default(),
                         };
+                        if !litellm_storage_clickhouse::workspace::developer(state).await {
+                            return Ok(());
+                        }
                         let result = executor
                             .run(
                                 input,

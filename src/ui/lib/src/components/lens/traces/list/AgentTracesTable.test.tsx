@@ -400,6 +400,7 @@ describe("AgentTracesTable last activity column", () => {
 });
 
 describe("AgentTracesTable trace ID column", () => {
+  beforeEach(() => localStorage.clear());
   const template = (traceList as TracePage).data[0] as TraceSummary;
   const run = {
     ...template,
@@ -435,8 +436,17 @@ describe("AgentTracesTable trace ID column", () => {
     return within(screen.getByTestId("agent-trace-row")).getAllByRole("cell")[index];
   };
 
-  it("shows the whole trace ID under its own header and keeps it out of the input cell", () => {
+  const showTraceId = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    await user.click(await screen.findByTestId("view-option-traceId"));
+    await user.keyboard("{Escape}");
+  };
+
+  it("lets readers opt into the whole trace ID and keeps it out of the input cell", async () => {
+    const user = userEvent.setup();
     renderRun();
+    expect(screen.queryByRole("columnheader", { name: "Trace ID" })).not.toBeInTheDocument();
+    await showTraceId(user);
     expect(cellUnder("Trace ID")).toHaveTextContent(run.trace_id);
     expect(cellUnder("First Input")).toHaveTextContent(run.input_preview);
     expect(cellUnder("First Input")).not.toHaveTextContent(run.trace_id);
@@ -445,6 +455,7 @@ describe("AgentTracesTable trace ID column", () => {
   it("copies the full trace ID without opening the run", async () => {
     const user = userEvent.setup();
     const onSelectedChange = renderRun();
+    await showTraceId(user);
     await user.click(screen.getByRole("button", { name: "Copy trace ID" }));
     expect(await navigator.clipboard.readText()).toBe(run.trace_id);
     expect(onSelectedChange).not.toHaveBeenCalled();
@@ -456,6 +467,7 @@ describe("AgentTracesTable trace ID column", () => {
   it("copies from the keyboard without opening the run", async () => {
     const user = userEvent.setup();
     const onSelectedChange = renderRun();
+    await showTraceId(user);
     screen.getByRole("button", { name: "Copy trace ID" }).focus();
     await user.keyboard("{Enter}");
     expect(await navigator.clipboard.readText()).toBe(run.trace_id);
@@ -615,14 +627,14 @@ describe("AgentTracesTable column resizing", () => {
 
   it("widens a column by the dragged distance and keeps the width after a remount", () => {
     const { unmount } = renderRuns();
-    const before = widthOf("Trace ID");
-    drag("Trace ID", 140, 85);
-    expect(widthOf("Trace ID")).toBe("225px");
-    expect(widthOf("Trace ID")).not.toBe(before);
+    const before = widthOf("Cost");
+    drag("Cost", 140, 85);
+    expect(widthOf("Cost")).toBe("225px");
+    expect(widthOf("Cost")).not.toBe(before);
 
     unmount();
     renderRuns();
-    expect(widthOf("Trace ID")).toBe("225px");
+    expect(widthOf("Cost")).toBe("225px");
   });
 
   it("sizes the fluid First Input column from the width it is rendered at", () => {
@@ -661,13 +673,13 @@ describe("AgentTracesTable column resizing", () => {
   });
 
   it("falls back to the default widths when the saved widths are unreadable", () => {
-    localStorage.setItem("litellm_table_column_widths_lens-traces", JSON.stringify({ traceId: "wide" }));
+    localStorage.setItem("litellm_table_column_widths_lens-traces", JSON.stringify({ cost: "wide" }));
     renderRuns();
-    const fallback = widthOf("Trace ID");
+    const fallback = widthOf("Cost");
     localStorage.clear();
-    drag("Trace ID", 140, 0);
-    fireEvent.doubleClick(handle("Trace ID"));
-    expect(widthOf("Trace ID")).toBe(fallback);
+    drag("Cost", 140, 0);
+    fireEvent.doubleClick(handle("Cost"));
+    expect(widthOf("Cost")).toBe(fallback);
   });
 });
 

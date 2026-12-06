@@ -1,9 +1,9 @@
 import { Suspense } from "react";
-import { Workspace } from "./workspace";
+import { OpeningLens, Workspace } from "./workspace";
 
 export default function Page() {
   return (
-    <Suspense>
+    <Suspense fallback={<OpeningLens />}>
       <Workspace />
     </Suspense>
   );

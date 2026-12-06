@@ -1,7 +1,7 @@
 mod bucketing;
 mod calls;
-mod discovery;
-mod gateway;
+pub(crate) mod discovery;
+pub(crate) mod gateway;
 mod projection;
 mod worker;
 

@@ -15,10 +15,13 @@ pub mod sessions;
 pub mod signal_alerts;
 pub mod signals;
 pub mod state;
+pub mod workspace;
 
 pub use error::{Error, EvalError};
 pub use insert::{insert_compressed_rows, insert_encoded_rows};
-pub use migrate::{ClickHouseMigrate, execute_statement, storage_error};
+pub use migrate::{
+    ClickHouseMigrate, execute_parameterized_statement, execute_statement, storage_error,
+};
 pub use read::{
     ADHOC_QUERY_LIMITS, Parameter, Query, READ_LIMITS, ReadLimits, execute_read,
     execute_read_with_limits, fetch, fetch_json,
@@ -113,6 +116,71 @@ impl Connection {
             .extend_pairs(pairs)
             .append_pair("database", database);
         Ok(connection)
+    }
+
+    pub fn for_aggregation(&self) -> Self {
+        let mut connection = self.clone();
+        if !self.restricted_reader {
+            for (name, value) in [
+                ("max_threads", "1"),
+                ("max_block_size", "4096"),
+                ("max_bytes_before_external_group_by", "16777216"),
+                ("max_bytes_before_external_sort", "16777216"),
+            ] {
+                if !self.url.query_pairs().any(|(key, _)| key == name) {
+                    connection.url.query_pairs_mut().append_pair(name, value);
+                }
+            }
+        }
+        connection
+    }
+
+    pub fn for_backfill(&self, timeout: std::time::Duration) -> Self {
+        let mut connection = self.clone();
+        let limit = self
+            .url
+            .query_pairs()
+            .filter(|(name, _)| name == "max_execution_time")
+            .filter_map(|(_, value)| value.parse::<f64>().ok())
+            .filter(|seconds| *seconds > 0.0)
+            .fold(timeout.as_secs_f64(), f64::min);
+        connection
+            .url
+            .query_pairs_mut()
+            .clear()
+            .extend_pairs(
+                self.url
+                    .query_pairs()
+                    .filter(|(name, _)| name != "max_execution_time"),
+            )
+            .append_pair("max_execution_time", &limit.to_string());
+        for (name, value) in [
+            ("max_threads", "1"),
+            ("max_insert_threads", "1"),
+            ("max_block_size", "4096"),
+            ("max_insert_block_size", "65536"),
+            ("min_insert_block_size_rows", "65536"),
+            ("min_insert_block_size_bytes", "8388608"),
+            ("max_memory_usage", "536870912"),
+            ("max_bytes_before_external_group_by", "67108864"),
+            ("max_bytes_before_external_sort", "67108864"),
+        ] {
+            if !self.url.query_pairs().any(|(key, _)| key == name) {
+                connection.url.query_pairs_mut().append_pair(name, value);
+            }
+        }
+        connection
+    }
+
+    pub fn for_rollup(&self) -> Self {
+        let mut connection = self.clone();
+        if !self.restricted_reader && !self.url.query_pairs().any(|(key, _)| key == "max_threads") {
+            connection
+                .url
+                .query_pairs_mut()
+                .append_pair("max_threads", "2");
+        }
+        connection
     }
 
     pub fn url(&self) -> &Url {

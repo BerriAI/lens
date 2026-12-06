@@ -59,6 +59,7 @@ export interface AgentTracesResult {
   notEnabledDetail: string | null;
   error: Error | null;
   hasMore: boolean;
+  lastPageEmpty: boolean;
   loadMore: () => void;
   refetch: () => void;
 }
@@ -109,6 +110,7 @@ export function useAgentTraces({
     notEnabledDetail: notEnabled ? query.error?.message || "Agent tracing is not enabled" : null,
     error: notEnabled ? null : displayError(query.error),
     hasMore: query.hasNextPage,
+    lastPageEmpty: query.data?.pages.at(-1)?.data.length === 0,
     loadMore: () => {
       if (query.hasNextPage && !query.isFetching) void query.fetchNextPage({ cancelRefetch: false });
     },

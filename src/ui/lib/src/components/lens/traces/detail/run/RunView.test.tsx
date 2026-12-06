@@ -30,6 +30,7 @@ import type { Trace } from "../../types";
 import { traceDisplayName } from "../../utils";
 
 vi.mock("../../../../../lib/http/requests", () => ({
+  modelProviders: async () => ({}),
   apiClient: {
     get: vi.fn(async (path: string) =>
       path.endsWith("/conversation")

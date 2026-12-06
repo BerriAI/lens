@@ -100,6 +100,9 @@ impl AlertRules {
     }
 
     async fn tick(&self) -> Result<bool, crate::Error> {
+        if !crate::company::developer(&self.store).await {
+            return Ok(false);
+        }
         if !self.sources.0.schema_ready.load(Ordering::Acquire) {
             return Ok(false);
         }

@@ -19,7 +19,7 @@ const demoSource = (scene: Scenario, index: number): NonNullable<Trace["summary"
   };
 };
 
-function makeTrace(scene: Scenario, index: number, now: number) {
+export function makeTrace(scene: Scenario, index: number, now: number) {
   const traceId = (index + 1).toString(16).padStart(32, "0");
   const spanId = (step: number) => `${index + 1}${step}`.padStart(16, "0");
   const toolCount = scene.failed && index !== 9 ? 3 : 1;
@@ -89,6 +89,8 @@ function makeTrace(scene: Scenario, index: number, now: number) {
       spend: model.spend,
       priced_calls: 1,
       start_time: iso(now - (index + 1) * 10 * 60_000),
+      last_activity_time: iso(now - (index + 1) * 10 * 60_000 + duration),
+      output_preview: scene.answer,
       status: scene.failed ? "error" : "ok",
       tool_calls: toolCount,
       trace_id: traceId,
