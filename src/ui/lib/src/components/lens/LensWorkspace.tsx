@@ -42,6 +42,7 @@ import { AgentGitHubDialog } from "./agents/AgentGitHubDialog";
 import { LensPageActionsContext, LensPageHelp } from "./ui/LensPageHeader";
 import { ConnectorsView } from "./connectors/ConnectorsView";
 import { AlertsView } from "./alerts/AlertsView";
+import { ExternalUsageView } from "./externalUsage/ExternalUsageView";
 import { inboxRows } from "./model/inbox";
 import { isFindingUnread, useFindingReadState } from "./model/readFindings";
 
@@ -107,6 +108,7 @@ function LensContent(props: Omit<WorkspaceProps, "accessToken">) {
   return (
     <ExperienceBoundary
       readOnly={props.readOnly}
+      externalUsageAdmin={isProxyAdminRole(props.userRole)}
       renderToggle={(onChange) => (
         <DemoToggle demo={route.demo} onChange={onChange} />
       )}
@@ -163,6 +165,7 @@ function DeveloperContent({
   const defaultTab = embedded && allowedEntry === "home" ? "traces" : allowedEntry;
   const requestedTab =
     (tab === "settings" && !canConfigure && !experienceSettings) ||
+    (tab === "external_usage" && (!isAdmin || demo)) ||
     ((tab === "alerts" || tab === "reports") && !canViewAlerts)
       ? defaultTab
       : (tab ?? defaultTab);
@@ -406,6 +409,11 @@ function DeveloperContent({
                         canViewSignals={canViewAlerts}
                       />
                     </TabsContent>
+                    {isAdmin && !demo && activeTab === "external_usage" && (
+                      <TabsContent value="external_usage" className={PANEL}>
+                        <ExternalUsageView canSync={canConfigure} />
+                      </TabsContent>
+                    )}
                     <TabsContent value="findings" className={PANEL}>
                       {canViewInvestigations ? (
                         lensId || tab === "investigations" || (dialog === "new" && canConfigure && isAdmin) ? (
@@ -463,6 +471,11 @@ function DeveloperContent({
                       )}
                     </TabsContent>
                     <TabsContent value="connectors" className={PANEL}>
+                      {isAdmin && !demo && (
+                        <div className="px-4 pt-4">
+                          <Button variant="outline" onClick={() => navigate("external_usage")}>External usage prototype</Button>
+                        </div>
+                      )}
                       <ConnectorsView demo={demo} onExitDemo={() => toggleDemo(false)} />
                     </TabsContent>
                     <TabsContent value="optimizations" className={PANEL}>

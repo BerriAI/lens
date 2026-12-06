@@ -1,0 +1,7 @@
+{
+  "data": [
+    {"date": "2026-10-01", "client_id": "DOTS", "daily_active_users": 4},
+    {"date": "2026-10-02", "client_id": "DOTS", "daily_active_users": 3},
+    {"date": "2026-10-03", "client_id": "DOTS", "daily_active_users": 5}
+  ]
+}

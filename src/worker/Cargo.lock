@@ -2692,6 +2692,7 @@ dependencies = [
  "litellm-traces-clickhouse",
  "litellm-tracing",
  "moka",
+ "opentelemetry-proto",
  "percent-encoding",
  "prost",
  "rand 0.8.7",

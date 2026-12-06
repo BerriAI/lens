@@ -17,10 +17,12 @@ export function ExperienceBoundary({
   developer,
   renderToggle,
   readOnly,
+  externalUsageAdmin,
 }: {
   developer: (settings: ReactNode, onDemo: (next: boolean) => void) => ReactNode;
   renderToggle: (onChange: (next: boolean) => void) => ReactNode;
   readOnly: boolean;
+  externalUsageAdmin?: boolean;
 }) {
   const token = useLensAccessToken();
   const route = useLensRoute();
@@ -152,7 +154,7 @@ export function ExperienceBoundary({
       />
     ) : null;
   return current === "company" ? (
-    <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
+    <CompanyWorkspace experience={data} settings={settings} toggle={toggle} externalUsageAdmin={externalUsageAdmin} />
   ) : (
     <>{developer(settings, onDemo)}</>
   );
