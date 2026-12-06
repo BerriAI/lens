@@ -24,6 +24,7 @@ export const LENS_TABS = {
   traces: "Traces",
   alerts: "Alerts",
   profiles: "Profiles",
+  external_usage: "External usage",
   reports: "Reports",
   findings: "Findings",
   investigations: "Investigations",

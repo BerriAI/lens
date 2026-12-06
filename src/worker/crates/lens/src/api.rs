@@ -62,6 +62,13 @@ pub struct Application {
 }
 
 impl Application {
+    pub fn with_external_usage(mut self) -> Result<Self, Error> {
+        if let Some(router) = crate::external_usage::router(self.authentication.clone())? {
+            self.router = self.router.merge(router);
+        }
+        Ok(self)
+    }
+
     pub fn with_signal_alerts(
         mut self,
         seed: &str,

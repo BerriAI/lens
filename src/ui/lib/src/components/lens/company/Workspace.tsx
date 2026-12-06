@@ -42,6 +42,7 @@ import {
 } from "./types";
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
 import { OnboardingProvider } from "../onboarding/OnboardingContext";
+import { ExternalUsageView } from "../externalUsage/ExternalUsageView";
 
 const companyTabs = ["overview", "traces", "work", "insights", "opportunities", "signals", "settings"];
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
@@ -53,15 +54,18 @@ export function CompanyWorkspace({
   experience,
   settings,
   toggle,
+  externalUsageAdmin,
 }: {
   experience: Experience;
   settings: ReactNode;
   toggle: ReactNode;
+  externalUsageAdmin?: boolean;
 }) {
   const token = useLensAccessToken();
   const api = useLensApi();
   const host = useLensHost();
   const route = useLensRoute();
+  const showExternalUsage = externalUsageAdmin && !route.demo;
   const trace = useOpenTraceRouting();
   const cache = useQueryClient();
   const [scopeParam, setScope] = useQueryState("company_scope", parseAsString);
@@ -104,7 +108,7 @@ export function CompanyWorkspace({
   const days = (endMs - startMs) / dayMs;
   const requested = trace.trace
     ? "traces"
-    : route.tab && companyTabs.includes(route.tab)
+    : route.tab && (companyTabs.includes(route.tab) || (showExternalUsage && route.tab === "external_usage"))
       ? route.tab
       : "overview";
   const cfgKey = ["company-config", token];
@@ -359,7 +363,10 @@ export function CompanyWorkspace({
               <header className="lens-workspace-header lens-mobile-navigation">
                 <h1 className="text-base font-semibold">{LENS_TABS[active]}</h1>
                 <div className="lens-company-controls">
-                  {active !== "settings" && (
+                  {showExternalUsage && active !== "external_usage" && (
+                    <Button size="sm" variant="outline" onClick={() => navigate("external_usage")}>External usage prototype</Button>
+                  )}
+                  {active !== "settings" && active !== "external_usage" && (
                     <>
                       {host.gatewayFrameNavigation && nav.company.picker}
                       {active !== "opportunities" && <DateRange period={period} today={today} apply={choosePeriod} />}
@@ -381,7 +388,9 @@ export function CompanyWorkspace({
                     <DecisionModelPause pause={liveConfig.data.analysis_pause} />
                   </div>
                 )}
-                {failed ? (
+                {active === "external_usage" ? (
+                  <ExternalUsageView canSync={experience.can_manage} />
+                ) : failed ? (
                   <div role="alert" className="p-5">
                     {conf ? "Company usage could not be loaded for this date range." : "Analysis settings could not be loaded."}{" "}
                     <Button variant="outline" onClick={refresh}>

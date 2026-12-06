@@ -1,0 +1,8 @@
+[
+  {"request_id": "tool-1", "day_offset": 0, "team": "Engineering", "tool_name": "repository_search"},
+  {"request_id": "tool-2", "day_offset": 0, "team": "Engineering", "tool_name": "repository_search"},
+  {"request_id": "tool-3", "day_offset": 2, "team": "Engineering", "tool_name": "run_command"},
+  {"request_id": "tool-4", "day_offset": 2, "team": "Support", "tool_name": "issue_lookup"},
+  {"request_id": "tool-5", "day_offset": 3, "team": "Support", "tool_name": "issue_lookup"},
+  {"request_id": "tool-6", "day_offset": 3, "team": "Support", "tool_name": "web_search"}
+]

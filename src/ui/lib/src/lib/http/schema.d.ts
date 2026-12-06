@@ -4,6 +4,10 @@
  */
 
 export interface paths {
+    "/lens/admin/external-usage": {
+        get: { responses: { 200: { content: { "application/json": import("../../components/lens/externalUsage/types").UsageSnapshot } } } };
+        post: { responses: { 200: { content: { "application/json": import("../../components/lens/externalUsage/types").UsageSnapshot } } } };
+    };
     "/lens/model-providers": {
         get: {responses: {200: {content: {"application/json": Record<string, { litellm_provider: string }>}}}};
     };

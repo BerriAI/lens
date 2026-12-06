@@ -1,0 +1,25 @@
+{
+  "data": [
+    {
+      "billingItemId": "10000000-0000-4000-8000-000000000001",
+      "eventTime": "2026-10-01T14:00:00.000Z",
+      "product": "grok-bot",
+      "chargeCategory": "usage",
+      "usageType": "included",
+      "principal": {"type": "user", "id": "user_demo"},
+      "usage": {"requests": "4"},
+      "pricing": {"currency": "USD", "contracted": "0.4500000000"}
+    },
+    {
+      "billingItemId": "10000000-0000-4000-8000-000000000002",
+      "eventTime": "2026-10-03T14:00:00.000Z",
+      "product": "grok-bot",
+      "chargeCategory": "usage",
+      "usageType": "on_demand",
+      "principal": {"type": "team", "id": "team_demo"},
+      "usage": {"requests": "8"},
+      "pricing": {"currency": "USD", "contracted": "3.5000000000"}
+    }
+  ],
+  "pagination": {"hasMore": false}
+}
