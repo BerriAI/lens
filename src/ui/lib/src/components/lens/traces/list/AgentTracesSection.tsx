@@ -204,7 +204,7 @@ export function AgentTracesSection({
 
   const checkTraces = () => {
     traces.refetch();
-    if (setup.disabledDetail == null) void history.refetch();
+    if (checkHistory && setup.disabledDetail == null) void history.refetch();
   };
 
   // A live range ends "now" (the list query uses Date.now() too); round to the minute so the histogram is stable.
@@ -457,11 +457,12 @@ export function AgentTracesSection({
           onOpenSignal={(run, flag) => openSignal(traceRefOf(run), flag)}
           isLoading={traces.isLoading || (checkHistory && history.isLoading)}
           error={traces.error}
+          isFetchNextPageError={traces.isFetchNextPageError}
           hasMore={traces.hasMore}
           lastPageEmpty={traces.lastPageEmpty}
           isFetching={traces.isFetching}
           isPlaceholder={traces.isPlaceholder}
-          onRetry={traces.hasMore ? traces.loadMore : traces.refetch}
+          onRetry={traces.isFetchNextPageError ? traces.loadMore : traces.refetch}
           onLoadMore={traces.loadMore}
           rangeEmpty={traces.traces.length === 0}
           onSetUpTracing={onConnectAgent ?? (() => setShowSetup(true))}

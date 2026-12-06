@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ApiError } from "../../../lib/http/client";
+import { ApiError, isStorageMemoryLimit } from "../../../lib/http/client";
 import { Button } from "../../ui/button";
 
 export function workspaceRetryInterval(error: unknown): number | false {
@@ -20,8 +20,7 @@ export function WorkspaceReadError({
   retry: () => void;
   children?: ReactNode;
 }) {
-  const memory = error instanceof ApiError && error.status === 503 && typeof error.body === "object" &&
-    error.body !== null && "code" in error.body && error.body.code === "storage_memory_limit";
+  const memory = isStorageMemoryLimit(error);
   const checking = error == null;
   const automatic = workspaceRetryInterval(error) !== false;
   let detail = "Try again. If this continues, ask your proxy administrator to check Lens.";

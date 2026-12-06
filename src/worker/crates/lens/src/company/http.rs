@@ -855,8 +855,9 @@ pub(crate) async fn analysis_policy(
             || data_path.starts_with("/optimizations/")
             || data_path.starts_with("/agent-endpoints"));
     if trace_read || analysis_write {
-        let Ok(policy) = super::policy(&auth.sessions.0).await else {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        let policy = match super::policy(&auth.sessions.0).await {
+            Ok(policy) => policy,
+            Err(error) => return Failure::from(error).into_response(),
         };
         if analysis_write && !policy.mode.developer() {
             if let Err(error) =

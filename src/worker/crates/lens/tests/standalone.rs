@@ -4,8 +4,34 @@ mod datasets {
 
 use datasets::support::{ADMIN, Database, database};
 use lens_contract::ingestion::IngestionKeyCreated;
+use litellm_storage_clickhouse::{state::Change, workspace::POLICY};
 use rstest::{fixture, rstest};
 use serde_json::{Value, json};
+
+#[rstest]
+#[tokio::test]
+async fn trace_list_explains_an_unreadable_workspace_policy(#[future(awt)] database: Database) {
+    let server = database.serve(true).await;
+    server
+        .store
+        .commit(vec![Change {
+            previous: server.store.read(POLICY).await.unwrap(),
+            value: json!({"mode": "invalid-policy-mode", "company_since_ms": 0}),
+        }])
+        .await
+        .unwrap();
+    let response = reqwest::Client::new()
+        .get(format!("{}/v1/traces", server.url))
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"detail": "Lens storage is unavailable"})
+    );
+}
 
 #[rstest]
 #[tokio::test]

@@ -9,7 +9,7 @@ import {
   type TimeWindow,
   timeWindow,
 } from "../../../shared/timeRange/timeRange";
-import { ApiError } from "../../../../lib/http/client";
+import { ApiError, isStorageMemoryLimit } from "../../../../lib/http/client";
 
 import type { TracePage, TraceSort, TraceSummary } from "../types";
 import type { TraceWindow } from "../api";
@@ -35,6 +35,7 @@ const displayError = (error: Error | null): Error | null => {
   if (!(error instanceof ApiError)) return error;
   if (error.status === 401) return new Error("Your session is no longer valid. Sign out and sign in again.");
   if (error.status === 403) return new Error("Your account does not have access to these traces.");
+  if (isStorageMemoryLimit(error)) return new Error("ClickHouse reached its memory limit. Try again shortly.");
   return error;
 };
 
@@ -58,6 +59,7 @@ export interface AgentTracesResult {
   /** Set when the proxy answered 501: tracing isn't configured. */
   notEnabledDetail: string | null;
   error: Error | null;
+  isFetchNextPageError: boolean;
   hasMore: boolean;
   lastPageEmpty: boolean;
   loadMore: () => void;
@@ -109,6 +111,7 @@ export function useAgentTraces({
     window: query.data?.pages[0]?.window ?? null,
     notEnabledDetail: notEnabled ? query.error?.message || "Agent tracing is not enabled" : null,
     error: notEnabled ? null : displayError(query.error),
+    isFetchNextPageError: query.isFetchNextPageError,
     hasMore: query.hasNextPage,
     lastPageEmpty: query.data?.pages.at(-1)?.data.length === 0,
     loadMore: () => {
