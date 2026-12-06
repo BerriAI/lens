@@ -169,7 +169,8 @@ export function CompanyWorkspace({
     refetchInterval: (q: { state: { data?: DashboardResponse; error: unknown } }) =>
       q.state.error ? workspaceRetryInterval(q.state.error) : q.state.data?.exact?.ready === false ? 5000 : 60000,
   });
-  const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || active === "signals") });
+  const needsSignalCounts = active === "signals" && !!conf?.signals.length;
+  const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || needsSignalCounts) });
   const demo = useMemo(
     () => (sample && conf ? demoDashboard(sample, scope, startMs, endMs, conf, modeled, now) : null),
     [sample, scope, startMs, endMs, conf, modeled, now],

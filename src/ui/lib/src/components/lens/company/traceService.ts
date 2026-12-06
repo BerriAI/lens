@@ -111,7 +111,7 @@ export function companyTraces(
       return history.data.length > 0;
     },
     signals: async (refs) => {
-      const known = refs.map((r) => r.trace_ref).filter((r): r is string => !!r);
+      const known = config.signals.length ? refs.map((r) => r.trace_ref).filter((r): r is string => !!r) : [];
       const pages = demo
         ? [demo.index.scores]
         : await Promise.all(

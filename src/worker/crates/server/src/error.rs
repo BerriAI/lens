@@ -98,6 +98,8 @@ pub enum TraceReadError {
     Changed,
     #[error("Trace is too large for this view. Use a filtered trace query.")]
     TooLarge,
+    #[error("ClickHouse reached its memory limit while reading traces. Try again shortly.")]
+    MemoryLimit,
     #[error("Traces are temporarily unavailable. Please try again.")]
     Unavailable,
 }
@@ -213,6 +215,9 @@ impl IntoResponse for TraceHttpError {
                     }
                     TraceReadError::Changed => (StatusCode::CONFLICT, "trace_changed"),
                     TraceReadError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+                    TraceReadError::MemoryLimit => {
+                        (StatusCode::SERVICE_UNAVAILABLE, "storage_memory_limit")
+                    }
                     TraceReadError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
                 };
                 let mut response = (
@@ -220,7 +225,7 @@ impl IntoResponse for TraceHttpError {
                     Json(json!({"detail":{"code":code,"message":source.to_string()}})),
                 )
                     .into_response();
-                if matches!(source, TraceReadError::Unavailable)
+                if status == StatusCode::SERVICE_UNAVAILABLE
                     && let Ok(header) = retry_after_seconds.to_string().parse()
                 {
                     response

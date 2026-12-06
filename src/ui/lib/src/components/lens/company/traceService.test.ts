@@ -144,6 +144,13 @@ it.each(["50", "49", "invalid"])("rejects a match cursor that cannot advance fro
   expect(network).toHaveBeenCalledOnce();
 });
 
+it("returns empty flags without querying storage when there are no signals", async () => {
+  const api = companyTraces(base, "token", { ...period, match: null }, null, { ...defaultConfig, signals: [] });
+  const signals = await api.signals([{ trace_id: "a", trace_ref: "REF-A" }]);
+  expect(signals).toMatchObject([{ trace_id: "a", flags: [] }]);
+  expect(network).not.toHaveBeenCalled();
+});
+
 it("reads signal flags for the listed traces from the server", async () => {
   network.mockImplementation(async () => reply({ "REF-A": { "tool-errors": 1 } }));
   const api = companyTraces(base, "token", { ...period, match: null }, null, { ...defaultConfig,

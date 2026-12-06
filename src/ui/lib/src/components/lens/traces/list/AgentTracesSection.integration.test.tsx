@@ -297,6 +297,8 @@ describe("AgentTracesSection", () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(screen.getByText(`Could not load runs: ${message}`)).toBeVisible();
+    expect(screen.queryByLabelText("Loaded trace summary")).toBeNull();
+    expect(screen.queryByText("0 runs")).toBeNull();
     expect(screen.queryByText(/Private token details/)).not.toBeInTheDocument();
     expect(agentTraceListCall).toHaveBeenCalledOnce();
   });
@@ -459,6 +461,11 @@ describe("AgentTracesSection", () => {
       .mockResolvedValueOnce({ data: runs.slice(0, 1), next_cursor: null });
     const view = renderWithProviders(<AgentTracesSection accessToken="sk-test" isActive range={PINNED_DAY} />);
     await waitFor(() => expect(agentTraceListCall).toHaveBeenCalledOnce());
+    expect(screen.getByText("Loading traces…")).toBeVisible();
+    expect(screen.getByText("Loading runs…")).toHaveRole("status");
+    expect(screen.getByRole("button", { name: "Show activity", expanded: false })).toBeDisabled();
+    expect(screen.queryByLabelText("Loaded trace summary")).toBeNull();
+    expect(screen.queryByText("0 runs")).toBeNull();
     const signal = vi.mocked(agentTraceListCall).mock.calls[0][0].signal;
     expect(signal?.aborted).toBe(false);
 
@@ -467,6 +474,8 @@ describe("AgentTracesSection", () => {
     expect(signal?.aborted).toBe(true);
     await act(async () => pending.resolve({ data: runs, next_cursor: null }));
     expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(1);
+    expect(screen.getByLabelText("Loaded trace summary")).toHaveTextContent(/Loaded runs\s*1/);
+    expect(screen.getByRole("button", { name: "Hide activity", expanded: true })).toBeEnabled();
   });
 
   it("separates a failed history check from the empty list and retries that check", async () => {

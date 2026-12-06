@@ -194,6 +194,7 @@ export function AgentTracesSection({
     sort,
   };
   const traces = useAgentTraces(traceQuery);
+  const activityVisible = showActivity && traces.window !== null;
   const setup = useTracingSetup(traces, isActive, rangeChanged);
   const checkHistory = setup.isEmpty && !rangeChanged;
   const history = useTraceAvailability(
@@ -336,7 +337,7 @@ export function AgentTracesSection({
           onQueryChange={setQuery}
           runs={traces.traces}
           range={zoom ?? window}
-          busy={traces.isPlaceholder}
+          busy={traces.isLoading || traces.isPlaceholder}
         >
           {!companySignals && (
             <Button
@@ -377,7 +378,8 @@ export function AgentTracesSection({
           )}
         </RunsToolbar>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 border-b px-3 py-1">
-          <TraceCounts runs={filtered} />
+          {traces.window && <TraceCounts runs={filtered} />}
+          {traces.isLoading && <span aria-hidden="true" className="text-xs text-muted-foreground">Loading traces…</span>}
           <div className="ml-auto flex items-center gap-2">
             {!showActivity && zoom && (
               <Button
@@ -394,13 +396,14 @@ export function AgentTracesSection({
               variant="ghost"
               size="sm"
               className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-              aria-expanded={showActivity}
+              aria-expanded={activityVisible}
               aria-controls={activityId}
+              disabled={!traces.window}
               onClick={() => setShowActivity((shown) => !shown)}
             >
               <ChartNoAxesColumn className="size-3.5" />
-              {showActivity ? "Hide activity" : "Show activity"}
-              {showActivity ? (
+              {activityVisible ? "Hide activity" : "Show activity"}
+              {activityVisible ? (
                 <ChevronUp className="size-3" />
               ) : (
                 <ChevronDown className="size-3" />
@@ -421,7 +424,7 @@ export function AgentTracesSection({
             )}
           </div>
         </div>
-        <div id={activityId} hidden={!showActivity} className="shrink-0">
+        <div id={activityId} hidden={!activityVisible} className="shrink-0">
           <TracesTimeline
             runs={filtered}
             range={window}
@@ -463,7 +466,7 @@ export function AgentTracesSection({
           rangeEmpty={traces.traces.length === 0}
           onSetUpTracing={onConnectAgent ?? (() => setShowSetup(true))}
         />
-        <TraceFooter runs={runs} hasMore={traces.hasMore} />
+        {traces.window && <TraceFooter runs={runs} hasMore={traces.hasMore} />}
       </div>
     </Inspector.Root>
   );
