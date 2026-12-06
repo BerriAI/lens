@@ -19,7 +19,7 @@ pub mod signals;
 pub mod tracing;
 pub mod ui;
 
-pub use error::{ApiError, EvalApiError, EvalCloserError, SessionError};
+pub use error::{ApiError, EvalApiError, EvalCloserError, SessionError, storage_memory_response};
 
 pub fn router() -> axum::Router {
     axum::Router::new()

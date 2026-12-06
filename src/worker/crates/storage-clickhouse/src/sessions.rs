@@ -35,6 +35,10 @@ fn login_key(login: &SessionId) -> String {
 
 const GATEWAY_KEY: &str = "auth/gateway";
 
+pub fn memory_limited(error: &StoreError) -> bool {
+    matches!(error, StoreError::Unavailable(source) if matches!(source.downcast_ref::<Error>(), Some(Error::MemoryLimit)))
+}
+
 fn failure(error: Error) -> StoreError {
     match error {
         Error::StateConflict | Error::StateExists => StoreError::Conflict,

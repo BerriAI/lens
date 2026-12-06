@@ -47,6 +47,14 @@ export class ApiError extends Error {
   }
 }
 
+export function isStorageMemoryLimit(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 503) return false;
+  const hasCode = (value: unknown) => typeof value === "object" && value !== null &&
+    "code" in value && value.code === "storage_memory_limit";
+  const body = error.body;
+  return hasCode(body) || (typeof body === "object" && body !== null && "detail" in body && hasCode(body.detail));
+}
+
 /** `Retry-After` as milliseconds; the header is whole seconds or an HTTP date. */
 export const retryAfterMs = (headers?: Headers): number | null => {
   const header = headers?.get("retry-after");

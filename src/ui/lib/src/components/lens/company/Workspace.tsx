@@ -17,6 +17,7 @@ import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { useTracesApi, TracesApiContext } from "../traces/api";
 import { RUN_FILTER_PARSERS, useOpenTraceRouting } from "../traces/routing";
 import AgentTracesPage from "../traces/list/AgentTracesPage";
+import { WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
 import { SetupOverview } from "./SetupOverview";
 import { missingModels, noModels, requiresModels } from "./modelSetup";
 import { PotentialSkills } from "./PotentialSkills";
@@ -112,6 +113,7 @@ export function CompanyWorkspace({
   const liveConfig = useQuery<Configuration>({
     queryKey: cfgKey,
     refetchInterval: (q) => {
+      if (q.state.error) return workspaceRetryInterval(q.state.error);
       const progress = q.state.data?.recent_sample;
       if (q.state.data?.analysis_pause) return Math.min(60_000, Math.max(5000, Date.parse(q.state.data.analysis_pause.retry_at) - Date.now()));
       return progress && progress.processed < progress.size ? 5000 : 60_000;
@@ -164,9 +166,11 @@ export function CompanyWorkspace({
         signal, timeoutMs: 30_000,
         query: { scope: s, start: period.start, end: period.end, work_models: false },
       }),
-    refetchInterval: (q: { state: { data?: DashboardResponse } }) => q.state.data?.exact?.ready === false ? 5000 : 60000,
+    refetchInterval: (q: { state: { data?: DashboardResponse; error: unknown } }) =>
+      q.state.error ? workspaceRetryInterval(q.state.error) : q.state.data?.exact?.ready === false ? 5000 : 60000,
   });
-  const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || active === "signals") });
+  const needsSignalCounts = active === "signals" && !!conf?.signals.length;
+  const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || needsSignalCounts) });
   const demo = useMemo(
     () => (sample && conf ? demoDashboard(sample, scope, startMs, endMs, conf, modeled, now) : null),
     [sample, scope, startMs, endMs, conf, modeled, now],
@@ -324,7 +328,7 @@ export function CompanyWorkspace({
   );
   useEffect(() => () => traceCache.clear(), [traceCache]);
   const loading = !conf || (needsDashboard && !data);
-  const failed = !route.demo && ((!conf && liveConfig.isError) || (needsDashboard && !data && live.isError));
+  const failed = !route.demo && ((!conf && liveConfig.errorUpdatedAt > 0) || (needsDashboard && !data && live.errorUpdatedAt > 0 && !live.isSuccess));
   return (
     <OnboardingProvider
       value={{
@@ -382,17 +386,20 @@ export function CompanyWorkspace({
                   </div>
                 )}
                 {failed ? (
-                  <div role="alert" className="p-5">
-                    {conf ? "Company usage could not be loaded for this date range." : "Analysis settings could not be loaded."}{" "}
-                    <Button variant="outline" onClick={refresh}>
-                      Retry
-                    </Button>
-                    {conf && needsDashboard && days > 7 && (
-                      <Button variant="link" onClick={() => choosePeriod(trailingDays(7, today))}>View last 7 days</Button>
-                    )}
-                    {active !== "traces" && (
-                      <Button variant="link" onClick={() => navigate("traces")}>Open traces</Button>
-                    )}
+                  <div className="p-5">
+                    <WorkspaceReadError
+                      title={conf ? "Usage couldn’t load for this date range" : "Lens couldn’t load analysis settings"}
+                      error={conf ? live.error : liveConfig.error}
+                      admin={experience.can_manage}
+                      retry={refresh}
+                    >
+                      {conf && needsDashboard && days > 7 && (
+                        <Button variant="link" onClick={() => choosePeriod(trailingDays(7, today))}>View last 7 days</Button>
+                      )}
+                      {active !== "traces" && (
+                        <Button variant="link" onClick={() => navigate("traces")}>Open traces</Button>
+                      )}
+                    </WorkspaceReadError>
                   </div>
                 ) : loading ? (
                   <p role="status" className="p-5 text-sm text-muted-foreground">

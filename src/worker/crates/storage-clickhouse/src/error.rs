@@ -20,7 +20,7 @@ pub enum EvalError {
     LeaseLost,
 }
 
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
     #[error("invalid ClickHouse insert row")]
     InvalidRow,
@@ -40,6 +40,8 @@ pub enum Error {
     InvalidQuery,
     #[error("ClickHouse query failed with HTTP status {0}")]
     QueryFailed(u16),
+    #[error("ClickHouse reached its memory limit")]
+    MemoryLimit,
     #[error("ClickHouse insert failed with HTTP status {0}")]
     InsertFailed(u16),
     #[error("ClickHouse insert exceeds the encoded size limit")]

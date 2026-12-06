@@ -46,6 +46,7 @@ interface AgentTracesTableProps {
   onOpenSignal?: (run: TraceSummary, flag: SignalFlag) => void;
   isLoading: boolean;
   error: Error | null;
+  isFetchNextPageError?: boolean;
   hasMore: boolean;
   lastPageEmpty?: boolean;
   isFetching?: boolean;
@@ -562,6 +563,7 @@ export function AgentTracesTable({
   onOpenSignal,
   isLoading,
   error,
+  isFetchNextPageError,
   hasMore,
   lastPageEmpty = false,
   isFetching = false,
@@ -654,7 +656,7 @@ export function AgentTracesTable({
                     className="flex items-center justify-center gap-3 py-6 text-xs text-muted-foreground"
                   >
                     <span>
-                      {traces.length ? "Could not load more runs" : "Could not load runs"}: {error.message}
+                      {isFetchNextPageError ? "Could not load more runs" : traces.length ? "Could not refresh runs" : "Could not load runs"}: {error.message}
                     </span>
                     {onRetry && (
                       <Button size="xs" variant="outline" disabled={isFetching} onClick={onRetry}>

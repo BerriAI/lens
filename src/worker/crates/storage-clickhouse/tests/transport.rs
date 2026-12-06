@@ -183,19 +183,32 @@ async fn typed_fetch_encodes_parameters_and_validates_rows(
 }
 
 #[rstest]
-#[case::result_limit("396", true)]
-#[case::memory_limit("241", false)]
-#[case::timeout("159", false)]
-#[case::unknown("", false)]
+#[case::result_limit(500, "396", "", Error::ResponseTooLarge)]
+#[case::memory_limit(500, "241", "", Error::MemoryLimit)]
+#[case::late_memory_limit(200, "241", "", Error::MemoryLimit)]
+#[case::json_exception(
+    200,
+    "",
+    r#"{"data":[],"exception":"Code: 241. DB::Exception"}"#,
+    Error::MemoryLimit
+)]
+#[case::timeout(500, "159", "", Error::QueryFailed(500))]
+#[case::unknown(503, "", "Memory limit exceeded", Error::QueryFailed(503))]
 #[tokio::test]
-async fn server_result_limits_allow_smaller_pages_without_retrying_other_failures(
+async fn read_reports_the_clickhouse_failure(
+    #[case] status: u16,
     #[case] code: &str,
-    #[case] result_limit: bool,
+    #[case] body: &str,
+    #[case] expected: Error,
 ) {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(500).insert_header("X-ClickHouse-Exception-Code", code))
+        .respond_with(
+            ResponseTemplate::new(status)
+                .insert_header("X-ClickHouse-Exception-Code", code)
+                .set_body_string(body),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -208,11 +221,7 @@ async fn server_result_limits_allow_smaller_pages_without_retrying_other_failure
     )
     .await
     .unwrap_err();
-    if result_limit {
-        assert!(matches!(error, Error::ResponseTooLarge));
-    } else {
-        assert!(matches!(error, Error::QueryFailed(500)));
-    }
+    assert_eq!(error, expected);
 }
 
 #[rstest]

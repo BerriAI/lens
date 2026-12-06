@@ -1991,6 +1991,26 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
   }
 });
 
+it("opens an empty Signals page without reading company usage", async () => {
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+      ...defaultConfig, signals: [], model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+    } });
+    if (path === "/lens/company/models")
+      return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?tab=signals",
+  });
+  expect(await screen.findByText("No trace signals configured.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add signal" })).toBeEnabled();
+  expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/lens/company/dashboard");
+});
+
 it("creates a Choice signal in the company demo and reopens its alert and tuning controls", async () => {
   const user = userEvent.setup();
   renderWithProviders(<LensWorkspace accessToken="" userRole="Admin" readOnly={false} />, {
@@ -2017,7 +2037,44 @@ it("creates a Choice signal in the company demo and reopens its alert and tuning
   expect(tuning.getByRole("button", { name: "Design" })).toBeEnabled();
 });
 
-it("keeps signal rules and model settings usable when the usage query fails", async () => {
+it("reopens the workspace automatically after a confirmed memory limit clears", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const settled = Promise.withResolvers<Response>();
+  network.mockResolvedValueOnce(Response.json({ detail: "Lens storage is unavailable", code: "storage_memory_limit" }, { status: 503 }));
+  network.mockImplementationOnce(() => settled.promise);
+  try {
+    renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+    expect(await screen.findByText(/ClickHouse reached its memory limit/)).toBeVisible();
+    expect(screen.getByText(/check ClickHouse memory usage and running queries/)).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByText("Checking again…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled();
+    settled.resolve(Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true }));
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeVisible();
+    expect(screen.queryByText(/ClickHouse reached/)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("leaves a forbidden workspace for the user to resolve without polling", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  network.mockResolvedValueOnce(Response.json({}, { status: 403 }));
+  try {
+    renderWithProviders(<LensWorkspace accessToken="test" userRole="Internal User" readOnly={true} />);
+    expect(await screen.findByText("Ask your proxy administrator for access.")).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/automatically|ClickHouse/)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  { tab: "overview", body: {}, memory: false },
+  { tab: "work", body: { code: "storage_memory_limit" }, memory: true },
+])("keeps partial usage and navigation on $tab when the usage query fails", async ({ tab, body, memory }) => {
   network.mockImplementation(async (input) => {
     const path = requestPath(input);
     if (path === "/lens/workspace/experience")
@@ -2025,14 +2082,16 @@ it("keeps signal rules and model settings usable when the usage query fails", as
     if (path === "/lens/company/breakdown") return Response.json({ rows: [{
       kind: "model", name: "Measured model", traces: 0, responses: 127, priced: 127, spend: 42,
     }] });
-    if (path === "/lens/company/dashboard") return Response.json({}, { status: 503 });
+    if (path === "/lens/company/dashboard") return Response.json(body, { status: 503 });
     if (path === "/lens/company/config") return Response.json({ revision: 1, config: { ...defaultConfig, signals: [{ id: "review", name: "Review requested", kind: "decision", question: "Was a review requested?" }], model: "Example", embedding_model: "Vector", efficient_model: "Lightweight chat", smart_model: "Smart chat" } });
     if (path === "/lens/company/models") return Response.json({ decision: ["Example"], chat: ["Lightweight chat", "Smart chat"], embedding: ["Vector"] });
     return defaultResponse(path, true);
   });
   const user = userEvent.setup();
-  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
-  expect(await screen.findByText("Company usage could not be loaded for this date range.")).toBeVisible();
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, { searchParams: "?tab=" + tab });
+  expect(await screen.findByRole("heading", { name: "Usage couldn’t load for this date range" })).toBeVisible();
+  if (memory) expect(screen.getByText(/ClickHouse reached its memory limit/)).toBeVisible();
+  else expect(screen.queryByText(/ClickHouse/)).not.toBeInTheDocument();
   expect(await screen.findByRole("row", { name: "Measured model 127 $42.00" })).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "Signals" }));
   expect(await screen.findByRole("button", { name: "Add signal" })).toBeVisible();
@@ -2352,9 +2411,12 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
   expect(await screen.findByText("Preparing usage totals. 3 of 7 days processed.")).toBeVisible();
   expect(screen.getByText("Decision model rate limit reached. Lens will retry automatically.")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Prepare a handoff" })).toBeVisible();
+  expect(screen.getByText("35 classified traces")).toBeVisible();
+  expect(screen.queryByRole("columnheader", { name: "Classified traces" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Research" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "View all 7 work types" }));
   expect(await screen.findByRole("button", { name: "Research" })).toBeVisible();
+  expect(screen.getByRole("columnheader", { name: "Classified traces" })).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "Overview" }));
   expect(screen.queryByText("Recorded spend")).toBeNull();
   rolled = true;

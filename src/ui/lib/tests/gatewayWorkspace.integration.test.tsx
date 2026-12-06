@@ -211,6 +211,16 @@ it.each([
   expect(network).toHaveBeenCalledOnce();
 });
 
+it("recovers a session storage failure without asking the user to sign in again", async () => {
+  network.mockResolvedValueOnce(Response.json({ detail: "Lens storage is unavailable", code: "storage_memory_limit" }, { status: 503 }));
+  renderWithProviders(<Workspace />, { searchParams: "?tab=traces" });
+  authenticate();
+  expect(await screen.findByText(/ClickHouse reached its memory limit/)).toBeVisible();
+  expect(screen.getByText(/contact your proxy administrator/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Traces" })).toBeVisible();
+});
+
 it("times out without using cookies and retries the parent handshake", async () => {
   vi.useFakeTimers();
   renderWithProviders(<Workspace />, { searchParams: "?tab=traces" });

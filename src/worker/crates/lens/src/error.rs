@@ -264,6 +264,7 @@ impl Error {
             storage,
             Some(
                 Storage::Transport
+                    | Storage::MemoryLimit
                     | Storage::SchemaFailed(408 | 429 | 502..=504)
                     | Storage::QueryFailed(408 | 429 | 502..=504)
                     | Storage::StateFailed {

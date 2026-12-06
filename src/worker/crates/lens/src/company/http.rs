@@ -132,40 +132,49 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Failure(StatusCode, &'static str);
+pub(super) enum Failure {
+    Http(StatusCode, &'static str),
+    StorageMemory(&'static str),
+}
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({"detail": self.1}))).into_response()
+        match self {
+            Self::Http(status, detail) => (status, Json(json!({"detail": detail}))).into_response(),
+            Self::StorageMemory(detail) => lens_server::storage_memory_response(detail),
+        }
     }
 }
 impl From<crate::Error> for Failure {
-    fn from(_: crate::Error) -> Self {
-        Self(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Lens could not read company usage",
-        )
+    fn from(error: crate::Error) -> Self {
+        let detail = "Lens could not read company usage";
+        if matches!(
+            error,
+            crate::Error::StateStorage(litellm_storage_clickhouse::Error::MemoryLimit)
+        ) {
+            Self::StorageMemory(detail)
+        } else {
+            Self::Http(StatusCode::SERVICE_UNAVAILABLE, detail)
+        }
     }
 }
 impl From<litellm_storage_clickhouse::Error> for Failure {
     fn from(error: litellm_storage_clickhouse::Error) -> Self {
-        if matches!(error, litellm_storage_clickhouse::Error::StateConflict) {
-            conflict()
-        } else {
-            Self(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Lens storage is unavailable",
-            )
+        let detail = "Lens storage is unavailable";
+        match error {
+            litellm_storage_clickhouse::Error::StateConflict => conflict(),
+            litellm_storage_clickhouse::Error::MemoryLimit => Self::StorageMemory(detail),
+            _ => Self::Http(StatusCode::SERVICE_UNAVAILABLE, detail),
         }
     }
 }
 fn conflict() -> Failure {
-    Failure(
+    Failure::Http(
         StatusCode::CONFLICT,
         "Settings changed. Refresh and try again.",
     )
 }
 fn forbidden() -> Failure {
-    Failure(
+    Failure::Http(
         StatusCode::FORBIDDEN,
         "This scope is unavailable to your account",
     )
@@ -173,7 +182,18 @@ fn forbidden() -> Failure {
 async fn identity(app: &App, headers: &HeaderMap, method: Method) -> Result<Identity, Failure> {
     lens_server::auth::identity(&app.auth, headers, &method)
         .await
-        .map_err(|_| Failure(StatusCode::UNAUTHORIZED, "Sign in to Lens"))
+        .map_err(|error| match error {
+            lens_auth::Error::Store(store)
+                if litellm_storage_clickhouse::sessions::memory_limited(&store) =>
+            {
+                Failure::StorageMemory("Lens storage is unavailable")
+            }
+            lens_auth::Error::Store(_) => Failure::Http(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Lens storage is unavailable",
+            ),
+            _ => Failure::Http(StatusCode::UNAUTHORIZED, "Sign in to Lens"),
+        })
 }
 fn admin(identity: &Identity) -> bool {
     matches!(
@@ -352,14 +372,14 @@ async fn save(
             && !choices.contains(selected)
             && previous.value[key].as_str() != Some(selected.as_str())
         {
-            return Err(Failure(StatusCode::UNPROCESSABLE_ENTITY, message));
+            return Err(Failure::Http(StatusCode::UNPROCESSABLE_ENTITY, message));
         }
     }
     if !config.model.is_empty()
         && !models.evaluation().models().contains(&config.model)
         && previous.value["model"].as_str() != Some(config.model.as_str())
     {
-        return Err(Failure(
+        return Err(Failure::Http(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Select an available gateway decision model",
         ));
@@ -405,7 +425,7 @@ async fn save(
                 }
         })
     {
-        return Err(Failure(
+        return Err(Failure::Http(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Check the category and signal definitions",
         ));
@@ -496,14 +516,14 @@ fn period(
         (None, None, days @ 1..=90) => {
             Ok((today - chrono::Duration::days(i64::from(days) - 1), today))
         }
-        _ => Err(Failure(
+        _ => Err(Failure::Http(
             StatusCode::BAD_REQUEST,
             "Choose a valid start and end date through today (UTC)",
         )),
     }
 }
 fn invalid(detail: &'static str) -> Failure {
-    Failure(StatusCode::BAD_REQUEST, detail)
+    Failure::Http(StatusCode::BAD_REQUEST, detail)
 }
 fn selection(matching: &str) -> Result<(&str, &str), Failure> {
     matching
@@ -561,12 +581,12 @@ async fn usage_dashboard(
         let _permit = tokio::time::timeout(Duration::from_secs(12), slots.acquire())
             .await
             .map_err(|_| {
-                Failure(
+                Failure::Http(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "Company usage is busy. Try again.",
                 )
             })?
-            .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE, "Lens is restarting"))?;
+            .map_err(|_| Failure::Http(StatusCode::SERVICE_UNAVAILABLE, "Lens is restarting"))?;
         let data = match part {
             DashboardPart::Breakdown => dashboard::breakdown(&app.worker, window, config).await?,
             DashboardPart::WorkModels => {
@@ -734,7 +754,7 @@ async fn skills(
 ) -> Result<Json<Value>, Failure> {
     let who = lens_server::auth::identity(&auth, &headers, &Method::GET)
         .await
-        .map_err(|_| Failure(StatusCode::UNAUTHORIZED, "Sign in to Lens"))?;
+        .map_err(|_| Failure::Http(StatusCode::UNAUTHORIZED, "Sign in to Lens"))?;
     let (user, team) = scope(&who, &query.scope)?;
     let date = skill_date(query.date)?;
     let entity = super::skills::Entity { user, team };
@@ -835,8 +855,9 @@ pub(crate) async fn analysis_policy(
             || data_path.starts_with("/optimizations/")
             || data_path.starts_with("/agent-endpoints"));
     if trace_read || analysis_write {
-        let Ok(policy) = super::policy(&auth.sessions.0).await else {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        let policy = match super::policy(&auth.sessions.0).await {
+            Ok(policy) => policy,
+            Err(error) => return Failure::from(error).into_response(),
         };
         if analysis_write && !policy.mode.developer() {
             if let Err(error) =
@@ -867,6 +888,26 @@ pub(crate) async fn analysis_policy(
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::state(litellm_storage_clickhouse::Error::MemoryLimit.into(), Some("storage_memory_limit"))]
+    #[case::query(crate::Error::from(litellm_storage_clickhouse::Error::MemoryLimit).into(), Some("storage_memory_limit"))]
+    #[case::unavailable(litellm_storage_clickhouse::Error::Transport.into(), None)]
+    #[case::other_query(crate::Error::from(litellm_storage_clickhouse::Error::QueryFailed(500)).into(), None)]
+    #[tokio::test]
+    async fn reports_only_confirmed_memory_limits(
+        #[case] failure: Failure,
+        #[case] code: Option<&str>,
+    ) {
+        let response = failure.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(body["detail"].is_string());
+        assert_eq!(body["code"].as_str(), code);
+    }
 
     fn filter(start: Option<&str>, end: Option<&str>, days: Option<u32>) -> Filter {
         Filter {

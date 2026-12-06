@@ -28,6 +28,7 @@ enum Failure {
     Invalid,
     Changed,
     Large,
+    MemoryLimit,
     Unavailable,
 }
 
@@ -54,6 +55,7 @@ impl Reader {
             }
             Some(Failure::Changed) => Err(TraceReadError::Changed),
             Some(Failure::Large) => Err(TraceReadError::TooLarge),
+            Some(Failure::MemoryLimit) => Err(TraceReadError::MemoryLimit),
             Some(Failure::Unavailable) => Err(TraceReadError::Unavailable),
         }
     }
@@ -579,6 +581,13 @@ async fn admin_reads_use_all_rows_and_preserve_supplied_request_parameters(
     503,
     "unavailable",
     "Traces are temporarily unavailable. Please try again.",
+    Some("2")
+)]
+#[case::memory_limit(
+    Failure::MemoryLimit,
+    503,
+    "storage_memory_limit",
+    "ClickHouse reached its memory limit while reading traces. Try again shortly.",
     Some("2")
 )]
 #[tokio::test]
