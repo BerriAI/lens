@@ -18,12 +18,17 @@ it("keeps native subscription spend separate from API spend and leaves unmeasure
     { ...row, source_row_id: "dots", source: "openai_dots_native", usage_kind: "native_subscription", provenance: "simulated", spend_usd: null, subscription_usage_units: 4 },
   ];
   render(<UsageReport snapshot={{
-    period_start: "2026-10-01", period_end: "2026-10-08", rows, alerts: [], openai_status: null, xai_status: null,
+    period_start: "2026-10-01", period_end: "2026-10-08", rows, alerts: [{
+      id: "event", source: "grok_bot_native", period_start: "2026-10-01", period_end: "2026-10-02",
+      threshold_usd: null, spend_usd: null, routine_outcome: "success", provenance: "simulated", status: "delivered",
+    }], openai_status: null, xai_status: null, grok_live: false, grok_requests: [],
   }} />);
 
   expect(within(screen.getByRole("region", { name: "Grok Bot" })).getByText("$3.50")).toBeVisible();
   expect(within(screen.getByRole("region", { name: "OpenAI API" })).getByText("$2.00")).toBeVisible();
   expect(within(screen.getByRole("region", { name: "xAI / Grok API" })).getByText("Unknown")).toBeVisible();
   expect(within(screen.getByRole("region", { name: "OpenAI Dots" })).getByText("4 active user-days")).toBeVisible();
-  expect(screen.getByText("Tool activity, simulated, not task purpose")).toBeVisible();
+  expect(screen.getByText("tool activity, not task purpose")).toBeVisible();
+  expect(screen.getByText("Estimated, partial, not invoice")).toBeVisible();
+  expect(screen.getByText("Routine finished: success")).toBeVisible();
 });

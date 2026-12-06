@@ -24,7 +24,9 @@ function total(values: (number | null)[]) {
 function reason(source: Source, snapshot: UsageSnapshot) {
   switch (source) {
     case "grok_bot_native":
-      return "Billing fixture. Included requests are separate from on-demand spend.";
+      return snapshot.grok_live
+        ? "Enterprise OTLP. No qualifying cost datapoint means spend is unknown."
+        : "Simulated Enterprise OTLP export. No qualifying cost datapoint means spend is unknown.";
     case "xai_api":
       return snapshot.xai_status ?? "No Management API key. A model probe cannot measure spend.";
     case "openai_dots_native":
@@ -35,17 +37,17 @@ function reason(source: Source, snapshot: UsageSnapshot) {
 }
 
 function Heatmap({ rows }: { rows: UsageRow[] }) {
-  const activity = rows.filter((row) => row.team && row.task_category && row.provenance === "simulated");
+  const activity = rows.filter((row) => row.team && row.task_category);
   const teams = [...new Set(activity.map((row) => row.team))].sort();
   const days = [...new Set(activity.map((row) => row.bucket))].sort();
   return (
     <section className="space-y-2 rounded-lg border p-4">
       <h2 className="font-semibold">Grok Bot activity</h2>
-      <p className="text-sm text-muted-foreground">Tool activity, simulated, not task purpose</p>
-      {teams.length === 0 ? <p className="text-sm">Sync to load fixture activity.</p> : (
+      <p className="text-sm text-muted-foreground">tool activity, not task purpose</p>
+      {teams.length === 0 ? <p className="text-sm">No Grok Bot tool activity in this period.</p> : (
         <div className="overflow-x-auto">
           <table className="w-full border-separate border-spacing-1 text-sm">
-            <caption className="sr-only">Simulated tool calls by team and UTC day</caption>
+            <caption className="sr-only">Tool result events by team and UTC day</caption>
             <thead><tr><th scope="col" className="text-left">Team</th>{days.map((day) => <th key={day} scope="col" className="text-left">{day}</th>)}</tr></thead>
             <tbody>{teams.map((team) => (
               <tr key={team}>
@@ -89,16 +91,17 @@ export function UsageReport({ snapshot }: { snapshot: UsageSnapshot }) {
             <section key={id} aria-label={name} className="space-y-2 rounded-lg border p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-1">
                 <h2 className="font-semibold">{name}</h2>
-                <span className="rounded bg-muted px-2 py-0.5 text-xs capitalize">{provenance}</span>
+                <span className="rounded bg-muted px-2 py-0.5 text-xs capitalize">{id === "grok_bot_native" && snapshot.grok_live ? "real" : provenance}</span>
               </div>
               <p className="text-xs text-muted-foreground">{kind}</p>
               <p className="text-lg font-semibold">
                 {spend !== null ? usd.format(spend) : units !== null ? "Subscription usage" : "Unknown"}
               </p>
-              {units !== null && <p className="text-sm">{units} {id === "grok_bot_native" ? "included requests" : "active user-days"}</p>}
+              {id === "grok_bot_native" && <p className="text-xs font-medium">Estimated, partial, not invoice</p>}
+              {units !== null && <p className="text-sm">{units} active user-days</p>}
               <p className="text-sm text-muted-foreground">{reason(id, snapshot)}</p>
               <p className="text-xs text-muted-foreground">
-                {id === "grok_bot_native" ? "Simulated tool activity shown below" : "Task heatmap: Unavailable from vendor"}
+                {id === "grok_bot_native" ? "Team cost and tool activity, including the current UTC day" : "Task heatmap: Unavailable from vendor"}
               </p>
             </section>
           );
@@ -106,16 +109,35 @@ export function UsageReport({ snapshot }: { snapshot: UsageSnapshot }) {
       </div>
       <Heatmap rows={snapshot.rows.filter((row) => row.source === "grok_bot_native")} />
       <section className="space-y-2 rounded-lg border p-4">
-        <h2 className="font-semibold">Budget webhook deliveries</h2>
-        <p className="text-sm text-muted-foreground">One local delivery per source, UTC period, and threshold. xAI is excluded because spend is unknown. Dots is excluded because the fixture contains subscription activity only.</p>
-        {snapshot.alerts.length === 0 ? <p className="text-sm">No thresholds queued or delivered.</p> : (
+        <h2 className="font-semibold">Grok Bot request log</h2>
+        <p className="text-sm text-muted-foreground">Metadata only. Requests removed by a billing correction are excluded. Cost estimates cannot be linked to individual Bots.</p>
+        {snapshot.grok_requests.length === 0 ? <p className="text-sm">No uncorrected request records.</p> : (
+          <ul className="divide-y text-sm">
+            {snapshot.grok_requests.map(({ row, kind, bot_id, turn_id }) => (
+              <li key={row.source_row_id} className="flex flex-wrap gap-x-3 gap-y-1 py-2">
+                <span>{row.bucket}</span>
+                <span>Team {row.team}</span>
+                <span>{kind === "request_error" ? "Request error" : "Request"}</span>
+                <span>Bot {bot_id ?? "Unknown"}</span>
+                <span>Turn {turn_id ?? "Unknown"}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className="space-y-2 rounded-lg border p-4">
+        <h2 className="font-semibold">Webhook deliveries</h2>
+        <p className="text-sm text-muted-foreground">One delivery per Grok Bot routine outcome event and OpenAI budget threshold. xAI has no measured spend. Dots has subscription activity only.</p>
+        {snapshot.alerts.length === 0 ? <p className="text-sm">No notifications queued or delivered.</p> : (
           <ul className="divide-y text-sm">
             {snapshot.alerts.map((alert) => (
               <li key={alert.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
                 <strong>{SOURCES.find((source) => source.id === alert.source)?.name}</strong>
                 <span className="rounded bg-muted px-2 py-0.5 text-xs capitalize">{alert.provenance}</span>
                 <span className="capitalize">{alert.status}</span>
-                <span>{usd.format(alert.spend_usd)} against {usd.format(alert.threshold_usd)}</span>
+                {alert.routine_outcome !== null ? <span>Routine finished: {alert.routine_outcome}</span> :
+                  alert.spend_usd !== null && alert.threshold_usd !== null &&
+                    <span>{usd.format(alert.spend_usd)} against {usd.format(alert.threshold_usd)}</span>}
                 <span className="text-muted-foreground">{alert.period_start} to {alert.period_end} (exclusive)</span>
               </li>
             ))}

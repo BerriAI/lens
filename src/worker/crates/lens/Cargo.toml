@@ -34,6 +34,7 @@ litellm-traces.workspace = true
 litellm-traces-cache.workspace = true
 litellm-traces-clickhouse.workspace = true
 litellm-storage-clickhouse.workspace = true
+opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "logs", "metrics"] }
 prost.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
