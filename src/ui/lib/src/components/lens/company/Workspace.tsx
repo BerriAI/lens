@@ -202,7 +202,6 @@ export function CompanyWorkspace({
     if (route.demo) {
       setSampleConfig(next);
       writeDemoState(browserDemoStorage(), "company-settings", next);
-      await setDemoStatus("on");
     } else {
       const revision = settingsData?.revision;
       const confirmed = await apiClient.put<Configuration | undefined>("/lens/company/config", {
@@ -498,7 +497,7 @@ export function CompanyWorkspace({
                               analyzed={data && Object.entries(data.groups.work ?? {}).reduce((sum, [name, row]) =>
                                 ["Gateway only", "Awaiting analysis", "Not classified"].includes(name) ? sum : sum + (row.traces ?? row.sessions), 0)}
                               openSetup={showModels}
-                              save={save}
+                              save={(next) => save({ ...(route.demo ? sampleConfig : conf), signals: next.signals })}
                               demo={route.demo}
                               manage={experience.can_manage}
                               openTraces={(s) => openMatches("signal", s)}
@@ -537,7 +536,10 @@ export function CompanyWorkspace({
                         models={catalog ?? noModels}
                         catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
                         sampleLimit={!recentSample?.size ? settingsData?.sample_limit : undefined}
-                        save={save}
+                        save={async (next, analyzeRecent) => {
+                          await save(next, analyzeRecent);
+                          if (route.demo) await setDemoStatus("on");
+                        }}
                         demo={route.demo}
                         canManage={experience.can_manage}
                         close={() => setModelDialog(false)}

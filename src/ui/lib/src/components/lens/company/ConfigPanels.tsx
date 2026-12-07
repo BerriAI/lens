@@ -13,6 +13,7 @@ import { SignalGuardrailExport } from "../settings/signals/SignalGuardrailExport
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { useLensHost } from "../../../host/LensHost";
 import { defaultConfig } from "./types";
+import { SIGNAL_LIBRARY } from "../model/signals";
 import { modelRoles, recommendedModel, type ModelRole, type ModelSelection } from "./modelSetup";
 import type { CompanySignal, Config, Field, Models } from "./types";
 export type Save = (config: Config, analyzeRecent?: boolean) => Promise<void>;
@@ -223,6 +224,9 @@ export function Signals({
 }) {
   const [tuning, setTuning] = useState<SignalRow | null>(null);
   const [editing, setEditing] = useState<CompanySignal | null>(null);
+  const addDefaults = useMutation({
+    mutationFn: () => save({ ...config, signals: defaultConfig.signals }),
+  });
   const defaults = { model: config.model, thresholdPercent: 90 };
   const rows = draftFrom({
     model: config.model,
@@ -284,7 +288,17 @@ export function Signals({
           )}
         </div>
       )}
-      {config.signals.length === 0 && <p className="text-sm text-muted-foreground">No trace signals configured.</p>}
+      {config.signals.length === 0 && (
+        <div className="flex items-center gap-3">
+          <p className="text-sm text-muted-foreground">No trace signals configured.</p>
+          {manage && (
+            <Button variant="outline" size="sm" disabled={addDefaults.isPending} onClick={() => addDefaults.mutate()}>
+              Add default signals
+            </Button>
+          )}
+          {addDefaults.error && <p role="alert">{addDefaults.error.message}</p>}
+        </div>
+      )}
       <div className={config.signals.length ? "divide-y rounded-lg border" : undefined}>
         {config.signals.map((s) => (
           <div className="flex items-center gap-3 px-4 py-3" key={s.id}>
@@ -295,7 +309,9 @@ export function Signals({
             >
               <span className="block text-sm font-medium">{s.name}</span>
               <span className="text-xs text-muted-foreground">
-                {s.kind === "metadata" ? fieldLabels[s.field] + " ≥ " + s.minimum.toLocaleString() : s.question}
+                {s.kind === "metadata"
+                  ? fieldLabels[s.field] + " ≥ " + s.minimum.toLocaleString()
+                  : SIGNAL_LIBRARY.find(({ question }) => question === s.question)?.summary ?? s.question}
               </span>
             </button>
             {manage && s.kind === "decision" && (
@@ -309,10 +325,10 @@ export function Signals({
               </Button>
             )}
             <span className="text-xs text-muted-foreground">
-              {demo && s.kind === "decision"
-                ? "Saved in demo"
-                : s.kind === "decision" && !config.model
-                  ? "Model required"
+              {s.kind === "decision" && !config.model
+                ? "Model required"
+                : demo && s.kind === "decision"
+                  ? "Saved in demo"
                   : !counts
                     ? "Count unavailable"
                     : s.kind === "decision" && analyzed !== undefined

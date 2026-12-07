@@ -1,5 +1,6 @@
 import type { TraceSummary } from "../traces/types";
 import type { Signal } from "../model/types";
+import { DEFAULT_SIGNAL_THRESHOLD, SIGNAL_LIBRARY } from "../model/signals";
 export type Mode = "company" | "developer" | "both" | "unconfigured";
 export type StorageCapacity =
   | { status: "healthy" | "warning"; memory: { tracked_bytes: number; resident_bytes: number; merge_bytes: number; limit_bytes: number } }
@@ -144,7 +145,12 @@ export const defaultConfig: Config = {
     "Translation",
   ],
   model: "",
-  signals: [],
+  signals: [
+    ...SIGNAL_LIBRARY.filter(({ id }) => ["user_frustration", "missing_capability", "repeated_request"].includes(id))
+      .map(({ id, name, question }) => ({ id, name, question, kind: "decision" as const, threshold: DEFAULT_SIGNAL_THRESHOLD })),
+    { id: "tool-errors", name: "Multiple step errors", kind: "metadata", field: "tool_errors", minimum: 2 },
+    { id: "tool-heavy", name: "Tool-heavy run", kind: "metadata", field: "tool_calls", minimum: 100 },
+  ],
 };
 
 export interface DailySkills {

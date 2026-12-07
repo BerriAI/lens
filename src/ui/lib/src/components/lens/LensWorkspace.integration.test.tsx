@@ -1991,14 +1991,22 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
   }
 });
 
-it("opens an empty Signals page without reading company usage", async () => {
-  network.mockImplementation(async (input) => {
-    const path = requestPath(input);
+it("keeps saved signals empty until the admin adds the defaults", async () => {
+  const user = userEvent.setup();
+  const writes: unknown[] = [];
+  const settings = {
+    ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+  };
+  network.mockImplementation(async (input, init) => {
+    const { path, method, body } = await readRequest(input, init);
     if (path === "/lens/workspace/experience")
       return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
-    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
-      ...defaultConfig, signals: [], model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
-    } });
+    if (path === "/lens/company/config" && method === "PUT") {
+      writes.push(body);
+      return Response.json({ revision: 2, config: settings });
+    }
+    if (path === "/lens/company/config")
+      return Response.json(writes.length ? { revision: 2, config: settings } : { revision: 1, config: { ...settings, signals: [] } });
     if (path === "/lens/company/models")
       return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
     return defaultResponse(path, true);
@@ -2009,6 +2017,9 @@ it("opens an empty Signals page without reading company usage", async () => {
   expect(await screen.findByText("No trace signals configured.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Add signal" })).toBeEnabled();
   expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/lens/company/dashboard");
+  await user.click(screen.getByRole("button", { name: "Add default signals" }));
+  expect(await screen.findByRole("button", { name: "Edit Tool-heavy run" })).toBeVisible();
+  expect(writes).toEqual([expect.objectContaining({ revision: 1, config: settings })]);
 });
 
 it("creates a Choice signal in the company demo and reopens its alert and tuning controls", async () => {
@@ -2016,8 +2027,8 @@ it("creates a Choice signal in the company demo and reopens its alert and tuning
   renderWithProviders(<LensWorkspace accessToken="" userRole="Admin" readOnly={false} />, {
     searchParams: "?demo=true&experience=company&tab=signals",
   });
-  expect(await screen.findByText("No trace signals configured.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Tune from traces" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Tune User frustration from traces" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Tune from traces", exact: true })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Add signal" }));
   const editor = within(await screen.findByRole("dialog"));
   await user.type(editor.getByLabelText("Signal name"), "Requested review");
@@ -2098,10 +2109,10 @@ it("refreshes cached settings and usage after a failed poll and drops data when 
     expect(config).toHaveBeenCalledTimes(2);
     expect(dashboard).toHaveBeenCalledTimes(2);
     expect(screen.getByText("2 matches")).toBeVisible();
-    config.mockImplementationOnce(() => settings("Repeated tool errors"));
+    config.mockImplementationOnce(() => settings("Multiple step errors"));
     dashboard.mockImplementationOnce(() => counts(5));
     await tick();
-    expect(screen.getByText("Repeated tool errors")).toBeVisible();
+    expect(screen.getByText("Multiple step errors")).toBeVisible();
     expect(screen.getByText("5 matches")).toBeVisible();
     dashboard.mockImplementationOnce(() => Response.json({}, { status: 403 }));
     await tick();
@@ -2552,13 +2563,20 @@ it("opens traces before setup and unlocks analytics immediately after saving all
   expect(await screen.findByRole("heading", { name: "Set up your models" })).toBeVisible();
   const nav = within(screen.getByRole("tablist", { name: "Lens" }));
   expect(nav.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Traces", "Work", "Insights", "Potential Skills", "Signals", "Settings"]);
-  for (const name of ["Work", "Insights", "Potential Skills", "Signals"]) {
+  for (const name of ["Work", "Insights", "Potential Skills"]) {
     const locked = nav.getByRole("tab", { name });
     expect(locked).toHaveAttribute("aria-disabled", "true");
     expect(locked).toHaveAccessibleDescription("Set up your models to start using Lens");
   }
   await user.click(nav.getByRole("tab", { name: "Work" }));
   expect(nav.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+  await user.click(nav.getByRole("tab", { name: "Signals" }));
+  await user.click(await screen.findByRole("button", { name: "Edit Multiple step errors" }));
+  const metadataEditor = within(await screen.findByRole("dialog"));
+  expect(metadataEditor.getByLabelText("Field")).toHaveValue("tool_errors");
+  expect(metadataEditor.queryByRole("button", { name: "Tune from traces" })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("button", { name: "Tune Tool-heavy run from traces" })).not.toBeInTheDocument();
   await user.click(nav.getByRole("tab", { name: "Traces" }));
   expect(await screen.findByRole("heading", { name: "Traces", level: 1 })).toBeVisible();
   await user.click(nav.getByRole("tab", { name: "Overview" }));
