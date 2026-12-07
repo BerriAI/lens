@@ -2746,18 +2746,20 @@ it.each([["viewer",true],["member",false]] as const)("opens trace sources with %
 
 it.each([
   ["processing", { queued: 90, recent: 30, active_minutes: 5 }, null, "Processing sessions", "About 30 min left"],
+  ["all checked sessions categorized", { queued: 90, recent: 30, active_minutes: 5 }, null, "Processing sessions", "About 30 min left"],
   ["no measured pace", { queued: 90, recent: 0, active_minutes: 0 }, null, "Sessions queued for analysis", "ETA pending"],
   ["model retry", { queued: 90, recent: 30, active_minutes: 5 }, "rate_limited", "Analysis paused at the model rate limit", "Retry at"],
   ["history excluded", { queued: 0, recent: 0, active_minutes: 0 }, null, "Historical sessions excluded", "Review history settings"],
 ] as const)("shows %s before the exact dashboard is ready", async (_case, counters, reason, title, detail) => {
   const deferred = Promise.withResolvers<Response>();
   const now = Date.now();
+  const allCategorized = _case === "all checked sessions categorized";
   network.mockImplementation(async (input, init) => {
     const { path } = await readRequest(input, init);
     if (path === "/lens/workspace/experience") return Response.json({ mode: "company", can_manage:true, can_scope:true });
     if (path === "/lens/company/config") return Response.json({ config:{ ...defaultConfig, model:"Judge", embedding_model:"Vector", efficient_model:"Small", smart_model:"Large" }, analysis_pause:reason && {reason, retry_at:new Date(now + 600_000).toISOString()} });
     if (path === "/lens/company/models") return Response.json({decision:["Judge"], embedding:["Vector"], chat:["Small","Large"]});
-    if (path === "/lens/company/analysis-progress") return Response.json({ ...counters, last_completed:Math.floor(now/1000), categorized:7,no_content:3,excluded:20,waiting_idle:0 });
+    if (path === "/lens/company/analysis-progress") return Response.json({ ...counters, last_completed:Math.floor(now/1000), categorized:allCategorized ? 10 : 7,no_content:allCategorized ? 0 : 3,excluded:allCategorized ? 0 : 20,waiting_idle:0 });
     if (path === "/lens/company/dashboard") return deferred.promise;
     return defaultResponse(path,true);
   });
@@ -2765,7 +2767,18 @@ it.each([
   const progress = within(await screen.findByRole("region", { name:"Analysis progress" }));
   expect(await progress.findByText(title)).toBeVisible();
   expect(await progress.findByText(detail,{exact:false})).toBeVisible();
-  if (counters.queued) expect(progress.getByText("10 of 100 checked")).toBeVisible();
+  if (counters.queued) {
+    expect(progress.getByText("10 of 100 checked")).toBeVisible();
+    expect(screen.queryByText(/7 categorized/)).not.toBeInTheDocument();
+    if (allCategorized) {
+      expect(progress.queryByRole("button", { name: "Analysis details" })).toBeNull();
+      expect(progress.queryByText(/10 categorized/)).toBeNull();
+    } else {
+      await userEvent.setup().click(progress.getByRole("button", { name: "Analysis details" }));
+      expect(await screen.findByText(/7 categorized · 3 without captured content/)).toBeVisible();
+      await userEvent.setup().keyboard("{Escape}");
+    }
+  }
   if (reason || counters.recent === 0) expect(progress.queryByText(/min left/)).not.toBeInTheDocument();
   if (!counters.queued) {
     await userEvent.setup().click(progress.getByRole("button", { name: "Review history settings" }));

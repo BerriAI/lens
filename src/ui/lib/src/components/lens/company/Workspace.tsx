@@ -383,9 +383,9 @@ export function CompanyWorkspace({
                   {toggle}
                 </div>
               </header>
-              {!route.demo && modeled && showsCharts && <AnalysisProgress range={range} pause={settingsData?.analysis_pause} canManage={experience.can_manage} openSettings={openWorkspaceSettings} />}
               <div className="lens-page-toolbar"><div ref={setPageActions} className="ml-auto" /></div>
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
+                {!route.demo && modeled && showsCharts && <AnalysisProgress range={range} pause={settingsData?.analysis_pause} canManage={experience.can_manage} openSettings={openWorkspaceSettings} />}
                 {(failed || loading) && !usageDenied && showsCharts && first.data?.rows?.length ? (
                   <div className="mx-auto w-full max-w-[1500px] px-[var(--lens-page-gutter)] pt-5">
                     <FirstBreakdown data={first.data} workPage={active === "work"} viewWork={() => navigate("work")}

@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { Info } from "lucide-react";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../../ui/popover";
 import { apiClient } from "../../../lib/http/requests";
 import type { paths } from "../../../lib/http/schema";
 import { Button } from "../../ui/button";
@@ -91,77 +93,43 @@ export function AnalysisProgress({
         ? estimate((600 * data.queued) / data.recent)
         : "ETA pending"
       : null;
+  const showCount = fresh && data && data.queued > 0;
+  const historyOnly = fresh && data && !paused && !data.queued && !data.waiting_idle && data.excluded > 0;
+  const historyAction = canManage && (
+    <button type="button" className="text-xs underline underline-offset-2" onClick={openSettings}>
+      Review history settings
+    </button>
+  );
+  const details = fresh && data && (data.no_content > 0 || data.waiting_idle > 0 || (data.excluded > 0 && !historyOnly));
   return (
-    <section
-      aria-label="Analysis progress"
-      className="border-b px-[var(--lens-page-gutter)] py-2 text-sm"
-    >
-      <div
-        className="flex flex-wrap items-center gap-x-3 gap-y-1"
-        role="status"
-      >
-        <strong className="font-medium">{title}</strong>
-        {fresh && data && data.queued > 0 && (
-          <>
-            <progress
-              className="h-1.5 w-20 accent-primary"
-              aria-label="Sessions checked"
-              value={done}
-              max={total}
-            />
-            <span>
-              {done.toLocaleString()} of {total.toLocaleString()} checked
-            </span>
-          </>
-        )}
-        {wait && <span className="text-muted-foreground">{wait}</span>}
-        {result.isError && (
-          <Button
-            size="sm"
-            variant="link"
-            onClick={() => void result.refetch()}
-          >
-            Retry
-          </Button>
-        )}
-      </div>
-      {fresh && data && (
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          {done > 0 && (
-            <span>
-              {data.categorized.toLocaleString()} categorized
-              {data.no_content > 0 &&
-                " · " +
-                  data.no_content.toLocaleString() +
-                  " without captured content"}
-            </span>
+    <section aria-label="Analysis progress" className="mx-auto w-full max-w-[1500px] shrink-0 px-[var(--lens-page-gutter)] pt-3 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {showCount && (
+            <progress aria-hidden="true" value={done} max={total}
+              className="hidden h-1 w-12 appearance-none overflow-hidden rounded-full bg-muted sm:block [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary" />
           )}
-          {data.waiting_idle > 0 && (
-            <span>
-              {data.waiting_idle.toLocaleString()} waiting for 30 minutes of
-              inactivity
-            </span>
-          )}
-          {data.excluded > 0 && (
-            <span>
-              {data.excluded.toLocaleString()} outside the analysis window
-              {canManage && (
-                <>
-                  {" "}
-                  ·{" "}
-                  <button
-                    type="button"
-                    className="underline underline-offset-2"
-                    onClick={openSettings}
-                  >
-                    Review history settings
-                  </button>
-                </>
-              )}
-            </span>
-          )}
+          <span className={showCount && !paused ? "sr-only sm:not-sr-only" : undefined}>{title}</span>
+          {showCount && <span className="tabular-nums text-foreground">{done.toLocaleString()} of {total.toLocaleString()} checked</span>}
+          {wait && <><span aria-hidden="true">·</span><span>{wait}</span></>}
+          {historyOnly && <span>({data.excluded.toLocaleString()})</span>}
         </div>
-      )}
+        {historyOnly && historyAction}
+        {details && (
+          <Popover>
+            <PopoverTrigger aria-label="Analysis details" className="inline-flex size-6 items-center justify-center rounded-sm hover:text-foreground">
+              <Info className="size-3.5" aria-hidden="true" />
+            </PopoverTrigger>
+            <PopoverContent align="start" className="max-w-[calc(100vw-2rem)] gap-2">
+              <PopoverTitle>Analysis details</PopoverTitle>
+              {data.no_content > 0 && <p>{data.categorized.toLocaleString()} categorized · {data.no_content.toLocaleString()} without captured content</p>}
+              {data.waiting_idle > 0 && <p>{data.waiting_idle.toLocaleString()} waiting for 30 minutes of inactivity</p>}
+              {data.excluded > 0 && !historyOnly && <div>{data.excluded.toLocaleString()} outside the analysis window {historyAction}</div>}
+            </PopoverContent>
+          </Popover>
+        )}
+        {result.isError && <Button size="sm" variant="link" onClick={() => void result.refetch()}>Retry</Button>}
+      </div>
     </section>
   );
 }
