@@ -119,6 +119,16 @@ impl State {
         self.service_token.is_some() || self.connected_service_token().is_some()
     }
 
+    fn service_status(&self, release: String) -> lens_server::service::ServiceStatus {
+        lens_server::service::ServiceStatus {
+            storage_ready: self.schema_ready.load(Ordering::Acquire),
+            credentials_ready: self.credentials.ready(),
+            release,
+            protocol_version: wire::PROTOCOL_VERSION,
+            public_contract: 1,
+        }
+    }
+
     fn authorize_service(&self, headers: &HeaderMap) -> Result<(), Error> {
         let connected = self.connected_service_token();
         if self
@@ -250,16 +260,11 @@ async fn receipt(
 async fn status(
     AppState(state): AppState<Arc<State>>,
     headers: HeaderMap,
-) -> Result<Json<Value>, Error> {
+) -> Result<Json<lens_server::service::ServiceStatus>, Error> {
     state.authorize_service(&headers)?;
-    Ok(Json(serde_json::json!({
-        "storage_ready": state.schema_ready.load(Ordering::Acquire),
-        "storage_capacity": *state.capacity.borrow(),
-        "credentials_ready": state.credentials.ready(),
-        "release": std::env::var("LENS_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into()),
-        "protocol_version": wire::PROTOCOL_VERSION,
-        "public_contract": 1,
-    })))
+    let release =
+        std::env::var("LENS_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
+    Ok(Json(state.service_status(release)))
 }
 
 async fn ready(AppState(state): AppState<Arc<State>>) -> StatusCode {

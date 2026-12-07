@@ -369,13 +369,7 @@ impl lens_server::service::ServiceProvider for LocalService {
             configured: true,
             release: self.release.clone(),
             gateway_connected: self.state.gateway_connected() || (self.gateway_connected)(),
-            status: lens_server::service::ServiceStatus {
-                storage_ready: self.state.schema_ready.load(Ordering::Acquire),
-                credentials_ready: self.state.credentials.ready(),
-                release: self.release.clone(),
-                protocol_version: crate::wire::PROTOCOL_VERSION,
-                public_contract: 1,
-            },
+            status: self.state.service_status(self.release.clone()),
         }
     }
 }
