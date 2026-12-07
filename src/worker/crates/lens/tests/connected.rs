@@ -120,8 +120,14 @@ async fn connected_service_requires_its_separate_credential(
     assert_eq!(response.status(), expected);
     if expected == 200 {
         assert_eq!(
-            response.json::<Value>().await.unwrap()["storage_ready"],
-            true
+            response.json::<Value>().await.unwrap(),
+            json!({
+                "storage_ready": true,
+                "credentials_ready": false,
+                "release": std::env::var("LENS_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into()),
+                "protocol_version": litellm_lens::wire::PROTOCOL_VERSION,
+                "public_contract": 1,
+            })
         );
     }
 }

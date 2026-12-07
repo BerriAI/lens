@@ -299,8 +299,11 @@ impl ClickHouseState {
             .map(encode)
             .collect::<Result<Vec<_>, _>>()?
             .join("\n");
-        for key in keys {
-            self.ensure_head(key).await?;
+        let keys: Vec<_> = keys.into_iter().map(String::as_str).collect();
+        for head in self.heads(&keys).await? {
+            if head.revision == 0 {
+                self.ensure_head(&head.key).await?;
+            }
         }
         self.command("INSERT INTO lens_state_blobs FORMAT JSONEachRow", &[], body)
             .await?;

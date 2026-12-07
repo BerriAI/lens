@@ -29,6 +29,7 @@ struct Inner {
     store: Store,
     state: Arc<crate::State>,
     gateway: RwLock<Option<gateway::Gateway>>,
+    wake: crate::wake::Wake,
 }
 
 impl Optimizations {
@@ -37,6 +38,7 @@ impl Optimizations {
             store: Store(store),
             state,
             gateway: RwLock::new(None),
+            wake: crate::wake::Wake::default(),
         }))
     }
 
@@ -160,6 +162,7 @@ impl Optimizations {
             }
         }
         self.0.store.0.commit(changes).await?;
+        self.0.wake.notify();
         self.0.store.view(record).await
     }
 
@@ -203,6 +206,7 @@ impl Optimizations {
             }
         }
         self.0.store.0.commit(changes).await?;
+        self.0.wake.notify();
         self.0.store.view(record).await
     }
 

@@ -297,8 +297,38 @@ describe("AgentTracesSection", () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(screen.getByText(`Could not load runs: ${message}`)).toBeVisible();
+    expect(screen.queryByLabelText("Loaded trace summary")).toBeNull();
+    expect(screen.queryByText("0 runs")).toBeNull();
     expect(screen.queryByText(/Private token details/)).not.toBeInTheDocument();
     expect(agentTraceListCall).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { code: "storage_memory_limit" },
+    { detail: { code: "storage_memory_limit" } },
+  ])("explains a confirmed memory failure before or during a trace read", async (body) => {
+    vi.useFakeTimers();
+    vi.mocked(agentTraceListCall).mockRejectedValue(new ApiError("Unavailable", 503, body));
+    renderWithProviders(<AgentTracesSection accessToken="test" isActive range={PINNED_DAY} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(screen.getByRole("alert")).toHaveTextContent("ClickHouse reached its memory limit. Try again shortly.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it("retries the first page when a refresh fails with older pages available", async () => {
+    const user = userEvent.setup();
+    vi.mocked(agentTraceListCall)
+      .mockResolvedValueOnce({ data: runs.slice(0, 1), next_cursor: "older" })
+      .mockRejectedValueOnce(new ApiError("Access denied", 403, {}))
+      .mockResolvedValueOnce({ data: runs.slice(1, 2), next_cursor: null });
+    renderWithProviders(<AgentTracesSection accessToken="test" isActive range={PINNED_DAY} />);
+    expect(await screen.findByTestId("agent-trace-row")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Refresh traces" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh runs");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(agentTraceListCall).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(agentTraceListCall).mock.lastCall?.[0].cursor).toBeUndefined();
   });
 
   it("should keep deployment setup out of the trace view when storage is not configured", async () => {
@@ -459,6 +489,11 @@ describe("AgentTracesSection", () => {
       .mockResolvedValueOnce({ data: runs.slice(0, 1), next_cursor: null });
     const view = renderWithProviders(<AgentTracesSection accessToken="sk-test" isActive range={PINNED_DAY} />);
     await waitFor(() => expect(agentTraceListCall).toHaveBeenCalledOnce());
+    expect(screen.getByText("Loading traces…")).toBeVisible();
+    expect(screen.getByText("Loading runs…")).toHaveRole("status");
+    expect(screen.getByRole("button", { name: "Show activity", expanded: false })).toBeDisabled();
+    expect(screen.queryByLabelText("Loaded trace summary")).toBeNull();
+    expect(screen.queryByText("0 runs")).toBeNull();
     const signal = vi.mocked(agentTraceListCall).mock.calls[0][0].signal;
     expect(signal?.aborted).toBe(false);
 
@@ -467,6 +502,8 @@ describe("AgentTracesSection", () => {
     expect(signal?.aborted).toBe(true);
     await act(async () => pending.resolve({ data: runs, next_cursor: null }));
     expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(1);
+    expect(screen.getByLabelText("Loaded trace summary")).toHaveTextContent(/Loaded runs\s*1/);
+    expect(screen.getByRole("button", { name: "Hide activity", expanded: true })).toBeEnabled();
   });
 
   it("separates a failed history check from the empty list and retries that check", async () => {

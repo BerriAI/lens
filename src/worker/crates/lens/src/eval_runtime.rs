@@ -39,7 +39,7 @@ fn retryable_trace_error(error: &litellm_traces_clickhouse::Error) -> bool {
     use litellm_storage_clickhouse::Error as StorageError;
     use litellm_traces_clickhouse::Error;
     match error {
-        Error::Busy | Error::Storage(StorageError::Transport) => true,
+        Error::Busy | Error::Storage(StorageError::Transport | StorageError::MemoryLimit) => true,
         Error::Storage(StorageError::QueryFailed(status)) => {
             *status == 429 || (500..600).contains(status)
         }
@@ -106,6 +106,7 @@ mod tests {
 
     #[rstest]
     #[case::transport(Error::Storage(StorageError::Transport), true)]
+    #[case::memory_limit(Error::Storage(StorageError::MemoryLimit), true)]
     #[case::rate_limited(Error::Storage(StorageError::QueryFailed(429)), true)]
     #[case::unavailable(Error::Storage(StorageError::QueryFailed(503)), true)]
     #[case::internal(Error::Storage(StorageError::QueryFailed(500)), true)]

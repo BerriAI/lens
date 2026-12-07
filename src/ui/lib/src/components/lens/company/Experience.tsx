@@ -4,11 +4,12 @@ import { parseAsStringLiteral, parseAsString, useQueryStates, useQueryState } fr
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../ui/button";
 import { apiClient } from "../../../lib/http/requests";
-import { ApiError } from "../../../lib/http/client";
+import { ApiError, isStorageMemoryLimit } from "../../../lib/http/client";
 import { useLensAccessToken } from "../data/LensServices";
 import { useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
-import type { Experience, Mode } from "./types";
+import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
+import type { Experience, Mode, StorageCapacity } from "./types";
 
 type View = "company" | "developer";
 const viewParser = parseAsStringLiteral(["company", "developer"] as const);
@@ -17,10 +18,12 @@ export function ExperienceBoundary({
   developer,
   renderToggle,
   readOnly,
+  admin,
 }: {
   developer: (settings: ReactNode, onDemo: (next: boolean) => void) => ReactNode;
   renderToggle: (onChange: (next: boolean) => void) => ReactNode;
   readOnly: boolean;
+  admin: boolean;
 }) {
   const token = useLensAccessToken();
   const route = useLensRoute();
@@ -29,10 +32,11 @@ export function ExperienceBoundary({
   const [demoView, setDemoView] = useQueryState("demo_view", viewParser);
   const cache = useQueryClient();
   const key = useMemo(() => ["workspace-experience", token], [token]);
-  const live = useQuery({
+  const live = useQuery<Experience | null>({
     queryKey: key,
     enabled: !route.demo,
     retry: false,
+    refetchInterval: (q) => workspaceRetryInterval(q.state.error),
     queryFn: async ({ signal }) => {
       try {
         return await apiClient.get<Experience>("/lens/workspace/experience", {
@@ -122,11 +126,13 @@ export function ExperienceBoundary({
     route.setDemo(next);
   };
   const toggle = renderToggle(onDemo);
-  if (!route.demo && live.isError)
+  if (!route.demo && live.errorUpdatedAt > 0 &&
+      (live.data === undefined || (live.isError && !workspaceRetryInterval(live.error))))
     return (
-      <div role="alert" className="m-auto space-y-3">
-        Could not load workspace settings. <Button onClick={() => void live.refetch()}>Retry</Button>
-        {toggle}
+      <div className="m-auto max-w-md p-6">
+        <WorkspaceReadError title="Lens couldn’t open this workspace" error={live.error} admin={admin} retry={() => void live.refetch()}>
+          {toggle}
+        </WorkspaceReadError>
       </div>
     );
   if (!route.demo && live.isPending)
@@ -151,12 +157,45 @@ export function ExperienceBoundary({
         error={error}
       />
     ) : null;
-  return current === "company" ? (
-    <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
-  ) : (
-    <>{developer(settings, onDemo)}</>
+  return (
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
+      {!route.demo && data.can_scope && data.storage_capacity && <CapacityNotice initial={data.storage_capacity} />}
+      {current === "company"
+        ? <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
+        : developer(settings, onDemo)}
+    </div>
   );
 }
+function CapacityNotice({ initial }: { initial: StorageCapacity }) {
+  const token = useLensAccessToken();
+  const sample = useQuery({
+    queryKey: ["storage-capacity", token],
+    initialData: initial,
+    staleTime: 30_000,
+    refetchInterval: (q) => workspaceRetryInterval(q.state.error, 30_000),
+    retry: false,
+    queryFn: ({ signal }) => apiClient.get<StorageCapacity>("/lens/admin/storage/capacity", {
+      accessToken: token, signal, timeoutMs: 15_000,
+    }),
+  });
+  if (accessDenied(sample.error)) return null;
+  const capacity: StorageCapacity = sample.isError
+    ? { status: isStorageMemoryLimit(sample.error) ? "memory_limited" : "unavailable" }
+    : sample.data;
+  if (capacity.status === "starting" || capacity.status === "healthy") return null;
+  let message;
+  if (capacity.status === "warning") {
+    const { tracked_bytes, resident_bytes, limit_bytes } = capacity.memory;
+    const percent = Math.round(100 * Math.max(tracked_bytes, resident_bytes) / limit_bytes);
+    message = `ClickHouse is using ${percent}% of its memory budget. Check running queries and merges. If usage stays high, add RAM to ClickHouse and its host.`;
+  } else if (capacity.status === "memory_limited") {
+    message = "ClickHouse reached its memory limit. Check available RAM and active queries.";
+  } else {
+    message = "Lens can’t check ClickHouse memory. Check the database connection and access to system metrics.";
+  }
+  return <div role="status" className="shrink-0 border-b border-border bg-muted px-4 py-2 text-sm">{message}</div>;
+}
+
 function ModeSettings({
   data,
   current,

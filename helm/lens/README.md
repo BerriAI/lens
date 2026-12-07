@@ -39,6 +39,28 @@ The external-storage qualification on ClickHouse 26.9.6.6 observed these startup
 
 Payloads and Keeper metadata must be backed up and restored together. An external database is never deleted by this chart. Existing installations need the documented writer handoff and data migration before changing their runtime, not just a Helm image update
 
+## When ClickHouse is low on memory
+
+Lens samples ClickHouse every 30 seconds. At 80% of the database's current memory limit, administrators see a warning in Lens and the service emits a warning to its logs. ClickHouse can lower its limit while it runs, even when the pod limit stays the same. The warning clears below 70%. A spike between samples can still cause a read to fail before the warning appears
+
+To notify on-call while Lens is closed, route the structured log field `fields.event=lens_storage_memory_pressure` through your existing log alerting. Lens repeats the event every five minutes while pressure persists. Alert separately on `lens_storage_capacity_unavailable` if the monitor loses access and `lens_storage_memory_limited` if ClickHouse rejects the check. The monitoring query needs read access to ClickHouse system metrics and server settings
+
+The pressure event includes the current limit, tracked allocations, resident memory and memory used by background merges. It also records the dynamic-limit setting, the reported cgroup limit and available host RAM. The accompanying `lens_storage_active_queries` event records memory for queries visible to the database account and the normalized hash of the largest one. Use that hash in `system.query_log` to investigate an expensive query. The snapshots can miss a short query that already finished
+
+To investigate a past rejection, use a read-only ClickHouse account with access to `system.metric_log`, `system.query_log` and `system.part_log`. From the Lens repository, run the [memory diagnostic](../../docs/diagnose-clickhouse-memory.sql) against the affected server with the UTC timestamp from the error. The bundled chart sets a one-day TTL on these logs, so collect them promptly
+
+```sh
+clickhouse-client --param_incident='2026-01-15 12:00:00' --queries-file docs/diagnose-clickhouse-memory.sql
+```
+
+The first result compares tracked memory with memory used by merges and mutations around the error. The next two rank queries and merges that overlapped the error and finished within the following hour. Each peak belongs to its own operation and may have occurred at a different time. Empty results can also mean the logs were disabled or expired
+
+If memory stays high under normal traffic, increase the memory reserved for ClickHouse. For the bundled database, raise `clickhouse.resources.requests.memory` in your Helm values, ensure a node in the volume's zone can fit that request, and raise `clickhouse.resources.limits.memory` if it caps the desired budget. For external ClickHouse, resize it with your database provider. Verify that ClickHouse reports the larger budget and that Lens can open a real trace under normal load
+
+```sql
+SELECT formatReadableSize(toUInt64(getServerSetting('max_server_memory_usage'))) AS current_budget
+```
+
 ## Connect a gateway
 
 Set `gateway.enabled=true` and configure two separate values shared with the gateway. The service token authenticates internal data requests; the signing secret authenticates delegated user identities. The Lens admin login credential remains separate

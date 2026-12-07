@@ -48,6 +48,7 @@ fn blob(head: &Head, value: Value) -> String {
 
 #[rstest]
 #[case::application_conflict("Code: 395. LENS_STATE_CONFLICT", Error::StateConflict)]
+#[case::memory_limit("Code: 241. DB::Exception: Memory limit exceeded", Error::MemoryLimit)]
 #[case::other_throw("Code: 395. other error", Error::StateFailed { status: 500, code: Some(395) })]
 #[case::keeper_conflict("Code: 999. Bad version", Error::StateConflict)]
 #[case::already_exists("Code: 999. (Node exists)", Error::StateExists)]
@@ -69,7 +70,7 @@ async fn failures_keep_conflicts_distinct_from_outages(
 
 #[rstest]
 #[case::header("999", "Bad version", Error::StateConflict)]
-#[case::unsuccessful_query("241", "Memory limit exceeded", Error::StateFailed { status: 200, code: Some(241) })]
+#[case::unsuccessful_query("241", "Memory limit exceeded", Error::MemoryLimit)]
 #[tokio::test]
 async fn exception_headers_are_not_success_even_after_http_200(
     #[future(awt)] service: Service,
@@ -626,4 +627,38 @@ async fn large_state_commits_reach_storage(#[future(awt)] service: Service) {
     let result = service.store.prepare(vec![change]).await;
     assert!(result.is_ok(), "{result:?}");
     assert!(!service.server.received_requests().await.unwrap().is_empty());
+}
+
+#[rstest]
+#[tokio::test]
+async fn updating_an_existing_state_record_skips_creation(#[future(awt)] service: Service) {
+    let existing = head("x", 1, json!(true));
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&service.server)
+        .await;
+    Mock::given(select("lens_state_heads"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(serde_json::to_string(&existing).unwrap()),
+        )
+        .with_priority(1)
+        .mount(&service.server)
+        .await;
+    Mock::given(query_param(
+        "query",
+        "INSERT INTO lens_state_heads FORMAT JSONEachRow",
+    ))
+    .respond_with(ResponseTemplate::new(503))
+    .expect(0)
+    .with_priority(1)
+    .mount(&service.server)
+    .await;
+    let change = litellm_storage_clickhouse::state::Change {
+        previous: Snapshot {
+            head: existing,
+            value: json!(true),
+        },
+        value: json!(false),
+    };
+    service.store.commit(vec![change]).await.unwrap();
 }

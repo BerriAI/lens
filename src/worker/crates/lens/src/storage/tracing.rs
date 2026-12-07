@@ -130,7 +130,7 @@ impl TraceReader for TraceApi {
             },
         )
         .await
-        .map_err(|_| TraceReadError::Unavailable)?;
+        .map_err(|error| store_error(error.into()))?;
         rows.into_iter()
             .map(|row| {
                 let last_seen = i64::try_from(row.last_seen_ms)
@@ -306,6 +306,16 @@ fn store_error(error: Error) -> TraceReadError {
         Error::InvalidQuery | Error::InvalidParameters | Error::InvalidScope => {
             TraceReadError::InvalidRequest(error.to_string())
         }
+        error => storage_unavailable(&error),
+    }
+}
+
+fn storage_unavailable(error: &Error) -> TraceReadError {
+    match error {
+        Error::Storage(litellm_storage_clickhouse::Error::MemoryLimit) => {
+            TraceReadError::MemoryLimit
+        }
+        Error::Cached(source) => storage_unavailable(source),
         _ => TraceReadError::Unavailable,
     }
 }
@@ -317,15 +327,36 @@ fn read_error(error: ReadError<Error>) -> TraceReadError {
         }
         ReadError::TraceChanged => TraceReadError::Changed,
         ReadError::TooLarge => TraceReadError::TooLarge,
-        ReadError::Store(_) | ReadError::Encode(_) => TraceReadError::Unavailable,
+        ReadError::Store(error) => storage_unavailable(&error),
+        ReadError::Encode(_) => TraceReadError::Unavailable,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TraceReadError, sql_response};
+    use super::{Error, ReadError, TraceReadError, read_error, sql_response};
     use rstest::rstest;
     use serde_json::json;
+    use std::sync::Arc;
+
+    #[rstest]
+    #[case::memory(litellm_storage_clickhouse::Error::MemoryLimit, true)]
+    #[case::transport(litellm_storage_clickhouse::Error::Transport, false)]
+    fn trace_read_identifies_confirmed_storage_memory_errors(
+        #[case] cause: litellm_storage_clickhouse::Error,
+        #[case] memory: bool,
+        #[values(false, true)] cached: bool,
+    ) {
+        let error = Error::Storage(cause);
+        let error = if cached {
+            Error::Cached(Arc::new(error))
+        } else {
+            error
+        };
+        let result = read_error(ReadError::Store(Arc::new(error)));
+        assert_eq!(matches!(result, TraceReadError::MemoryLimit), memory);
+        assert_eq!(matches!(result, TraceReadError::Unavailable), !memory);
+    }
 
     #[rstest]
     fn public_sql_response_contains_only_query_rows() {

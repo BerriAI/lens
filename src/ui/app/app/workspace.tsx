@@ -18,6 +18,8 @@ import {
   hostedApiRoot,
   LensHostProvider,
   LensWorkspace,
+  WorkspaceReadError,
+  workspaceRetryInterval,
   type LensHost,
   type GatewayFrameAuth,
   takeSignInToken,
@@ -139,7 +141,7 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
         : api,
     [auth],
   );
-  const session = useQuery({
+  const session = useQuery<z.infer<typeof sessionSchema>>({
     queryKey: sessionKey,
     queryFn: async ({ signal }) => {
       const token =
@@ -170,6 +172,7 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
     },
     enabled: !demo,
     retry: false,
+    refetchInterval: (q) => workspaceRetryInterval(q.state.error),
   });
   const client = useQueryClient();
   useEffect(() => {
@@ -195,7 +198,7 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
     await client.resetQueries({ queryKey: sessionKey });
   };
   if (demo) return <Surface userRole="proxy_admin_viewer" readOnly />;
-  if (session.isPending) return <OpeningLens />;
+  if (session.isPending && !session.errorUpdatedAt) return <OpeningLens />;
   if (session.data)
     return (
       <Surface
@@ -220,39 +223,16 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
         }
       />
     );
-  if (gatewayApiRoot() !== null)
-    return (
-      <HostedUnavailable
-        detail={
-          session.error instanceof ApiError &&
-          [401, 403].includes(session.error.status)
-            ? "Sign in to LiteLLM again, then reload this page."
-            : "LiteLLM could not reach Lens. Check that Lens is running, then retry."
-        }
-        onRetry={() => void session.refetch()}
-      />
-    );
-  if (session.error instanceof ApiError && session.error.status === 401)
-    return <SignIn linkRejected={linkRejected} />;
+  const hosted = gatewayApiRoot() !== null;
+  if (session.error instanceof ApiError && session.error.status === 401) {
+    if (!hosted) return <SignIn linkRejected={linkRejected} />;
+    return <HostedUnavailable detail="Sign in to LiteLLM again, then reload this page." onRetry={() => void session.refetch()} />;
+  }
   return (
-    <main className="lens-workspace mx-auto my-16 w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-xl border bg-card">
-      <header className="lens-page-header">
-        <h1 className="lens-page-title">Cannot reach Lens</h1>
-      </header>
-      <div className="lens-page-body flex flex-col gap-4">
-        <p className="text-sm text-muted-foreground">
-          Check that the Lens API is running, then retry.
-        </p>
-        <button
-          className="rounded-md border px-3 py-2 text-sm"
-          onClick={() => void session.refetch()}
-        >
-          Retry
-        </button>
-        <a href="?demo=true" className="text-sm underline">
-          Explore demo data
-        </a>
-      </div>
+    <main className="lens-workspace mx-auto my-16 w-[calc(100%-2rem)] max-w-md p-6">
+      <WorkspaceReadError title="Lens couldn’t open this workspace" error={session.error} retry={() => void session.refetch()}>
+        {!hosted && <a href="?demo=true" className="text-sm underline">Explore demo data</a>}
+      </WorkspaceReadError>
     </main>
   );
 }
