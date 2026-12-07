@@ -2,13 +2,17 @@ import type { ReactNode } from "react";
 import { ApiError, isStorageMemoryLimit } from "../../../lib/http/client";
 import { Button } from "../../ui/button";
 
-export function workspaceRetryInterval(error: unknown): number | false {
+export function accessDenied(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
+
+export function workspaceRetryInterval(error: unknown, normalInterval: number | false = false): number | false {
   if (error instanceof ApiError) {
-    if (![408, 429, 500, 502, 503, 504].includes(error.status)) return false;
-    return Math.max(30_000, error.retryAfterMs ?? 0);
+    if (accessDenied(error)) return false;
+    if ([408, 429, 500, 502, 503, 504].includes(error.status)) return Math.max(30_000, error.retryAfterMs ?? 0);
   }
   return error instanceof TypeError || (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name))
-    ? 30_000 : false;
+    ? 30_000 : normalInterval;
 }
 
 export function WorkspaceReadError({

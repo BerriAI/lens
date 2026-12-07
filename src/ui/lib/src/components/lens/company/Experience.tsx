@@ -4,11 +4,11 @@ import { parseAsStringLiteral, parseAsString, useQueryStates, useQueryState } fr
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../ui/button";
 import { apiClient } from "../../../lib/http/requests";
-import { ApiError } from "../../../lib/http/client";
+import { ApiError, isStorageMemoryLimit } from "../../../lib/http/client";
 import { useLensAccessToken } from "../data/LensServices";
 import { useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
-import { WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
+import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
 import type { Experience, Mode, StorageCapacity } from "./types";
 
 type View = "company" | "developer";
@@ -172,14 +172,16 @@ function CapacityNotice({ initial }: { initial: StorageCapacity }) {
     queryKey: ["storage-capacity", token],
     initialData: initial,
     staleTime: 30_000,
-    refetchInterval: 30_000,
+    refetchInterval: (q) => workspaceRetryInterval(q.state.error, 30_000),
     retry: false,
     queryFn: ({ signal }) => apiClient.get<StorageCapacity>("/lens/admin/storage/capacity", {
       accessToken: token, signal, timeoutMs: 15_000,
     }),
   });
-  if (sample.error instanceof ApiError && (sample.error.status === 401 || sample.error.status === 403)) return null;
-  const capacity = sample.isError ? { status: "unavailable" } as const : sample.data;
+  if (accessDenied(sample.error)) return null;
+  const capacity: StorageCapacity = sample.isError
+    ? { status: isStorageMemoryLimit(sample.error) ? "memory_limited" : "unavailable" }
+    : sample.data;
   if (capacity.status === "starting" || capacity.status === "healthy") return null;
   let message;
   if (capacity.status === "warning") {
@@ -187,7 +189,7 @@ function CapacityNotice({ initial }: { initial: StorageCapacity }) {
     const percent = Math.round(100 * Math.max(tracked_bytes, resident_bytes) / limit_bytes);
     message = `ClickHouse is using ${percent}% of its memory budget. Check running queries and merges. If usage stays high, add RAM to ClickHouse and its host.`;
   } else if (capacity.status === "memory_limited") {
-    message = "ClickHouse rejected the memory check. Check available RAM and active queries.";
+    message = "ClickHouse reached its memory limit. Check available RAM and active queries.";
   } else {
     message = "Lens can’t check ClickHouse memory. Check the database connection and access to system metrics.";
   }

@@ -2071,6 +2071,54 @@ it("leaves a forbidden workspace for the user to resolve without polling", async
   }
 });
 
+it("refreshes cached settings and usage after a failed poll and drops data when access expires", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const settings = (name: string) => Response.json({ revision: 1, config: {
+    ...defaultConfig, model: "judge", embedding_model: "vector", efficient_model: "chat", smart_model: "chat",
+    signals: [{ id: "errors", name, kind: "metadata", field: "tool_errors", minimum: 2 }],
+  } });
+  const counts = (count: number) => Response.json({ totals: emptyMetrics(), groups: {}, signals: { errors: count } });
+  const config = vi.fn(() => settings("Tool errors"));
+  const dashboard = vi.fn(() => counts(2));
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience") return Response.json({ mode: "company", can_manage: true, can_scope: true });
+    if (path === "/lens/company/models") return Response.json({ decision: ["judge"], embedding: ["vector"], chat: ["chat"] });
+    if (path === "/lens/company/config") return config();
+    if (path === "/lens/company/dashboard") return dashboard();
+    return defaultResponse(path, true);
+  });
+  const tick = () => act(async () => vi.advanceTimersByTimeAsync(60_000));
+  try {
+    renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, { searchParams: "?tab=signals" });
+    expect(await screen.findByText("2 matches")).toBeVisible();
+    config.mockImplementationOnce(() => Response.json({}, { status: 409 }));
+    dashboard.mockImplementationOnce(() => Response.json({}, { status: 409 }));
+    await tick();
+    expect(config).toHaveBeenCalledTimes(2);
+    expect(dashboard).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("2 matches")).toBeVisible();
+    config.mockImplementationOnce(() => settings("Repeated tool errors"));
+    dashboard.mockImplementationOnce(() => counts(5));
+    await tick();
+    expect(screen.getByText("Repeated tool errors")).toBeVisible();
+    expect(screen.getByText("5 matches")).toBeVisible();
+    dashboard.mockImplementationOnce(() => Response.json({}, { status: 403 }));
+    await tick();
+    expect(screen.getByText("Count unavailable")).toBeVisible();
+    expect(screen.queryByText("5 matches")).not.toBeInTheDocument();
+    config.mockImplementationOnce(() => Response.json({}, { status: 401 }));
+    await tick();
+    expect(screen.getByText("Sign in again, then reopen Lens.")).toBeVisible();
+    expect(screen.queryByText("Tool errors")).not.toBeInTheDocument();
+    await tick();
+    expect(config).toHaveBeenCalledTimes(5);
+    expect(dashboard).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each([
   { tab: "overview", body: {}, memory: false },
   { tab: "work", body: { code: "storage_memory_limit" }, memory: true },
@@ -2584,15 +2632,34 @@ it("previews a service deletion and submits only the selected preview", async ()
   expect(confirmations).toEqual([base + "/preview-one"]);
 });
 
-it("warns the admin about ClickHouse headroom while the workspace still opens", async () => {
+it("updates the capacity warning when a poll hits the ClickHouse memory limit and when it recovers", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const capacity = vi.fn()
+    .mockResolvedValueOnce(Response.json({ detail: { code: "storage_memory_limit" } }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ status: "healthy", memory: { tracked_bytes: 30, resident_bytes: 40, merge_bytes: 0, limit_bytes: 100 } }));
   network.mockImplementation(async (input) => {
     const path = requestPath(input);
     if (path === "/lens/workspace/experience") return Response.json({
       mode: "developer", revision: 1, can_manage: true, can_scope: true,
       storage_capacity: { status: "warning", memory: { tracked_bytes: 72, resident_bytes: 86, merge_bytes: 7, limit_bytes: 100 } },
     });
+    if (path === "/lens/admin/storage/capacity") return capacity();
+    if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
+    if (path === "/v1/traces/agents") return Response.json({ agents: [] });
     return defaultResponse(path, true);
   });
-  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
-  expect(await screen.findByText(/ClickHouse is using 86% of its memory budget/)).toBeVisible();
+  try {
+    renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+    expect(await screen.findByText(/ClickHouse is using 86% of its memory budget/)).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByText(/ClickHouse reached its memory limit/)).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByText(/Lens can’t check ClickHouse memory/)).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(capacity).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(/ClickHouse is using|ClickHouse reached its memory limit|Lens can’t check ClickHouse memory/)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });

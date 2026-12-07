@@ -17,7 +17,7 @@ import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { useTracesApi, TracesApiContext } from "../traces/api";
 import { RUN_FILTER_PARSERS, useOpenTraceRouting } from "../traces/routing";
 import AgentTracesPage from "../traces/list/AgentTracesPage";
-import { WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
+import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
 import { SetupOverview } from "./SetupOverview";
 import { missingModels, noModels, requiresModels } from "./modelSetup";
 import { PotentialSkills } from "./PotentialSkills";
@@ -50,6 +50,13 @@ const demoSelection = { model: "Demo decision", embedding_model: "Demo embedding
 const traceOnlyConfig: Config = { model: "", signals: [], categories: [] };
 const daysParser = parseAsInteger.withDefault(7);
 const demoState = parseAsStringLiteral(["on", "off"] as const);
+function configPollInterval(config?: Configuration): number | false {
+  if (!config) return false;
+  if (config.analysis_pause) return Math.min(60_000, Math.max(5000, Date.parse(config.analysis_pause.retry_at) - Date.now()));
+  const progress = config.recent_sample;
+  return progress && progress.processed < progress.size ? 5000 : 60_000;
+}
+
 export function CompanyWorkspace({
   experience,
   settings,
@@ -112,12 +119,7 @@ export function CompanyWorkspace({
   const catalogKey = ["company-models", token];
   const liveConfig = useQuery<Configuration>({
     queryKey: cfgKey,
-    refetchInterval: (q) => {
-      if (q.state.error) return workspaceRetryInterval(q.state.error);
-      const progress = q.state.data?.recent_sample;
-      if (q.state.data?.analysis_pause) return Math.min(60_000, Math.max(5000, Date.parse(q.state.data.analysis_pause.retry_at) - Date.now()));
-      return progress && progress.processed < progress.size ? 5000 : 60_000;
-    },
+    refetchInterval: (q) => workspaceRetryInterval(q.state.error, configPollInterval(q.state.data)),
     enabled: !route.demo,
     retry: false,
     queryFn: ({ signal }) =>
@@ -133,11 +135,12 @@ export function CompanyWorkspace({
     queryFn: ({ signal }) => apiClient.get<Models>("/lens/company/models", { accessToken: token, signal, timeoutMs: 15_000 }),
     refetchInterval: (q) => modelDialog || q.state.data?.status === "loading" ? 5000 : 60000,
   });
+  const settingsData = accessDenied(liveConfig.error) ? undefined : liveConfig.data;
   const savedConfig = route.demo
     ? demoStatus === "off"
       ? { ...sampleConfig, model: "", embedding_model: "", efficient_model: "", smart_model: "" }
       : sampleConfig
-    : liveConfig.data?.config;
+    : settingsData?.config;
   const catalog = route.demo ? demoModels : models.data;
   const missing = missingModels(savedConfig ?? traceOnlyConfig, catalog);
   const modeled = !!savedConfig && !missing.length;
@@ -146,7 +149,7 @@ export function CompanyWorkspace({
   const conf = savedConfig ?? (active === "traces" ? traceOnlyConfig : undefined);
   const showsCharts = active === "overview" || active === "work";
   const needsDashboard = modeled && (showsCharts || active === "insights");
-  const recentSample = route.demo ? undefined : liveConfig.data?.recent_sample;
+  const recentSample = route.demo ? undefined : settingsData?.recent_sample;
   const recentProcessed = recentSample?.processed;
   useEffect(() => {
     if (recentProcessed) {
@@ -167,7 +170,7 @@ export function CompanyWorkspace({
         query: { scope: s, start: period.start, end: period.end, work_models: false },
       }),
     refetchInterval: (q: { state: { data?: DashboardResponse; error: unknown } }) =>
-      q.state.error ? workspaceRetryInterval(q.state.error) : q.state.data?.exact?.ready === false ? 5000 : 60000,
+      workspaceRetryInterval(q.state.error, q.state.data?.exact?.ready === false ? 5000 : q.state.data ? 60_000 : false),
   });
   const needsSignalCounts = active === "signals" && !!conf?.signals.length;
   const live = useQuery({ ...query(scope), enabled: !route.demo && (needsDashboard || needsSignalCounts) });
@@ -175,14 +178,16 @@ export function CompanyWorkspace({
     () => (sample && conf ? demoDashboard(sample, scope, startMs, endMs, conf, modeled, now) : null),
     [sample, scope, startMs, endMs, conf, modeled, now],
   );
-  const data = demo?.dashboard ?? completedDashboard(live.data);
+  const usageDenied = accessDenied(liveConfig.error) || accessDenied(live.error);
+  const dashboard = usageDenied ? undefined : live.data;
+  const data = demo?.dashboard ?? completedDashboard(dashboard);
   const range = { scope, start: period.start, end: period.end };
   const first = useQuery<Breakdown>({
     queryKey: ["company-breakdown", token, range],
-    enabled: !route.demo && modeled && showsCharts && !data,
+    enabled: !route.demo && modeled && showsCharts && !data && !usageDenied,
     retry: false,
     staleTime: 15_000,
-    refetchInterval: (q) => live.data?.exact?.ready === false && !q.state.data?.billing ? 15_000 : false,
+    refetchInterval: (q) => dashboard?.exact?.ready === false && !q.state.data?.billing ? 15_000 : false,
     queryFn: ({ signal }) => apiClient.get<Breakdown>("/lens/company/breakdown", { accessToken: token, signal, timeoutMs: 20_000, query: range }),
   });
   const workModels = useQuery({
@@ -199,7 +204,7 @@ export function CompanyWorkspace({
       writeDemoState(browserDemoStorage(), "company-settings", next);
       await setDemoStatus("on");
     } else {
-      const revision = liveConfig.data?.revision;
+      const revision = settingsData?.revision;
       const confirmed = await apiClient.put<Configuration | undefined>("/lens/company/config", {
         accessToken: token,
         timeoutMs: 30_000,
@@ -374,15 +379,15 @@ export function CompanyWorkspace({
               </header>
               <div className="lens-page-toolbar"><div ref={setPageActions} className="ml-auto" /></div>
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
-                {(failed || loading) && showsCharts && first.data?.rows?.length ? (
+                {(failed || loading) && !usageDenied && showsCharts && first.data?.rows?.length ? (
                   <div className="mx-auto w-full max-w-[1500px] px-[var(--lens-page-gutter)] pt-5">
                     <FirstBreakdown data={first.data} workPage={active === "work"} viewWork={() => navigate("work")}
                       openMatches={openMatches} openTrace={openTrace} />
                   </div>
                 ) : null}
-                {(failed || loading) && needsDashboard && liveConfig.data?.analysis_pause && (
+                {(failed || loading) && needsDashboard && settingsData?.analysis_pause && (
                   <div className="px-[var(--lens-page-gutter)] pt-3 text-sm text-muted-foreground">
-                    <DecisionModelPause pause={liveConfig.data.analysis_pause} />
+                    <DecisionModelPause pause={settingsData.analysis_pause} />
                   </div>
                 )}
                 {failed ? (
@@ -403,7 +408,7 @@ export function CompanyWorkspace({
                   </div>
                 ) : loading ? (
                   <p role="status" className="p-5 text-sm text-muted-foreground">
-                    {!conf ? "Loading workspace settings…" : preparationStatus(live.data) ?? (first.data?.rows?.length && needsDashboard ? "Loading usage details…" : "Loading company usage…")}
+                    {!conf ? "Loading workspace settings…" : preparationStatus(dashboard) ?? (first.data?.rows?.length && needsDashboard ? "Loading usage details…" : "Loading company usage…")}
                   </p>
                 ) : (
                   <>
@@ -461,9 +466,9 @@ export function CompanyWorkspace({
                             data={workModels.data && active === "work" ? { ...data, work_top_models: workModels.data } : data}
                             workModelsStatus={route.demo || workModels.data || Object.keys(data.work_top_models ?? {}).length > 0 ? undefined : workModels.isError ? "failed" : "loading"}
                             retryWorkModels={() => void workModels.refetch()}
-                            analysisPause={liveConfig.data?.analysis_pause}
+                            analysisPause={settingsData?.analysis_pause}
                             recentSample={scope === "all" ? recentSample : undefined}
-                            canSample={!!liveConfig.data?.sample_limit && scope === "all" && experience.can_manage}
+                            canSample={!!settingsData?.sample_limit && scope === "all" && experience.can_manage}
                             workOnly={active === "work"}
                             days={days}
                             startMs={startMs}
@@ -531,7 +536,7 @@ export function CompanyWorkspace({
                         config={conf}
                         models={catalog ?? noModels}
                         catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
-                        sampleLimit={!recentSample?.size ? liveConfig.data?.sample_limit : undefined}
+                        sampleLimit={!recentSample?.size ? settingsData?.sample_limit : undefined}
                         save={save}
                         demo={route.demo}
                         canManage={experience.can_manage}
