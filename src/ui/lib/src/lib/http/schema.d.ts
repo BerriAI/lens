@@ -42,6 +42,21 @@ export interface paths {
         get: { responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Experience } } } };
         put: { requestBody: { content: { "application/json": {mode:import("../../components/lens/company/types").Mode;revision:number;backfill?:boolean} } }; responses: { 503: LensReadUnavailable; 204: { content?: never } } };
     };
+    "/lens/company/trace-sources": {
+        get: {
+            parameters: { query: { scope: string; start: string; end: string } };
+            responses: { 200: { content: { "application/json": { name: string; runs: number }[] } } };
+        };
+    };
+    "/lens/company/analysis-progress": {
+        get: {
+            parameters: { query: { scope: string; start: string; end: string } };
+            responses: { 200: { content: { "application/json": {
+                categorized: number; no_content: number; queued: number; excluded: number; waiting_idle: number;
+                recent: number; active_minutes: number; last_completed: number;
+            } } }; 503: LensReadUnavailable };
+        };
+    };
     "/lens/company/config": {
         get: { responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
         put: { requestBody: { content: { "application/json": { config: import("../../components/lens/company/types").Config; revision: number; analyze_recent?: boolean; return_config?: boolean } } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": Pick<import("../../components/lens/company/types").Configuration, "revision" | "config"> } }; 204: { content?: never } } };
@@ -9429,6 +9444,12 @@ export interface paths {
         head?: never;
         patch?: never;
         trace?: never;
+    };
+    "/lens/admin/tracing/keys/actions/revoke": {
+        post: {
+            requestBody: { content: { "application/json": { ids: string[] } } };
+            responses: { 200: { content: { "application/json": boolean } } };
+        };
     };
     "/lens/admin/tracing/keys/{key_id}": {
         parameters: {

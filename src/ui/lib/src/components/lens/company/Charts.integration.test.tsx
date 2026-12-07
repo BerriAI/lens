@@ -31,6 +31,25 @@ it("shows classified session counts when only gateway traffic has prices", async
   expect(screen.getByRole("button", { name: "Debugging, Unpriced" })).toBeVisible();
 });
 
+it("uses sessions for partially priced work and withholds the headline until enough sessions are classified", () => {
+  const category = { ...emptyMetrics(), sessions: 67, calls: 134, priced: 1, spend: 2 };
+  const remaining = { ...emptyMetrics(), sessions: 4000, calls: 8000 };
+  const data = {
+    groups: { work: { Debugging: category, "Awaiting analysis": remaining } },
+    totals: { ...category, sessions: 4067 }, top_sessions: [], user_teams: {}, work_top_models: {},
+    opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0,
+  };
+  const props = { modeled: true, days: 7, startMs: 0, canScope: false, scope: "all", canSample: false,
+    workOnly: false, retryWorkModels: vi.fn(), openSetup: vi.fn(), onTeam: vi.fn(), onWork: vi.fn(),
+    onModel: vi.fn(), navigate: vi.fn(), onTrace: vi.fn() };
+  const { rerender } = renderWithProviders(<UsageCharts data={data} {...props} />);
+  expect(screen.getByRole("tab", { name: "Sessions", selected: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Debugging, 67 sessions" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: /Debugging (in|accounts for)/ })).toBeNull();
+  rerender(<UsageCharts data={{ ...data, groups: { work: { Debugging: category } } }} {...props} />);
+  expect(screen.getByRole("heading", { name: "Debugging in 67 sessions" })).toBeVisible();
+});
+
 it("shows the exact model with the most calls for the work type in the selected dates", () => {
   const day = Date.parse("2026-05-30T00:00:00Z");
   const nextDay = day + 86_400_000;

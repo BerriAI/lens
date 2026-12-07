@@ -32,7 +32,18 @@ struct DashboardKey {
     rolled: Option<i64>,
 }
 
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct ProgressKey {
+    user: String,
+    team: String,
+    start: chrono::NaiveDate,
+    end: chrono::NaiveDate,
+    revision: u64,
+    since: i64,
+}
+
 pub(super) struct App {
+    progress_reads: Cache<ProgressKey, Value>,
     auth: Arc<Authentication<Sessions>>,
     worker: Arc<crate::State>,
     dashboard_reads: Cache<DashboardKey, Bytes>,
@@ -115,9 +126,15 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
         .route("/lens/company/matches", get(matched))
         .route("/lens/company/flags", get(flagged))
         .route("/lens/company/config", get(config))
+        .route("/lens/company/analysis-progress", get(analysis_progress))
+        .route("/lens/company/trace-sources", get(trace_sources))
         .with_state(Arc::new(App {
             auth,
             worker,
+            progress_reads: Cache::builder()
+                .time_to_live(Duration::from_secs(60))
+                .max_capacity(256)
+                .build(),
             dashboard_reads: Cache::builder()
                 .time_to_live(Duration::from_secs(30))
                 .max_capacity(32 * 1024 * 1024)
@@ -282,6 +299,110 @@ async fn select(
     app.worker.wake.notify();
     Ok(StatusCode::NO_CONTENT)
 }
+async fn trace_sources(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Json<Vec<Value>>, Failure> {
+    use litellm_storage_clickhouse::Parameter;
+    let who = identity(&app, &headers, Method::GET).await?;
+    let (user, team) = scope(&who, &query.scope)?;
+    let (start, end) = period(&query, chrono::Utc::now().date_naive())?;
+    let params = [
+        ("user".into(), Parameter::Text(user)),
+        ("team".into(), Parameter::Text(team)),
+        ("start".into(), Parameter::Text(start.to_string())),
+        ("end".into(), Parameter::Text(end.to_string())),
+    ]
+    .into();
+    let reader = app
+        .worker
+        .storage
+        .config
+        .storage()
+        .reader()
+        .for_aggregation();
+    let sql = concat!(
+        include_str!("trace_sources.sql"),
+        "SELECT source AS name, count() AS runs FROM captures WHERE notEmpty(source) GROUP BY source ORDER BY runs DESC, name SETTINGS output_format_json_quote_64bit_integers=0"
+    );
+    Ok(Json(
+        super::analysis::read_rows(&app.worker, &reader, sql, &params).await?,
+    ))
+}
+
+async fn analysis_progress(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Json<Value>, Failure> {
+    use litellm_storage_clickhouse::Parameter;
+    let who = identity(&app, &headers, Method::GET).await?;
+    let (user, team) = scope(&who, &query.scope)?;
+    let (start, end) = period(&query, chrono::Utc::now().date_naive())?;
+    let store = &app.auth.sessions.0;
+    let (_, config) = configuration(store).await?;
+    let policy = super::policy(store).await?;
+    let key = ProgressKey {
+        start,
+        end,
+        user,
+        team,
+        since: policy.company_since_ms,
+        revision: config.analysis_revision(),
+    };
+    let result = app
+        .progress_reads
+        .try_get_with(key.clone(), async {
+            let _slot = app.breakdown_slots.try_acquire().map_err(|_| {
+                Failure::Http(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Usage queries are busy. Try again.",
+                )
+            })?;
+            let sample = if config.model.is_empty() {
+                Vec::new()
+            } else {
+                serde_json::from_value::<Option<Vec<String>>>(
+                    store.read(RECENT_SAMPLE).await?.value,
+                )
+                .map_err(crate::Error::from)?
+                .unwrap_or_default()
+            };
+            let params = [
+                ("sample".into(), Parameter::Strings(sample)),
+                ("start".into(), Parameter::Text(key.start.to_string())),
+                ("end".into(), Parameter::Text(key.end.to_string())),
+                ("user".into(), Parameter::Text(key.user)),
+                ("team".into(), Parameter::Text(key.team)),
+                ("revision".into(), Parameter::Unsigned(key.revision)),
+                ("since".into(), Parameter::Integer(key.since)),
+            ]
+            .into();
+            let reader = app
+                .worker
+                .storage
+                .config
+                .storage()
+                .reader()
+                .for_sorted_join();
+            let rows: Vec<Value> = super::analysis::read_rows(
+                &app.worker,
+                &reader,
+                include_str!("progress.sql"),
+                &params,
+            )
+            .await?;
+            rows.into_iter().next().ok_or(Failure::Http(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Analysis progress is unavailable",
+            ))
+        })
+        .await
+        .map_err(|error| *error)?;
+    Ok(Json(result))
+}
+
 async fn config(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>, Failure> {
     let who = identity(&app, &headers, Method::GET).await?;
     let (revision, config) = configuration(&app.auth.sessions.0).await?;
@@ -543,8 +664,10 @@ fn selection(matching: &str) -> Result<(&str, &str), Failure> {
     matching
         .split_once(':')
         .filter(|(kind, key)| {
-            matches!(*kind, "work" | "model" | "signal" | "opportunity")
-                && !key.is_empty()
+            matches!(
+                *kind,
+                "work" | "model" | "signal" | "opportunity" | "source"
+            ) && !key.is_empty()
                 && key.len() <= 256
         })
         .ok_or_else(|| invalid("Choose a work type, model, signal or opportunity"))
@@ -849,6 +972,7 @@ pub(crate) async fn analysis_policy(
             data_path,
             "/admin/signals/tune/question" | "/admin/signals/tune/score"
         )
+        && !data_path.starts_with("/admin/trace-deletions/")
         && ((path.starts_with("/lens/admin/")
             && ![
                 "gateway",

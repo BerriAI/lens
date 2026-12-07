@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { parseAsStringLiteral, parseAsString, useQueryStates, useQueryState } from "nuqs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../ui/dialog";
 import { apiClient } from "../../../lib/http/requests";
 import { ApiError, isStorageMemoryLimit } from "../../../lib/http/client";
 import { useLensAccessToken } from "../data/LensServices";
@@ -31,6 +32,7 @@ export function ExperienceBoundary({
   const [view, setView] = useQueryState("experience", viewParser);
   const [demoView, setDemoView] = useQueryState("demo_view", viewParser);
   const cache = useQueryClient();
+  const [editing, setEditing] = useState(false);
   const key = useMemo(() => ["workspace-experience", token], [token]);
   const live = useQuery<Experience | null>({
     queryKey: key,
@@ -102,7 +104,9 @@ export function ExperienceBoundary({
           },
         });
         await cache.invalidateQueries({ queryKey: key });
+        void cache.invalidateQueries({ queryKey: ["company-analysis-progress", token] });
       }
+      setEditing(false);
       choose(input.view);
     },
   });
@@ -145,24 +149,25 @@ export function ExperienceBoundary({
       {mutation.error.message}
     </p>
   ) : null;
-  const settings =
-    (data.can_manage && !readOnly) || data.mode === "both" ? (
-      <ModeSettings
-        key={data.mode}
-        data={{ ...data, can_manage: data.can_manage && !readOnly }}
-        current={current}
-        onView={choose}
-        onSave={select}
-        busy={mutation.isPending}
-        error={error}
-      />
-    ) : null;
+  const openSettings = () => setEditing(true);
+  const viewLabels = { company: "Company usage", developer: "Agent development", both: "Company usage and agent development", unconfigured: "Choose a workspace experience" };
+  const settings = (data.can_manage || data.mode === "both") && (
+    <section className="flex flex-wrap items-center justify-between gap-3 py-5">
+      <div className="space-y-1"><h2 className="text-base font-semibold">Workspace experience</h2>
+        <p className="text-sm text-muted-foreground">{viewLabels[data.mode]}</p></div>
+      <Button variant="outline" size="sm" onClick={openSettings}>Workspace settings</Button>
+    </section>
+  );
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
       {!route.demo && data.can_scope && data.storage_capacity && <CapacityNotice initial={data.storage_capacity} />}
       {current === "company"
-        ? <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
+        ? <CompanyWorkspace experience={data} settings={settings} openWorkspaceSettings={openSettings} toggle={toggle} />
         : developer(settings, onDemo)}
+      {editing && (data.can_manage || data.mode === "both") && (
+        <ModeSettings data={data} current={current} onView={(next) => { choose(next); setEditing(false); }}
+          onClose={() => setEditing(false)} onSave={select} busy={mutation.isPending} error={error} />
+      )}
     </div>
   );
 }
@@ -200,6 +205,7 @@ function ModeSettings({
   data,
   current,
   onView,
+  onClose,
   onSave,
   busy,
   error,
@@ -207,6 +213,7 @@ function ModeSettings({
   data: Experience;
   current: View;
   onView: (v: View) => void;
+  onClose: () => void;
   onSave: (m: Mode, v: View, backfill?: boolean) => void;
   busy: boolean;
   error: ReactNode;
@@ -214,59 +221,34 @@ function ModeSettings({
   const [mode, setMode] = useState<Mode>(data.mode === "unconfigured" ? "company" : data.mode);
   const [backfill, setBackfill] = useState(false);
   return (
-    <section className="rounded-lg border bg-card p-5 text-sm">
-      <h2 className="mb-3 font-semibold">Workspace experience</h2>
-      {data.mode === "both" && (
-        <label className="mb-4 flex items-center gap-3">
-          My view
-          <select
-            className="rounded-md border bg-background px-2 py-1.5"
-            value={current}
-            onChange={(e) => onView(e.target.value as View)}
-          >
-            <option value="company">Company usage</option>
-            <option value="developer">Developer</option>
-          </select>
-        </label>
-      )}
-      {data.can_manage ? (
-        <>
-          <label className="flex flex-wrap items-center gap-3">
-            Run analysis for
-            <select
-              className="rounded-md border bg-background px-2 py-1.5"
-              value={mode}
-              onChange={(e) => setMode(e.target.value as Mode)}
-            >
-              <option value="company">Company usage only</option>
-              <option value="developer">Agent development only</option>
-              <option value="both">Both experiences</option>
+      <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Workspace experience</DialogTitle>
+            <DialogDescription>{data.can_manage ? "Analysis settings apply to everyone in this workspace." : "Choose which view opens for you."}</DialogDescription>
+          </DialogHeader>
+          {data.mode === "both" && <label className="grid gap-1.5 text-sm">My view
+            <select className="rounded-md border bg-background px-3 py-2" value={current} onChange={(e) => onView(e.target.value as View)}>
+              <option value="company">Company usage</option><option value="developer">Developer</option>
             </select>
-          </label>
-          <p className="mt-2 text-muted-foreground">
-            Only enabled analyses can make model calls. Switching applies to everyone in this workspace.
-          </p>
-          {mode !== "developer" && (
-            <label className="my-3 flex items-center gap-2">
-              <input type="checkbox" checked={backfill} onChange={(e) => setBackfill(e.target.checked)} />
-              Analyze historical traces too
+          </label>}
+          {data.can_manage && <>
+            <label className="grid gap-1.5 text-sm">Run analysis for
+              <select className="rounded-md border bg-background px-3 py-2" value={mode} disabled={busy} onChange={(e) => { setMode(e.target.value as Mode); setBackfill(false); }}>
+                <option value="company">Company usage only</option><option value="developer">Agent development only</option><option value="both">Both experiences</option>
+              </select>
             </label>
-          )}
-          <Button
-            className="mt-3"
-            size="sm"
-            disabled={busy || (mode === data.mode && !backfill)}
-            onClick={() =>
-              onSave(mode, mode === "both" ? current : mode === "company" ? "company" : "developer", backfill)
-            }
-          >
-            Save changes
-          </Button>
-        </>
-      ) : (
-        <p>Your administrator manages which analyses run.</p>
-      )}
-      {error}
-    </section>
+            {mode !== "developer" && <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" disabled={busy} checked={backfill} onChange={(e) => setBackfill(e.target.checked)} />Analyze historical traces too
+            </label>}
+            {error}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+              <Button disabled={busy || (mode === data.mode && !backfill)} onClick={() => onSave(mode, mode === "both" ? current : mode === "company" ? "company" : "developer", backfill)}>
+                {busy ? "Saving…" : "Save changes"}
+              </Button>
+            </div>
+          </>}
+        </DialogContent>
+      </Dialog>
   );
 }

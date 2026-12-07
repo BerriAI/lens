@@ -2457,7 +2457,7 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
   });
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
   expect(await screen.findByText("Preparing usage totals. 3 of 7 days processed.")).toBeVisible();
-  expect(screen.getByText("Decision model rate limit reached. Lens will retry automatically.")).toBeVisible();
+  expect(screen.getByText("Analysis paused at the model rate limit")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Prepare a handoff" })).toBeVisible();
   expect(screen.getByText("35 classified traces")).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "Classified traces" })).toBeNull();
@@ -2662,4 +2662,116 @@ it("updates the capacity warning when a poll hits the ClickHouse memory limit an
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("manages gateway keys and deletes only a confirmed trace selection when analysis settings are unavailable", async () => {
+  const user = userEvent.setup();
+  const record = (name: string) => ({ id: name, name, created_at: "2026-01-01", expires_at: null });
+  let keys = [record("First"), record("Second")];
+  const writes: { path: string; body: unknown }[] = [];
+  const endpoint = "/lens/admin/tracing/keys";
+  const deletions = "/lens/admin/trace-deletions";
+  network.mockImplementation(async (input, init) => {
+    const { path, method, body } = await readRequest(input, init);
+    if (method === "POST") writes.push({ path, body });
+    if (path === "/lens/workspace/experience") return Response.json({ mode: "company", can_manage: true, can_scope: true });
+    if (path === "/lens/company/config") return Response.json({}, { status: 503 });
+    if (path === "/lens/company/trace-sources") return Response.json([]);
+    if (path === endpoint && method === "POST") {
+      const created = record("Notebook");
+      keys = [...keys, created];
+      return Response.json({ key: "synthetic-test-value", record: created, active: true });
+    }
+    if (path === endpoint) return Response.json(keys);
+    if (path === endpoint + "/actions/revoke") {
+      keys = [record("Created elsewhere")];
+      return Response.json(true);
+    }
+    if (path === deletions) return Response.json(null);
+    if (path === deletions + "/services") return Response.json(["alpha"]);
+    if (path === deletions + "/preview") return Response.json({ id: "preview-id", count: 4, cutoff_ms: Date.now() });
+    if (path === deletions + "/preview-id") return Response.json({ id: "preview-id", status: "completed", count: 4 });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, { searchParams: "?tab=settings" });
+  expect(await screen.findByText("Second")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "New tracing key" }));
+  fireEvent.change(screen.getByLabelText("Key name"), { target: { value: "Notebook" } });
+  await user.click(screen.getByRole("button", { name: "Create tracing key" }));
+  await user.click(await screen.findByRole("button", { name: "Done" }));
+  expect(await screen.findByRole("region", { name: "Notebook" })).toBeVisible();
+  expect(writes).toContainEqual({ path: endpoint, body: { name: "Notebook" } });
+  await user.click(screen.getByRole("button", { name: "Revoke all keys" }));
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(writes.map((write) => write.path)).not.toContain(endpoint + "/actions/revoke");
+  await user.click(screen.getByRole("button", { name: "Revoke all keys" }));
+  expect(screen.getByRole("heading", { name: "Revoke all 3 tracing keys?" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Confirm revoke" }));
+  expect(await screen.findByText("Created elsewhere")).toBeVisible();
+  expect(writes.find((write) => write.path.endsWith("/actions/revoke"))?.body).toEqual({ ids: expect.arrayContaining(["First", "Second", "Notebook"]) });
+  await user.click(screen.getByRole("button", { name: "Delete traces" }));
+  await user.click(screen.getByRole("radio", { name: "All services" }));
+  await user.click(screen.getByRole("button", { name: "Preview deletion" }));
+  expect(await screen.findByRole("button", { name: "Delete 4 traces" })).toBeVisible();
+  await user.click(screen.getByText("Close", { selector: "button" }));
+  expect(writes.map((write) => write.path)).not.toContain(deletions + "/preview-id");
+  await user.click(screen.getByRole("button", { name: "Delete traces" }));
+  await user.click(screen.getByRole("button", { name: "Preview deletion" }));
+  await user.click(await screen.findByRole("button", { name: "Delete 4 traces" }));
+  expect(await screen.findByText(/Last deletion completed/)).toBeVisible();
+  expect(writes).toContainEqual({ path: deletions + "/preview", body: { scope: "all" } });
+});
+
+it.each([["viewer",true],["member",false]] as const)("opens trace sources with %s permissions", async (_role, canScope) => {
+  const user = userEvent.setup();
+  let keysRead = false;
+  const onUrlUpdate = vi.fn();
+  network.mockImplementation(async (input, init) => {
+    const { path } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience") return Response.json({ mode:"company", can_manage:false, can_scope:canScope });
+    if (path === "/lens/company/config") return Response.json({ config: defaultConfig });
+    if (path === "/lens/company/trace-sources") return Response.json([{name:"Support agent",runs:2}]);
+    if (path === "/lens/admin/tracing/keys") { keysRead = true; return Response.json([]); }
+    return defaultResponse(path,true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole={canScope ? "proxy_admin_viewer" : "internal_user"} readOnly />, { searchParams:"?tab=settings", onUrlUpdate });
+  const source = await screen.findByRole("button", { name: /Support agent/ });
+  expect(keysRead).toEqual(canScope);
+  expect(screen.queryByRole("button", { name:"New tracing key" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name:"Delete traces" })).not.toBeInTheDocument();
+  await user.click(source);
+  await expectUrl(onUrlUpdate, (params) => expect(params.get("match")).toBe("source:Support agent"));
+  expect(await screen.findByRole("heading", { name:"Traces", level:1 })).toBeVisible();
+});
+
+it.each([
+  ["processing", { queued: 90, recent: 30, active_minutes: 5 }, null, "Processing sessions", "About 30 min left"],
+  ["no measured pace", { queued: 90, recent: 0, active_minutes: 0 }, null, "Sessions queued for analysis", "ETA pending"],
+  ["model retry", { queued: 90, recent: 30, active_minutes: 5 }, "rate_limited", "Analysis paused at the model rate limit", "Retry at"],
+  ["history excluded", { queued: 0, recent: 0, active_minutes: 0 }, null, "Historical sessions excluded", "Review history settings"],
+] as const)("shows %s before the exact dashboard is ready", async (_case, counters, reason, title, detail) => {
+  const deferred = Promise.withResolvers<Response>();
+  const now = Date.now();
+  network.mockImplementation(async (input, init) => {
+    const { path } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience") return Response.json({ mode: "company", can_manage:true, can_scope:true });
+    if (path === "/lens/company/config") return Response.json({ config:{ ...defaultConfig, model:"Judge", embedding_model:"Vector", efficient_model:"Small", smart_model:"Large" }, analysis_pause:reason && {reason, retry_at:new Date(now + 600_000).toISOString()} });
+    if (path === "/lens/company/models") return Response.json({decision:["Judge"], embedding:["Vector"], chat:["Small","Large"]});
+    if (path === "/lens/company/analysis-progress") return Response.json({ ...counters, last_completed:Math.floor(now/1000), categorized:7,no_content:3,excluded:20,waiting_idle:0 });
+    if (path === "/lens/company/dashboard") return deferred.promise;
+    return defaultResponse(path,true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false}/>);
+  const progress = within(await screen.findByRole("region", { name:"Analysis progress" }));
+  expect(await progress.findByText(title)).toBeVisible();
+  expect(await progress.findByText(detail,{exact:false})).toBeVisible();
+  if (counters.queued) expect(progress.getByText("10 of 100 checked")).toBeVisible();
+  if (reason || counters.recent === 0) expect(progress.queryByText(/min left/)).not.toBeInTheDocument();
+  if (!counters.queued) {
+    await userEvent.setup().click(progress.getByRole("button", { name: "Review history settings" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Workspace experience" }));
+    expect(dialog.getByRole("checkbox", { name: "Analyze historical traces too" })).not.toBeChecked();
+    await userEvent.setup().click(dialog.getByRole("button", { name: "Cancel" }));
+  }
+  await act(async () => { deferred.resolve(Response.json({ exact:{ready:false} })); });
 });

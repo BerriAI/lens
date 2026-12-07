@@ -18,6 +18,9 @@ import { useTracesApi, TracesApiContext } from "../traces/api";
 import { RUN_FILTER_PARSERS, useOpenTraceRouting } from "../traces/routing";
 import AgentTracesPage from "../traces/list/AgentTracesPage";
 import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
+import { DeleteTraces } from "../traces/list/DeleteTraces";
+import { AnalysisProgress } from "./AnalysisProgress";
+import { TraceSettings } from "./TraceSettings";
 import { SetupOverview } from "./SetupOverview";
 import { missingModels, noModels, requiresModels } from "./modelSetup";
 import { PotentialSkills } from "./PotentialSkills";
@@ -60,10 +63,12 @@ function configPollInterval(config?: Configuration): number | false {
 export function CompanyWorkspace({
   experience,
   settings,
+  openWorkspaceSettings,
   toggle,
 }: {
   experience: Experience;
   settings: ReactNode;
+  openWorkspaceSettings: () => void;
   toggle: ReactNode;
 }) {
   const token = useLensAccessToken();
@@ -146,7 +151,7 @@ export function CompanyWorkspace({
   const modeled = !!savedConfig && !missing.length;
   const modelsLocked = !!savedConfig && missing.length > 0;
   const active = modelsLocked && requiresModels(requested) ? "overview" : requested;
-  const conf = savedConfig ?? (active === "traces" ? traceOnlyConfig : undefined);
+  const conf = savedConfig ?? (active === "traces" || active === "settings" ? traceOnlyConfig : undefined);
   const showsCharts = active === "overview" || active === "work";
   const needsDashboard = modeled && (showsCharts || active === "insights");
   const recentSample = route.demo ? undefined : settingsData?.recent_sample;
@@ -223,6 +228,7 @@ export function CompanyWorkspace({
       }
       const refreshSettings = Promise.all([cache.invalidateQueries({ queryKey: cfgKey }), cache.invalidateQueries({ queryKey: ["workspace-experience", token] })]);
       if (!confirmed) await refreshSettings;
+      void cache.invalidateQueries({ queryKey: ["company-analysis-progress", token] });
       void cache.invalidateQueries({ queryKey: ["company-work-models", token] });
       void cache.invalidateQueries({ queryKey: ["company-breakdown", token] });
       void cache.invalidateQueries({ queryKey: ["company-dashboard", token] });
@@ -340,7 +346,7 @@ export function CompanyWorkspace({
         readOnly: !experience.can_manage,
         canViewInvestigations: false,
         canInvestigate: experience.can_manage,
-        canMintTracingKey: false,
+        canMintTracingKey: experience.can_manage && !route.demo,
         connect: showModels,
         create: showModels,
         openTrace: (r) => trace.openTrace({ traceId: r.trace_id, traceRef: r.trace_ref }),
@@ -377,6 +383,7 @@ export function CompanyWorkspace({
                   {toggle}
                 </div>
               </header>
+              {!route.demo && modeled && showsCharts && <AnalysisProgress range={range} pause={settingsData?.analysis_pause} canManage={experience.can_manage} openSettings={openWorkspaceSettings} />}
               <div className="lens-page-toolbar"><div ref={setPageActions} className="ml-auto" /></div>
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
                 {(failed || loading) && !usageDenied && showsCharts && first.data?.rows?.length ? (
@@ -385,7 +392,7 @@ export function CompanyWorkspace({
                       openMatches={openMatches} openTrace={openTrace} />
                   </div>
                 ) : null}
-                {(failed || loading) && needsDashboard && settingsData?.analysis_pause && (
+                {(failed || loading) && active === "insights" && settingsData?.analysis_pause && (
                   <div className="px-[var(--lens-page-gutter)] pt-3 text-sm text-muted-foreground">
                     <DecisionModelPause pause={settingsData.analysis_pause} />
                   </div>
@@ -455,7 +462,7 @@ export function CompanyWorkspace({
                         </QueryClientProvider>
                       </>
                     ) : (
-                      <div className="mx-auto w-full max-w-[1500px] space-y-4 px-[var(--lens-page-gutter)] py-5">
+                      <div className={active === "settings" ? "mx-auto w-full max-w-5xl divide-y px-[var(--lens-page-gutter)] py-6" : "mx-auto w-full max-w-[1500px] space-y-4 px-[var(--lens-page-gutter)] py-5"}>
                         {!modeled && active === "overview" && traceApi && (
                           <SetupOverview missing={missing} canManage={experience.can_manage} openSetup={showModels}
                             openTraces={() => navigate("traces")} openTrace={openTrace} api={traceApi}
@@ -466,7 +473,6 @@ export function CompanyWorkspace({
                             data={workModels.data && active === "work" ? { ...data, work_top_models: workModels.data } : data}
                             workModelsStatus={route.demo || workModels.data || Object.keys(data.work_top_models ?? {}).length > 0 ? undefined : workModels.isError ? "failed" : "loading"}
                             retryWorkModels={() => void workModels.refetch()}
-                            analysisPause={settingsData?.analysis_pause}
                             recentSample={scope === "all" ? recentSample : undefined}
                             canSample={!!settingsData?.sample_limit && scope === "all" && experience.can_manage}
                             workOnly={active === "work"}
@@ -507,16 +513,22 @@ export function CompanyWorkspace({
                         )}
                         {active === "settings" && (
                           <>
-                            {settings}
+                            {!route.demo && <TraceSettings key={token} canScope={experience.can_scope}
+                              period={period} today={today} setPeriod={choosePeriod}
+                              openTraces={(source) => {
+                                trace.openTrace(null);
+                                if (experience.can_scope) void setScope(null);
+                                void setParams({ agent: null, q: null, from: null, to: null, status: null, internal: true, match: source ? "source:" + source : null });
+                                navigate("traces");
+                              }} />}
                             {(experience.can_manage || route.demo) && (
-                            <section className="space-y-3 rounded-lg border p-5">
-                              <h2 className="font-semibold">Analysis models</h2>
+                            <section className="flex flex-wrap items-center justify-between gap-3 py-5">
+                              <div className="min-w-0 space-y-1"><h2 className="text-base font-semibold">Analysis models</h2>
                               <p className="text-sm text-muted-foreground">
-                                {modeled ? "All four model roles are configured." : "Still needed: " + missing.map((role) => role.label).join(", ")}
-                              </p>
-                              <Button variant="outline" size="sm" onClick={showModels}>
-                                Configure models
-                              </Button>
+                                {!savedConfig ? liveConfig.isError ? "Could not load analysis models." : "Loading analysis models…" : modeled ? "All four model roles are configured." : "Still needed: " + missing.map((role) => role.label).join(", ")}
+                              </p></div>
+                              {savedConfig ? <Button variant="outline" size="sm" onClick={showModels}>Configure models</Button>
+                                : liveConfig.isError && <Button variant="outline" size="sm" onClick={() => void liveConfig.refetch()}>Retry models</Button>}
                               {route.demo && modeled && (
                                 <Button variant="ghost" size="sm" onClick={() => void setDemoStatus("off")}>
                                   Preview without models
@@ -524,6 +536,12 @@ export function CompanyWorkspace({
                               )}
                             </section>
                             )}
+                            {settings}
+                            {!route.demo && experience.can_manage && <section className="flex flex-wrap items-center justify-between gap-3 py-5">
+                              <div><h2 className="text-base font-semibold">Trace data</h2>
+                                <p className="mt-1 text-sm text-muted-foreground">Delete retained traces for one service or the entire gateway.</p></div>
+                              <DeleteTraces accessToken={token} onDeleted={() => traceCache.clear()} />
+                            </section>}
                           </>
                         )}
                       </div>

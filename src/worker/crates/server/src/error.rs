@@ -177,9 +177,9 @@ impl IntoResponse for IngestionHttpError {
         };
         let status = match &error {
             IngestionError::Forbidden(_) => StatusCode::FORBIDDEN,
-            IngestionError::InvalidExpiry | IngestionError::InvalidLength { .. } => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
+            IngestionError::InvalidSelection
+            | IngestionError::InvalidExpiry
+            | IngestionError::InvalidLength { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             IngestionError::AlreadyExists | IngestionError::KeyLimit => StatusCode::CONFLICT,
             IngestionError::Store(lens_auth::StoreError::Conflict) => StatusCode::CONFLICT,
             IngestionError::CatalogLimit | IngestionError::Random(_) | IngestionError::Store(_) => {

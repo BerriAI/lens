@@ -87,9 +87,17 @@ impl IngestionRepository for IngestionKeys {
         .await
     }
 
-    async fn revoke(&self, id: &str) -> Result<(), IngestionError> {
-        self.update(|keys| Ok(keys.into_iter().filter(|key| key.id != id).collect()))
-            .await
+    async fn revoke_many(
+        &self,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> Result<(), IngestionError> {
+        self.update(|keys| {
+            Ok(keys
+                .into_iter()
+                .filter(|key| !ids.contains(&key.id))
+                .collect())
+        })
+        .await
     }
 }
 

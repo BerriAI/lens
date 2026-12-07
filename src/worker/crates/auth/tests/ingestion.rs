@@ -313,7 +313,10 @@ impl IngestionRepository for Unavailable {
     async fn insert(&self, _: &IngestionKey) -> Result<(), IngestionError> {
         Err(StoreError::Conflict.into())
     }
-    async fn revoke(&self, _: &str) -> Result<(), IngestionError> {
+    async fn revoke_many(
+        &self,
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<(), IngestionError> {
         Err(StoreError::Conflict.into())
     }
 }

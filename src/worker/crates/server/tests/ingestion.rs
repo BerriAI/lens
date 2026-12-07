@@ -5,7 +5,10 @@ pub mod support;
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
-use lens_auth::{IngestionError, ingestion::Ingestion};
+use lens_auth::{
+    IngestionError,
+    ingestion::{Ingestion, IngestionRepository},
+};
 use lens_contract::{
     auth::{Identity, Role},
     ingestion::{IngestionKey, IngestionKeyCreated, IngestionSnapshot},
@@ -115,6 +118,78 @@ async fn created_keys_publish_once_hide_plaintext_and_survive_restart_until_revo
         .await
         .unwrap();
     assert_eq!(listed.json::<Value>().await.unwrap(), json!([]));
+}
+
+async fn mint(server: &Server) -> IngestionKeyCreated {
+    server
+        .client
+        .post(server.url.join("/lens/admin/tracing/keys").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+#[rstest]
+#[case::admin(Role::ProxyAdmin, 200)]
+#[case::viewer(Role::ProxyAdminViewer, 403)]
+#[case::user(Role::InternalUser, 403)]
+#[tokio::test]
+async fn bulk_revocation_removes_only_confirmed_keys_and_publishes_once_per_request(
+    #[future(awt)] database: Database,
+    #[case] role: Role,
+    #[case] status: u16,
+) {
+    let (server, publisher) = serve(&database, true).await;
+    let first = mint(&server).await;
+    let second = mint(&server).await;
+    let selected = json!({"ids": [first.record.id, second.record.id]});
+    let later = mint(&server).await;
+    let token = identity::delegated(Identity {
+        user_id: Some("operator".into()),
+        user_role: role,
+        ..Identity::default()
+    });
+    let revoke = || {
+        server
+            .client
+            .post(
+                server
+                    .url
+                    .join("/lens/admin/tracing/keys/actions/revoke")
+                    .unwrap(),
+            )
+            .bearer_auth(&token)
+            .json(&selected)
+            .send()
+    };
+    let response = revoke().await.unwrap();
+    assert_eq!(response.status(), status);
+    if status == 403 {
+        assert_eq!(publisher.snapshots.lock().unwrap().len(), 3);
+        assert_eq!(publisher.keys.0.list().await.unwrap().len(), 3);
+        return;
+    }
+    assert!(response.json::<bool>().await.unwrap());
+    assert_eq!(publisher.snapshots.lock().unwrap().len(), 4);
+    assert_eq!(revoke().await.unwrap().status(), 200);
+    assert_eq!(
+        publisher.keys.0.list().await.unwrap(),
+        vec![later.record.clone()]
+    );
+    let snapshots = publisher.snapshots.lock().unwrap();
+    assert_eq!(snapshots[3].keys.len(), 1);
+    assert_eq!(
+        snapshots[3].keys[0].token_hash,
+        later.record.tenant.api_key_hash
+    );
+    assert_eq!(snapshots[4].keys, snapshots[3].keys);
 }
 
 #[rstest]

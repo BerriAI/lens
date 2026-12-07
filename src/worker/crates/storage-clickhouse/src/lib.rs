@@ -135,6 +135,22 @@ impl Connection {
         connection
     }
 
+    pub fn for_sorted_join(&self) -> Self {
+        let mut connection = self.for_aggregation();
+        if !self.restricted_reader
+            && !self
+                .url
+                .query_pairs()
+                .any(|(key, _)| key == "join_algorithm")
+        {
+            connection
+                .url
+                .query_pairs_mut()
+                .append_pair("join_algorithm", "full_sorting_merge");
+        }
+        connection
+    }
+
     pub fn for_backfill(&self, timeout: std::time::Duration) -> Self {
         let mut connection = self.clone();
         let limit = self

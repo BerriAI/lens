@@ -1369,3 +1369,130 @@ async fn rolled_usage_equals_the_direct_read_and_follows_late_arrivals(
     assert_eq!(rounded(&refreshed), rounded(&direct));
     assert_ne!(rounded(&refreshed), rounded(&rolled));
 }
+
+#[rstest]
+#[tokio::test]
+async fn progress_counts_only_current_scoped_sessions_and_separates_ineligible_work(
+    #[future(awt)] database: Database,
+) {
+    use chrono::{Duration as Span, Utc};
+    use litellm_storage_clickhouse::{state::Change, workspace::POLICY};
+    let now = Utc::now();
+    let stamp = |hours| {
+        (now - Span::hours(hours))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    };
+    let previous = database.sessions.read(POLICY).await.unwrap();
+    database.sessions.commit(vec![Change { previous, value: json!({"mode":"company","company_since_ms":(now-Span::hours(4)).timestamp_millis()}) }]).await.unwrap();
+    let server = database.serve(false).await;
+    let (_, settings) = read(&server, ADMIN, "/lens/company/config").await;
+    let mut config = settings["config"].clone();
+    config["model"] = json!("judge");
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read("company/config").await.unwrap(),
+            value: config.clone(),
+        }])
+        .await
+        .unwrap();
+    let hash = Sha256::digest(json!([config["model"], config["categories"], {}]).to_string());
+    let revision = u64::from_be_bytes(hash[..8].try_into().unwrap());
+    let old = stamp(2);
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span("classified", "owner", &old, 0, json!({})),
+            span("empty", "owner", &old, 0, json!({})),
+            span("queued", "owner", &old, 0, json!({})),
+            span("outside", "owner", &stamp(8), 0, json!({})),
+            span("active", "owner", &stamp(0), 0, json!({})),
+            span("sample-active", "owner", &stamp(0), 0, json!({})),
+            span("sample-resumed", "owner", &stamp(0), 0, json!({})),
+            span("private", "another-user", &old, 0, json!({})),
+        ],
+    )
+    .await;
+    let updated = chrono::NaiveDateTime::parse_from_str(&old, "%Y-%m-%d %H:%M:%S")
+        .unwrap()
+        .and_utc()
+        .timestamp_millis()
+        + 1000;
+    let previous = database
+        .sessions
+        .read("company/recent-sample")
+        .await
+        .unwrap();
+    database
+        .sessions
+        .commit(vec![Change {
+            previous,
+            value: json!([reference("sample-active"), reference("sample-resumed")]),
+        }])
+        .await
+        .unwrap();
+    let result = |id, category, activity| json!({"TraceRef":reference(id),"StartTs":old,"LastActivityMs":activity,"Revision":revision,"Category":category,"AnalyzedAt":stamp(0)});
+    insert(
+        &database,
+        "lens_company_work",
+        &[
+            result("classified", "Research", updated),
+            result("empty", "", updated),
+            result("queued", "Research", updated - 1000),
+            result("sample-resumed", "Research", updated),
+        ],
+    )
+    .await;
+    let (_, counts) = read(
+        &server,
+        ADMIN,
+        "/lens/company/analysis-progress?scope=user:owner&days=7",
+    )
+    .await;
+    assert_eq!(counts["categorized"], 1, "{counts}");
+    assert_eq!(counts["no_content"], 1);
+    assert_eq!(counts["queued"], 2);
+    assert_eq!(counts["excluded"], 1);
+    assert_eq!(counts["waiting_idle"], 2);
+    assert_eq!(counts["recent"], 2);
+    let (status, sources) = read(
+        &server,
+        ADMIN,
+        "/lens/company/trace-sources?scope=user:owner&days=7",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(sources, json!([{"name":"fixture","runs":7}]));
+    let (status, matches) = read(
+        &server,
+        ADMIN,
+        "/lens/company/matches?scope=user:owner&match=source:fixture&include_internal=true&days=7",
+    )
+    .await;
+    assert_eq!(status, 200, "{matches}");
+    assert_eq!(matches["data"].as_array().unwrap().len(), 7);
+    let (_, all) = read(
+        &server,
+        ADMIN,
+        "/lens/company/analysis-progress?scope=all&days=7",
+    )
+    .await;
+    assert_eq!(all["queued"], 3);
+    let other = delegated(Identity {
+        user_role: Role::InternalUser,
+        user_id: Some("another-user".into()),
+        ..Identity::default()
+    });
+    assert_eq!(
+        read(
+            &server,
+            &other,
+            "/lens/company/analysis-progress?scope=user:owner&days=7"
+        )
+        .await
+        .0,
+        403
+    );
+}

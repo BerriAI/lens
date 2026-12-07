@@ -61,6 +61,22 @@ async fn revoke<R: SessionRepository, I: IngestionRepository, P: CredentialPubli
     Ok(Json(true))
 }
 
+#[derive(serde::Deserialize)]
+struct RevokeKeys {
+    ids: std::collections::BTreeSet<String>,
+}
+
+async fn revoke_many<R: SessionRepository, I: IngestionRepository, P: CredentialPublisher>(
+    State(app): State<Arc<App<R, I, P>>>,
+    headers: HeaderMap,
+    method: Method,
+    Json(request): Json<RevokeKeys>,
+) -> Result<Json<bool>, IngestionHttpError> {
+    let identity = auth::identity(&app.authentication, &headers, &method).await?;
+    app.ingestion.revoke_many(&identity, &request.ids).await?;
+    Ok(Json(app.publisher.refresh().await?))
+}
+
 pub(crate) fn parse_expiry(
     value: &Value,
     path: &[Value],
@@ -159,6 +175,11 @@ where
             &authentication,
             "/tracing/keys",
             get(list::<R, I, P>).post(create::<R, I, P>),
+        )
+        .admin_route(
+            &authentication,
+            "/tracing/keys/actions/revoke",
+            axum::routing::post(revoke_many::<R, I, P>),
         )
         .admin_route(
             &authentication,

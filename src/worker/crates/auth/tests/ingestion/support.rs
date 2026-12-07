@@ -22,8 +22,11 @@ impl IngestionRepository for Memory {
         Ok(())
     }
 
-    async fn revoke(&self, id: &str) -> Result<(), IngestionError> {
-        self.0.lock().unwrap().retain(|key| key.id != id);
+    async fn revoke_many(
+        &self,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> Result<(), IngestionError> {
+        self.0.lock().unwrap().retain(|key| !ids.contains(&key.id));
         Ok(())
     }
 }

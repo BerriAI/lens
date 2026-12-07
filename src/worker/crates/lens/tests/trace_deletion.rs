@@ -9,6 +9,22 @@ use std::time::Duration;
 
 const ROUTE: &str = "/lens/admin/trace-deletions";
 
+async fn enable_company_only(server: &Server) {
+    let previous = server
+        .store
+        .read(litellm_storage_clickhouse::workspace::POLICY)
+        .await
+        .unwrap();
+    server
+        .store
+        .commit(vec![Change {
+            previous,
+            value: json!({"mode": "company", "company_since_ms": 0}),
+        }])
+        .await
+        .unwrap();
+}
+
 async fn write(server: &Server, sql: &str) {
     let storage = &server.sources.0.storage;
     execute_statement(
@@ -73,6 +89,7 @@ async fn frozen_preview_deletes_whole_traces_and_preserves_new_arrivals(
     #[case] remaining: u64,
 ) {
     let server = database.serve(true).await;
+    enable_company_only(&server).await;
     write(&server,"INSERT INTO otel_traces (Timestamp,TeamId,ApiKeyHash,TraceId,SpanId,ServiceName) VALUES (now64(),'a','one','same','1','worker'),(now64(),'a','one','same','2','child'),(now64(),'b','two','same','3','other')").await;
     let preview = call(&server, "/preview", Some(scope)).await;
     assert_eq!(preview["count"], matched);
@@ -114,6 +131,7 @@ async fn gateway_roles_without_admin_write_cannot_preview_or_confirm(
     #[case] role: &str,
 ) {
     let server = database.serve(true).await;
+    enable_company_only(&server).await;
     let now = chrono::Utc::now().timestamp();
     let jwt=jsonwebtoken::encode(&jsonwebtoken::Header::default(), &json!({
         "iss":"litellm","aud":"litellm-lens","sub":"fixture-user","iat":now,"exp":now+60,

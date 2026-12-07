@@ -568,6 +568,14 @@ pub(super) async fn matches(
     params.insert("key".into(), Parameter::Text(key.into()));
     params.insert("limit".into(), Parameter::Unsigned(MATCH_PAGE + 1));
     params.insert("offset".into(), Parameter::Unsigned(offset));
+    if kind == "source" {
+        let sql = concat!(
+            include_str!("trace_sources.sql"),
+            "SELECT ref, id FROM captures c WHERE c.source={key:String} ",
+            include_str!("match_page.sql")
+        );
+        return Ok(match_page(rows(state, sql, &params).await?, offset));
+    }
     if kind == "model" {
         let sql = if window.rolled.is_some() {
             concat!(

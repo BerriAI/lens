@@ -50,8 +50,14 @@ impl IngestionRepository for Repository {
         Ok(())
     }
 
-    async fn revoke(&self, id: &str) -> Result<(), IngestionError> {
-        self.records.lock().await.retain(|key| key.id != id);
+    async fn revoke_many(
+        &self,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> Result<(), IngestionError> {
+        self.records
+            .lock()
+            .await
+            .retain(|key| !ids.contains(&key.id));
         Ok(())
     }
 }

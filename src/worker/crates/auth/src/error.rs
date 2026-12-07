@@ -32,6 +32,8 @@ pub enum IngestionError {
         min: usize,
         max: usize,
     },
+    #[error("Select between 1 and {limit} tracing keys", limit = crate::ingestion::INGESTION_KEY_LIMIT)]
+    InvalidSelection,
     #[error("Choose an expiry in the future")]
     InvalidExpiry,
     #[error("Lens ingestion key already exists")]

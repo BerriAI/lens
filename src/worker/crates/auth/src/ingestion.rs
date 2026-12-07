@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::{collections::BTreeSet, future::Future};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
@@ -20,7 +20,13 @@ pub trait IngestionRepository: Send + Sync {
     fn list(&self) -> impl Future<Output = Result<Vec<IngestionKey>, IngestionError>> + Send;
     fn insert(&self, key: &IngestionKey)
     -> impl Future<Output = Result<(), IngestionError>> + Send;
-    fn revoke(&self, id: &str) -> impl Future<Output = Result<(), IngestionError>> + Send;
+    fn revoke_many(
+        &self,
+        ids: &BTreeSet<String>,
+    ) -> impl Future<Output = Result<(), IngestionError>> + Send;
+    fn revoke(&self, id: &str) -> impl Future<Output = Result<(), IngestionError>> + Send {
+        async move { self.revoke_many(&BTreeSet::from([id.to_owned()])).await }
+    }
 }
 
 #[derive(Clone)]
@@ -76,6 +82,18 @@ impl<R: IngestionRepository> Ingestion<R> {
     pub async fn revoke(&self, identity: &Identity, id: &str) -> Result<(), IngestionError> {
         authorize(identity, true)?;
         self.0.revoke(id).await
+    }
+
+    pub async fn revoke_many(
+        &self,
+        identity: &Identity,
+        ids: &BTreeSet<String>,
+    ) -> Result<(), IngestionError> {
+        authorize(identity, true)?;
+        if ids.is_empty() || ids.len() > INGESTION_KEY_LIMIT {
+            return Err(IngestionError::InvalidSelection);
+        }
+        self.0.revoke_many(ids).await
     }
 
     pub async fn current_snapshot(

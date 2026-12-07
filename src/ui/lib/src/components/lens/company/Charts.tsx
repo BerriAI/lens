@@ -238,7 +238,6 @@ interface ChartProps {
   data: Dashboard;
   workOnly: boolean;
   recentSample?: Configuration["recent_sample"];
-  analysisPause?: Configuration["analysis_pause"];
   workModelsStatus?: "loading" | "failed";
   retryWorkModels: () => void;
   canSample: boolean;
@@ -259,7 +258,6 @@ export function UsageCharts({
   data,
   workOnly,
   recentSample,
-  analysisPause,
   workModelsStatus,
   retryWorkModels,
   canSample,
@@ -291,8 +289,9 @@ export function UsageCharts({
   const work = data.groups.work ?? {};
   const categories = Object.entries(work).filter(([name]) => isWorkCategory(name));
   const categorizedSpend = categories.reduce((sum, [, row]) => sum + row.spend, 0);
-  const defaultSpend = categories.length ? categorizedSpend : m.spend;
-  const metric = selectedMetric ?? (defaultSpend > 0 ? "spend" : "sessions");
+  const pricedCategories = categories.every(([, row]) => row.priced > 0 && row.priced === row.calls);
+  const hasPricedBreakdown = categories.length ? pricedCategories && categorizedSpend > 0 : m.spend > 0;
+  const metric = selectedMetric ?? (hasPricedBreakdown ? "spend" : "sessions");
   const measure = (
     <Switch
       current={metric}
@@ -311,13 +310,12 @@ export function UsageCharts({
   };
   const categorizedSessions = categories.reduce((sum, [, row]) => sum + row.sessions, 0);
   const leadingCategory = categories.filter(([name]) => name !== "Other")
-    .sort((a, b) => b[1].spend - a[1].spend || b[1].sessions - a[1].sessions)[0];
+    .sort((a, b) => (pricedCategories ? b[1].spend - a[1].spend : 0) || b[1].sessions - a[1].sessions)[0];
   const pending = work["Awaiting analysis"]?.sessions ?? 0;
   const withoutTrace = work["Gateway only"]?.sessions ?? 0;
   const noContent = work["Not classified"]?.sessions ?? 0;
   const coverage = (
     <div className="space-y-2 text-sm text-muted-foreground">
-      <DecisionModelPause pause={analysisPause} />
       {recentSample && recentSample.size > recentSample.processed && (
         <p role="status">{recentSample.processed} of {recentSample.size} recent workspace sessions analyzed. Results update here.</p>
       )}
@@ -480,7 +478,7 @@ export function UsageCharts({
             )}
           </div>
         </div>
-        {workDim === "work" && (pending > 0 || withoutTrace > 0 || noContent > 0 || !m.sessions || recentSample || analysisPause) && (
+        {workDim === "work" && (pending > 0 || withoutTrace > 0 || noContent > 0 || !m.sessions || recentSample) && (
           <section className="lens-panel p-4">{coverage}</section>
         )}
         {(workDim === "models" || m.sessions > 0) && <section className="lens-panel">{table(workDim, true)}</section>}
@@ -498,7 +496,7 @@ export function UsageCharts({
     .sort((a, b) => m.spend ? b[1].spend - a[1].spend : b[1].calls - a[1].calls)[0];
   const insight = leadingCategory
     ? {
-        title: leadingCategory[1].spend > 0
+        title: pricedCategories && leadingCategory[1].spend > 0
           ? `${leadingCategory[0]} accounts for ${percent(leadingCategory[1].spend, categorizedSpend)} of categorized spend`
           : `${leadingCategory[0]} in ${counted(leadingCategory[1].sessions, "session")}`,
         detail: `Lens has categorized ${categorizedSessions.toLocaleString()} of ${counted(categorizedSessions + pending + noContent, "recorded session")} in this period.`,
@@ -522,7 +520,7 @@ export function UsageCharts({
         : null;
   return (
     <>
-      {insight && (
+      {insight && (!leadingCategory || categorizedSessions >= pending + noContent) && (
         <section className="lens-panel space-y-2 p-5">
           <h2 className="text-xl font-semibold tracking-tight">{insight.title}</h2>
           <p className="text-sm text-muted-foreground">{insight.detail}</p>

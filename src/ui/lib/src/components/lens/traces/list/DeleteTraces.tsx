@@ -21,7 +21,7 @@ type Selection =
   paths["/lens/admin/trace-deletions/preview"]["post"]["requestBody"]["content"]["application/json"];
 const endpoint = "/lens/admin/trace-deletions";
 
-export function DeleteTraces({ accessToken }: { accessToken: string }) {
+export function DeleteTraces({ accessToken, onDeleted }: { accessToken: string; onDeleted?: () => void }) {
   const cache = useQueryClient();
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState<Selection["scope"]>("service");
@@ -73,11 +73,12 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     refreshed.current = completed;
     void cache.invalidateQueries({
       predicate: (query) =>
-        /^(agentTrace|traceConversation|trace-availability|traceDeletionServices|company-dashboard)/.test(
+        /^(agentTrace|traceConversation|trace-availability|traceDeletionServices|traceSources|company-dashboard|company-analysis-progress|company-breakdown|company-work-models)/.test(
           String(query.queryKey[0]),
         ),
     });
-  }, [completed, cache]);
+    onDeleted?.();
+  }, [completed, cache, onDeleted]);
   const running = job.data?.status === "running";
   const failed = job.data?.status === "failed" ? job.data : null;
   const canPreview = !running && (!failed || failed.step === 0);
@@ -89,8 +90,9 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     submit.reset();
   }
   function setDialogOpen(next: boolean) {
+    if (!next && busy) return;
     setOpen(next);
-    if (!next && !busy) changeScope();
+    if (!next) changeScope();
   }
   return (
     <>
