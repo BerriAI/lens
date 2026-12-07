@@ -4,8 +4,12 @@ WITH calls AS (
            if(JSONExtractString(messages[1],'role') IN ('system','developer'),JSONExtractString(messages[1],'content'),'') AS prefix,
            arraySum(m -> if(JSONExtractString(m,'role')='tool',
                greatest(toInt64(lengthUTF8(JSONExtractString(m,'content')))-4096,0),0),messages) AS excess_chars
-    FROM (SELECT * FROM otel_traces WHERE TraceId={id:String} AND TeamId={team:String} AND ApiKeyHash={key:String}
-          ORDER BY EngineReceivedMs DESC LIMIT 1 BY SpanId)
+    FROM (SELECT Timestamp, SpanId, Model, LiteLLMRequestId, Input, ObservationType FROM otel_traces
+          WHERE TraceId={id:String} AND TeamId={team:String} AND ApiKeyHash={key:String}
+            AND (SpanId, EngineReceivedMs) IN (
+                SELECT SpanId, max(EngineReceivedMs) FROM otel_traces
+                WHERE TraceId={id:String} AND TeamId={team:String} AND ApiKeyHash={key:String} GROUP BY SpanId)
+          LIMIT 1 BY SpanId)
     WHERE ObservationType='llm' AND notEmpty(request)
 ), measured AS (
     SELECT request, Timestamp, excess_chars, lengthUTF8(prefix) AS chars,
