@@ -106,6 +106,7 @@ pub fn models_router(
 pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) -> Router {
     Router::new()
         .route("/lens/workspace/experience", get(experience).put(select))
+        .route("/lens/admin/storage/capacity", get(storage_capacity))
         .route("/lens/company/dashboard", get(usage))
         .route("/lens/company/breakdown", get(breakdown))
         .route("/lens/company/work-models", get(work_models))
@@ -224,15 +225,28 @@ fn scope(identity: &Identity, requested: &str) -> Result<(String, String), Failu
     }
     Err(forbidden())
 }
+async fn storage_capacity(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Result<Json<crate::capacity::Capacity>, Failure> {
+    if !admin(&identity(&app, &headers, Method::GET).await?) {
+        return Err(forbidden());
+    }
+    Ok(Json(*app.worker.capacity.borrow()))
+}
+
 async fn experience(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, Failure> {
     let who = identity(&app, &headers, Method::GET).await?;
     let snap = app.auth.sessions.0.read(POLICY).await?;
-    Ok(Json(
-        json!({"mode":snap.value["mode"],"revision":snap.head.revision,"can_manage":who.user_role==Role::ProxyAdmin,"can_scope":admin(&who),"user_id":who.user_id,"name":who.user_name.or(who.user_id)}),
-    ))
+    let is_admin = admin(&who);
+    let mut experience = json!({"mode":snap.value["mode"],"revision":snap.head.revision,"can_manage":who.user_role==Role::ProxyAdmin,"can_scope":is_admin,"user_id":who.user_id,"name":who.user_name.or(who.user_id)});
+    if is_admin {
+        experience["storage_capacity"] = json!(*app.worker.capacity.borrow());
+    }
+    Ok(Json(experience))
 }
 #[derive(Deserialize)]
 struct Selection {

@@ -2583,3 +2583,16 @@ it("previews a service deletion and submits only the selected preview", async ()
   expect(await dialog.findByText(/Deleting 18 traces/)).toBeVisible();
   expect(confirmations).toEqual([base + "/preview-one"]);
 });
+
+it("warns the admin about ClickHouse headroom while the workspace still opens", async () => {
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience") return Response.json({
+      mode: "developer", revision: 1, can_manage: true, can_scope: true,
+      storage_capacity: { status: "warning", memory: { tracked_bytes: 72, resident_bytes: 86, merge_bytes: 7, limit_bytes: 100 } },
+    });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  expect(await screen.findByText(/ClickHouse is using 86% of its memory budget/)).toBeVisible();
+});

@@ -470,3 +470,53 @@ async fn standalone_router_has_public_read_contract_and_rejects_internal_or_unsa
         .unwrap();
     assert_eq!(csrf.status(), 403);
 }
+
+#[rstest]
+#[tokio::test]
+async fn workspace_admin_can_read_the_effective_database_budget(#[future(awt)] database: Database) {
+    use std::time::Duration;
+    let server = database.serve(true).await;
+    let monitor = tokio::spawn(litellm_lens::capacity::monitor(server.sources.0.clone()));
+    let client = reqwest::Client::new();
+    let sample = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let response = client
+                .get(format!("{}/lens/workspace/experience", server.url))
+                .bearer_auth(ADMIN)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let experience = response.json::<Value>().await.unwrap();
+            let sample = &experience["storage_capacity"];
+            if sample["status"] != "starting" {
+                break sample.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    monitor.abort();
+    assert!(
+        sample["memory"]["limit_bytes"]
+            .as_u64()
+            .is_some_and(|bytes| bytes > 0),
+        "{sample}"
+    );
+    let url = format!("{}/lens/admin/storage/capacity", server.url);
+    assert_eq!(
+        client
+            .get(&url)
+            .bearer_auth(ADMIN)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+        sample
+    );
+    assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
+}

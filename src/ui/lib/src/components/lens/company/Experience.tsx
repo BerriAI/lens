@@ -9,7 +9,7 @@ import { useLensAccessToken } from "../data/LensServices";
 import { useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
 import { WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
-import type { Experience, Mode } from "./types";
+import type { Experience, Mode, StorageCapacity } from "./types";
 
 type View = "company" | "developer";
 const viewParser = parseAsStringLiteral(["company", "developer"] as const);
@@ -157,12 +157,43 @@ export function ExperienceBoundary({
         error={error}
       />
     ) : null;
-  return current === "company" ? (
-    <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
-  ) : (
-    <>{developer(settings, onDemo)}</>
+  return (
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
+      {!route.demo && data.can_scope && data.storage_capacity && <CapacityNotice initial={data.storage_capacity} />}
+      {current === "company"
+        ? <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
+        : developer(settings, onDemo)}
+    </div>
   );
 }
+function CapacityNotice({ initial }: { initial: StorageCapacity }) {
+  const token = useLensAccessToken();
+  const sample = useQuery({
+    queryKey: ["storage-capacity", token],
+    initialData: initial,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+    retry: false,
+    queryFn: ({ signal }) => apiClient.get<StorageCapacity>("/lens/admin/storage/capacity", {
+      accessToken: token, signal, timeoutMs: 15_000,
+    }),
+  });
+  if (sample.error instanceof ApiError && (sample.error.status === 401 || sample.error.status === 403)) return null;
+  const capacity = sample.isError ? { status: "unavailable" } as const : sample.data;
+  if (capacity.status === "starting" || capacity.status === "healthy") return null;
+  let message;
+  if (capacity.status === "warning") {
+    const { tracked_bytes, resident_bytes, limit_bytes } = capacity.memory;
+    const percent = Math.round(100 * Math.max(tracked_bytes, resident_bytes) / limit_bytes);
+    message = `ClickHouse is using ${percent}% of its memory budget. Check running queries and merges. If usage stays high, add RAM to ClickHouse and its host.`;
+  } else if (capacity.status === "memory_limited") {
+    message = "ClickHouse rejected the memory check. Check available RAM and active queries.";
+  } else {
+    message = "Lens can’t check ClickHouse memory. Check the database connection and access to system metrics.";
+  }
+  return <div role="status" className="shrink-0 border-b border-border bg-muted px-4 py-2 text-sm">{message}</div>;
+}
+
 function ModeSettings({
   data,
   current,

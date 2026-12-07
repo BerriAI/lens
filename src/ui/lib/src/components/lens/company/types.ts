@@ -1,7 +1,11 @@
 import type { TraceSummary } from "../traces/types";
 import type { Signal } from "../model/types";
 export type Mode = "company" | "developer" | "both" | "unconfigured";
+export type StorageCapacity =
+  | { status: "healthy" | "warning"; memory: { tracked_bytes: number; resident_bytes: number; merge_bytes: number; limit_bytes: number } }
+  | { status: "starting" | "unavailable" | "memory_limited" };
 export interface Experience {
+  storage_capacity?: StorageCapacity;
   mode: Mode;
   revision: number;
   can_manage: boolean;

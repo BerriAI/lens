@@ -3,6 +3,7 @@ pub mod agent;
 pub mod alert_rules;
 pub mod api;
 pub mod auth;
+pub mod capacity;
 pub mod company;
 mod completions;
 pub mod config;
@@ -68,6 +69,7 @@ pub struct State {
     pub credentials: Arc<auth::Credentials>,
     pub storage: Storage,
     pub schema_ready: AtomicBool,
+    capacity: tokio::sync::watch::Sender<capacity::Capacity>,
     pub wake: wake::Wake,
     service_token: Option<String>,
     connected_service_token: OnceLock<ConnectedServiceToken>,
@@ -90,6 +92,7 @@ impl State {
             credentials: Arc::new(auth::Credentials::default()),
             storage,
             schema_ready: AtomicBool::new(false),
+            capacity: tokio::sync::watch::channel(capacity::Capacity::default()).0,
             wake: wake::Wake::default(),
             service_token,
             connected_service_token: OnceLock::new(),
@@ -251,6 +254,7 @@ async fn status(
     state.authorize_service(&headers)?;
     Ok(Json(serde_json::json!({
         "storage_ready": state.schema_ready.load(Ordering::Acquire),
+        "storage_capacity": *state.capacity.borrow(),
         "credentials_ready": state.credentials.ready(),
         "release": std::env::var("LENS_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into()),
         "protocol_version": wire::PROTOCOL_VERSION,

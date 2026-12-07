@@ -379,3 +379,16 @@ async fn optimization_mutations_require_admin(
     .unwrap();
     assert_eq!(response.status().as_u16(), status);
 }
+
+#[rstest]
+#[tokio::test]
+async fn idle_polls_do_not_write_worker_leases(#[future(awt)] database: Database) {
+    let server = database.serve(true).await;
+    let initial = server.store.read("optimization-worker").await.unwrap();
+    server.optimizations.tick(0).await.unwrap();
+    server.optimizations.tick(1).await.unwrap();
+    assert_eq!(
+        server.store.read("optimization-worker").await.unwrap().head,
+        initial.head
+    );
+}
