@@ -1,3 +1,5 @@
+mod writer;
+
 use super::SignalModels;
 use crate::{
     SourceReader,
@@ -16,10 +18,7 @@ use lens_contract::{
     auth::Role,
     investigations::Scope,
     signals::{Signal, SignalAnswer, SignalConfig, SignalStep, TypedAnswer},
-    worker::{
-        Execution, ExecutionSource, ModelMessage, ModelMessageRole, ModelRequest,
-        ModelRequestPurpose,
-    },
+    worker::{Execution, ExecutionSource},
 };
 use lens_signals::{DecisionRequest, Decisions, DecisionsError};
 use litellm_storage_clickhouse::{Parameter, sessions::Sessions};
@@ -30,8 +29,6 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-
-const WRITER: &str = include_str!("tuning_prompt.md");
 
 struct App {
     auth: Arc<Authentication<Sessions>>,
@@ -54,6 +51,7 @@ pub(crate) fn router(
         }))
 }
 
+#[derive(Debug)]
 struct Failure(StatusCode, &'static str);
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
@@ -332,59 +330,20 @@ async fn question(
             "Label distinct traces with at least two different answers (up to 64 traces).",
         ));
     }
-    let mut examples = Vec::new();
-    for e in body.examples {
+    let mut examples = Vec::with_capacity(body.examples.len());
+    for (index, e) in body.examples.iter().enumerate() {
         let trace = app
             .tuning_state(&e.trace_id, &e.trace_ref, &d.surface, e.sample.as_deref())
             .await?;
-        examples.push(
-            json!({"expected":e.label,"previous_prediction":e.prediction,"trace":trace.steps}),
-        );
+        examples.push(writer::LabeledTrace {
+            example: index + 1,
+            expected: &e.label,
+            previous_prediction: e.prediction.as_deref(),
+            partial: false,
+            trace: trace.steps,
+        });
     }
-    let user =
-        json!({"name":d.name,"answer":d.answer,"previous_question":d.question,"examples":examples})
-            .to_string();
-    let req = ModelRequest {
-        purpose: ModelRequestPurpose::Extract,
-        prompt: WRITER.try_into().map_err(|_| unavailable())?,
-        messages: vec![
-            ModelMessage {
-                role: ModelMessageRole::System,
-                content: WRITER.into(),
-            },
-            ModelMessage {
-                role: ModelMessageRole::User,
-                content: user,
-            },
-        ],
-    };
-    let failure = || {
-        Failure(
-            StatusCode::BAD_GATEWAY,
-            "The prompt writer could not finish. Check the model and try again.",
-        )
-    };
-    let prepared = analysis
-        .prepare(writer, &req)
-        .await
-        .map_err(|_| failure())?;
-    if prepared.context_exceeded {
-        return Err(invalid(
-            "These traces exceed the writer's context window. Choose fewer or shorter traces.",
-        ));
-    }
-    let completed = analysis
-        .complete_with_gateway_metadata(&prepared, &json!({"tags":["litellm-lens-signals"]}))
-        .await
-        .map_err(|error| match error {
-            lens_analysis::Error::Provider { status: 429, .. } => rate_limited(),
-            _ => failure(),
-        })?;
-    let result = completed.result;
-    if result.context_exceeded || result.finish_reason.is_some() {
-        return Err(failure());
-    }
-    let question = written_question(&result.content).ok_or_else(failure)?;
+    let question = writer::write(&analysis, writer, &d, examples).await?;
     Ok(Json(json!({"question":question})))
 }
 
