@@ -2118,10 +2118,10 @@ it("refreshes cached settings and usage after a failed poll and drops data when 
     expect(config).toHaveBeenCalledTimes(2);
     expect(dashboard).toHaveBeenCalledTimes(2);
     expect(screen.getByText("2 matches")).toBeVisible();
-    config.mockImplementationOnce(() => settings("Multiple step errors"));
+    config.mockImplementationOnce(() => settings("Repeated tool errors"));
     dashboard.mockImplementationOnce(() => counts(5));
     await tick();
-    expect(screen.getByText("Multiple step errors")).toBeVisible();
+    expect(screen.getByText("Repeated tool errors")).toBeVisible();
     expect(screen.getByText("5 matches")).toBeVisible();
     dashboard.mockImplementationOnce(() => Response.json({}, { status: 403 }));
     await tick();
