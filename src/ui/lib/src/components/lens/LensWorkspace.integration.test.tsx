@@ -1991,22 +1991,21 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
   }
 });
 
-it("keeps saved signals empty until the admin adds the defaults", async () => {
+it("activates only the Company preset an admin saves", async () => {
   const user = userEvent.setup();
   const writes: unknown[] = [];
-  const settings = {
-    ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
-  };
+  const settings = { ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat" };
+  const configured = { ...settings, signals: [{ id: "step-errors", name: "Multiple step errors", kind: "metadata", field: "tool_errors", minimum: 3 }] };
   network.mockImplementation(async (input, init) => {
     const { path, method, body } = await readRequest(input, init);
     if (path === "/lens/workspace/experience")
       return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
     if (path === "/lens/company/config" && method === "PUT") {
       writes.push(body);
-      return Response.json({ revision: 2, config: settings });
+      return Response.json({ revision: 2, config: configured });
     }
     if (path === "/lens/company/config")
-      return Response.json(writes.length ? { revision: 2, config: settings } : { revision: 1, config: { ...settings, signals: [] } });
+      return Response.json(writes.length ? { revision: 2, config: configured } : { revision: 1, config: settings });
     if (path === "/lens/company/models")
       return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
     return defaultResponse(path, true);
@@ -2015,11 +2014,20 @@ it("keeps saved signals empty until the admin adds the defaults", async () => {
     searchParams: "?tab=signals",
   });
   expect(await screen.findByText("No trace signals configured.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Add signal" })).toBeEnabled();
   expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/lens/company/dashboard");
-  await user.click(screen.getByRole("button", { name: "Add default signals" }));
-  expect(await screen.findByRole("button", { name: "Edit Tool-heavy run" })).toBeVisible();
-  expect(writes).toEqual([expect.objectContaining({ revision: 1, config: settings })]);
+  await user.click(screen.getByRole("button", { name: "Add signal" }));
+  await user.click(await screen.findByRole("menuitem", { name: "User frustration" }));
+  expect(within(await screen.findByRole("dialog")).getByLabelText("Signal name")).toHaveValue("User frustration");
+  await user.keyboard("{Escape}");
+  expect(writes).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Add signal" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Multiple step errors" }));
+  const editor = within(await screen.findByRole("dialog"));
+  expect(editor.queryByRole("button", { name: "Tune from traces" })).not.toBeInTheDocument();
+  fireEvent.change(editor.getByRole("spinbutton"), { target: { value: "3" } });
+  await user.click(editor.getByRole("button", { name: "Save signal" }));
+  expect(await screen.findByRole("button", { name: "Edit Multiple step errors" })).toBeVisible();
+  expect(writes).toEqual([expect.objectContaining({ revision: 1, config: configured })]);
 });
 
 it("creates a Choice signal in the company demo and reopens its alert and tuning controls", async () => {
@@ -2027,9 +2035,10 @@ it("creates a Choice signal in the company demo and reopens its alert and tuning
   renderWithProviders(<LensWorkspace accessToken="" userRole="Admin" readOnly={false} />, {
     searchParams: "?demo=true&experience=company&tab=signals",
   });
-  expect(await screen.findByRole("button", { name: "Tune User frustration from traces" })).toBeEnabled();
+  expect(await screen.findByText("No trace signals configured.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Tune from traces", exact: true })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Add signal" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Custom signal" }));
   const editor = within(await screen.findByRole("dialog"));
   await user.type(editor.getByLabelText("Signal name"), "Requested review");
   await user.type(editor.getByLabelText("Question for Requested review"), "Which review was requested?");
@@ -2571,12 +2580,13 @@ it("opens traces before setup and unlocks analytics immediately after saving all
   await user.click(nav.getByRole("tab", { name: "Work" }));
   expect(nav.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
   await user.click(nav.getByRole("tab", { name: "Signals" }));
-  await user.click(await screen.findByRole("button", { name: "Edit Multiple step errors" }));
+  expect(await screen.findByText("No trace signals configured.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Add signal" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Tool-heavy run" }));
   const metadataEditor = within(await screen.findByRole("dialog"));
-  expect(metadataEditor.getByLabelText("Field")).toHaveValue("tool_errors");
+  expect(metadataEditor.getByRole("spinbutton")).toHaveValue(100);
   expect(metadataEditor.queryByRole("button", { name: "Tune from traces" })).not.toBeInTheDocument();
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("button", { name: "Tune Tool-heavy run from traces" })).not.toBeInTheDocument();
   await user.click(nav.getByRole("tab", { name: "Traces" }));
   expect(await screen.findByRole("heading", { name: "Traces", level: 1 })).toBeVisible();
   await user.click(nav.getByRole("tab", { name: "Overview" }));

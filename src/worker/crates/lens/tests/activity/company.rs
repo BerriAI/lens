@@ -120,6 +120,19 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         .unwrap();
     assert_eq!(enabled.status(), 204);
 
+    let (_, initial) = read(&server, ADMIN, "/lens/company/config").await;
+    assert_eq!(initial["config"]["signals"], json!([]));
+    let mut config = initial["config"].clone();
+    config["signals"] = json!([{"id":"tool-errors","name":"Repeated step errors","kind":"metadata","field":"tool_errors","minimum":2}]);
+    let saved = server
+        .client
+        .put(server.url.join("/lens/company/config").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&json!({"revision":initial["revision"],"config":config}))
+        .send()
+        .await
+        .unwrap();
+    assert!(saved.status().is_success());
     let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
     let at = |second: u8| format!("{day} 12:00:{second:02}");
     let llm = |response: &str, input: Value| json!({"SpanAttributes":{"gen_ai.operation.name":"chat","gen_ai.response.id":response},"Input":input.to_string()});

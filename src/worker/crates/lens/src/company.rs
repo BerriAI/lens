@@ -10,7 +10,7 @@ pub use http::{models_router, router};
 pub use rollup::UsageWorker;
 
 use chrono::Utc;
-use lens_contract::signals::{SignalAnswer, SignalConfig};
+use lens_contract::signals::SignalAnswer;
 use litellm_storage_clickhouse::state::{Change, ClickHouseState};
 use serde::{Deserialize, Serialize};
 
@@ -142,29 +142,6 @@ impl Config {
         u64::from_be_bytes(hash[..8].try_into().expect("SHA256 has 32 bytes"))
     }
 }
-fn default_signals() -> Vec<Signal> {
-    let defaults = SignalConfig::default();
-    let decisions = defaults.signals.into_iter().map(|signal| Signal {
-        id: signal.id,
-        name: signal.name,
-        rule: Rule::Decision {
-            question: signal.question,
-            answer: signal.answer,
-            threshold: signal.threshold.unwrap_or(defaults.threshold),
-        },
-    });
-    let metadata = [
-        ("tool-errors", "Multiple step errors", Field::ToolErrors, 2),
-        ("tool-heavy", "Tool-heavy run", Field::ToolCalls, 100),
-    ]
-    .map(|(id, name, field, minimum)| Signal {
-        id: id.into(),
-        name: name.into(),
-        rule: Rule::Metadata { field, minimum },
-    });
-    decisions.chain(metadata).collect()
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -191,7 +168,7 @@ impl Default for Config {
             .map(str::to_owned)
             .to_vec(),
             disabled_categories: Vec::new(),
-            signals: default_signals(),
+            signals: Vec::new(),
             model: String::new(),
             embedding_model: String::new(),
             efficient_model: String::new(),
