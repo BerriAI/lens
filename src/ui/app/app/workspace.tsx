@@ -90,6 +90,7 @@ export function Workspace() {
 const shareableRoute = Object.fromEntries(
   [
     "tab",
+    "experience",
     "company_scope",
     "skill_date",
     "days",
