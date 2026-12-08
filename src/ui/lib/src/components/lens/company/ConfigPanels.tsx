@@ -4,6 +4,10 @@ import { useMutation } from "@tanstack/react-query";
 import { ChevronRight, Plus } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
+  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "../../ui/dropdown-menu";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../ui/dialog";
 import { GatewayConnection } from "../settings/GatewayConnection";
 import { TuneSignalDialog } from "../settings/signals/TuneSignalDialog";
@@ -13,9 +17,16 @@ import { SignalGuardrailExport } from "../settings/signals/SignalGuardrailExport
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { useLensHost } from "../../../host/LensHost";
 import { defaultConfig } from "./types";
+import { DEFAULT_SIGNAL_THRESHOLD, SIGNAL_LIBRARY } from "../model/signals";
 import { modelRoles, recommendedModel, type ModelRole, type ModelSelection } from "./modelSetup";
 import type { CompanySignal, Config, Field, Models } from "./types";
 export type Save = (config: Config, analyzeRecent?: boolean) => Promise<void>;
+const signalPresets: readonly CompanySignal[] = [
+  ...SIGNAL_LIBRARY.filter(({ id }) => ["user_frustration", "missing_capability", "repeated_request"].includes(id))
+    .map(({ id, name, question }) => ({ id, name, question, kind: "decision" as const, threshold: DEFAULT_SIGNAL_THRESHOLD })),
+  { id: "step-errors", name: "Multiple step errors", kind: "metadata", field: "tool_errors", minimum: 2 },
+  { id: "tool-heavy", name: "Tool-heavy run", kind: "metadata", field: "tool_calls", minimum: 100 },
+];
 const fieldLabels: Record<Field, string> = {
   tool_errors: "Step errors",
   tool_calls: "Tool calls",
@@ -256,21 +267,33 @@ export function Signals({
             >
               Tune from traces
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setEditing({
-                  id: crypto.randomUUID(),
-                  name: "",
-                  kind: "decision",
-                  question: "",
-                })
-              }
-            >
-              <Plus />
-              Add signal
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+                <Plus /> Add signal
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                {(["decision", "metadata"] as const).map((kind) => (
+                  <DropdownMenuGroup key={kind}>
+                    <DropdownMenuLabel>{kind === "decision" ? "Model questions" : "Metadata rules"}</DropdownMenuLabel>
+                    {signalPresets.filter((preset) => preset.kind === kind).map((preset) => (
+                      <DropdownMenuItem
+                        key={preset.id}
+                        disabled={config.signals.some((signal) => signal.id === preset.id)}
+                        onClick={() => setEditing(preset)}
+                      >
+                        {preset.name}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => setEditing({
+                  id: crypto.randomUUID(), name: "", kind: "decision", question: "",
+                })}>
+                  Custom signal
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         )}
       </div>
@@ -295,7 +318,9 @@ export function Signals({
             >
               <span className="block text-sm font-medium">{s.name}</span>
               <span className="text-xs text-muted-foreground">
-                {s.kind === "metadata" ? fieldLabels[s.field] + " ≥ " + s.minimum.toLocaleString() : s.question}
+                {s.kind === "metadata"
+                  ? fieldLabels[s.field] + " ≥ " + s.minimum.toLocaleString()
+                  : SIGNAL_LIBRARY.find(({ question }) => question === s.question)?.summary ?? s.question}
               </span>
             </button>
             {manage && s.kind === "decision" && (
@@ -309,10 +334,10 @@ export function Signals({
               </Button>
             )}
             <span className="text-xs text-muted-foreground">
-              {demo && s.kind === "decision"
-                ? "Saved in demo"
-                : s.kind === "decision" && !config.model
-                  ? "Model required"
+              {s.kind === "decision" && !config.model
+                ? "Model required"
+                : demo && s.kind === "decision"
+                  ? "Saved in demo"
                   : !counts
                     ? "Count unavailable"
                     : s.kind === "decision" && analyzed !== undefined
