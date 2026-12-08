@@ -17,6 +17,8 @@ const slug = (scope: string) =>
   "lens-" + (scope === "all" ? "org" : scope.replace(/^(team|user):/, "")).toLowerCase().replace(/[^a-z0-9]+/g, "-");
 // Custom options LiteLLM gateways accepted before the limit was raised, one of which is "other".
 const LEGACY_WORK_OPTIONS = 7;
+// LiteLLM's validation error for more options than the gateway accepts.
+const TOO_MANY_OPTIONS = /tier_definitions must define between/;
 
 export function AutorouterExport({ rows, scope, decisionModel, team, gateway, close }: {
   rows: RouteRow[];
@@ -60,7 +62,7 @@ export function AutorouterExport({ rows, scope, decisionModel, team, gateway, cl
     queryFn: gateway && served
       ? async ({ signal }) => {
           const refusal = await gateway.check(build(), signal);
-          if (refusal?.reason !== "invalid" || rows.length <= LEGACY_WORK_OPTIONS) return { refusal };
+          if (refusal?.reason !== "invalid" || !TOO_MANY_OPTIONS.test(refusal.message) || rows.length <= LEGACY_WORK_OPTIONS) return { refusal };
           return { refusal: await gateway.check(build(LEGACY_WORK_OPTIONS), signal), limit: LEGACY_WORK_OPTIONS };
         }
       : skipToken,
@@ -70,8 +72,11 @@ export function AutorouterExport({ rows, scope, decisionModel, team, gateway, cl
   const body = useMemo(() => build(limit), [name, rows, family, overrides, decisionModel, owner, limit, served]); // eslint-disable-line react-hooks/exhaustive-deps
   const create = useMutation({ mutationFn: async () => (gateway ? gateway.create(body) : body.model_name) });
   const created = create.isSuccess;
-  const savings = served ? expectedSavings(rows, chosen, served) : null;
-  const unrouted = rows.filter((row) => !chosen(row));
+  // Work types without their own option run on the router's fallback model.
+  const own = new Set(routedRows(rows, limit).map((row) => row.work));
+  const routedModel = (row: RouteRow) => (own.has(row.work) ? chosen(row) : body.litellm_params.complexity_router_default_model);
+  const savings = served ? expectedSavings(rows, routedModel, served) : null;
+  const unrouted = rows.filter((row) => own.has(row.work) && !chosen(row));
   const license = verdict.data?.refusal?.reason === "license" || isLicenseRefusal(create.error);
   const problem = catalog.isError || verdict.isError
     ? "Could not reach LiteLLM to check this autorouter. Reload Lens to try again."
@@ -132,14 +137,14 @@ export function AutorouterExport({ rows, scope, decisionModel, team, gateway, cl
             <thead><tr><th>Work type</th><th>Sessions</th><th>Avg difficulty</th><th>Model</th></tr></thead>
             <tbody>
               {rows.map((row) => {
-                const model = chosen(row);
+                const model = routedModel(row);
                 return (
                   <tr key={row.work}>
                     <td className="font-medium">{row.work}</td>
                     <td>{row.sessions.toLocaleString()}</td>
                     <td>{difficultyText(row.average)}</td>
                     <td>
-                      {created ? model : (
+                      {created ? model : !own.has(row.work) ? `${model} (as other)` : (
                         <Select value={model ?? ""} onValueChange={(v) => v && setOverrides({ ...overrides, [row.work]: v })}>
                           <SelectTrigger aria-label={`Model for ${row.work}`} size="sm"><SelectValue>{model ?? "Pick a model"}</SelectValue></SelectTrigger>
                           <SelectContent>

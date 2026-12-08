@@ -536,7 +536,7 @@ export function CompanyWorkspace({
                       <AutorouterExport
                         rows={Object.entries(data.groups.work ?? {}).flatMap(([work, row]) => {
                           const average = averageDifficulty(row);
-                          return average === null || !isWorkCategory(work) || work === "Other" ? [] : [{ work, average, sessions: row.rated ?? 0, spend: row.spend, input: row.input, output: row.output, cached: row.cached }];
+                          return average === null || !isWorkCategory(work) || work === "Other" ? [] : [{ work, average, sessions: row.sessions, spend: row.spend, input: row.input, output: row.output, cached: row.cached }];
                         }).sort((a, b) => b.average - a.average)}
                         scope={scope}
                         decisionModel={conf.model}

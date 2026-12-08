@@ -66,7 +66,17 @@ export function expectedSavings(rows: RouteRow[], model: (row: RouteRow) => stri
   if (spend <= 0 || costs.some((routed) => routed === null)) return null;
   return 1 - costs.reduce<number>((sum, routed) => sum + (routed ?? 0), 0) / spend;
 }
-const tierName = (work: string) => work.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+// One distinct option name per work type; "other" is taken by the fallback option.
+const tierNames = (works: string[]) => {
+  const taken = new Set(["other"]);
+  return works.map((work) => {
+    const base = work.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "work";
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+    taken.add(name);
+    return name;
+  });
+};
 const weightedAverage = (rows: RouteRow[]) =>
   rows.reduce((sum, row) => sum + row.average * row.sessions, 0) / Math.max(1, rows.reduce((sum, row) => sum + row.sessions, 0));
 // Work types that get their own option when the gateway allows `limit` of them: the most used ones. The rest route as "other".
@@ -80,7 +90,10 @@ export function autorouterModel({ name, rows, pick, decisionModel, team }: {
   decisionModel: string;
   team?: string;
 }) {
-  const fallback = pick(weightedAverage(rows));
+  // Work outside the listed types runs on the model for the average difficulty, or on the most used type's model when the gateway lacks that one.
+  const top = routedRows(rows, 1)[0];
+  const fallback = pick(weightedAverage(rows)) || (top ? pick(top.average, top.work) : "");
+  const names = tierNames(rows.map((row) => row.work));
   return {
     model_name: name,
     litellm_params: {
@@ -92,13 +105,13 @@ export function autorouterModel({ name, rows, pick, decisionModel, team }: {
         classification_mode: "user_turn",
         classification_prompt: "Choose the work type that best describes the request.",
         tier_definitions: [
-          ...rows.map((row) => ({
-            name: tierName(row.work),
-            description: `${row.work}. Average difficulty ${row.average.toFixed(1)} of 5 across ${row.sessions} sessions.`,
+          ...rows.map((row, i) => ({
+            name: names[i],
+            description: `${row.work}. Average difficulty ${row.average.toFixed(1)} of 5.`,
           })),
           { name: "other", description: "Work that fits none of the listed types." },
         ],
-        tiers: { ...Object.fromEntries(rows.map((row) => [tierName(row.work), pick(row.average, row.work)])), other: fallback },
+        tiers: { ...Object.fromEntries(rows.map((row, i) => [names[i], pick(row.average, row.work)])), other: fallback },
         fallback_tier: "other",
       },
     },

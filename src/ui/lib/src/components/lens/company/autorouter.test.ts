@@ -32,6 +32,20 @@ it("exports each work type as a classifier option with the model for its difficu
   expect(model.model_info).toEqual({ team_id: "Engineering" });
 });
 
+it("gives work types that slug alike, or to the fallback's name, distinct options", () => {
+  const rows = ["Q&A", "Q & A", "Other!", "数据"].map((work) => ({ work, average: 2, sessions: 1, ...usage }));
+  const config = autorouterModel({ name: "r", rows, pick: anthropic, decisionModel: "jev" }).litellm_params.complexity_router_config;
+  expect(Object.keys(config.tiers)).toEqual(["q_a", "q_a_2", "other_2", "work", "other"]);
+  expect(config.tier_definitions.map((tier) => tier.name)).toEqual(Object.keys(config.tiers));
+});
+
+it("falls back to the most used work type's model when the gateway lacks the average one", () => {
+  const rows = [{ work: "Debugging", average: 4.3, sessions: 2, ...usage }, { work: "Summarization", average: 1.2, sessions: 9, ...usage }];
+  const model = autorouterModel({ name: "r", rows, pick: (_, work) => (work ? `picked-${work}` : ""), decisionModel: "jev" });
+  expect(model.litellm_params.complexity_router_default_model).toBe("picked-Summarization");
+  expect(model.litellm_params.complexity_router_config.tiers.other).toBe("picked-Summarization");
+});
+
 it("creates an organization router without a team owner", () => {
   expect(autorouterModel({ name: "lens-org", rows: [], pick: anthropic, decisionModel: "jev" }).model_info).toEqual({});
 });
