@@ -49,7 +49,8 @@ pub use shared::{Shared, SharedIdentity};
 pub use tenant::Tenant;
 pub use ui::{ChatRole, UiContent, UiField, UiMessage, UiToolCall, to_ui_content};
 pub use view::{
-    AgentNode, PromptCacheUsage, RunSource, RunSourceType, Span, SpanDetail, SpanErrorPage,
-    SpanEvent, SpanStatus, SpendMatch, Trace, TraceConversationPage, TraceConversationTurn,
-    TracePage, TracePromptCache, TraceSummary,
+    AgentNode, PromptCacheUsage, PullRequestState, RunSource, RunSourceType, Span, SpanDetail,
+    SpanErrorPage, SpanEvent, SpanStatus, SpendMatch, Trace, TraceConversationPage,
+    TraceConversationTurn, TraceOutcome, TracePage, TracePromptCache, TraceSummary, TraceTaskKind,
+    TraceTaskType,
 };

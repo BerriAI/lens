@@ -104,6 +104,48 @@ pub struct TraceOwner {
     pub team_id: String,
 }
 
+#[macro_rules_attribute::apply(crate::wire_type)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TraceOutcome {
+    Pr {
+        url: String,
+        number: u32,
+        repo: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state: Option<PullRequestState>,
+    },
+}
+
+#[macro_rules_attribute::apply(crate::wire_type)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestState {
+    Open,
+    Draft,
+    Closed,
+    Merged,
+}
+
+#[macro_rules_attribute::apply(crate::wire_type)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceTaskKind {
+    Implementation,
+    Documentation,
+    Testing,
+    CodeReview,
+    Investigation,
+    Planning,
+}
+
+#[macro_rules_attribute::apply(crate::wire_type)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TraceTaskType {
+    pub kind: TraceTaskKind,
+    pub count: u64,
+}
+
 #[macro_rules_attribute::apply(crate::response_type)]
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct TraceSummary {
@@ -125,6 +167,10 @@ pub struct TraceSummary {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
     pub output_preview: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<TraceOutcome>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub task_types: Vec<TraceTaskType>,
     pub start_time: String,
     /// When the trace's latest record ended
     #[serde(default)]

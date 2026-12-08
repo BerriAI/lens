@@ -5,6 +5,7 @@ import { ArrowDown, ChevronRight, Copy, Plus, Star } from "lucide-react";
 import { createContext, useContext, useEffect } from "react";
 import { useInView } from "react-intersection-observer";
 
+import { ProviderLogo } from "../../../molecules/models/ProviderLogo";
 import { DataTableViewOptions } from "../../../shared/DataTable/DataTableViewOptions";
 import { usePersistedColumnOrder } from "../../../shared/DataTable/usePersistedColumnOrder";
 import { usePersistedColumnSizing } from "../../../shared/DataTable/usePersistedColumnSizing";
@@ -27,9 +28,11 @@ import type { SignalConfig } from "../../model/types";
 import { LOW_SCORE, isLowFeedback, type TraceFeedbackState } from "./useTraceFeedback";
 import { SignalPills } from "../ui/SignalPills";
 import { FrameworkLogo, traceFramework } from "../ui/TraceFramework";
+import { useSpanProvider } from "../ui/spanProvider";
 import type { SignalFlag, TraceSort, TraceSummary } from "../types";
 import { traceRefOf } from "../routing";
 import { fmtMs, previewText, traceAgentNames } from "../utils";
+import { OutcomesCell, TaskTypesCell } from "./TraceOutcomeCells";
 
 interface AgentTracesTableProps {
   traces: TraceSummary[];
@@ -127,11 +130,19 @@ const feedbackOrEmpty = (feedback?: ReadonlyMap<string, TraceFeedbackState>) => 
 function AgentCell({ run }: { run: TraceSummary }) {
   const framework = traceFramework(run);
   const agents = traceAgentNames(run).join(", ");
-  const title = [agents, framework?.label].filter(Boolean).join(" · ");
+  const models = run.models ?? [];
+  const model = models[0];
+  const provider = useSpanProvider(framework ? null : model ?? null);
+  const title = [agents, framework?.label, models.join(", ")].filter(Boolean).join(" · ");
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={title}>
-      {framework ? <FrameworkLogo framework={framework} /> : <SpanIcon type="agent" size="sm" />}
-      <span className="truncate">{agents || framework?.label || "—"}</span>
+      {framework ? <FrameworkLogo framework={framework} /> : provider ? (
+        <ProviderLogo provider={provider} className="size-3.5 shrink-0" />
+      ) : <SpanIcon type="agent" size="sm" />}
+      <span className="min-w-0 leading-tight">
+        <span className="block truncate text-foreground">{model ?? (agents || framework?.label || "—")}{models.length > 1 && ` +${models.length - 1}`}</span>
+        {model && (agents || framework) && <span className="block truncate text-[10px]">{agents || framework?.label}</span>}
+      </span>
     </div>
   );
 }
@@ -349,21 +360,86 @@ function OwnerCell({ owner }: { owner: TraceSummary["owner"] }) {
   );
 }
 
-const DEFAULT_VISIBILITY = { owner: false, traceId: false };
+const DEFAULT_VISIBILITY = {
+  lastActivity: false,
+  owner: false,
+  output: false,
+  traceId: false,
+  agents: false,
+  steps: false,
+  findings: false,
+  feedback: false,
+};
 
 const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
+  {
+    id: "input",
+    header: "Trace",
+    cell: ({ row }) => <InputCell run={row.original} />,
+  },
+  {
+    id: "cost",
+    size: 108,
+    header: "Cost",
+    cell: ({ row }) => <CostCell run={row.original} />,
+    meta: { numeric: true, className: NUM },
+  },
+  {
+    id: "outcomes",
+    size: 108,
+    header: "Outcomes",
+    cell: ({ row }) => <OutcomesCell outcomes={row.original.outcomes} />,
+  },
+  {
+    id: "duration",
+    size: 88,
+    header: "Duration",
+    cell: ({ row }) => fmtMs(row.original.duration_ms),
+    meta: { numeric: true, className: NUM },
+  },
+  {
+    id: "taskType",
+    size: 132,
+    header: "Task type",
+    cell: ({ row }) => <TaskTypesCell tasks={row.original.task_types} />,
+  },
+  {
+    id: "agent",
+    size: 190,
+    enableHiding: false,
+    header: "Agent / model",
+    cell: ({ row }) => <AgentCell run={row.original} />,
+    meta: {
+      renderSkeleton: () => (
+        <div className="flex items-center gap-1.5">
+          <Skeleton className="size-3.5 rounded-full" />
+          <Skeleton className="h-3 w-20" />
+        </div>
+      ),
+    },
+  },
+  {
+    id: "signals",
+    size: 180,
+    header: () => <SignalsHeader />,
+    cell: ({ row }) => <SignalsCell run={row.original} />,
+    meta: {
+      title: "Signals",
+      renderSkeleton: () => <Skeleton className="h-3 w-16" />,
+    },
+  },
   {
     id: "time",
     size: 170,
     enableHiding: false,
-    header: () => <SortHeader sort="start" label="Time" />,
+    header: () => <SortHeader sort="start" label="Started" />,
     cell: ({ row }) => (
       <span title={formatActivityTimestamp(row.original.start_time)}>
         {formatRunTimestamp(row.original.start_time)}
       </span>
     ),
     meta: {
-      title: "Time",
+      title: "Started",
       className: "font-mono tabular-nums text-muted-foreground",
       renderSkeleton: () => <Skeleton className="h-3 w-24" />,
     },
@@ -380,40 +456,10 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     },
   },
   {
-    id: "agent",
-    size: 160,
-    enableHiding: false,
-    header: "Agent",
-    cell: ({ row }) => <AgentCell run={row.original} />,
-    meta: {
-      renderSkeleton: () => (
-        <div className="flex items-center gap-1.5">
-          <Skeleton className="size-3.5 rounded-full" />
-          <Skeleton className="h-3 w-20" />
-        </div>
-      ),
-    },
-  },
-  {
     id: "owner",
     size: 180,
     header: "Owner",
     cell: ({ row }) => <OwnerCell owner={row.original.owner} />,
-  },
-  {
-    id: "input",
-    header: "First Input",
-    cell: ({ row }) => <InputCell run={row.original} />,
-  },
-  {
-    id: "signals",
-    size: 300,
-    header: () => <SignalsHeader />,
-    cell: ({ row }) => <SignalsCell run={row.original} />,
-    meta: {
-      title: "Signals",
-      renderSkeleton: () => <Skeleton className="h-3 w-16" />,
-    },
   },
   {
     id: "output",
@@ -426,20 +472,6 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     header: "Trace ID",
     cell: ({ row }) => <TraceIdCell run={row.original} />,
     meta: { className: MUTED_NUM },
-  },
-  {
-    id: "cost",
-    size: 80,
-    header: "Cost",
-    cell: ({ row }) => <CostCell run={row.original} />,
-    meta: { numeric: true, className: NUM },
-  },
-  {
-    id: "duration",
-    size: 86,
-    header: "Duration",
-    cell: ({ row }) => fmtMs(row.original.duration_ms),
-    meta: { numeric: true, className: NUM },
   },
   {
     id: "agents",

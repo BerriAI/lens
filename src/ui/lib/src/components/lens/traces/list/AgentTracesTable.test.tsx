@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "../../../../../tests/test-utils";
 import { Inspector } from "../../../shared/Inspector";
@@ -22,6 +22,9 @@ const inList = (table: React.ReactElement) => (
     {table}
   </Inspector.Root>
 );
+
+const savedVisibility = "litellm_table_columns_lens-traces";
+afterEach(() => localStorage.removeItem(savedVisibility));
 
 const renderEmpty = (rangeEmpty: boolean) => {
   const onSetUpTracing = vi.fn();
@@ -179,6 +182,59 @@ describe("AgentTracesTable cost cell", () => {
   });
 });
 
+describe("AgentTracesTable outcomes and task types", () => {
+  it("uses the requested columns and opens outcomes without opening the trace", async () => {
+    const user = userEvent.setup();
+    const onSelectedChange = vi.fn();
+    const template = (traceList as TracePage).data[0] as TraceSummary;
+    const first = "https://github.com/example/widgets/pull/42";
+    const second = "https://github.com/example/widgets/pull/43";
+    renderWithProviders(
+      <Inspector.Root items={[]} itemKey={traceKey} selected={null} onSelectedChange={onSelectedChange} noun="trace" storageKey="test">
+        <AgentTracesTable
+          traces={[{
+            ...template,
+            frameworks: ["claude-code"],
+            models: ["claude-sonnet"],
+            outcomes: [
+              { kind: "pr", url: first, repo: "example/widgets", number: 42 },
+              { kind: "pr", url: second, repo: "example/widgets", number: 43 },
+            ],
+            task_types: [
+              { kind: "implementation", count: 7 },
+              { kind: "testing", count: 3 },
+            ],
+          }]}
+          findings={new Map()}
+          signalsColumn
+          isLoading={false}
+          error={null}
+          hasMore={false}
+          onLoadMore={vi.fn()}
+          onSetUpTracing={vi.fn()}
+        />
+      </Inspector.Root>,
+    );
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent?.trim())).toEqual([
+      "Trace", "Cost", "Outcomes", "Duration", "Task type", "Agent / model", "Signals", expect.stringMatching(/^Started/), "",
+    ]);
+    const pr = screen.getByRole("link", { name: "#42" });
+    expect(pr).toHaveAttribute("href", first);
+    expect(pr).toHaveAttribute("target", "_blank");
+    fireEvent.click(pr);
+    expect(onSelectedChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Show 1 more outcome" }));
+    expect(await screen.findByRole("link", { name: "#43" })).toHaveAttribute("href", second);
+    await user.keyboard("{Escape}");
+    expect(onSelectedChange).not.toHaveBeenCalled();
+
+    await user.hover(screen.getByRole("button", { name: "Show task type breakdown" }));
+    expect(await screen.findByText("70%")).toBeVisible();
+    expect(screen.getByText("30%")).toBeVisible();
+    expect(screen.getByText("claude-sonnet")).toBeVisible();
+  });
+});
+
 describe("AgentTracesTable input cell", () => {
   it("shows the whole preview on one line instead of only its first line", () => {
     const template = (traceList as TracePage).data[0] as TraceSummary;
@@ -280,6 +336,7 @@ describe("AgentTracesTable owner cell", () => {
 describe("AgentTracesTable output cell", () => {
   const template = (traceList as TracePage).data[0] as TraceSummary;
   const renderRun = (run: TraceSummary) => {
+    localStorage.setItem(savedVisibility, JSON.stringify({ output: true }));
     renderWithProviders(
       inList(
         <AgentTracesTable
@@ -297,7 +354,7 @@ describe("AgentTracesTable output cell", () => {
     return within(screen.getByTestId("agent-trace-row")).getAllByRole("cell")[index];
   };
 
-  it("shows the last reply on one line next to the first input", () => {
+  it("shows the last reply on one line when the column is enabled", () => {
     const cell = renderRun({
       ...template,
       input_preview: "Rename the helper",
@@ -320,6 +377,7 @@ describe("AgentTracesTable output cell", () => {
 describe("AgentTracesTable last activity column", () => {
   const template = (traceList as TracePage).data[0] as TraceSummary;
   const renderRun = (run: TraceSummary, sort: "start" | "last_activity", onSortChange = vi.fn()) => {
+    localStorage.setItem(savedVisibility, JSON.stringify({ lastActivity: true }));
     renderWithProviders(
       inList(
         <AgentTracesTable
@@ -352,13 +410,13 @@ describe("AgentTracesTable last activity column", () => {
       "start",
     );
     expect(cellUnder("Last Activity")).toHaveTextContent(":42:07");
-    expect(cellUnder("Time")).toHaveTextContent(":00:00");
+    expect(cellUnder("Started")).toHaveTextContent(":00:00");
   });
 
-  it("puts Last Activity right after Time", () => {
+  it("puts Last Activity right after Started when enabled", () => {
     renderRun(template, "start");
     const headers = screen.getAllByRole("columnheader").map((cell) => cell.textContent ?? "");
-    const time = headers.findIndex((header) => header.startsWith("Time"));
+    const time = headers.findIndex((header) => header.startsWith("Started"));
     expect(headers[time + 1]).toMatch(/^Last Activity/);
   });
 
@@ -374,14 +432,14 @@ describe("AgentTracesTable last activity column", () => {
   it.each([
     {
       sort: "start",
-      pressed: "Time",
+      pressed: "Started",
       other: "Last Activity",
       requested: "last_activity",
     },
     {
       sort: "last_activity",
       pressed: "Last Activity",
-      other: "Time",
+      other: "Started",
       requested: "start",
     },
   ] as const)(
@@ -448,8 +506,8 @@ describe("AgentTracesTable trace ID column", () => {
     expect(screen.queryByRole("columnheader", { name: "Trace ID" })).not.toBeInTheDocument();
     await showTraceId(user);
     expect(cellUnder("Trace ID")).toHaveTextContent(run.trace_id);
-    expect(cellUnder("First Input")).toHaveTextContent(run.input_preview);
-    expect(cellUnder("First Input")).not.toHaveTextContent(run.trace_id);
+    expect(cellUnder("Trace")).toHaveTextContent(run.input_preview);
+    expect(cellUnder("Trace")).not.toHaveTextContent(run.trace_id);
   });
 
   it("copies the full trace ID without opening the run", async () => {
@@ -460,7 +518,7 @@ describe("AgentTracesTable trace ID column", () => {
     expect(await navigator.clipboard.readText()).toBe(run.trace_id);
     expect(onSelectedChange).not.toHaveBeenCalled();
 
-    await user.click(cellUnder("First Input"));
+    await user.click(cellUnder("Trace"));
     expect(onSelectedChange).toHaveBeenCalledTimes(1);
   });
 
@@ -522,14 +580,14 @@ describe("AgentTracesTable column picker", () => {
     const user = userEvent.setup();
     const { unmount } = renderRuns();
     const before = headers();
-    const input = before.indexOf("First Input");
-    expect(before[input + 1]).toBe("Last Output");
+    const input = before.indexOf("Trace");
+    expect(before[input + 1]).toBe("Cost");
 
     await user.click(screen.getByRole("button", { name: "Columns" }));
-    await user.click(await screen.findByRole("button", { name: "Move Last Output up" }));
+    await user.click(await screen.findByRole("button", { name: "Move Cost up" }));
 
     const moved = before.map((header, index) =>
-      index === input ? "Last Output" : index === input + 1 ? "First Input" : header,
+      index === input ? "Cost" : index === input + 1 ? "Trace" : header,
     );
     expect(headers()).toEqual(moved);
 
@@ -622,7 +680,7 @@ describe("AgentTracesTable column resizing", () => {
     renderRuns();
     const dataColumns = screen.getAllByRole("columnheader").length - 1;
     expect(screen.getAllByRole("separator", { hidden: true })).toHaveLength(dataColumns);
-    expect(screen.getByRole("columnheader", { name: "Agent" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Agent / model" })).toBeInTheDocument();
   });
 
   it("widens a column by the dragged distance and keeps the width after a remount", () => {
@@ -637,20 +695,20 @@ describe("AgentTracesTable column resizing", () => {
     expect(widthOf("Cost")).toBe("225px");
   });
 
-  it("sizes the fluid First Input column from the width it is rendered at", () => {
+  it("sizes the fluid Trace column from the width it is rendered at", () => {
     renderRuns();
-    expect(widthOf("First Input")).toBe("");
-    drag("First Input", 412, -100);
-    expect(widthOf("First Input")).toBe("312px");
+    expect(widthOf("Trace")).toBe("");
+    drag("Trace", 412, -100);
+    expect(widthOf("Trace")).toBe("312px");
   });
 
   it("stops shrinking at a minimum width instead of collapsing the column", () => {
     renderRuns();
-    drag("Agent", 160, -150);
-    const floor = widthOf("Agent");
+    drag("Agent / model", 160, -150);
+    const floor = widthOf("Agent / model");
     expect(parseInt(floor, 10)).toBeGreaterThan(10);
-    drag("Agent", parseInt(floor, 10), -500);
-    expect(widthOf("Agent")).toBe(floor);
+    drag("Agent / model", parseInt(floor, 10), -500);
+    expect(widthOf("Agent / model")).toBe(floor);
   });
 
   it("ignores pointer movement that is not part of a drag", () => {
@@ -819,8 +877,9 @@ describe("AgentTracesTable signals", () => {
 
 describe("AgentTracesTable feedback column", () => {
   const template = (traceList as TracePage).data[0] as TraceSummary;
-  const renderFeedback = (state: TraceFeedbackState) =>
-    renderWithProviders(
+  const renderFeedback = (state: TraceFeedbackState) => {
+    localStorage.setItem(savedVisibility, JSON.stringify({ feedback: true }));
+    return renderWithProviders(
       inList(
         <AgentTracesTable
           traces={[template]}
@@ -834,6 +893,8 @@ describe("AgentTracesTable feedback column", () => {
         />,
       ),
     );
+
+  };
 
   it("shows the score and flags both the score and the row when a user scored the run low", () => {
     renderFeedback({

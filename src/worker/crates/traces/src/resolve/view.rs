@@ -284,6 +284,7 @@ pub fn resolve_trace(
         })
         .map(|(_, row)| row.reply_preview.clone())
         .unwrap_or_default();
+    let tools = resolution.unique_tools();
     let summary = TraceSummary {
         resolution_limited: false,
         trace_id: trace_id.to_owned(),
@@ -302,6 +303,8 @@ pub fn resolve_trace(
             .or_else(|| optional(&spans[root].input_preview))
             .unwrap_or(first_input),
         output_preview: last_reply,
+        outcomes: super::outcomes::detect(rows),
+        task_types: super::task_types::detect(tools.iter().map(|index| &rows[*index])),
         start_time: iso_time(trace_start_ns.div_euclid(1_000_000)),
         last_activity_time: iso_time(trace_end_ns.div_euclid(1_000_000) as i64),
         duration_ms: (trace_end_ns - i128::from(trace_start_ns)) as f64 / NANOS_PER_MS,
@@ -310,7 +313,7 @@ pub fn resolve_trace(
         agent_count: agents.len() as u64,
         agent_invocations: agents.iter().map(|agent| agent.invocations).sum(),
         llm_calls: calls.len() as u64,
-        tool_calls: resolution.unique_tools().len() as u64,
+        tool_calls: tools.len() as u64,
         error_count: rows
             .iter()
             .filter(|span| span.status == SpanStatus::Error)
@@ -416,6 +419,8 @@ pub fn listed_summary(row: &ListTracesRow) -> TraceSummary {
         frameworks: row.frameworks.clone(),
         input_preview: row.input_preview.clone(),
         output_preview: String::new(),
+        outcomes: Vec::new(),
+        task_types: Vec::new(),
         start_time: iso_time(row.start_ms),
         last_activity_time: iso_time(row.start_ms + row.duration_ms),
         duration_ms: row.duration_ms as f64,

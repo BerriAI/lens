@@ -27,6 +27,7 @@ fn row(span_id: &str, parent: &str, name: &str, kind: &str, agent: &str) -> Trac
         service: "agent-demo".into(),
         input_preview: format!("input of {name}"),
         reply_preview: String::new(),
+        tool_output: String::new(),
         model: String::new(),
         input_tokens: 0,
         output_tokens: 0,
@@ -52,6 +53,124 @@ fn at(mut span: TraceSpansRow, start_ms: i64, duration_ms: u64) -> TraceSpansRow
     span.start_ns = T0 + start_ms * MS;
     span.duration_ns = duration_ms * MS as u64;
     span
+}
+
+#[rstest]
+#[case::claude(
+    "claude-code",
+    "Bash",
+    r#"{"command":"gh pr create --fill"}"#,
+    r#"{"content":"https://github.com/example/widgets/pull/42\n"}"#,
+    None
+)]
+#[case::codex(
+    "openai-codex",
+    "exec_command",
+    r#"{"cmd":"gh pr view 42 --json url,state,isDraft"}"#,
+    r#"{"url":"https://github.com/example/widgets/pull/42","state":"OPEN","isDraft":true}"#,
+    Some(litellm_traces::PullRequestState::Draft)
+)]
+#[case::push_output(
+    "openai-codex",
+    "exec_command",
+    r#"{"cmd":"git push"}"#,
+    "remote: Existing pull request: https://github.com/example/widgets/pull/42/files",
+    None
+)]
+fn detects_pull_requests_in_tool_output(
+    #[case] framework: &str,
+    #[case] name: &str,
+    #[case] input: &str,
+    #[case] output: &str,
+    #[case] state: Option<litellm_traces::PullRequestState>,
+) {
+    let tool = TraceSpansRow {
+        framework: framework.into(),
+        input_preview: input.into(),
+        tool_output: output.into(),
+        ..row("tool", "root", name, "tool", framework)
+    };
+    let mut duplicate = at(tool.clone(), 1, 5);
+    duplicate.tool_output = "https://github.com/Example/Widgets/pull/42#discussion".into();
+    let prompt = TraceSpansRow {
+        input_preview: "https://github.com/example/widgets/pull/7".into(),
+        ..row("root", "", "session", "agent", framework)
+    };
+    let summary = resolve_trace("session", "", &[prompt, duplicate, tool], &[])
+        .unwrap()
+        .summary;
+    assert_eq!(
+        summary.outcomes,
+        [litellm_traces::TraceOutcome::Pr {
+            url: "https://github.com/example/widgets/pull/42".into(),
+            repo: "example/widgets".into(),
+            number: 42,
+            state,
+        }]
+    );
+}
+
+#[rstest]
+#[case::suggestion(
+    "remote: https://github.com/example/widgets/pull/new/topic",
+    SpanStatus::Ok
+)]
+#[case::lookalike(
+    "https://github.com.example.org/example/widgets/pull/42",
+    SpanStatus::Ok
+)]
+#[case::failed("https://github.com/example/widgets/pull/42", SpanStatus::Error)]
+fn does_not_report_unverified_pr_links(#[case] output: &str, #[case] status: SpanStatus) {
+    let tool = TraceSpansRow {
+        tool_output: output.into(),
+        status,
+        ..row("tool", "", "Bash", "tool", "claude-code")
+    };
+    assert!(
+        resolve_trace("session", "", &[tool], &[])
+            .unwrap()
+            .summary
+            .outcomes
+            .is_empty()
+    );
+}
+
+#[rstest]
+fn counts_classified_tool_calls_by_type_without_double_counting() {
+    use litellm_traces::{TraceTaskKind, TraceTaskType};
+
+    let test = TraceSpansRow {
+        input_preview: r#"{"cmd":"cargo test --locked"}"#.into(),
+        tool_call_id: "test-call".into(),
+        ..row("test", "", "exec_command", "tool", "codex")
+    };
+    let duplicated = TraceSpansRow {
+        span_id: "test-result".into(),
+        ..test.clone()
+    };
+    let rows = [
+        test,
+        duplicated,
+        row("edit", "", "apply_patch", "tool", "codex"),
+        row("edit-two", "", "apply_patch", "tool", "codex"),
+        row("read", "", "Read", "tool", "codex"),
+    ];
+    assert_eq!(
+        resolve_trace("session", "", &rows, &[])
+            .unwrap()
+            .summary
+            .task_types,
+        [
+            TraceTaskType {
+                kind: TraceTaskKind::Implementation,
+                count: 2
+            },
+            TraceTaskType {
+                kind: TraceTaskKind::Testing,
+                count: 1
+            },
+        ],
+    );
 }
 
 fn llm(span_id: &str, parent: &str, agent: &str, response_id: &str) -> TraceSpansRow {
