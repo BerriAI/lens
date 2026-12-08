@@ -2,6 +2,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import type { ViewSwitchProps } from "./ViewSwitch";
 import { ExperienceBoundary } from "./company/Experience";
 import { Tabs } from "@base-ui/react/tabs";
 import { ArrowLeft, Github, Loader2, X } from "lucide-react";
@@ -111,9 +112,10 @@ function LensContent(props: Omit<WorkspaceProps, "accessToken">) {
       renderToggle={(onChange) => (
         <DemoToggle demo={route.demo} onChange={onChange} />
       )}
-      developer={(settings, onDemo) => (
+      developer={(settings, onDemo, view) => (
         <DeveloperContent
           {...props}
+          view={view}
           experienceSettings={settings}
           onDemo={onDemo}
         />
@@ -126,7 +128,9 @@ function DeveloperContent({
   readOnly,
   experienceSettings,
   onDemo,
+  view,
 }: Omit<WorkspaceProps, "accessToken"> & {
+  view?: ViewSwitchProps;
   experienceSettings: ReactNode;
   onDemo: (next: boolean) => void;
 }) {
@@ -266,6 +270,7 @@ function DeveloperContent({
               />
             ) : (
               <LensSidebar
+                view={view}
                 showSettings={!!experienceSettings}
                 counts={counts}
                 agents={agents}

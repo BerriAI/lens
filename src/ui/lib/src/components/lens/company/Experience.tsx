@@ -7,11 +7,12 @@ import { apiClient } from "../../../lib/http/requests";
 import { ApiError, isStorageMemoryLimit } from "../../../lib/http/client";
 import { useLensAccessToken } from "../data/LensServices";
 import { useLensRoute } from "../route";
+import { useLensHost } from "../../../host/LensHost";
+import type { View, ViewSwitchProps } from "../ViewSwitch";
 import { CompanyWorkspace } from "./Workspace";
 import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
 import type { Experience, Mode, StorageCapacity } from "./types";
 
-type View = "company" | "developer";
 const viewParser = parseAsStringLiteral(["company", "developer"] as const);
 const demoModes = parseAsStringLiteral(["company", "developer", "both", "unconfigured"] as const);
 export function ExperienceBoundary({
@@ -20,13 +21,14 @@ export function ExperienceBoundary({
   readOnly,
   admin,
 }: {
-  developer: (settings: ReactNode, onDemo: (next: boolean) => void) => ReactNode;
+  developer: (settings: ReactNode, onDemo: (next: boolean) => void, view?: ViewSwitchProps) => ReactNode;
   renderToggle: (onChange: (next: boolean) => void) => ReactNode;
   readOnly: boolean;
   admin: boolean;
 }) {
   const token = useLensAccessToken();
   const route = useLensRoute();
+  const host = useLensHost();
   const [demoMode, setDemoMode] = useQueryState("demo_mode", demoModes);
   const [view, setView] = useQueryState("experience", viewParser);
   const [demoView, setDemoView] = useQueryState("demo_view", viewParser);
@@ -70,12 +72,14 @@ export function ExperienceBoundary({
       return null;
     }
   };
+  const remembered = stored();
   const current: View =
-    data?.mode === "both"
-      ? ((route.demo ? demoView : view) ?? (stored() === "company" ? "company" : "developer"))
-      : (data?.mode === "company" || data?.mode === "unconfigured")
+    (route.demo ? (demoView ?? view) : view) ??
+    (remembered === "company" || remembered === "developer"
+      ? remembered
+      : data?.mode === "company" || data?.mode === "unconfigured"
         ? "company"
-        : "developer";
+        : "developer");
   const choose = useCallback(
     (next: View) => {
       try {
@@ -145,24 +149,26 @@ export function ExperienceBoundary({
       {mutation.error.message}
     </p>
   ) : null;
+  const hostSwitch = !!host.gatewayFrameNavigation;
   const settings =
-    (data.can_manage && !readOnly) || data.mode === "both" ? (
+    (data.can_manage && !readOnly) || hostSwitch ? (
       <ModeSettings
         key={data.mode}
         data={{ ...data, can_manage: data.can_manage && !readOnly }}
         current={current}
-        onView={choose}
+        onView={hostSwitch ? choose : undefined}
         onSave={select}
         busy={mutation.isPending}
         error={error}
       />
     ) : null;
+  const viewSwitch = { current, choose };
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
       {!route.demo && data.can_scope && data.storage_capacity && <CapacityNotice initial={data.storage_capacity} />}
       {current === "company"
-        ? <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
-        : developer(settings, onDemo)}
+        ? <CompanyWorkspace experience={data} settings={settings} toggle={toggle} view={viewSwitch} />
+        : developer(settings, onDemo, viewSwitch)}
     </div>
   );
 }
@@ -206,7 +212,7 @@ function ModeSettings({
 }: {
   data: Experience;
   current: View;
-  onView: (v: View) => void;
+  onView?: (v: View) => void;
   onSave: (m: Mode, v: View, backfill?: boolean) => void;
   busy: boolean;
   error: ReactNode;
@@ -216,7 +222,7 @@ function ModeSettings({
   return (
     <section className="rounded-lg border bg-card p-5 text-sm">
       <h2 className="mb-3 font-semibold">Workspace experience</h2>
-      {data.mode === "both" && (
+      {onView && (
         <label className="mb-4 flex items-center gap-3">
           My view
           <select
@@ -244,7 +250,7 @@ function ModeSettings({
             </select>
           </label>
           <p className="mt-2 text-muted-foreground">
-            Only enabled analyses can make model calls. Switching applies to everyone in this workspace.
+            Only enabled analyses can make model calls. This applies to everyone in this workspace and does not depend on which view you have open.
           </p>
           {mode !== "developer" && (
             <label className="my-3 flex items-center gap-2">

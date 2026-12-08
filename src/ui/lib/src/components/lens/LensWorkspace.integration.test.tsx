@@ -1991,6 +1991,29 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
   }
 });
 
+it("switches between the developer and company views from the sidebar without changing what the workspace analyzes", async () => {
+  const user = userEvent.setup();
+  const writes: string[] = [];
+  network.mockImplementation(async (input, init) => {
+    const { path, method } = await readRequest(input, init);
+    if (method !== "GET") writes.push(path);
+    if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
+    if (path === "/v1/traces/agents") return Response.json({ agents: [] });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  const views = within(await screen.findByRole("group", { name: "View" }));
+  expect(views.getByRole("button", { name: "Developer" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("tab", { name: "Agents" })).toBeVisible();
+  await user.click(views.getByRole("button", { name: "Company" }));
+  expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("tab", { name: "Agents" })).not.toBeInTheDocument();
+  await user.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Developer" }));
+  expect(await screen.findByRole("tab", { name: "Traces" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Agents" })).toBeVisible();
+  expect(writes).not.toContain("/lens/workspace/experience");
+});
+
 it("activates only the Company preset an admin saves", async () => {
   const user = userEvent.setup();
   const writes: unknown[] = [];

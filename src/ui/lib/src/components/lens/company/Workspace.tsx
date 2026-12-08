@@ -19,6 +19,7 @@ import { RUN_FILTER_PARSERS, useOpenTraceRouting } from "../traces/routing";
 import AgentTracesPage from "../traces/list/AgentTracesPage";
 import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
 import { SetupOverview } from "./SetupOverview";
+import type { ViewSwitchProps } from "../ViewSwitch";
 import { missingModels, noModels, requiresModels } from "./modelSetup";
 import { PotentialSkills } from "./PotentialSkills";
 import { Insights, insightTitle } from "./Insights";
@@ -64,10 +65,12 @@ export function CompanyWorkspace({
   experience,
   settings,
   toggle,
+  view,
 }: {
   experience: Experience;
   settings: ReactNode;
   toggle: ReactNode;
+  view?: ViewSwitchProps;
 }) {
   const token = useLensAccessToken();
   const api = useLensApi();
@@ -295,6 +298,7 @@ export function CompanyWorkspace({
       onSelect: chooseScope,
       picker: modeled || active === "traces" || scope !== "all" ? picker : null,
     },
+    view,
     activity: "idle" as const,
     workers: null,
     canViewAlerts: false,
