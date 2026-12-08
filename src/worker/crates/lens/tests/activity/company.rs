@@ -778,7 +778,8 @@ async fn company_reads_reject_invalid_requests(
 fn debugging() -> wiremock::ResponseTemplate {
     wiremock::ResponseTemplate::new(200).set_body_json(json!({"answers":{
         "work":{"type":"choice","choice":"Debugging","confidence":1.0},
-        "routine":{"type":"noul","noul":0.2},"offline":{"type":"noul","noul":0.1}
+        "routine":{"type":"noul","noul":0.2},"offline":{"type":"noul","noul":0.1},
+        "difficulty":{"type":"score","score":3.2,"confidence":0.8,"probabilities":{"0":0.0,"1":0.0,"2":0.0,"3":0.8,"4":0.2}}
     }}))
 }
 
@@ -1298,6 +1299,16 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     let _ = replacement.await;
     let (_, config) = read(&server, ADMIN, "/lens/company/config").await;
     assert!(config["analysis_pause"].is_null());
+    let (_, usage) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/company/dashboard?start={day}&end={day}"),
+    )
+    .await;
+    let debugging = &usage["groups"]["work"]["Debugging"];
+    assert_eq!(debugging["rated"], 5);
+    assert!((debugging["difficulty"].as_f64().unwrap() - 5.0 * 4.2).abs() < 1e-4);
+    assert_eq!(usage["totals"]["rated"], 5);
     insert(
         &database,
         "otel_traces",

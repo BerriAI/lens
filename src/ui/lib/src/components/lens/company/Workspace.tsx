@@ -28,6 +28,9 @@ import { companyTraces } from "./traceService";
 import { UserPicker } from "./UserPicker";
 import "./company.css";
 import { DateRange, dayMs, isoDay, trailingDays, validPeriod } from "./DateRange";
+import { AutorouterExport } from "./AutorouterExport";
+import { averageDifficulty } from "./autorouter";
+import { isWorkCategory } from "./types";
 import { companyDemo, demoDashboard } from "./demo";
 import {
   defaultConfig,
@@ -86,6 +89,7 @@ export function CompanyWorkspace({
   });
   const [modelDialog, setModelDialog] = useState(false);
   const [categories, setCategories] = useState(false);
+  const [autorouter, setAutorouter] = useState(false);
   const now = useNow(60_000);
   const [sampleConfig, setSampleConfig] = useState<Config>(() => {
     const saved = readDemoState(browserDemoStorage(), "company-settings") as Config | null;
@@ -481,6 +485,7 @@ export function CompanyWorkspace({
                             onTeam={chooseScope}
                             onWork={(w) => openMatches("work", w)}
                             onEdit={experience.can_manage ? () => setCategories(true) : undefined}
+                            onExport={route.demo || host.autorouters ? () => setAutorouter(true) : undefined}
                           />
                         )}
                         {active === "insights" && data && (
@@ -526,6 +531,19 @@ export function CompanyWorkspace({
                           </>
                         )}
                       </div>
+                    )}
+                    {autorouter && data && (
+                      <AutorouterExport
+                        rows={Object.entries(data.groups.work ?? {}).flatMap(([work, row]) => {
+                          const average = averageDifficulty(row);
+                          return average === null || !isWorkCategory(work) || work === "Other" ? [] : [{ work, average, sessions: row.sessions, spend: row.spend, input: row.input, output: row.output, cached: row.cached }];
+                        }).sort((a, b) => b.average - a.average)}
+                        scope={scope}
+                        decisionModel={conf.model}
+                        team={scope.startsWith("team:") ? scope.slice(5) : scope.startsWith("user:") && data.user_teams?.[scope.slice(5)]?.length === 1 ? data.user_teams[scope.slice(5)][0] : undefined}
+                        gateway={route.demo ? undefined : host.autorouters}
+                        close={() => setAutorouter(false)}
+                      />
                     )}
                     {categories && (
                       <Categories config={conf} save={save} close={() => setCategories(false)} />

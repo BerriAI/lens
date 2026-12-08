@@ -32,7 +32,7 @@
            rows.calls AS calls, rows.priced AS priced, rows.spend AS spend, rows.input AS input, rows.output AS output, rows.cached AS cached,
            rows.failed_cost AS failed_cost, rows.cache_candidate AS cache_candidate, rows.page_candidate AS page_candidate,
            c.title AS title, c.id AS id, c.started_ms AS started_ms, c.input AS trace_input, c.output AS trace_output, c.tools AS tools, c.errors AS errors,
-           w.Scores AS scores, w.Routine AS routine, w.Offline AS offline, toUnixTimestamp64Milli(w.AnalyzedAt) AS analyzed,
+           w.Scores AS scores, w.Routine AS routine, w.Offline AS offline, w.Difficulty AS difficulty, toUnixTimestamp64Milli(w.AnalyzedAt) AS analyzed,
            multiIf(notEmpty(w.Category), w.Category, empty(rows.ref), 'Gateway only',
                    {modeled:UInt8}=1 AND analyzed>0, 'Not classified', 'Awaiting analysis') AS work,
            p.unit AS unit, p.cache_read AS cache_read, p.alt AS alt,
