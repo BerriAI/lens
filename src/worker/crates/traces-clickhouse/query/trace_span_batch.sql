@@ -23,6 +23,9 @@ SELECT o.TraceId AS trace_id, o.SpanAttributes['lens.original_trace_id'] AS orig
           AS tool_call_id,
        o.SpanAttributes['agent.source.type'] AS source_type, o.SpanAttributes['agent.source.url'] AS source_url,
        o.SpanAttributes['agent.source.title'] AS source_title, o.SpanAttributes['agent.source.user'] AS source_user,
+       JSONExtractString(o.AgentMetadata, 'git_repo_url') AS git_repo_url,
+       JSONExtractString(o.AgentMetadata, 'git_branch') AS git_branch,
+       JSONExtractString(o.AgentMetadata, 'git_commit_sha') AS git_commit_sha,
        o.UserId AS user_id, o.TeamId AS team_id, o.ApiKeyHash AS api_key_hash,
        o.KeyAlias AS key_alias, o.UserEmail AS user_email
 FROM otel_traces AS o

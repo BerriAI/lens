@@ -205,3 +205,12 @@ export interface TraceOwner {
   team_id: string;
   [k: string]: unknown;
 }
+/**
+ * Where the run's work was checked out, from the latest span that reported each field.
+ */
+export interface TraceGit {
+  repo_url?: string;
+  branch?: string;
+  commit_sha?: string;
+  [k: string]: unknown;
+}
