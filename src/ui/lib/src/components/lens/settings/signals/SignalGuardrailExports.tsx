@@ -24,15 +24,18 @@ export function SignalGuardrailExport({
   signal,
   defaults,
   unsaved,
+  traceExample,
 }: {
   signal: Signal;
   defaults: Pick<SignalConfig, "model" | "threshold">;
-  unsaved: boolean;
+  unsaved?: boolean;
+  traceExample?: { quote?: string };
 }) {
   const optionsId = useId();
   const [open, setOpen] = useState(false);
   const [skipSystemMessages, setSkipSystemMessages] = useState(true);
   const [failOpen, setFailOpen] = useState(false);
+  const [selectedModel, setSelectedModel] = useState<string>();
   const host = useLensHost();
   const binary = isYesNoSignal(signal);
   const gateway = binary && host.surface === "embedded" ? host.signalGuardrails : undefined;
@@ -48,7 +51,10 @@ export function SignalGuardrailExport({
         ? "Only LiteLLM Gateway admins can create guardrails."
         : undefined;
 
-  const model = signal.model || defaults.model;
+  const savedModel = signal.model || defaults.model;
+  const compatibleModels = decisionModels.data;
+  const model = selectedModel ?? (compatibleModels?.has(savedModel) ? savedModel : "");
+  const threshold = signal.threshold ?? defaults.threshold;
   const reason =
     hostRestriction ??
     (unsaved
@@ -57,19 +63,24 @@ export function SignalGuardrailExport({
         ? "Turn on this signal before exporting."
         : decisionModels.isError
           ? "Could not check evaluation models in LiteLLM. Reload Lens to try again."
-          : !decisionModels.data
+          : !compatibleModels
             ? "Checking evaluation models in LiteLLM."
-            : !decisionModels.data.has(model)
-              ? "Save an evaluation model configured for the Decisions API in LiteLLM."
-              : undefined);
+            : traceExample
+              ? compatibleModels.size === 0
+                ? "Configure a Decision Model in LiteLLM before creating a guardrail."
+                : undefined
+              : !compatibleModels.has(savedModel)
+                ? "Save an evaluation model configured for the Decisions API in LiteLLM."
+                : undefined);
+  const canCreate = !reason && Boolean(compatibleModels?.has(model));
   const create = useMutation({
     mutationFn: () => {
-      if (!gateway || reason) throw new Error("Guardrail export is unavailable");
+      if (!gateway || !canCreate) throw new Error("Guardrail export is unavailable");
       return gateway.create({
         id: signal.id,
         question: signal.question,
         model,
-        threshold: signal.threshold ?? defaults.threshold,
+        threshold,
         skipSystemMessages,
         failOpen,
       });
@@ -77,16 +88,19 @@ export function SignalGuardrailExport({
     onSuccess: () => setOpen(false),
     retry: false,
   });
-  const label = `Export ${signal.name} as guardrail`;
+  const action = traceExample ? "Create guardrail" : "Export as guardrail";
+  const label = traceExample ? action : `Export ${signal.name} as guardrail`;
 
   if (!binary) return null;
   return (
     <Dialog open={open} onOpenChange={(next) => !create.isPending && setOpen(next)}>
-      <section aria-label="Export as guardrail" className="space-y-2 border-t pt-4">
-        <p className="text-xs text-muted-foreground">
-          Create a guardrail in LiteLLM with this signal's saved question, model and threshold. Test it before
-          attaching it to traffic.
-        </p>
+      <section aria-label={action} className={traceExample ? "space-y-1" : "space-y-2 border-t pt-4"}>
+        {!traceExample && (
+          <p className="text-xs text-muted-foreground">
+            Create a guardrail in LiteLLM with this signal's saved question, model and threshold. Test it before
+            attaching it to traffic.
+          </p>
+        )}
         <TooltipProvider>
           {reason ? (
             <Tooltip>
@@ -101,7 +115,7 @@ export function SignalGuardrailExport({
                 }
               >
                 <Button type="button" size="sm" variant="outline" aria-label={label} disabled>
-                  Export as guardrail
+                  {action}
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{reason}</TooltipContent>
@@ -119,7 +133,7 @@ export function SignalGuardrailExport({
               }
               onClick={() => create.reset()}
             >
-              Export as guardrail
+              {action}
             </DialogTrigger>
           )}
         </TooltipProvider>
@@ -127,9 +141,40 @@ export function SignalGuardrailExport({
           <DialogHeader>
             <DialogTitle>Create guardrail</DialogTitle>
             <DialogDescription>
-              Use the saved question, model and threshold from {signal.name}.
+              {traceExample
+                ? `Create a LiteLLM pre-call guardrail from ${signal.name}. It won't be attached to traffic automatically.`
+                : `Use the saved question, model and threshold from ${signal.name}.`}
             </DialogDescription>
           </DialogHeader>
+          {traceExample && (
+            <div className="space-y-3 text-sm">
+              <div className="space-y-1">
+                <label htmlFor={`${optionsId}-model`} className="font-medium">Decision model</label>
+                <select
+                  id={`${optionsId}-model`}
+                  value={model}
+                  onChange={(event) => setSelectedModel(event.target.value)}
+                  disabled={create.isPending}
+                  className="block h-8 w-full rounded-md border bg-background px-2 text-sm"
+                >
+                  <option value="" disabled>Select a decision model</option>
+                  {Array.from(compatibleModels ?? []).sort().map((name) => <option key={name}>{name}</option>)}
+                </select>
+              </div>
+              <div>
+                <h3 className="font-medium">Signal question</h3>
+                <p className="max-h-24 overflow-auto break-words whitespace-pre-wrap text-muted-foreground">{signal.question}</p>
+              </div>
+              <p><span className="font-medium">Block threshold:</span> {threshold}</p>
+              {traceExample.quote && (
+                <div>
+                  <h3 className="font-medium">Flagged example</h3>
+                  <p className="text-xs text-muted-foreground">Reference for testing. This text is not saved to the guardrail.</p>
+                  <pre className="max-h-28 overflow-auto rounded-md bg-muted p-2 text-xs break-words whitespace-pre-wrap">{traceExample.quote}</pre>
+                </div>
+              )}
+            </div>
+          )}
           <div className="space-y-5 py-2">
             <div className="flex items-start gap-3">
               <Checkbox
@@ -183,7 +228,7 @@ export function SignalGuardrailExport({
             >
               Cancel
             </Button>
-            <Button type="button" disabled={create.isPending || !!reason} onClick={() => create.mutate()}>
+            <Button type="button" disabled={create.isPending || !canCreate} onClick={() => create.mutate()}>
               {create.isPending ? "Creating…" : "Approve and create"}
             </Button>
           </DialogFooter>

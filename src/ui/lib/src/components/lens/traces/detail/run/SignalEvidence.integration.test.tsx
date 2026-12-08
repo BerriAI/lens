@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders, testQueryClient } from "../../../../../../tests/test-utils";
+import { LensHostProvider } from "../../../../../host/LensHost";
 import { Inspector } from "../../../../shared/Inspector";
+import type { SignalConfig } from "../../../model/types";
 import research from "../../__fixtures__/research_trace.json";
 import { liveTracesApi, TracesApiContext, type TracesApi } from "../../api";
 import { AgentTracesTable } from "../../list/AgentTracesTable";
@@ -74,7 +76,12 @@ function fixtureApi(flags: SignalFlag[] = [flag]) {
   } satisfies TracesApi;
 }
 
-function Harness({ api, flags = [flag], runs = [trace] }: { api: TracesApi; flags?: SignalFlag[]; runs?: Trace[] }) {
+function Harness({ api, flags = [flag], runs = [trace], config }: {
+  api: TracesApi;
+  flags?: SignalFlag[];
+  runs?: Trace[];
+  config?: SignalConfig;
+}) {
   const routing = useOpenTraceRouting();
   const refs = runs.map((run) => traceRefOf(run.summary));
   return (
@@ -107,6 +114,7 @@ function Harness({ api, flags = [flag], runs = [trace] }: { api: TracesApi; flag
             accessToken="test"
             onBack={() => routing.openTrace(null)}
             showSignals
+            signalConfig={config}
           />
         )}
       </Inspector.Root>
@@ -145,6 +153,9 @@ describe("signal evidence navigation", () => {
     const evidence = await screen.findByRole("region", { name: "Signal evidence" });
     expect(within(evidence).getByRole("heading")).toHaveTextContent(flag.name);
     expect(within(evidence).getByRole("mark").textContent).toBe(flag.evidence?.quote);
+    expect(within(evidence).getByText("Flagged step: Check result")).toBeVisible();
+    expect(within(screen.getByRole("tabpanel", { name: "Content" })).getByRole("mark")).toBeVisible();
+    expect(within(screen.getByRole("treeitem", { selected: true })).getByText(flag.name)).toBeVisible();
     expect(screen.getByRole("treeitem", { selected: true })).toHaveAttribute("data-row-id", step.span_id);
     expect(await screen.findByRole("region", { name: "Output" })).toHaveTextContent("Cannot open the file");
     await waitFor(() => expect(lastUrl(onUrlUpdate).get("signal")).toBe(flag.signal_id));
@@ -314,6 +325,62 @@ describe("signal evidence navigation", () => {
       "This signal is no longer available for this trace.",
     );
     expect(screen.getByRole("treeitem", { selected: true })).toHaveAttribute("data-row-id", root.span_id);
+  });
+
+  it.each([
+    ["a coding-agent turn root", { ...root, framework: "claude-code", type: "agent" } satisfies Span],
+    ["a hidden API payload", { ...step, framework: "claude-code", name: "claude_code.api_request_body" } satisfies Span],
+  ] as const)("opens the exact recorded span for %s", async (_kind, source) => {
+    const run = { ...trace, spans: trace.spans.map((span) => span.span_id === source.span_id ? source : span) };
+    const flags = [{ ...flag, evidence: { span_id: source.span_id, quote: "Recorded evidence" } }];
+    const api = fixtureApi(flags);
+    api.trace.mockResolvedValue(run);
+    renderWithProviders(<Harness api={api} flags={flags} runs={[run]} />);
+    await userEvent.click(tableSignal());
+
+    expect(await screen.findByRole("mark")).toHaveTextContent("Recorded evidence");
+    expect(screen.getByRole("treeitem", { selected: true })).toHaveAttribute("data-row-id", source.span_id);
+    expect(api.span).toHaveBeenCalledWith(run.summary.trace_id, source.span_id, run.summary.trace_ref, expect.any(AbortSignal));
+  });
+
+  it.each(["decisions", "chat-judge"])("creates a guardrail from the trace with %s as the saved judge", async (savedModel) => {
+    const create = vi.fn().mockResolvedValue("lens-tool_failure");
+    const signal = { id: flag.signal_id, name: flag.name, question: "Does a tool failure remain unresolved?", model: savedModel };
+    const user = userEvent.setup();
+    renderWithProviders(
+      <LensHostProvider host={{ surface: "embedded", signalGuardrails: {
+        listDecisionModels: async () => new Set(["decisions"]),
+        create,
+      } }}>
+        <Harness api={fixtureApi()} config={{ model: "default-judge", threshold: 0.82, signals: [signal] }} />
+      </LensHostProvider>,
+    );
+    await user.click(tableSignal());
+    const action = () => screen.getByRole("button", { name: "Create guardrail" });
+    await waitFor(() => expect(action()).toBeEnabled());
+    await user.click(action());
+    const dialog = await screen.findByRole("dialog", { name: "Create guardrail" });
+    const model = within(dialog).getByRole("combobox", { name: "Decision model" });
+    const approve = within(dialog).getByRole("button", { name: "Approve and create" });
+    expect(within(dialog).getByText(signal.question)).toBeVisible();
+    expect(within(dialog).getByText(flag.evidence!.quote, { normalizer: (text) => text })).toBeVisible();
+    expect(dialog).toHaveTextContent("Block threshold: 0.82");
+    expect(create).not.toHaveBeenCalled();
+    expect(model).toHaveValue(savedModel === "decisions" ? "decisions" : "");
+    if (savedModel !== "decisions") {
+      expect(approve).toBeDisabled();
+      await user.selectOptions(model, "decisions");
+    }
+    await user.click(approve);
+    expect(await screen.findByText("Created lens-tool_failure in LiteLLM. Attach it to traffic to start blocking.")).toBeVisible();
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      id: signal.id,
+      question: signal.question,
+      model: "decisions",
+      threshold: 0.82,
+      skipSystemMessages: true,
+      failOpen: false,
+    });
   });
 
   it.each([
