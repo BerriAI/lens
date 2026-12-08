@@ -761,10 +761,18 @@ describe("AgentTracesSection", () => {
         },
         { ...runs[1], agent_names: [], frameworks: ["claude-code"], models: [] },
         { ...runs[2], frameworks: [], models: [] },
+        {
+          ...runs[1],
+          trace_id: "cross-provider-run",
+          trace_ref: "",
+          agent_names: ["custom-agent"],
+          frameworks: ["opencode"],
+          models: ["openai/gpt-5.4"],
+        },
       ],
     });
     renderSection();
-    const [sdkRun, cliRun, plainRun] = await screen.findAllByTestId("agent-trace-row");
+    const [sdkRun, cliRun, plainRun, crossProviderRun] = await screen.findAllByTestId("agent-trace-row");
     const agentColumn = screen.getAllByRole("columnheader").findIndex((header) => header.textContent === "Agent / model");
     const agentCell = (row: HTMLElement) => within(row).getAllByRole("cell")[agentColumn];
 
@@ -780,6 +788,11 @@ describe("AgentTracesSection", () => {
     expect(within(plainRun).queryByRole("img", { hidden: true })).not.toBeInTheDocument();
     expect(within(plainRun).getByTestId("span-icon")).toBeInTheDocument();
     expect(agentCell(plainRun)).toHaveTextContent((runs[2].agent_names ?? [runs[2].service]).join(", "));
+    const crossProvider = within(agentCell(crossProviderRun));
+    expect(crossProvider.getByText("OpenCode")).toBeVisible();
+    expect(crossProvider.getByText("openai/gpt-5.4")).toBeVisible();
+    expect(crossProvider.getByRole("img", { name: "OpenCode logo", hidden: true })).toHaveAttribute("src", expect.stringContaining("opencode.svg"));
+    expect(crossProvider.getByRole("img", { name: "openai logo" })).toHaveAttribute("src", expect.stringContaining("openai_small.svg"));
   });
 
   it("opens a run in a side drawer over the list and swaps runs without closing it", async () => {

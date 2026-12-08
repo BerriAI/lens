@@ -231,6 +231,8 @@ describe("AgentTracesTable outcomes and task types", () => {
     await user.hover(screen.getByRole("button", { name: "Show task type breakdown" }));
     expect(await screen.findByText("70%")).toBeVisible();
     expect(screen.getByText("30%")).toBeVisible();
+    expect(screen.getByRole("meter", { name: "Implementation" })).toHaveAttribute("aria-valuenow", "70");
+    expect(screen.getByRole("meter", { name: "Testing" })).toHaveAttribute("aria-valuenow", "30");
     expect(screen.getByText("claude-sonnet")).toBeVisible();
 
     await user.keyboard("{Escape}");

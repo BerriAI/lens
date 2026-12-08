@@ -5,7 +5,6 @@ import { ArrowDown, ChevronRight, Copy, Plus, Star } from "lucide-react";
 import { createContext, useContext, useEffect } from "react";
 import { useInView } from "react-intersection-observer";
 
-import { ProviderLogo } from "../../../molecules/models/ProviderLogo";
 import { DataTableViewOptions } from "../../../shared/DataTable/DataTableViewOptions";
 import { usePersistedColumnOrder } from "../../../shared/DataTable/usePersistedColumnOrder";
 import { usePersistedColumnSizing } from "../../../shared/DataTable/usePersistedColumnSizing";
@@ -21,17 +20,15 @@ import {
 } from "../../../../utils/activityTimestamp";
 import { copyToClipboard } from "../../../../utils/dataUtils";
 
-import { SpanIcon } from "../ui/SpanIcon";
 import type { TraceFindingState } from "./useTraceFindings";
 import { flaggedSignals, isFlagged, typedSignalAnswers, type TraceSignalState } from "./useTraceSignals";
 import type { SignalConfig } from "../../model/types";
 import { LOW_SCORE, isLowFeedback, type TraceFeedbackState } from "./useTraceFeedback";
 import { SignalPills } from "../ui/SignalPills";
-import { FrameworkLogo, traceFramework } from "../ui/TraceFramework";
-import { useSpanProvider } from "../ui/spanProvider";
+import { TraceAgentModel } from "../ui/TraceAgentModel";
 import type { SignalFlag, TraceSort, TraceSummary } from "../types";
 import { traceRefOf } from "../routing";
-import { fmtMs, previewText, traceAgentNames } from "../utils";
+import { fmtMs, previewText } from "../utils";
 import { OutcomesCell, TaskTypesCell } from "./TraceOutcomeCells";
 
 interface AgentTracesTableProps {
@@ -126,26 +123,6 @@ const SortContext = createContext<{
 const FeedbackContext = createContext<ReadonlyMap<string, TraceFeedbackState>>(new Map());
 const NO_FEEDBACK: ReadonlyMap<string, TraceFeedbackState> = new Map();
 const feedbackOrEmpty = (feedback?: ReadonlyMap<string, TraceFeedbackState>) => feedback ?? NO_FEEDBACK;
-
-function AgentCell({ run }: { run: TraceSummary }) {
-  const framework = traceFramework(run);
-  const agents = traceAgentNames(run).join(", ");
-  const models = run.models ?? [];
-  const model = models[0];
-  const provider = useSpanProvider(framework ? null : model ?? null);
-  const title = [agents, framework?.label, models.join(", ")].filter(Boolean).join(", ");
-  return (
-    <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={title}>
-      {framework ? <FrameworkLogo framework={framework} /> : provider ? (
-        <ProviderLogo provider={provider} className="size-3.5 shrink-0" />
-      ) : <SpanIcon type="agent" size="sm" />}
-      <span className="min-w-0 leading-tight">
-        <span className="block truncate text-foreground">{model ?? (agents || framework?.label || "-")}{models.length > 1 && ` +${models.length - 1}`}</span>
-        {model && (agents || framework) && <span className="block truncate text-[11px] font-normal tracking-normal [font-kerning:normal]">{agents || framework?.label}</span>}
-      </span>
-    </div>
-  );
-}
 
 function PreviewText({ preview, empty }: { preview: string; empty: string }) {
   const text = singleLine(previewText(preview));
@@ -408,7 +385,7 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     size: 190,
     enableHiding: false,
     header: "Agent / model",
-    cell: ({ row }) => <AgentCell run={row.original} />,
+    cell: ({ row }) => <TraceAgentModel run={row.original} />,
     meta: {
       renderSkeleton: () => (
         <div className="flex items-center gap-1.5">

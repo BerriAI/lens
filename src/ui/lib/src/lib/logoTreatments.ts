@@ -6,10 +6,12 @@ const BUNDLED_LOGO_PATH = /(?:\/assets\/logos\/|\/_next\/static\/media\/)/;
 
 const TREATMENT_BY_ASSET: Readonly<Record<string, LogoTreatment>> = {
   "baseten.svg": "invert",
+  "codex.svg": "invert",
   "cursor.svg": "invert",
   "edenai.svg": "invert",
   "enkrypt_ai.avif": "invert",
   "friendli.svg": "invert",
+  "gemini-cli.svg": "invert",
   "github.svg": "invert",
   "github_copilot.svg": "invert",
   "lago.svg": "invert",
@@ -21,6 +23,7 @@ const TREATMENT_BY_ASSET: Readonly<Record<string, LogoTreatment>> = {
   "nebius.svg": "invert",
   "notion.svg": "invert",
   "ollama.svg": "invert",
+  "opencode.svg": "invert",
   "openrouter.svg": "invert",
   "promptguard.svg": "invert",
   "recraft.svg": "invert",

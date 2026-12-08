@@ -1,11 +1,12 @@
 import {
-  Bug,
-  ClipboardList,
-  FileText,
+  BookOpen,
+  DraftingCompass,
+  FlaskConical,
+  GitCompareArrows,
   GitPullRequest,
-  ListChecks,
-  Rocket,
-  ScanSearch,
+  Hammer,
+  Telescope,
+  type LucideIcon,
 } from "lucide-react";
 
 import {
@@ -83,26 +84,20 @@ export function OutcomesCell({
 const TASK_TYPES = {
   implementation: {
     label: "Implementation",
-    icon: Rocket,
-    color: "bg-chart-1",
+    icon: Hammer,
   },
   documentation: {
     label: "Documentation",
-    icon: FileText,
-    color: "bg-chart-2",
+    icon: BookOpen,
   },
-  testing: { label: "Testing", icon: ListChecks, color: "bg-chart-3" },
-  code_review: { label: "Code review", icon: ScanSearch, color: "bg-chart-4" },
-  investigation: { label: "Investigation", icon: Bug, color: "bg-chart-5" },
+  testing: { label: "Testing", icon: FlaskConical },
+  code_review: { label: "Code review", icon: GitCompareArrows },
+  investigation: { label: "Investigation", icon: Telescope },
   planning: {
     label: "Planning",
-    icon: ClipboardList,
-    color: "bg-muted-foreground",
+    icon: DraftingCompass,
   },
-} satisfies Record<
-  TaskType["kind"],
-  { label: string; icon: typeof Rocket; color: string }
->;
+} satisfies Record<TaskType["kind"], { label: string; icon: LucideIcon }>;
 
 function TaskIcon({ task }: { task: TaskType }) {
   const Icon = TASK_TYPES[task.kind].icon;
@@ -156,28 +151,36 @@ export function TaskTypesCell({
         className="w-52 max-w-(--available-width) gap-2 p-3 text-xs motion-reduce:animate-none"
       >
         <PopoverTitle>Task types</PopoverTitle>
-        <div
-          aria-hidden
-          className="flex h-1.5 gap-0.5 overflow-hidden rounded-full"
-        >
-          {tasks.map(({ kind, count }) => (
-            <div
-              key={kind}
-              className={TASK_TYPES[kind].color}
-              style={{ flexGrow: count }}
-            />
-          ))}
-        </div>
-        <ul className="space-y-1">
-          {tasks.map((task) => (
-            <li key={task.kind} className="flex items-center gap-1.5">
-              <TaskIcon task={task} />
-              <span>{TASK_TYPES[task.kind].label}</span>
-              <span className="ml-auto font-mono tabular-nums">
-                {Math.round((task.count * 100) / total)}%
-              </span>
-            </li>
-          ))}
+        <ul className="space-y-2">
+          {tasks.map((task) => {
+            const label = TASK_TYPES[task.kind].label;
+            const percent = Math.round((task.count * 100) / total);
+            return (
+              <li
+                key={task.kind}
+                className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1"
+              >
+                <TaskIcon task={task} />
+                <span>{label}</span>
+                <span aria-hidden className="font-mono tabular-nums">
+                  {percent}%
+                </span>
+                <div
+                  role="meter"
+                  aria-label={label}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={percent}
+                  className="col-span-2 col-start-2 h-1 overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className="h-full rounded-full bg-primary"
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+              </li>
+            );
+          })}
         </ul>
         <p className="text-muted-foreground">Share of classified tool calls</p>
       </PopoverContent>
