@@ -85,6 +85,7 @@ const WRITE_ROWS: usize = 128;
 const WRITE_EVERY: Duration = Duration::from_secs(1);
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 const STORAGE_REST: Duration = Duration::from_secs(30);
+const UNREADABLE_IN_A_ROW: usize = 2;
 const CEILING_DOUBLES_AFTER_MINUTES: i64 = 30;
 const LEASE: &str = "company/worker";
 const LEASE_MS: i64 = 300_000;
@@ -382,6 +383,44 @@ fn row(c: &Candidate, revision: u64, verdict: &Verdict, hints: &Hints) -> String
     json!({"TraceRef":c.reference,"StartTs":date(c.started),"LastActivityMs":c.updated,"Revision":revision,"Category":verdict.category,"Scores":verdict.scores,"InputHints":hints,"Routine":verdict.routine,"Offline":verdict.offline,"AnalyzedAt":date(Utc::now().timestamp_millis())}).to_string()
 }
 
+fn memory_limited(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::StateStorage(litellm_storage_clickhouse::Error::MemoryLimit)
+    )
+}
+
+async fn read_separately<R>(
+    sessions: usize,
+    offset: usize,
+    read: impl Fn(usize) -> R,
+) -> Vec<(usize, Read)>
+where
+    R: Future<Output = Result<Evidence, Error>>,
+{
+    let mut reads = Vec::with_capacity(sessions);
+    let (mut stopped, mut failed_in_a_row) = (false, 0);
+    for n in 0..sessions {
+        let outcome = if stopped {
+            Read::Skipped
+        } else {
+            match read(n).await {
+                Ok(evidence) => {
+                    failed_in_a_row = 0;
+                    Read::Found(evidence)
+                }
+                Err(error) => {
+                    failed_in_a_row += 1;
+                    stopped = memory_limited(&error) || failed_in_a_row == UNREADABLE_IN_A_ROW;
+                    Read::Failed(error)
+                }
+            }
+        };
+        reads.push((offset + n, outcome));
+    }
+    reads
+}
+
 fn retry_later(progress: &mut Progress, candidate: &Candidate) {
     tracing::warn!("Company analysis did not complete; the trace will be retried");
     let retry = progress
@@ -651,25 +690,13 @@ impl CompanyWorker {
                 .collect(),
             Err(error) if sessions.len() == 1 => vec![(offset, Read::Failed(error))],
             Err(_) => {
-                let mut reads = Vec::with_capacity(sessions.len());
-                let mut stopped = false;
-                for (n, c) in sessions.iter().enumerate() {
-                    let read = if stopped {
-                        Read::Skipped
-                    } else {
-                        match evidence::read(&self.state, &[c.session()], excerpts).await {
-                            Ok(mut read) => {
-                                Read::Found(read.remove(&c.reference).unwrap_or_default())
-                            }
-                            Err(error) => {
-                                stopped = true;
-                                Read::Failed(error)
-                            }
-                        }
-                    };
-                    reads.push((offset + n, read));
-                }
-                reads
+                read_separately(sessions.len(), offset, |n| async move {
+                    let session = &sessions[n];
+                    let mut read =
+                        evidence::read(&self.state, &[session.session()], excerpts).await?;
+                    Ok(read.remove(&session.reference).unwrap_or_default())
+                })
+                .await
             }
         }
     }
@@ -812,7 +839,7 @@ impl CompanyWorker {
                             }
                             Read::Failed(error) => {
                                 unread = index + 1;
-                                if matches!(error, Error::StateStorage(litellm_storage_clickhouse::Error::MemoryLimit)) {
+                                if memory_limited(&error) {
                                     halt.get_or_insert(Halt::Storage);
                                 }
                                 retry_later(progress, &due[index]);
@@ -926,6 +953,50 @@ mod tests {
             .map(|group| (group.start, group.end))
             .collect();
         assert_eq!(groups, expected);
+    }
+
+    #[rstest]
+    #[case::one_unreadable_session_does_not_hold_back_the_rest(
+        "ok bad ok ok",
+        "found failed found found"
+    )]
+    #[case::a_memory_rejection_stops_the_reads("ok memory ok ok", "found failed skipped skipped")]
+    #[case::two_failures_in_a_row_stop_the_reads("bad bad ok ok", "failed failed skipped skipped")]
+    #[case::separate_failures_do_not_add_up("bad ok bad ok", "failed found failed found")]
+    #[tokio::test]
+    async fn separate_reads_stop_only_when_storage_keeps_failing(
+        #[case] sessions: &str,
+        #[case] expected: &str,
+    ) {
+        let sessions: Vec<_> = sessions.split(' ').collect();
+        let reads = read_separately(sessions.len(), 10, |n| {
+            let session = sessions[n];
+            async move {
+                match session {
+                    "ok" => Ok(Evidence::default()),
+                    "memory" => Err(Error::StateStorage(
+                        litellm_storage_clickhouse::Error::MemoryLimit,
+                    )),
+                    _ => Err(Error::StateStorage(
+                        litellm_storage_clickhouse::Error::Transport,
+                    )),
+                }
+            }
+        })
+        .await;
+        let outcomes: Vec<_> = reads
+            .iter()
+            .map(|(_, read)| match read {
+                Read::Found(_) => "found",
+                Read::Failed(_) => "failed",
+                Read::Skipped => "skipped",
+            })
+            .collect();
+        assert_eq!(outcomes.join(" "), expected);
+        assert_eq!(
+            reads.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+            [10, 11, 12, 13]
+        );
     }
 
     #[rstest]
