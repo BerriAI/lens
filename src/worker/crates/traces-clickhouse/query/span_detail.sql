@@ -1,3 +1,14 @@
+WITH (
+    SELECT (countIf((ObservationType = 'agent' OR SpanName = 'session_task.turn') AND (Input = '' OR Output = '')) > 0,
+            countIf(SpanName = 'claude_code.llm_request') > 0)
+    FROM otel_traces
+    WHERE TraceId = {trace_id:String} AND SpanId = {span_id:String}
+      AND ({all_teams:UInt8} = 1
+           OR ({user_id:String} != '' AND UserId = {user_id:String})
+           OR has({team_ids:Array(String)}, TeamId))
+      AND ({trace_ref:String} = '' OR
+           hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) = {trace_ref:String})
+) AS borrows
 SELECT o.SpanId AS span_id,
        multiIf(body.input != '', body.input,
                o.Input = '' AND (o.ObservationType = 'agent' OR o.SpanName = 'session_task.turn'), answer.input,
@@ -29,7 +40,7 @@ LEFT JOIN (
                uniqExactIf(SpanId, ParentSpanId IN ('', '0000000000000000'))
                       OVER (PARTITION BY TeamId, ApiKeyHash, TraceId) AS roots
         FROM otel_traces
-        WHERE TraceId = {trace_id:String}
+        WHERE TraceId = {trace_id:String} AND borrows.1
     )
     WHERE ((ObservationType IN ('agent', 'llm') AND Input != '')
            OR (ObservationType IN ('llm', 'chain') AND Output != ''))
@@ -51,14 +62,14 @@ LEFT JOIN (
                SpanAttributes['request_body_id'] AS request_body_id
         FROM otel_traces
         WHERE TraceId = {trace_id:String} AND SpanName = 'claude_code.api_response_body'
-          AND SpanAttributes['request_id'] != ''
+          AND SpanAttributes['request_id'] != '' AND borrows.2
     ) AS response
     LEFT JOIN (
         SELECT TeamId, ApiKeyHash, TraceId, Input,
                SpanAttributes['request_body_id'] AS request_body_id
         FROM otel_traces
         WHERE TraceId = {trace_id:String} AND SpanName = 'claude_code.api_request_body'
-          AND SpanAttributes['request_body_id'] != ''
+          AND SpanAttributes['request_body_id'] != '' AND borrows.2
     ) AS request ON request.TeamId = response.TeamId AND request.ApiKeyHash = response.ApiKeyHash
         AND request.TraceId = response.TraceId AND request.request_body_id = response.request_body_id
     GROUP BY TeamId, ApiKeyHash, TraceId, request_id

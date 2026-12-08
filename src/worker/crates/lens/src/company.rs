@@ -1,6 +1,8 @@
 pub(crate) mod analysis;
 mod dashboard;
+pub(crate) mod evidence;
 mod http;
+mod pace;
 mod rollup;
 pub mod skills;
 

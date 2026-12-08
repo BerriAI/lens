@@ -135,6 +135,22 @@ impl Connection {
         connection
     }
 
+    pub fn for_span_content(&self) -> Self {
+        let mut connection = self.clone();
+        if !self.restricted_reader {
+            for (name, value) in [
+                ("max_threads", "1"),
+                ("max_block_size", "64"),
+                ("max_memory_usage", "536870912"),
+            ] {
+                if !self.url.query_pairs().any(|(key, _)| key == name) {
+                    connection.url.query_pairs_mut().append_pair(name, value);
+                }
+            }
+        }
+        connection
+    }
+
     pub fn for_backfill(&self, timeout: std::time::Duration) -> Self {
         let mut connection = self.clone();
         let limit = self

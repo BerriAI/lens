@@ -545,6 +545,47 @@ async fn insert_rejects_unknown_columns_even_if_url_requests_skipping_them(
 
 #[rstest]
 #[tokio::test]
+async fn a_backlog_of_trace_parts_merges_a_few_parts_at_a_time(
+    #[future(awt)] database: TestResult<ClickHouseDatabase>,
+) -> TestResult {
+    let database = database?;
+    let writer = Connection::writer(&database.url)?;
+    ensure_schema(&database.client, &writer, "trace_test", 7).await?;
+    execute_write(&database, "SYSTEM STOP MERGES trace_test.otel_traces").await?;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp_nanos() as i64;
+    for part in 0..25 {
+        let row: BTreeMap<String, serde_json::Value> = serde_json::from_value(serde_json::json!({
+            "Timestamp": now, "TraceId": format!("trace-{part}"), "SpanId": "span-1", "ParentSpanId": "",
+            "TeamId": "team-1", "ApiKeyHash": "key-1", "SpanName": "root", "Input": "x".repeat(4096)
+        }))?;
+        insert_rows(&database, "otel_traces", vec![row]).await?;
+    }
+    execute_write(&database, "SYSTEM START MERGES trace_test.otel_traces").await?;
+    let merges = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            execute_write(&database, "SYSTEM FLUSH LOGS").await?;
+            let merges = read_json(
+                &database,
+                "SELECT toUInt32(max(length(merged_from))) AS widest \
+                 FROM system.part_log WHERE database = 'trace_test' AND table = 'otel_traces' \
+                 AND event_type = 'MergeParts' AND error = 0 HAVING count() > 0",
+            )
+            .await?;
+            if !merges["data"][0].is_null() {
+                break TestResult::Ok(merges);
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await??;
+    assert_eq!(table_rows(&database, "otel_traces").await?, 25);
+    let widest = merges["data"][0]["widest"].as_u64().expect("merge width");
+    assert!((2..=10).contains(&widest), "{widest} parts in one merge");
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test]
 async fn retried_trace_insert_does_not_inflate_rollup(
     #[future(awt)] database: TestResult<ClickHouseDatabase>,
 ) -> TestResult {
