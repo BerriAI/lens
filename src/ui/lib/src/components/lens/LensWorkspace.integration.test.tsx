@@ -2016,7 +2016,7 @@ it("switches between the developer and company views from the sidebar without ch
   await user.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Developer" }));
   expect(await screen.findByRole("tab", { name: "Traces" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("tab", { name: "Agents" })).toBeVisible();
-  expect(writes).not.toContain("/lens/workspace/experience");
+  expect(writes).toEqual([]);
 });
 
 it("activates only the Company preset an admin saves", async () => {
