@@ -1,0 +1,268 @@
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use chrono::Utc;
+use lens_auth::{Authentication, SessionRepository};
+use lens_contract::{
+    agent_config::{History, Label, Promotion, Revision, RevisionInfo, SaveConfig},
+    auth::{Identity, Role},
+};
+use litellm_storage_clickhouse::state::{Change, ClickHouseState, Snapshot};
+use serde::{Deserialize, de::DeserializeOwned};
+
+use crate::{optimizations::Optimizations, storage::TraceApi};
+
+mod error;
+mod evidence;
+use error::Error;
+
+struct App<R> {
+    authentication: Arc<Authentication<R>>,
+    store: ClickHouseState,
+    optimizations: Optimizations,
+    traces: TraceApi,
+}
+
+#[derive(Deserialize)]
+struct Selection {
+    agent: String,
+    team: Option<String>,
+    label: Option<Label>,
+    version: Option<u32>,
+}
+
+pub(crate) fn router<R: SessionRepository + 'static>(
+    authentication: Arc<Authentication<R>>,
+    store: ClickHouseState,
+    optimizations: Optimizations,
+    state: Arc<crate::State>,
+) -> Router {
+    Router::new()
+        .route("/lens/agents/config", get(resolve::<R>))
+        .route(
+            "/lens/admin/agents/config",
+            get(history::<R>).post(save::<R>),
+        )
+        .route(
+            "/lens/admin/agents/config/labels",
+            axum::routing::put(promote::<R>),
+        )
+        .route(
+            "/lens/admin/agents/config/versions/{version}",
+            get(revision::<R>),
+        )
+        .route(
+            "/lens/admin/agents/config/detected",
+            get(evidence::detect::<R>),
+        )
+        .route(
+            "/lens/admin/agents/config/improve",
+            post(evidence::improve::<R>),
+        )
+        .layer(DefaultBodyLimit::max(128 * 1024))
+        .with_state(Arc::new(App {
+            authentication,
+            store,
+            optimizations,
+            traces: TraceApi(state),
+        }))
+}
+
+async fn identity<R: SessionRepository>(
+    app: &App<R>,
+    headers: &HeaderMap,
+    method: &Method,
+    admin: bool,
+) -> Result<Identity, Error> {
+    let caller = lens_server::auth::identity(&app.authentication, headers, method).await?;
+    if caller.user_role == Role::SlackInvestigator
+        || (admin
+            && caller.user_role != Role::ProxyAdmin
+            && !(method == Method::GET && caller.user_role == Role::ProxyAdminViewer))
+    {
+        return Err(Error::Forbidden);
+    }
+    Ok(caller)
+}
+
+fn namespace(caller: &Identity, team: Option<&str>) -> Result<String, Error> {
+    if matches!(caller.user_role, Role::ProxyAdmin | Role::ProxyAdminViewer) {
+        let team = team.or(caller.team_id.as_deref()).unwrap_or("");
+        if team.len() > 256 {
+            return Err(Error::Invalid("team ID is too long".into()));
+        }
+        return Ok(team.to_owned());
+    }
+    let owned = caller
+        .team_id
+        .as_deref()
+        .filter(|team| !team.is_empty())
+        .ok_or(Error::Forbidden)?;
+    if team.is_some_and(|team| team != owned) {
+        return Err(Error::Forbidden);
+    }
+    Ok(owned.to_owned())
+}
+
+fn prefix(caller: &Identity, team: Option<&str>, agent: &str) -> Result<String, Error> {
+    if agent.trim().is_empty() || agent.len() > 256 {
+        return Err(Error::Invalid("agent name must have 1–256 bytes".into()));
+    }
+    let team = namespace(caller, team)?;
+    Ok(format!(
+        "agent-config/{}/{}",
+        URL_SAFE_NO_PAD.encode(team),
+        URL_SAFE_NO_PAD.encode(agent)
+    ))
+}
+
+fn typed<T: DeserializeOwned>(snapshot: Snapshot) -> Result<T, Error> {
+    if snapshot.value.is_null() {
+        return Err(Error::NotFound);
+    }
+    Ok(serde_json::from_value(snapshot.value)?)
+}
+
+async fn load_history(store: &ClickHouseState, prefix: &str) -> Result<(Snapshot, History), Error> {
+    let snapshot = store.read(&format!("{prefix}/history")).await?;
+    let history = if snapshot.value.is_null() {
+        History::default()
+    } else {
+        serde_json::from_value(snapshot.value.clone())?
+    };
+    Ok((snapshot, history))
+}
+
+async fn load_revision(
+    store: &ClickHouseState,
+    prefix: &str,
+    version: u32,
+) -> Result<Revision, Error> {
+    typed(store.read(&format!("{prefix}/v{version}")).await?)
+}
+
+async fn resolve<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Query(selection): Query<Selection>,
+) -> Result<([(axum::http::HeaderName, &'static str); 1], Json<Revision>), Error> {
+    let caller = identity(&app, &headers, &Method::GET, false).await?;
+    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    let version = match selection.version {
+        Some(version) => version,
+        None => {
+            let (_, history) = load_history(&app.store, &prefix).await?;
+            *history
+                .labels
+                .get(&selection.label.unwrap_or_default())
+                .ok_or(Error::NotFound)?
+        }
+    };
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(load_revision(&app.store, &prefix, version).await?),
+    ))
+}
+
+async fn history<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Query(selection): Query<Selection>,
+) -> Result<Json<History>, Error> {
+    let caller = identity(&app, &headers, &Method::GET, true).await?;
+    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    Ok(Json(load_history(&app.store, &prefix).await?.1))
+}
+
+async fn revision<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Path(version): Path<u32>,
+    Query(selection): Query<Selection>,
+) -> Result<Json<Revision>, Error> {
+    let caller = identity(&app, &headers, &Method::GET, true).await?;
+    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    Ok(Json(load_revision(&app.store, &prefix, version).await?))
+}
+
+async fn save<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Query(selection): Query<Selection>,
+    Json(request): Json<SaveConfig>,
+) -> Result<(StatusCode, Json<Revision>), Error> {
+    let caller = identity(&app, &headers, &Method::POST, true).await?;
+    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    request.config.validate().map_err(Error::Invalid)?;
+    if request.message.trim().is_empty() || request.message.len() > 1024 {
+        return Err(Error::Invalid(
+            "version message must have 1–1024 bytes".into(),
+        ));
+    }
+    let (previous, mut history) = load_history(&app.store, &prefix).await?;
+    let version = history.versions.last().map_or(1, |info| info.version + 1);
+    if version > 1000 {
+        return Err(Error::Invalid(
+            "configuration has reached the version limit".into(),
+        ));
+    }
+    let info = RevisionInfo {
+        version,
+        author: caller.user_id.ok_or(Error::Forbidden)?,
+        created_at: Utc::now(),
+        message: request.message,
+    };
+    history.versions.push(info.clone());
+    let revision = Revision {
+        id: prefix.clone(),
+        agent: selection.agent,
+        info,
+        config: request.config,
+    };
+    let revision_key = format!("{prefix}/v{version}");
+    app.store
+        .commit(vec![
+            Change {
+                previous,
+                value: serde_json::to_value(history)?,
+            },
+            Change {
+                previous: Snapshot::empty(revision_key),
+                value: serde_json::to_value(&revision)?,
+            },
+        ])
+        .await?;
+    Ok((StatusCode::CREATED, Json(revision)))
+}
+
+async fn promote<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Query(selection): Query<Selection>,
+    Json(request): Json<Promotion>,
+) -> Result<Json<History>, Error> {
+    let caller = identity(&app, &headers, &Method::PUT, true).await?;
+    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    let (previous, mut history) = load_history(&app.store, &prefix).await?;
+    if !history
+        .versions
+        .iter()
+        .any(|info| info.version == request.version)
+    {
+        return Err(Error::NotFound);
+    }
+    history.labels.insert(request.label, request.version);
+    app.store
+        .commit(vec![Change {
+            previous,
+            value: serde_json::to_value(&history)?,
+        }])
+        .await?;
+    Ok(Json(history))
+}

@@ -4,6 +4,10 @@
  */
 
 type LensReadUnavailable = { content: { "application/json": { detail: string; code?: "storage_memory_limit" } } };
+type LensAgentConfigQuery = { query: { agent: string; team?: string } };
+type LensJson<T> = { content: { "application/json": T } };
+type LensAgentHistory = import("../../components/lens/agents/agentConfig").History;
+type LensAgentRevision = import("../../components/lens/agents/agentConfig").Revision;
 
 type LensSessionRead = { responses: {
     200: { content: { "application/json": { user_id: string; user_role: string; user_name?: string; agent_registration?: boolean; endpoint_evals?: boolean } } };
@@ -11,6 +15,25 @@ type LensSessionRead = { responses: {
 } };
 
 export interface paths {
+    "/lens/agents/config": {
+        get: { parameters: { query: LensAgentConfigQuery["query"] & { label?: "production" | "staging"; version?: number } }; responses: { 200: LensJson<LensAgentRevision> } };
+    };
+    "/lens/admin/agents/config": {
+        get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<LensAgentHistory> } };
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").SaveConfig>; responses: { 201: LensJson<LensAgentRevision> } };
+    };
+    "/lens/admin/agents/config/versions/{version}": {
+        get: { parameters: LensAgentConfigQuery & { path: { version: number } }; responses: { 200: LensJson<LensAgentRevision> } };
+    };
+    "/lens/admin/agents/config/labels": {
+        put: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").Promotion>; responses: { 200: LensJson<LensAgentHistory> } };
+    };
+    "/lens/admin/agents/config/detected": {
+        get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").Detected> } };
+    };
+    "/lens/admin/agents/config/improve": {
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").ImproveConfig>; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").Proposal> } };
+    };
     "/auth/session": { get: LensSessionRead };
     "/lens/auth/session": { get: LensSessionRead };
     "/lens/model-providers": {

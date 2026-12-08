@@ -1,0 +1,160 @@
+mod datasets {
+    pub mod support;
+}
+
+use datasets::support::{ADMIN, Database, GATEWAY, database};
+use jsonwebtoken::{EncodingKey, Header, encode};
+use lens_contract::agent_config::{History, Revision};
+use reqwest::{Client, StatusCode};
+use rstest::rstest;
+use serde_json::{Value, json};
+
+fn gateway_key(team: &str) -> String {
+    let now = chrono::Utc::now().timestamp();
+    encode(
+        &Header::default(),
+        &json!({
+            "iss": "litellm", "aud": "litellm-lens", "sub": "agent-runtime",
+            "iat": now, "exp": now + 60,
+            "identity": {"user_id": "agent-runtime", "team_id": team, "user_role": "team"}
+        }),
+        &EncodingKey::from_secret(GATEWAY.as_bytes()),
+    )
+    .unwrap()
+}
+
+fn draft(model: &str, template: &str) -> Value {
+    json!({
+        "config": {"model":model,"prompts":{"system":{"template":template,"variables":{"name":{"type":"str"}}}}},
+        "message": "Update greeting"
+    })
+}
+
+#[rstest]
+#[tokio::test]
+async fn versioning_is_immutable_and_runtime_is_team_scoped(#[future(awt)] database: Database) {
+    let server = database.serve(false).await;
+    let client = Client::new();
+    let admin = format!("{}/lens/admin/agents/config", server.url);
+    let runtime = format!("{}/lens/agents/config?agent=assistant%2Ftest", server.url);
+    let scoped = [("agent", "assistant/test"), ("team", "alpha")];
+    let v1 = client
+        .post(&admin)
+        .query(&scoped)
+        .bearer_auth(ADMIN)
+        .json(&draft("model-one", "Hello {{name}}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(v1.status(), StatusCode::CREATED);
+    let v1: Revision = v1.json().await.unwrap();
+    assert_eq!(v1.info.version, 1);
+    let beta = gateway_key("beta");
+    let alpha = gateway_key("alpha");
+    let unpublished = client
+        .get(&runtime)
+        .bearer_auth(&alpha)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unpublished.status(), StatusCode::NOT_FOUND);
+    let labels = format!("{admin}/labels");
+    let promoted = client
+        .put(&labels)
+        .query(&scoped)
+        .bearer_auth(ADMIN)
+        .json(&json!({"label":"production","version":1}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(promoted.status(), StatusCode::OK);
+    let v2 = client
+        .post(&admin)
+        .query(&scoped)
+        .bearer_auth(ADMIN)
+        .json(&draft("model-two", "Greetings {{name}}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(v2.status(), StatusCode::CREATED);
+    let production = client
+        .get(&runtime)
+        .bearer_auth(&alpha)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Revision>()
+        .await
+        .unwrap();
+    assert_eq!(production.config.model, "model-one");
+    let pinned = client
+        .get(&runtime)
+        .query(&[("version", 2)])
+        .bearer_auth(&alpha)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Revision>()
+        .await
+        .unwrap();
+    assert_eq!(pinned.config.model, "model-two");
+    assert_eq!(pinned.id, v1.id);
+    let other_team = client
+        .get(&runtime)
+        .query(&[("team", "alpha")])
+        .bearer_auth(beta)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other_team.status(), StatusCode::FORBIDDEN);
+    let forbidden_write = client
+        .post(&admin)
+        .query(&scoped)
+        .bearer_auth(alpha)
+        .json(&draft("model-three", "{{name}}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forbidden_write.status(), StatusCode::FORBIDDEN);
+    let history = client
+        .get(&admin)
+        .query(&scoped)
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<History>()
+        .await
+        .unwrap();
+    assert_eq!(history.versions.len(), 2);
+}
+
+#[rstest]
+#[case::unknown("Hello {{missing}}", "undeclared variable")]
+#[case::unused("Hello", "unused variable")]
+#[tokio::test]
+async fn rejects_invalid_templates(
+    #[future(awt)] database: Database,
+    #[case] template: &str,
+    #[case] expected: &str,
+) {
+    let server = database.serve(false).await;
+    let response = Client::new()
+        .post(format!(
+            "{}/lens/admin/agents/config?agent=assistant",
+            server.url
+        ))
+        .bearer_auth(ADMIN)
+        .json(&draft("model", template))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(response.text().await.unwrap().contains(expected));
+}

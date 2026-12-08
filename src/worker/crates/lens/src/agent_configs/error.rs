@@ -1,0 +1,52 @@
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use litellm_storage_clickhouse::Error as StorageError;
+use serde_json::json;
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum Error {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("You do not have access to this agent configuration")]
+    Forbidden,
+    #[error("Agent configuration version or label not found")]
+    NotFound,
+    #[error(transparent)]
+    Auth(#[from] lens_auth::Error),
+    #[error("Agent configuration storage failed")]
+    Storage(#[from] StorageError),
+    #[error("Agent configuration data is invalid")]
+    Data(#[from] serde_json::Error),
+    #[error(transparent)]
+    Traces(#[from] lens_server::tracing::TraceReadError),
+    #[error("The selected gateway model could not propose a valid configuration")]
+    Gateway(#[source] crate::error::OptimizationError),
+    #[error("No system prompt was detected in recent model calls for this agent and team")]
+    NoPrompt,
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            Self::Invalid(_) => StatusCode::BAD_REQUEST,
+            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::NoPrompt => StatusCode::NOT_FOUND,
+            Self::Auth(_) => StatusCode::UNAUTHORIZED,
+            Self::Storage(StorageError::StateConflict) => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({"detail": "Configuration changed; refresh and try again"})),
+                )
+                    .into_response();
+            }
+            Self::Storage(_) | Self::Data(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Traces(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Gateway(_) => StatusCode::BAD_GATEWAY,
+        };
+        (status, Json(json!({"detail": self.to_string()}))).into_response()
+    }
+}

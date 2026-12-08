@@ -34,6 +34,7 @@ import { OnboardingProvider, type Onboarding } from "./onboarding/OnboardingCont
 import { ALL_AGENTS, traceRefOf, useOpenTraceRouting } from "./traces/routing";
 import { useLensAgents } from "./agents/AgentScoped";
 import { AgentPicker } from "./agents/AgentPicker";
+import { AgentConfigView } from "./agents/AgentConfigView";
 import { AgentsView } from "./agents/AgentsView";
 import { ProfilesView } from "./profiles/ProfilesView";
 import { ReportsView } from "./reports/ReportsView";
@@ -138,6 +139,8 @@ function DeveloperContent({
   const {
     tab,
     defaultTab: entryTab,
+    agentView,
+    setAgentView,
     lensId,
     setLensId,
     demo,
@@ -317,6 +320,16 @@ function DeveloperContent({
                         <X aria-hidden className="size-4" />
                       </Button>
                     )}
+                    {!demo && canViewInvestigations && agents.agent && activeTab === "traces" && (
+                      <div role="group" aria-label="Agent view" className="flex gap-1">
+                        <Button size="sm" variant={agentView === "config" ? "ghost" : "secondary"} onClick={() => setAgentView(null)}>
+                          Traces
+                        </Button>
+                        <Button size="sm" variant={agentView === "config" ? "secondary" : "ghost"} onClick={() => setAgentView("config")}>
+                          Config
+                        </Button>
+                      </div>
+                    )}
                     {connectGitHub && agents.agent && (
                       <Button variant="outline" size="sm" onClick={() => connectGitHub(agents.agent!)}>
                         <Github aria-hidden className="size-4" />
@@ -366,7 +379,9 @@ function DeveloperContent({
                       />
                     </TabsContent>
                     <TabsContent value="traces" keepMounted className={PANEL}>
-                      <AgentTracesPage
+                      {!demo && canViewInvestigations && agents.agent && agentView === "config" ? (
+                        <AgentConfigView key={agents.agent} agent={agents.agent} accessToken={accessToken} readOnly={!isAdmin || readOnly} />
+                      ) : <AgentTracesPage
                         accessToken={accessToken}
                         isActive={activeTab === "traces"}
                         readOnly={readOnly}
@@ -382,7 +397,7 @@ function DeveloperContent({
                             : undefined
                         }
                         onConnectAgent={connectProject}
-                      />
+                      />}
                     </TabsContent>
                     {canViewAlerts && activeTab === "alerts" && (
                       <TabsContent value="alerts" className={PANEL}>

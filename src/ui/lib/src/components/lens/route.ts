@@ -183,6 +183,7 @@ const PROFILE_ROUTE_PARSERS = {
 };
 
 const SESSION_PARSERS = {
+  agent_view: parseAsStringLiteral(["config"]),
   ...LENS_PARSERS,
   ...OPEN_TRACE_PARSERS,
   ...RUN_FILTER_PARSERS,
@@ -212,6 +213,7 @@ const nulls = <K extends string>(keys: readonly K[]) =>
 const CLEARED_SESSION = nulls(Object.keys(SESSION_PARSERS).filter((key) => key !== "tab"));
 const CLEARED_RESULTS = nulls(Object.keys(RESULT_PARSERS));
 const CLEARED_AGENT_VIEW = {
+  agent_view: null,
   ...nulls(Object.keys(OPEN_TRACE_PARSERS)),
   ...nulls(Object.keys(RESULT_PARSERS)),
   ...nulls(Object.keys(DATASET_PARSERS)),
@@ -233,6 +235,8 @@ const CLEARED_AGENT_VIEW = {
 } as const;
 
 export interface LensRoute {
+  readonly agentView: "config" | null;
+  setAgentView(view: "config" | null): void;
   readonly tab: LensTab | null;
   readonly defaultTab: LensTab;
   readonly lensId: string | null;
@@ -251,7 +255,7 @@ const preserveInvestigationTab = (tab: LensTab | null, lens: string | null) =>
 /** Lens navigation lives in the URL, sample session included, so any view is a shareable link. */
 export function useLensRoute(): LensRoute {
   const [
-    { tab, lens, demo, setup, issue, report, report_view, dataset, eval: evaluation, eval_run, findings_view },
+    { tab, lens, demo, setup, issue, report, report_view, dataset, eval: evaluation, eval_run, findings_view, agent_view },
     setParams,
   ] = useQueryStates(SESSION_PARSERS, { history: "push" });
   const defaultTab: LensTab = lens
@@ -265,7 +269,11 @@ export function useLensRoute(): LensRoute {
           : report || report_view
             ? "reports"
             : "traces";
-  const setTab = useCallback((next: LensTab) => void setParams({ tab: next, findings_view: null }), [setParams]);
+  const setTab = useCallback((next: LensTab) => void setParams({ tab: next, findings_view: null, agent_view: null }), [setParams]);
+  const setAgentView = useCallback(
+    (view: "config" | null) => void setParams({ ...nulls(Object.keys(OPEN_TRACE_PARSERS)), agent_view: view, tab: "traces" }),
+    [setParams],
+  );
   const openAgent = useCallback(
     (agent: string, page: LensTab = "traces") => void setParams({ ...CLEARED_AGENT_VIEW, agent, tab: page }),
     [setParams],
@@ -286,6 +294,8 @@ export function useLensRoute(): LensRoute {
   );
   const setSetup = useCallback((next: boolean) => void setParams({ setup: next ? "lens" : null }), [setParams]);
   return {
+    agentView: agent_view,
+    setAgentView,
     tab: findings_view === "investigations" && (tab === "findings" || tab === null) ? "investigations" : tab,
     defaultTab,
     lensId: lens,
