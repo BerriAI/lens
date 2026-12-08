@@ -361,8 +361,14 @@ async fn trials_reusing_a_trace_keep_their_own_submitted_output(mut input: RunSc
 #[case::code_fence_without_a_language(format!("```\n{JUDGE_REPLY}\n```"))]
 #[case::surrounding_whitespace(format!("\n  {JUDGE_REPLY}\n"))]
 #[case::explanation_next_to_the_score(JUDGE_REPLY.to_owned())]
+#[case::extra_reply_field(JUDGE_REPLY.replacen('{', r#"{"confidence":0.9,"#, 1))]
+#[case::extra_must_field(JUDGE_REPLY.replacen(
+    r#"{"requirement":"Run the tests","#,
+    r#"{"confidence":0.9,"requirement":"Run the tests","#,
+    1,
+))]
 #[tokio::test]
-async fn judge_reply_is_scored_when_the_score_object_is_wrapped_or_explained(
+async fn judge_reply_preserves_required_fields_with_wrappers_or_extra_fields(
     input: RunScoreInput,
     spans: Vec<EvalSpan>,
     #[case] content: String,
@@ -391,7 +397,10 @@ async fn judge_reply_is_scored_when_the_score_object_is_wrapped_or_explained(
         })
         .await
         .unwrap();
-    assert_eq!(score.score, 0.75);
+    assert_eq!(
+        serde_json::to_value(score).unwrap(),
+        serde_json::from_str::<Value>(JUDGE_REPLY).unwrap()
+    );
 }
 
 #[rstest]

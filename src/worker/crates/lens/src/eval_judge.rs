@@ -1,5 +1,5 @@
 use lens_contract::{
-    eval::JudgeResult,
+    eval::{JudgeMust, JudgeResult},
     worker::{ModelRequest, ModelRequestPurpose},
 };
 use lens_evals::{Judge, JudgeError, JudgeRequest};
@@ -142,6 +142,19 @@ struct CompletionMessage {
 #[derive(Deserialize)]
 struct Score {
     score: f64,
+}
+
+#[derive(Deserialize)]
+struct JudgeReply {
+    score: f64,
+    rationale: String,
+    musts: Vec<JudgeMustReply>,
+}
+
+#[derive(Deserialize)]
+struct JudgeMustReply {
+    requirement: String,
+    passed: bool,
 }
 
 fn decode_reply<T: DeserializeOwned>(reply: &str) -> Option<T> {
@@ -298,17 +311,33 @@ impl Judge for RunJudge<'_> {
                     .content
             }
         };
-        let result: JudgeResult = decode_reply(&content).ok_or(Error::EvalJudgeResponse)?;
-        if !(0.0..=1.0).contains(&result.score)
-            || result.rationale.trim().is_empty()
-            || (result.musts.is_empty() && !case.expected.trim().is_empty())
-            || result
-                .musts
-                .iter()
-                .any(|must| must.requirement.trim().is_empty())
+        let JudgeReply {
+            score,
+            rationale,
+            musts,
+        } = decode_reply(&content).ok_or(Error::EvalJudgeResponse)?;
+        if !(0.0..=1.0).contains(&score)
+            || rationale.trim().is_empty()
+            || (musts.is_empty() && !case.expected.trim().is_empty())
+            || musts.iter().any(|must| must.requirement.trim().is_empty())
         {
             return Err(Error::EvalJudgeResponse.into());
         }
-        Ok(result)
+        Ok(JudgeResult {
+            score,
+            rationale,
+            musts: musts
+                .into_iter()
+                .map(
+                    |JudgeMustReply {
+                         requirement,
+                         passed,
+                     }| JudgeMust {
+                        requirement,
+                        passed,
+                    },
+                )
+                .collect(),
+        })
     }
 }
