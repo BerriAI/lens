@@ -27,7 +27,7 @@ pub struct Database {
 }
 impl Drop for Database {
     fn drop(&mut self) {
-        if self._container.is_some() {
+        if self._container.is_some() || std::env::var_os("BENCH_DATABASE").is_some() {
             return;
         }
         let config = self.state.storage.config.storage();
@@ -71,7 +71,8 @@ pub async fn database() -> Database {
             (Some(container), url)
         }
     };
-    let name = format!("lens_activity_test_{}", uuid::Uuid::new_v4().simple());
+    let name = std::env::var("BENCH_DATABASE")
+        .unwrap_or_else(|_| format!("lens_activity_test_{}", uuid::Uuid::new_v4().simple()));
     let config = Config::new(name.clone(), &url, 14).unwrap();
     let sessions = ClickHouseState::new(
         http_client().unwrap(),

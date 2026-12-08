@@ -2,6 +2,7 @@ mod activity {
     mod company;
     mod skills;
     pub mod support;
+    mod work_bench;
 }
 
 use activity::support::{ADMIN, Database, SECRET, database, delegated};
