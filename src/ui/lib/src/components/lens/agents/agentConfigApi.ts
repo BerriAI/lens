@@ -1,13 +1,14 @@
 import { apiClient } from "../../../lib/http/requests";
 import {
-  detectedSchema, historySchema, modelsSchema, proposalSchema, revisionSchema,
+  detectedSchema, historySchema, modelsSchema, proposalSchema, revisionSchema, teamsSchema,
   type ImproveConfig, type Promotion, type SaveConfig,
 } from "./agentConfig";
 
 export function agentConfigApi(agent: string, team: string, accessToken: string) {
   const path = "/lens/admin/agents/config";
-  const options = { accessToken, query: { agent, team: team || undefined } };
+  const options = { accessToken, query: { agent, team } };
   return {
+    teams: async () => teamsSchema.parse(await apiClient.get<unknown>(`${path}/teams`, options)),
     history: async () => historySchema.parse(await apiClient.get<unknown>(path, options)),
     revision: async (version: number) => revisionSchema.parse(await apiClient.get<unknown>(`${path}/versions/${version}`, options)),
     detect: async () => detectedSchema.parse(await apiClient.get<unknown>(`${path}/detected`, options)),

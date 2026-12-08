@@ -110,6 +110,14 @@ impl Proposal {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ProposalWithEvidence {
+    #[serde(flatten)]
+    pub proposal: Proposal,
+    pub recent_traces: usize,
+    pub recent_findings: usize,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 pub struct DetectedPrompt {
     pub config: Config,

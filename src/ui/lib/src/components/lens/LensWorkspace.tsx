@@ -35,6 +35,7 @@ import { ALL_AGENTS, traceRefOf, useOpenTraceRouting } from "./traces/routing";
 import { useLensAgents } from "./agents/AgentScoped";
 import { AgentPicker } from "./agents/AgentPicker";
 import { AgentConfigView } from "./agents/AgentConfigView";
+import { agentConfigLabel } from "./agents/agentConfig";
 import { AgentsView } from "./agents/AgentsView";
 import { ProfilesView } from "./profiles/ProfilesView";
 import { ReportsView } from "./reports/ReportsView";
@@ -326,7 +327,7 @@ function DeveloperContent({
                           Traces
                         </Button>
                         <Button size="sm" variant={agentView === "config" ? "secondary" : "ghost"} onClick={() => setAgentView("config")}>
-                          Config
+                          {agentConfigLabel}
                         </Button>
                       </div>
                     )}

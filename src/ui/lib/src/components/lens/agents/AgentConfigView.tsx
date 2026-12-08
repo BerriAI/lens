@@ -6,34 +6,25 @@ import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Textarea } from "../../ui/textarea";
 import { LensPageHeader } from "../ui/LensPageHeader";
-import { diffConfig, formatConfig, labels, readConfig, type Config, type Label, type Proposal } from "./agentConfig";
+import { agentConfigLabel, diffConfig, labels, type Config, type Label, type Proposal } from "./agentConfig";
 import { agentConfigApi } from "./agentConfigApi";
+import { AgentConfigFields, ModelOptions, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
+import { initialDraft, parseDraft, toDraft, type Draft } from "./agentConfigDraft";
 
 type ViewProps = { agent: string; accessToken: string; readOnly: boolean };
-type Draft = { model: string; params: string; prompts: string };
-const initial: Draft = {
-  model: "",
-  params: "{}",
-  prompts: formatConfig({ system: { template: "", variables: {} } }),
-};
-const toDraft = ({ model, params, prompts }: Config): Draft => ({
-  model,
-  params: formatConfig(Object.fromEntries(Object.entries(params).filter(([, value]) => value != null))),
-  prompts: formatConfig(prompts),
-});
-const parseDraft = (draft: Draft) => readConfig(draft.model, draft.params, draft.prompts);
-const selectClass = "h-8 rounded-md border bg-background px-2 text-sm";
-const labelClass = "flex min-w-0 flex-col gap-1 text-sm font-medium";
 
 export function AgentConfigDiff({ before, after }: { before: Config; after: Config }) {
   const changes = diffConfig(before, after);
   return changes.length ? (
     <div className="grid gap-2" aria-label="Configuration diff">
+      <div className="grid grid-cols-2 gap-2 px-2 text-xs font-medium text-muted-foreground"><span>Before</span><span>After</span></div>
       {changes.map(({ field, before, after }) => (
-        <div key={field} className="lens-panel min-w-0 space-y-1 p-2">
+        <div key={field} className="min-w-0 space-y-1 border-t p-2">
           <h4 className="break-all font-mono text-xs">{field}</h4>
-          {before !== undefined && <pre className="whitespace-pre-wrap break-words rounded bg-red-500/10 p-2 text-xs">− {before}</pre>}
-          {after !== undefined && <pre className="whitespace-pre-wrap break-words rounded bg-emerald-500/10 p-2 text-xs">+ {after}</pre>}
+          <div className="grid grid-cols-2 gap-2">
+            <pre className="min-w-0 whitespace-pre-wrap break-words rounded bg-destructive/10 p-2 text-xs">{before === undefined ? "Not set" : `− ${before}`}</pre>
+            <pre className="min-w-0 whitespace-pre-wrap break-words rounded bg-primary/10 p-2 text-xs">{after === undefined ? "Not set" : `+ ${after}`}</pre>
+          </div>
         </div>
       ))}
     </div>
@@ -41,23 +32,24 @@ export function AgentConfigDiff({ before, after }: { before: Config; after: Conf
 }
 
 export function AgentConfigView(props: ViewProps) {
-  const [teamInput, setTeamInput] = useState("");
-  const [team, setTeam] = useState("");
+  const [selectedTeam, setSelectedTeam] = useState<string>();
+  const teams = useQuery({ queryKey: ["agent-config-teams", props.agent, props.accessToken], queryFn: agentConfigApi(props.agent, "", props.accessToken).teams });
+  const choices = teams.data ?? [];
+  const team = selectedTeam !== undefined && choices.includes(selectedTeam) ? selectedTeam : choices[0];
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto" aria-label={`${props.agent} configuration`}>
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" aria-label={`${props.agent} configuration`}>
       <LensPageHeader
-        title={`${props.agent} · Config`}
+        title={`${agentConfigLabel} for ${props.agent}`}
         description="Iterate on your agent’s model, parameters, and prompts. Save an immutable version, then promote it when ready."
-        actions={
-          <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); setTeam(teamInput.trim()); }}>
-            <label className={labelClass}>Team ID
-              <Input value={teamInput} onChange={(event) => setTeamInput(event.target.value)} placeholder="Default namespace" />
-            </label>
-            <Button size="sm" variant="outline" type="submit">Load team</Button>
-          </form>
-        }
+        actions={choices.length > 1 ? <label className={labelClass}>Team
+          <select className={selectClass} value={team} onChange={(event) => setSelectedTeam(event.target.value)}>
+            {choices.map((choice) => <option key={choice} value={choice}>{choice || "No team"}</option>)}
+          </select>
+        </label> : team ? <span className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">{team}</span> : undefined}
       />
-      <ConfigWorkbench key={team} {...props} team={team} />
+      {teams.isPending && <p role="status" className="lens-page-body text-sm text-muted-foreground">Finding agent team…</p>}
+      {teams.error && <p role="alert" className="lens-page-body text-sm text-destructive">{teams.error.message}</p>}
+      {team !== undefined && <ConfigWorkbench key={team} {...props} team={team} />}
     </section>
   );
 }
@@ -70,9 +62,8 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
   const newest = versions.at(-1)?.version;
   const latest = useQuery({ queryKey: [...key, newest], queryFn: () => api.revision(newest!), enabled: newest !== undefined });
   const [edited, setEdited] = useState<Draft>();
-  const draft = edited ?? (latest.data ? toDraft(latest.data.config) : initial);
+  const draft = edited ?? (latest.data ? toDraft(latest.data.config) : initialDraft);
   const [message, setMessage] = useState("");
-  const [selection, setSelection] = useState<number>();
   const [label, setLabel] = useState<Label>("production");
   const [from, setFrom] = useState<number>();
   const [to, setTo] = useState<number>();
@@ -84,10 +75,9 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const models = useQuery({ queryKey: ["agent-config-models", accessToken], queryFn: api.models, enabled: aiOpen && !readOnly });
-  const version = selection ?? newest;
+  const models = useQuery({ queryKey: ["agent-config-models", accessToken], queryFn: api.models, enabled: !readOnly });
+  const modelNames = [...new Set(models.data?.map(({ model_group }) => model_group))];
   const activeLabel = history.data?.labels[label];
-  const promoting = version !== undefined && version !== activeLabel;
   const next = newest === undefined ? 1 : newest + 1;
   const loading = history.isPending || latest.isFetching;
 
@@ -104,13 +94,9 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
     }
   }
 
-  function setField(field: keyof Draft, value: string) {
-    setEdited({ ...draft, [field]: value });
-  }
-
   const versionOptions = versions.map(({ version }) => <option key={version} value={version}>v{version}</option>);
   return (
-    <div className="lens-page-body grid gap-4">
+    <div className="lens-page-body mx-auto grid w-full max-w-7xl gap-4">
       {loading && <p role="status">Loading configuration…</p>}
       {(error || history.error || latest.error || models.error) && (
         <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">
@@ -118,49 +104,36 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
         </p>
       )}
       {status && <p role="status" className="text-sm">{status}</p>}
-      <div className="lens-panel grid min-w-0 gap-3 p-4">
+      <div className="lens-panel grid min-w-0 gap-5 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Configuration editor</h3>
+          <div><h3 className="text-sm font-semibold">Configuration editor</h3><p className="text-xs text-muted-foreground">Draft changes do not affect deployed agents.</p></div>
           {!readOnly && <div className="flex flex-wrap gap-2">
             {newest === undefined && (
-              <Button size="sm" variant="outline" disabled={busy || loading || history.isError} onClick={() => void run(async () => {
+              <Button size="sm" variant="outline" className={actionClass} disabled={busy || loading || history.isError} onClick={() => void run(async () => {
                 const detected = await api.detect();
                 setEdited(toDraft(detected.config));
                 setMessage("Import system prompt from trace");
                 setStatus(`System prompt imported from trace ${detected.trace_id}. Save to create v1.`);
               })}>Import detected system prompt</Button>
             )}
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => setAiOpen(!aiOpen)}>Improve with AI</Button>
+            <Button size="sm" variant="outline" className={actionClass} aria-expanded={aiOpen} disabled={busy} onClick={() => setAiOpen(!aiOpen)}>Improve with AI</Button>
           </div>}
         </div>
-        <label className={labelClass}>Model
-          <Input value={draft.model} onChange={(event) => setField("model", event.target.value)} readOnly={readOnly || busy} />
-        </label>
-        <div className="grid gap-3 lg:grid-cols-2">
-          <label className={labelClass}>Parameters (JSON)
-            <Textarea className="min-h-40 font-mono text-xs" value={draft.params} onChange={(event) => setField("params", event.target.value)} readOnly={readOnly || busy} spellCheck={false} />
-            <span className="text-xs font-normal text-muted-foreground">temperature, max_tokens, top_p, tools</span>
-          </label>
-          <label className={labelClass}>Named prompts (JSON)
-            <Textarea className="min-h-40 font-mono text-xs" value={draft.prompts} onChange={(event) => setField("prompts", event.target.value)} readOnly={readOnly || busy} spellCheck={false} />
-            <span className="text-xs font-normal text-muted-foreground">Use {"{{name}}"} in templates. Declare variables as str, int, float, bool, or enum. Add output_schema for structured responses.</span>
-          </label>
-        </div>
+        <AgentConfigFields draft={draft} models={modelNames} disabled={readOnly || busy || loading} onChange={setEdited} />
         {!readOnly && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {
             const saved = await api.save({ config: parseDraft(draft), message });
             setEdited(undefined);
             setMessage("");
-            setSelection(saved.version);
             await history.refetch();
             setStatus(`Saved v${saved.version}. Labels are unchanged.`);
           });
         }}>
           <label className={`${labelClass} flex-1`}>Version message
-            <Input value={message} onChange={(event) => setMessage(event.target.value)} required maxLength={1024} />
+            <Input className={controlClass} value={message} onChange={(event) => setMessage(event.target.value)} required maxLength={1024} />
           </label>
-          <Button type="submit" size="sm" disabled={busy || loading || history.isError}>Save as v{next}</Button>
+          <Button type="submit" className="transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:opacity-80 disabled:opacity-60" disabled={busy || loading || history.isError}>Save as v{next}</Button>
         </form>}
       </div>
       {aiOpen && !readOnly && <form className="lens-panel grid gap-2 p-4" onSubmit={(event) => {
@@ -173,59 +146,68 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
         <h3 className="text-sm font-semibold">Improve with AI</h3>
         <label className={labelClass}>Gateway model
           <select className={selectClass} value={aiModel} onChange={(event) => setAiModel(event.target.value)} required>
-            <option value="">Choose a gateway model</option>
-            {models.data?.map(({ model_group }) => <option key={model_group}>{model_group}</option>)}
+            <ModelOptions model={aiModel} models={modelNames} />
           </select>
         </label>
         <label className={labelClass}>Instruction
-          <Textarea value={instruction} onChange={(event) => setInstruction(event.target.value)} required maxLength={4096} />
+          <Textarea className={controlClass} value={instruction} onChange={(event) => setInstruction(event.target.value)} required maxLength={4096} />
         </label>
-        <Button size="sm" className="justify-self-start" disabled={busy || models.isPending} type="submit">Generate proposal</Button>
+        <Button size="sm" className={`justify-self-start ${actionClass}`} disabled={busy || models.isPending} type="submit">Generate proposal</Button>
         {proposal && <>
           <h4 className="text-sm font-semibold">Proposed changes</h4>
-          <p className="text-sm">{proposal.result.rationale}</p>
+          <div className="rounded-lg border bg-muted/30 p-3">
+            <p className="text-xs font-medium text-muted-foreground">Based on {proposal.result.recent_traces} recent {proposal.result.recent_traces === 1 ? "trace" : "traces"}, {proposal.result.recent_findings} {proposal.result.recent_findings === 1 ? "finding" : "findings"}</p>
+            <p className="mt-1 text-sm">{proposal.result.rationale}</p>
+          </div>
           <AgentConfigDiff before={proposal.base} after={proposal.result.config} />
           <div className="flex gap-2">
-            <Button size="sm" type="button" disabled={busy} onClick={() => {
+            <Button size="sm" type="button" className={actionClass} disabled={busy} onClick={() => {
               setEdited(toDraft(proposal.result.config));
               setProposal(undefined);
               setAiOpen(false);
               setStatus("Proposal applied to the editor. Save a version to keep it.");
             }}>Accept into editor</Button>
-            <Button variant="outline" size="sm" type="button" onClick={() => setProposal(undefined)}>Discard</Button>
+            <Button variant="outline" size="sm" type="button" className={actionClass} onClick={() => setProposal(undefined)}>Discard</Button>
           </div>
         </>}
       </form>}
-      <div className="lens-panel grid min-w-0 gap-3 p-4">
-        <h3 className="text-sm font-semibold">Version history</h3>
-        <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-          {labels.map((label) => <span key={label}>{label}: {history.data?.labels[label] ? `v${history.data.labels[label]}` : "Not set"}</span>)}
+      <div className="lens-panel grid min-w-0 gap-3 p-4 sm:p-5">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div><h3 className="text-sm font-semibold">Version history</h3><p className="text-xs text-muted-foreground">Promote a saved version to change what agents use.</p></div>
+          {!readOnly && <label className={labelClass}>Environment
+            <select className={selectClass} value={label} onChange={(event) => {
+              const selected = labels.find((label) => label === event.target.value);
+              if (selected) setLabel(selected);
+            }}>{labels.map((label) => <option key={label}>{label}</option>)}</select>
+          </label>}
         </div>
         {versions.length === 0 ? <p className="text-sm text-muted-foreground">No versions yet.</p> : <>
-          <ol className="max-h-48 space-y-2 overflow-auto text-sm">
-            {[...versions].reverse().map((entry) => <li key={entry.version} className="flex flex-wrap gap-x-3">
-              <span className="font-mono">v{entry.version}</span>
-              <span>{entry.message}</span>
-              <span className="text-muted-foreground">{entry.author} · {new Date(entry.created_at).toLocaleString()}</span>
-            </li>)}
-          </ol>
-          {!readOnly && <div className="flex flex-wrap items-end gap-2">
-            <label className={labelClass}>Version to publish
-              <select className={selectClass} value={version} onChange={(event) => setSelection(Number(event.target.value))}>{versionOptions}</select>
-            </label>
-            <label className={labelClass}>Environment
-              <select className={selectClass} value={label} onChange={(event) => {
-                const selected = labels.find((label) => label === event.target.value);
-                if (selected) setLabel(selected);
-              }}>{labels.map((label) => <option key={label}>{label}</option>)}</select>
-            </label>
-            <Button size="sm" disabled={busy || !promoting} onClick={() => void run(async () => {
-              if (version === undefined) return;
-              await api.promote({ label, version });
-              await history.refetch();
-              setStatus(`${label} now resolves to v${version}.`);
-            })}>{activeLabel && version && version < activeLabel ? "Roll back" : "Promote"}</Button>
-          </div>}
+          <div className="overflow-x-auto rounded-md border">
+            <table className="w-full min-w-[600px] text-left text-sm">
+              <thead className="bg-muted/50 text-xs text-muted-foreground"><tr>
+                {["Version", "Message", "Author", "Time", "Labels", ...(readOnly ? [] : ["Action"])].map((column) => <th key={column} className="px-3 py-2 font-medium">{column}</th>)}
+              </tr></thead>
+              <tbody>{[...versions].reverse().map(({ version, message, author, created_at }) => {
+                const action = activeLabel !== undefined && version < activeLabel ? "Rollback" : "Promote";
+                return <tr key={version} className="border-t">
+                  <th scope="row" className="sticky left-0 bg-card px-3 py-2 font-medium tabular-nums">v{version}</th>
+                  <td className="px-3 py-2">{message}</td>
+                  <td className="px-3 py-2 text-xs text-muted-foreground">{author}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground"><time dateTime={created_at}>{new Date(created_at).toLocaleString()}</time></td>
+                  <td className="px-3 py-2"><div className="flex flex-wrap gap-1">
+                    {labels.filter((name) => history.data?.labels[name] === version).map((name) => <span key={name} className={`rounded-full px-2 py-0.5 text-xs font-medium ${name === "production" ? "bg-primary/10 text-primary" : "bg-muted text-foreground"}`}>{name}</span>)}
+                  </div></td>
+                  {!readOnly && <td className="px-3 py-2">
+                    <Button size="sm" variant="outline" className={actionClass} disabled={busy || version === activeLabel} aria-label={`${action} v${version} to ${label}`} onClick={() => void run(async () => {
+                      await api.promote({ label, version });
+                      await history.refetch();
+                      setStatus(`${label} now resolves to v${version}.`);
+                    })}>{version === activeLabel ? "Active" : action}</Button>
+                  </td>}
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
           <div className="flex flex-wrap items-end gap-2">
             <label className={labelClass}>Compare from
               <select className={selectClass} value={from ?? versions[0]?.version} onChange={(event) => setFrom(Number(event.target.value))}>{versionOptions}</select>
@@ -233,7 +215,7 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
             <label className={labelClass}>Compare to
               <select className={selectClass} value={to ?? newest} onChange={(event) => setTo(Number(event.target.value))}>{versionOptions}</select>
             </label>
-            <Button variant="outline" size="sm" disabled={busy || versions.length < 2} onClick={() => void run(async () => {
+            <Button variant="outline" size="sm" className={actionClass} disabled={busy || versions.length < 2} onClick={() => void run(async () => {
               if (newest === undefined) return;
               const [before, after] = await Promise.all([api.revision(from ?? versions[0].version), api.revision(to ?? newest)]);
               setDiff({ before: before.config, after: after.config });

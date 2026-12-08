@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const agentConfigLabel = "Config";
+
 const variable = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("str") }),
   z.strictObject({ type: z.literal("int") }),
@@ -38,8 +40,14 @@ export const historySchema = z.object({
   labels: z.object({ production: z.number().optional(), staging: z.number().optional() }),
 });
 export const detectedSchema = z.object({ trace_id: z.string(), config: configSchema });
-export const proposalSchema = z.object({ config: configSchema, rationale: z.string() });
+export const proposalSchema = z.object({
+  config: configSchema,
+  rationale: z.string(),
+  recent_traces: z.number().int().nonnegative(),
+  recent_findings: z.number().int().nonnegative(),
+});
 export const modelsSchema = z.object({ data: z.array(z.object({ model_group: z.string() })) });
+export const teamsSchema = z.array(z.string()).min(1);
 
 export const labels = ["staging", "production"] as const;
 export type Label = (typeof labels)[number];

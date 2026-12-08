@@ -11,7 +11,7 @@ use axum::{
 use chrono::Utc;
 use lens_auth::SessionRepository;
 use lens_contract::{
-    agent_config::{Config, DetectedPrompt, ImproveConfig, Params, Prompt, Proposal},
+    agent_config::{Config, DetectedPrompt, ImproveConfig, Params, Prompt, ProposalWithEvidence},
     execution::ExecutionId,
     investigations::Scope,
     worker::{ExecutionSource, Finding},
@@ -39,6 +39,16 @@ async fn recent<R>(
         user_id: String::new(),
         team_ids: vec![team],
     };
+    let traces = recent_with_scope(app, agent, scope.clone(), limit).await?;
+    Ok((scope, traces))
+}
+
+async fn recent_with_scope<R>(
+    app: &App<R>,
+    agent: String,
+    scope: ReadAccessParams,
+    limit: u32,
+) -> Result<Vec<TraceSummary>, Error> {
     let now = Utc::now().timestamp_millis();
     let page = app
         .traces
@@ -53,7 +63,36 @@ async fn recent<R>(
             limit,
         )
         .await?;
-    Ok((scope, page.data))
+    Ok(page.data)
+}
+
+pub(super) async fn teams<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Query(selection): Query<Selection>,
+) -> Result<Json<Vec<String>>, Error> {
+    let caller = identity(&app, &headers, &Method::GET, true).await?;
+    prefix(&caller, None, &selection.agent)?;
+    let scope = ReadAccessParams {
+        all_teams: true,
+        user_id: String::new(),
+        team_ids: Vec::new(),
+    };
+    let mut teams: BTreeSet<_> = recent_with_scope(&app, selection.agent, scope, 100)
+        .await?
+        .into_iter()
+        .map(|trace| trace.owner.map_or_else(String::new, |owner| owner.team_id))
+        .collect();
+    if teams.is_empty() {
+        teams.insert(namespace(&caller, None)?);
+    }
+    let preferred = caller.team_id.as_deref().unwrap_or_default();
+    let mut choices = Vec::new();
+    if let Some(team) = teams.take(preferred) {
+        choices.push(team);
+    }
+    choices.extend(teams);
+    Ok(Json(choices))
 }
 
 pub(super) async fn detect<R: SessionRepository>(
@@ -196,7 +235,7 @@ pub(super) async fn improve<R: SessionRepository>(
     headers: HeaderMap,
     Query(selection): Query<Selection>,
     Json(request): Json<ImproveConfig>,
-) -> Result<Json<Proposal>, Error> {
+) -> Result<Json<ProposalWithEvidence>, Error> {
     let caller = identity(&app, &headers, &Method::POST, true).await?;
     let team = namespace(&caller, selection.team.as_deref())?;
     prefix(&caller, Some(&team), &selection.agent)?;
@@ -223,11 +262,16 @@ pub(super) async fn improve<R: SessionRepository>(
         })
         .collect::<Vec<_>>();
     let payload = json!({"instruction": request.instruction, "config": request.config, "recent_traces": summaries, "recent_findings": findings});
-    app.optimizations
+    let proposal = app
+        .optimizations
         .propose_config(&request.model, &payload)
         .await
-        .map(Json)
-        .map_err(Error::Gateway)
+        .map_err(Error::Gateway)?;
+    Ok(Json(ProposalWithEvidence {
+        proposal,
+        recent_traces: summaries.len(),
+        recent_findings: findings.len(),
+    }))
 }
 
 #[cfg(test)]

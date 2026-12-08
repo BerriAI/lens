@@ -61,6 +61,7 @@ pub(crate) fn router<R: SessionRepository + 'static>(
             "/lens/admin/agents/config/detected",
             get(evidence::detect::<R>),
         )
+        .route("/lens/admin/agents/config/teams", get(evidence::teams::<R>))
         .route(
             "/lens/admin/agents/config/improve",
             post(evidence::improve::<R>),
