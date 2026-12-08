@@ -16,25 +16,31 @@
     WHERE s.Timestamp >= toDateTime({start:String},'UTC') AND s.Timestamp < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
       AND (empty({team:String}) OR s.TeamId={team:String})
       AND s.ObservationType='llm'
-), trace_calls AS (
-    SELECT ref, started, response_id, call_id,
-           max(model) AS model,
-           max(effort) AS effort, max(served_tier) AS served_tier, max(requested_tier) AS requested_tier
-    FROM span_calls GROUP BY ref, started, response_id, call_id
+), described_calls AS (
+    SELECT ref, response_id, max(effort) AS call_effort, max(served_tier) AS served, max(requested_tier) AS requested
+    FROM span_calls
+    WHERE notEmpty(response_id) AND (notEmpty(effort) OR notEmpty(served_tier) OR notEmpty(requested_tier))
+    GROUP BY ref, response_id
+), unbilled_calls AS (
+    SELECT ref, max(model) AS call_model, max(effort) AS call_effort,
+           max(served_tier) AS served, max(requested_tier) AS requested
+    FROM span_calls
+    WHERE started >= toDateTime({start:String},'UTC')
+      AND ref NOT IN (SELECT ref FROM work_bills WHERE notEmpty(ref))
+    GROUP BY ref, started, response_id, call_id
+    HAVING notEmpty(call_model)
 ), calls AS (
-    SELECT l.ref AS ref, toString(l.model) AS model, t.effort AS effort,
-           coalesce(nullIf(t.served_tier,''),
+    SELECT l.ref AS ref, toString(l.model) AS model, t.call_effort AS effort,
+           coalesce(nullIf(t.served,''),
                     nullIf(l.billed_tier,''),
-                    t.requested_tier) AS tier, l.weight AS weight
+                    t.requested) AS tier, l.weight AS weight
     FROM work_bills l
-    LEFT JOIN (SELECT * FROM trace_calls WHERE notEmpty(response_id)) t ON l.ref=t.ref AND l.response_id=t.response_id
+    LEFT JOIN described_calls t ON l.ref=t.ref AND l.response_id=t.response_id
     WHERE notEmpty(l.model)
     UNION ALL
-    SELECT t.ref, t.model, t.effort,
-           if(empty(t.served_tier), t.requested_tier, t.served_tier) AS tier, toUInt64(1) AS weight
-    FROM trace_calls t
-    LEFT ANTI JOIN (SELECT DISTINCT ref FROM work_bills WHERE notEmpty(ref)) l ON t.ref=l.ref
-    WHERE t.started >= toDateTime({start:String},'UTC') AND notEmpty(model)
+    SELECT ref, call_model AS model, call_effort AS effort,
+           if(empty(served), requested, served) AS tier, toUInt64(1) AS weight
+    FROM unbilled_calls
 ), variants AS (
     SELECT multiIf(notEmpty(w.Category), w.Category, empty(c.ref), 'Gateway only',
                    {modeled:UInt8}=1 AND toUnixTimestamp64Milli(w.AnalyzedAt)>0, 'Not classified',
