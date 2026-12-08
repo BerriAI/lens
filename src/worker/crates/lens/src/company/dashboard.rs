@@ -22,6 +22,9 @@ struct Facet {
     updated: i64,
     savings: f64,
     metadata_savings: f64,
+    #[serde(rename = "difficulty_sum")]
+    difficulty: f64,
+    rated: u64,
 }
 #[derive(Default, Deserialize, Serialize)]
 struct Metrics {
@@ -497,6 +500,8 @@ pub(super) async fn read(
                 savings = facet.savings;
                 metadata_savings = facet.metadata_savings;
                 totals = json!(facet.metrics);
+                totals["difficulty"] = json!(facet.difficulty);
+                totals["rated"] = json!(facet.rated);
             }
             "opportunities" => {
                 let teams: BTreeMap<_, _> = facet
@@ -523,6 +528,8 @@ pub(super) async fn read(
                 }
                 let mut metrics = json!(facet.metrics);
                 metrics["traces"] = json!(facet.traces);
+                metrics["difficulty"] = json!(facet.difficulty);
+                metrics["rated"] = json!(facet.rated);
                 groups
                     .entry(facet.dim)
                     .or_default()

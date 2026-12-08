@@ -485,7 +485,7 @@ export function CompanyWorkspace({
                             onTeam={chooseScope}
                             onWork={(w) => openMatches("work", w)}
                             onEdit={experience.can_manage ? () => setCategories(true) : undefined}
-                            onExport={route.demo ? () => setAutorouter(true) : undefined}
+                            onExport={route.demo || host.autorouters ? () => setAutorouter(true) : undefined}
                           />
                         )}
                         {active === "insights" && data && (
@@ -540,6 +540,8 @@ export function CompanyWorkspace({
                         }).sort((a, b) => b.average - a.average)}
                         scope={scope}
                         decisionModel={conf.model}
+                        team={scope.startsWith("team:") ? scope.slice(5) : scope.startsWith("user:") && data.user_teams?.[scope.slice(5)]?.length === 1 ? data.user_teams[scope.slice(5)][0] : undefined}
+                        gateway={route.demo ? undefined : host.autorouters}
                         close={() => setAutorouter(false)}
                       />
                     )}

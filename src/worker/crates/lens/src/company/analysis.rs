@@ -451,6 +451,7 @@ impl CompanyWorker {
             unread_category(!config.model.is_empty(), !evidence.is_empty()).to_owned();
         let mut routine = false;
         let mut offline = false;
+        let mut difficulty = 0.0;
         if !evidence.is_empty() {
             let analysis = self.models.analysis();
             let evaluation = self.models.evaluation();
@@ -464,7 +465,8 @@ impl CompanyWorker {
             let mut questions=BTreeMap::from([
                 ("work".into(), Question::Choice{instructions:"Which category best describes the work across this session? Choose Other if none fit.".into(),criteria:options}),
                 ("routine".into(),Question::Noul{instructions:"Is this a routine, bounded task where a cheaper model is worth testing?".into()}),
-                ("offline".into(),Question::Noul{instructions:"Can this entire request run asynchronously without blocking a person or another step?".into()})
+                ("offline".into(),Question::Noul{instructions:"Can this entire request run asynchronously without blocking a person or another step?".into()}),
+                ("difficulty".into(),difficulty_question())
             ]);
             for signal in &config.signals {
                 if let Rule::Decision {
@@ -502,6 +504,7 @@ impl CompanyWorker {
             let yes = |id: &str| answers[id]["noul"].as_f64().is_some_and(|p| p >= 0.9);
             routine = yes("routine");
             offline = yes("offline");
+            difficulty = difficulty_rating(&answers["difficulty"]).ok_or(Error::Unavailable)?;
             for s in &config.signals {
                 if let Rule::Decision {
                     threshold, answer, ..
@@ -522,9 +525,32 @@ impl CompanyWorker {
             chrono::DateTime::from_timestamp_millis(ms)
                 .map(|d| d.format("%Y-%m-%d %H:%M:%S%.3f").to_string())
         };
-        Ok(json!({"TraceRef":c.reference,"StartTs":date(c.started),"LastActivityMs":c.updated,"Revision":revision,"Category":category,"Scores":scores,"InputHints":hints,"Routine":routine,"Offline":offline,"AnalyzedAt":date(Utc::now().timestamp_millis())}).to_string())
+        Ok(json!({"TraceRef":c.reference,"StartTs":date(c.started),"LastActivityMs":c.updated,"Revision":revision,"Category":category,"Scores":scores,"InputHints":hints,"Routine":routine,"Offline":offline,"Difficulty":difficulty,"AnalyzedAt":date(Utc::now().timestamp_millis())}).to_string())
     }
 }
+const DIFFICULTY_LEVELS: [&str; 5] = [
+    "Trivial: any small model gets this right, such as a lookup, reformat, extraction or one mechanical step",
+    "Easy: a small model usually gets this right, one bounded task with a clear specification and a routine approach",
+    "Moderate: needs a capable general model, several dependent steps or sources with a known approach and some judgment",
+    "Hard: needs a strong model, open-ended diagnosis, design or analysis where the approach must be worked out and weaker models go wrong",
+    "Very hard: only the strongest reasoning models do this reliably, novel reasoning across many files, systems or sources with subtle correctness constraints",
+];
+
+fn difficulty_question() -> Question {
+    Question::Score {
+        instructions: "How hard is the work in this session for an AI model to do correctly? Rate the hardest part of the work itself, not how long the session ran, how many tools it called or how well it went.".into(),
+        levels: DIFFICULTY_LEVELS.map(String::from).to_vec(),
+    }
+}
+
+fn difficulty_rating(answer: &serde_json::Value) -> Option<f64> {
+    let top = (DIFFICULTY_LEVELS.len() - 1) as f64;
+    let score = answer["score"]
+        .as_f64()
+        .filter(|s| (0.0..=top).contains(s))?;
+    Some(score + 1.0)
+}
+
 pub(crate) fn decision_answer(
     value: &serde_json::Value,
     answer: &lens_contract::signals::SignalAnswer,
@@ -560,6 +586,19 @@ struct Hint {
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::lowest_level(json!({"type":"score","score":0.0}), Some(1.0))]
+    #[case::between_levels(json!({"type":"score","score":2.5}), Some(3.5))]
+    #[case::highest_level(json!({"type":"score","score":4.0}), Some(5.0))]
+    #[case::beyond_the_scale(json!({"type":"score","score":4.5}), None)]
+    #[case::unanswered(json!(null), None)]
+    fn rates_difficulty_from_one_to_the_number_of_levels(
+        #[case] answer: serde_json::Value,
+        #[case] rating: Option<f64>,
+    ) {
+        assert_eq!(difficulty_rating(&answer), rating);
+    }
 
     #[rstest]
     #[case::same_successes(1, &[("a", 10), ("b", 20)], true)]

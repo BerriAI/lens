@@ -35,8 +35,9 @@ export interface RouteRow {
   output: number;
   cached: number;
 }
-// Dollars per million tokens as [input, output, cached input], from LiteLLM's model cost map. The live export reads them from the gateway.
-const prices: Record<string, [number, number, number]> = {
+export type ModelPrice = { input: number; output: number; cached: number };
+// Dollars per million tokens as [input, output, cached input] for the demo workspace. A live export reads prices from the gateway.
+const demoPrices: Record<string, [number, number, number]> = {
   "anthropic/claude-haiku-latest": [0.1, 0.5, 0.01],
   "anthropic/claude-sonnet-latest": [2, 10, 0.1],
   "anthropic/claude-opus-latest": [4, 20, 0.2],
@@ -49,22 +50,37 @@ const prices: Record<string, [number, number, number]> = {
   "gemini/gemini-flash-latest": [0.75, 3.75, 0.075],
   "gemini/gemini-pro-latest": [2, 12, 0.2],
 };
-// Share of the rows' actual spend saved had each work type run on its routed model; null without spend.
-export function expectedSavings(rows: RouteRow[], model: (row: RouteRow) => string) {
+export const demoModels: ReadonlyMap<string, ModelPrice> = new Map(
+  Object.entries(demoPrices).map(([model, [input, output, cached]]) => [model, { input: input / 1e6, output: output / 1e6, cached: cached / 1e6 }]),
+);
+// The model group this gateway serves a family alias under: the alias itself, or its name without the provider prefix.
+export const servedModel = (alias: string, served: ReadonlyMap<string, unknown>) =>
+  [alias, alias.slice(alias.indexOf("/") + 1)].find((name) => served.has(name));
+// Share of the rows' actual spend saved had each work type run on its routed model; null without spend or a price for every routed model.
+export function expectedSavings(rows: RouteRow[], model: (row: RouteRow) => string | undefined, prices: ReadonlyMap<string, ModelPrice | null>) {
   const spend = rows.reduce((sum, row) => sum + row.spend, 0);
-  const routed = rows.reduce((sum, row) => {
-    const [input, output, cached] = prices[model(row)];
-    return sum + ((row.input - row.cached) * input + row.output * output + row.cached * cached) / 1e6;
-  }, 0);
-  return spend > 0 ? 1 - routed / spend : null;
+  const costs = rows.map((row) => {
+    const price = prices.get(model(row) ?? "");
+    return price ? (row.input - row.cached) * price.input + row.output * price.output + row.cached * price.cached : null;
+  });
+  if (spend <= 0 || costs.some((routed) => routed === null)) return null;
+  return 1 - costs.reduce<number>((sum, routed) => sum + (routed ?? 0), 0) / spend;
 }
 const tierName = (work: string) => work.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+const weightedAverage = (rows: RouteRow[]) =>
+  rows.reduce((sum, row) => sum + row.average * row.sessions, 0) / Math.max(1, rows.reduce((sum, row) => sum + row.sessions, 0));
+// Work types that get their own option when the gateway allows `limit` of them: the most used ones. The rest route as "other".
+export const routedRows = (rows: RouteRow[], limit?: number) =>
+  limit === undefined || rows.length <= limit ? rows : [...rows].sort((a, b) => b.sessions - a.sessions).slice(0, limit);
 
-export function autorouterModel(name: string, rows: RouteRow[], family: string, overrides: Record<string, string>, decisionModel: string, scope: string) {
-  const models = families[family].models;
-  const pick = (row: RouteRow) => overrides[row.work] ?? models[difficultyTier(row.average)];
-  const weighted = rows.reduce((sum, row) => sum + row.average * row.sessions, 0) / Math.max(1, rows.reduce((sum, row) => sum + row.sessions, 0));
-  const fallback = models[difficultyTier(weighted)];
+export function autorouterModel({ name, rows, pick, decisionModel, team }: {
+  name: string;
+  rows: RouteRow[];
+  pick: (average: number, work?: string) => string;
+  decisionModel: string;
+  team?: string;
+}) {
+  const fallback = pick(weightedAverage(rows));
   return {
     model_name: name,
     litellm_params: {
@@ -82,10 +98,10 @@ export function autorouterModel(name: string, rows: RouteRow[], family: string, 
           })),
           { name: "other", description: "Work that fits none of the listed types." },
         ],
-        tiers: { ...Object.fromEntries(rows.map((row) => [tierName(row.work), pick(row)])), other: fallback },
+        tiers: { ...Object.fromEntries(rows.map((row) => [tierName(row.work), pick(row.average, row.work)])), other: fallback },
         fallback_tier: "other",
       },
     },
-    model_info: scope.startsWith("team:") ? { team_id: scope.slice(5) } : {},
+    model_info: team ? { team_id: team } : {},
   };
 }
