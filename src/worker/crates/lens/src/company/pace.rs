@@ -25,6 +25,7 @@ pub(super) enum Turn {
 pub(super) struct Pace {
     parallel: usize,
     sent: VecDeque<(Instant, f64)>,
+    answered: bool,
     budget: Option<f64>,
     ceiling: Option<f64>,
     adjusted: Option<Instant>,
@@ -37,6 +38,7 @@ impl Default for Pace {
         Self {
             parallel: 1,
             sent: VecDeque::new(),
+            answered: false,
             budget: None,
             ceiling: None,
             adjusted: None,
@@ -124,6 +126,7 @@ impl Pace {
 
     pub(super) fn answered(&mut self, now: Instant, headroom: Option<Headroom>) {
         self.parallel = (self.parallel + 1).min(MEASURED_PARALLEL);
+        self.answered = true;
         let Some(headroom) = headroom else {
             self.unmeasured();
             return;
@@ -165,16 +168,19 @@ impl Pace {
         self.parallel = 1;
     }
 
-    pub(super) fn limited(&mut self, now: Instant) -> Option<f64> {
+    pub(super) fn limited(&mut self, now: Instant, repeated: bool) -> Option<f64> {
         self.parallel = 1;
         self.unmeasured();
+        if !std::mem::take(&mut self.answered) {
+            return None;
+        }
         let own = self.recent(now).0;
-        let exceeded = if own >= MATERIAL_PER_MINUTE {
-            Some(own)
-        } else {
-            self.ceiling
-        };
-        exceeded.map(|rate| (rate * RESERVE).max(MINUTE.as_secs_f64() / PROBE.as_secs_f64()))
+        let observed = (repeated || own >= MATERIAL_PER_MINUTE).then_some(own);
+        [observed, self.ceiling]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min)
+            .map(|rate| (rate * RESERVE).max(MINUTE.as_secs_f64() / PROBE.as_secs_f64()))
     }
 }
 
@@ -297,7 +303,7 @@ mod tests {
             pace.answered(now, None);
         }
         let now = start + Duration::from_secs(40);
-        let ceiling = pace.limited(now);
+        let ceiling = pace.limited(now, false);
         assert_eq!(ceiling, Some(20.0));
         assert_eq!(pace.turn(now, 1), Turn::Busy);
         pace.bound(ceiling);
@@ -312,22 +318,75 @@ mod tests {
     }
 
     #[rstest]
-    #[case::a_few_requests_teach_nothing(3, None, None)]
-    #[case::a_few_requests_under_a_ceiling_halve_it(3, Some(40.0), Some(20.0))]
-    #[case::a_ceiling_never_drops_below_the_probe_rate(3, Some(8.0), Some(6.0))]
-    #[case::a_material_rate_replaces_the_ceiling(50, Some(400.0), Some(25.0))]
+    #[case::a_few_requests_teach_nothing(3, None, false, None)]
+    #[case::a_few_requests_under_a_ceiling_halve_it(3, Some(40.0), false, Some(20.0))]
+    #[case::a_ceiling_never_drops_below_the_probe_rate(3, Some(8.0), false, Some(6.0))]
+    #[case::a_material_rate_replaces_the_ceiling(50, Some(400.0), false, Some(25.0))]
+    #[case::a_material_rate_above_the_ceiling_still_lowers_it(50, Some(40.0), false, Some(20.0))]
+    #[case::a_second_rate_limit_teaches_from_a_low_rate(20, None, true, Some(10.0))]
+    #[case::a_second_rate_limit_ignores_a_ceiling_far_above_the_rate(
+        20,
+        Some(4000.0),
+        true,
+        Some(10.0)
+    )]
     fn a_rate_limit_lowers_the_ceiling_only_when_this_worker_mattered(
         #[case] requests: u64,
         #[case] ceiling: Option<f64>,
+        #[case] repeated: bool,
         #[case] expected: Option<f64>,
     ) {
         let mut pace = Pace::default();
         pace.bound(ceiling);
         let start = Instant::now();
         for n in 0..requests {
-            pace.sent(start + Duration::from_millis(n * 100), 0.0);
+            let now = start + Duration::from_millis(n * 100);
+            pace.sent(now, 0.0);
+            pace.answered(now, None);
         }
-        assert_eq!(pace.limited(start + Duration::from_secs(10)), expected);
+        assert_eq!(
+            pace.limited(start + Duration::from_secs(10), repeated),
+            expected
+        );
+    }
+
+    #[rstest]
+    fn a_retry_rejected_before_any_answer_teaches_nothing() {
+        let mut pace = Pace::default();
+        let start = Instant::now();
+        for n in 0..40 {
+            let now = start + Duration::from_secs(n);
+            pace.sent(now, 0.0);
+            pace.answered(now, None);
+        }
+        let limited = start + Duration::from_secs(40);
+        assert_eq!(pace.limited(limited, false), Some(20.0));
+        pace.bound(Some(20.0));
+        let retried = limited + MINUTE;
+        pace.sent(retried, 0.0);
+        assert_eq!(pace.limited(retried, true), None);
+        let recovered = retried + MINUTE;
+        pace.sent(recovered, 0.0);
+        pace.answered(recovered, None);
+        assert_eq!(pace.limited(recovered, true), Some(6.0));
+    }
+
+    #[rstest]
+    fn after_a_rate_limit_one_request_goes_out_until_its_answer_measures_the_quota_again() {
+        let mut pace = Pace::default();
+        let start = Instant::now();
+        for n in 0..5 {
+            let now = start + Duration::from_secs(n);
+            pace.sent(now, 0.0);
+            pace.answered(now, quota(100, 60));
+        }
+        assert_eq!(pace.limited(start + Duration::from_secs(5), false), None);
+        let resumed = start + Duration::from_secs(35);
+        assert_eq!(pace.turn(resumed, 0), Turn::Send);
+        pace.sent(resumed, 0.0);
+        assert_eq!(pace.turn(resumed, 1), Turn::Busy);
+        pace.answered(resumed, quota(100, 50));
+        assert_eq!(pace.turn(resumed, 0), Turn::Wait(PROBE));
     }
 
     #[rstest]
@@ -350,7 +409,7 @@ mod tests {
             pace.sent(now, 0.0);
             pace.answered(now, quota(1500, 1400));
         }
-        let ceiling = pace.limited(start + Duration::from_secs(40));
+        let ceiling = pace.limited(start + Duration::from_secs(40), false);
         assert_eq!(ceiling, Some(20.0));
         pace.bound(ceiling);
         let resumed = start + Duration::from_secs(100);

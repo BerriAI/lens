@@ -1103,6 +1103,86 @@ async fn a_rate_limit_at_a_material_rate_halves_the_pace_after_the_pause(
 
 #[rstest]
 #[tokio::test]
+async fn a_second_rate_limit_at_a_low_rate_teaches_a_ceiling(#[future(awt)] database: Database) {
+    use std::sync::{Arc, Mutex};
+
+    let seen = Arc::new(Mutex::new((0, None::<std::time::Instant>, 0)));
+    let observed = seen.clone();
+    let (_provider, models) = judge(move |_: &wiremock::Request| {
+        let mut seen = observed.lock().unwrap();
+        let now = std::time::Instant::now();
+        seen.0 += 1;
+        let limited = match seen.1 {
+            None => seen.0 == 2,
+            Some(first) if now.duration_since(first) >= Duration::from_millis(900) => {
+                seen.2 += 1;
+                seen.2 == 2
+            }
+            Some(_) => false,
+        };
+        if limited {
+            seen.1.get_or_insert(now);
+            wiremock::ResponseTemplate::new(429).insert_header("retry-after", "1")
+        } else {
+            debugging()
+        }
+    })
+    .await;
+    let at = (chrono::Utc::now() - chrono::Duration::hours(2))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let spans: Vec<_> = (1..=8)
+        .map(|n| {
+            span(
+                &format!("{n:032x}"),
+                "owner",
+                &at,
+                0,
+                json!({"Input":"Inspect the failing tests"}),
+            )
+        })
+        .collect();
+    insert(&database, "otel_traces", &spans).await;
+    judged_workspace(&database).await;
+
+    let worker = tokio::spawn(
+        company::CompanyWorker {
+            wake: Default::default(),
+            models,
+            state: database.state.clone(),
+            store: database.sessions.clone(),
+        }
+        .serve(),
+    );
+    let key = format!("company/model-pause/{:x}", Sha256::digest(b"judge"));
+    let limited = |taught: bool| {
+        let (database, key) = (&database, &key);
+        async move {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                loop {
+                    let pause = database.sessions.read(key).await.unwrap().value;
+                    if pause["limited_at"].is_string() && pause["ceiling"].is_null() != taught {
+                        break pause;
+                    }
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    limited(false).await;
+    let pause = limited(true).await;
+    worker.abort();
+
+    assert_eq!(
+        pause["ceiling"]["per_minute"], 6.0,
+        "half of the few requests sent, held at one request every ten seconds"
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     #[future(awt)] database: Database,
 ) {

@@ -86,7 +86,7 @@ const WRITE_EVERY: Duration = Duration::from_secs(1);
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 const STORAGE_REST: Duration = Duration::from_secs(30);
 const UNREADABLE_IN_A_ROW: usize = 2;
-const CEILING_DOUBLES_AFTER_MINUTES: i64 = 30;
+const QUIET_MINUTES: i64 = 30;
 const LEASE: &str = "company/worker";
 const LEASE_MS: i64 = 300_000;
 const MAX_TRACKED_FAILURES: usize = 10_000;
@@ -170,7 +170,7 @@ struct Ceiling {
 
 impl Ceiling {
     fn allowed(&self, now: DateTime<Utc>) -> f64 {
-        let quiet = (now - self.since).num_minutes().max(0) / CEILING_DOUBLES_AFTER_MINUTES;
+        let quiet = (now - self.since).num_minutes().max(0) / QUIET_MINUTES;
         self.per_minute * 2f64.powi(quiet.min(20) as i32)
     }
 }
@@ -182,17 +182,25 @@ struct ModelPause {
     reason: Option<PauseReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ceiling: Option<Ceiling>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limited_at: Option<DateTime<Utc>>,
 }
 
 impl ModelPause {
     fn cleared(&self) -> serde_json::Value {
-        match self.ceiling {
-            Some(ceiling) => json!(Self {
-                ceiling: Some(ceiling),
-                ..Default::default()
-            }),
-            None => serde_json::Value::Null,
+        if self.ceiling.is_none() && self.limited_at.is_none() {
+            return serde_json::Value::Null;
         }
+        json!(Self {
+            ceiling: self.ceiling,
+            limited_at: self.limited_at,
+            ..Default::default()
+        })
+    }
+
+    fn limited_recently(&self, now: DateTime<Utc>) -> bool {
+        self.limited_at
+            .is_some_and(|at| (now - at).num_minutes() < QUIET_MINUTES)
     }
 }
 
@@ -604,18 +612,21 @@ impl CompanyWorker {
                 let now = Utc::now();
                 let next = state.cooldown.defer(now, retry_after);
                 let retry_at = next.retry_at.ok_or(Error::Unavailable)?;
-                let ceiling = match reason {
-                    PauseReason::RateLimited => progress
-                        .pace
-                        .limited(Instant::now())
-                        .map(|per_minute| Ceiling {
-                            per_minute,
-                            since: now,
-                        })
-                        .or(state.ceiling),
+                let (ceiling, limited_at) = match reason {
+                    PauseReason::RateLimited => (
+                        progress
+                            .pace
+                            .limited(Instant::now(), state.limited_recently(now))
+                            .map(|per_minute| Ceiling {
+                                per_minute,
+                                since: now,
+                            })
+                            .or(state.ceiling),
+                        Some(now),
+                    ),
                     PauseReason::Unavailable => {
                         progress.pace.rest();
-                        state.ceiling
+                        (state.ceiling, state.limited_at)
                     }
                 };
                 self.store
@@ -626,6 +637,7 @@ impl CompanyWorker {
                                 cooldown: next,
                                 reason: Some(reason),
                                 ceiling,
+                                limited_at,
                             }),
                         },
                         Change {
@@ -1020,21 +1032,43 @@ mod tests {
     }
 
     #[rstest]
-    fn clearing_a_pause_keeps_the_learned_ceiling() {
-        let ceiling = Ceiling {
+    #[case::a_learned_ceiling(true)]
+    #[case::only_the_time_of_the_rate_limit(false)]
+    fn clearing_a_pause_keeps_what_the_rate_limit_taught(#[case] learned: bool) {
+        let now = Utc::now();
+        let ceiling = learned.then_some(Ceiling {
             per_minute: 12.5,
-            since: Utc::now(),
-        };
+            since: now,
+        });
         let paused = ModelPause {
-            cooldown: Cooldown::default().defer(Utc::now(), Some(5)),
+            cooldown: Cooldown::default().defer(now, Some(5)),
             reason: Some(PauseReason::RateLimited),
-            ceiling: Some(ceiling),
+            ceiling,
+            limited_at: Some(now),
         };
         let cleared: ModelPause = serde_json::from_value(paused.cleared()).unwrap();
-        assert_eq!(cleared.ceiling, Some(ceiling));
+        assert_eq!(cleared.ceiling, ceiling);
+        assert_eq!(cleared.limited_at, Some(now));
         assert_eq!(cleared.cooldown, Cooldown::default());
         assert!(cleared.reason.is_none());
         assert!(ModelPause::default().cleared().is_null());
+    }
+
+    #[rstest]
+    #[case::never_limited(None, false)]
+    #[case::limited_a_minute_ago(Some(1), true)]
+    #[case::limited_inside_the_quiet_period(Some(29), true)]
+    #[case::limited_a_quiet_period_ago(Some(30), false)]
+    fn a_rate_limit_is_repeated_only_inside_the_quiet_period(
+        #[case] minutes_ago: Option<i64>,
+        #[case] expected: bool,
+    ) {
+        let now = Utc::now();
+        let pause = ModelPause {
+            limited_at: minutes_ago.map(|minutes| now - chrono::Duration::minutes(minutes)),
+            ..Default::default()
+        };
+        assert_eq!(pause.limited_recently(now), expected);
     }
 
     #[rstest]
