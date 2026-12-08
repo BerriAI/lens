@@ -3,6 +3,11 @@ import { traceFramework } from "./TraceFramework";
 
 describe("traceFramework", () => {
   it.each([
+    [["claude-code"], "Claude Code", "claude-code"],
+    [["openai-codex"], "Codex", "codex"],
+    [["cursor"], "Cursor", "cursor"],
+    [["opencode"], "OpenCode", "opencode"],
+    [["gemini-cli"], "Gemini CLI", "gemini-cli"],
     [["claude-agent-sdk", "claude-code"], "Claude Agent SDK", "anthropic"],
     [["deepagents", "langchain_chat_model", "langchain_create_agent"], "Deep Agents", "langchain"],
     [["langchain_chat_model", "langgraph"], "LangGraph", "langgraph"],

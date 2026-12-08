@@ -1,11 +1,15 @@
 import anthropicLogo from "../../../../../public/assets/logos/anthropic.svg";
+import claudeCodeLogo from "../../../../../public/assets/logos/claude-code.svg";
+import codexLogo from "../../../../../public/assets/logos/codex.svg";
 import crewaiLogo from "../../../../../public/assets/logos/crewai-color.svg";
 import cursorLogo from "../../../../../public/assets/logos/cursor.svg";
 import copilotLogo from "../../../../../public/assets/logos/github_copilot.svg";
+import geminiCliLogo from "../../../../../public/assets/logos/gemini-cli.svg";
 import googleAdkLogo from "../../../../../public/assets/logos/google-adk.png";
 import langchainLogo from "../../../../../public/assets/logos/langchain.svg";
 import langgraphLogo from "../../../../../public/assets/logos/langgraph-color.svg";
 import llamaIndexLogo from "../../../../../public/assets/logos/llamaindex-color.svg";
+import openCodeLogo from "../../../../../public/assets/logos/opencode.svg";
 import openaiLogo from "../../../../../public/assets/logos/openai_small.svg";
 import openaiAgentsLogo from "../../../../../public/assets/logos/openai-agents.svg";
 import pydanticAiLogo from "../../../../../public/assets/logos/pydantic-ai-color.svg";
@@ -20,6 +24,7 @@ export interface TraceFramework {
   readonly id: string;
   readonly label: string;
   readonly logo: string;
+  readonly codingTool?: true;
 }
 
 /**
@@ -29,10 +34,12 @@ export interface TraceFramework {
  */
 const FRAMEWORKS: readonly TraceFramework[] = [
   { id: "claude-agent-sdk", label: "Claude Agent SDK", logo: anthropicLogo.src },
-  { id: "claude-code", label: "Claude Code", logo: anthropicLogo.src },
-  { id: "openai-codex", label: "Codex", logo: openaiLogo.src },
-  { id: "cursor", label: "Cursor", logo: cursorLogo.src },
-  { id: "copilot", label: "GitHub Copilot", logo: copilotLogo.src },
+  { id: "claude-code", label: "Claude Code", logo: claudeCodeLogo.src, codingTool: true },
+  { id: "openai-codex", label: "Codex", logo: codexLogo.src, codingTool: true },
+  { id: "cursor", label: "Cursor", logo: cursorLogo.src, codingTool: true },
+  { id: "opencode", label: "OpenCode", logo: openCodeLogo.src, codingTool: true },
+  { id: "gemini-cli", label: "Gemini CLI", logo: geminiCliLogo.src, codingTool: true },
+  { id: "copilot", label: "GitHub Copilot", logo: copilotLogo.src, codingTool: true },
   { id: "deepagents", label: "Deep Agents", logo: langchainLogo.src },
   { id: "langgraph", label: "LangGraph", logo: langgraphLogo.src },
   { id: "langchain", label: "LangChain", logo: langchainLogo.src },
@@ -54,7 +61,7 @@ export const traceFramework = (summary: Pick<TraceSummary, "frameworks">): Trace
 export function FrameworkLogo({ framework, className }: { framework: TraceFramework; className?: string }) {
   return (
     <span aria-hidden className="contents">
-      <Logo src={framework.logo} label={framework.label} className={cn("size-3.5 shrink-0", className)} />
+      <Logo src={framework.logo} label={framework.label} className={cn("size-3.5 shrink-0 object-contain", className)} />
     </span>
   );
 }

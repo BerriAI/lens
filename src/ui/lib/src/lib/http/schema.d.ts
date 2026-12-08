@@ -48732,6 +48732,17 @@ export interface components {
              */
             trace_ref: string;
         };
+        TraceOutcome: {
+            kind: "pr";
+            url: string;
+            number: number;
+            repo: string;
+            state?: "open" | "draft" | "closed" | "merged";
+        };
+        TraceTaskType: {
+            kind: "implementation" | "documentation" | "testing" | "code_review" | "investigation" | "planning";
+            count: number;
+        };
         /** TraceSummary */
         TraceSummary: {
             owner?: import("./traces").TraceOwner | null;
@@ -48764,6 +48775,8 @@ export interface components {
              * @default
              */
             output_preview?: string;
+            outcomes?: components["schemas"]["TraceOutcome"][];
+            task_types?: components["schemas"]["TraceTaskType"][];
             /** Models */
             models: string[];
             /** Name */
