@@ -65,10 +65,15 @@ const lastUrl = (onUrlUpdate: ReturnType<typeof vi.fn>) =>
 const ROLLING_DAY = { hours: 24, anchorMs: null };
 const PINNED_DAY = { hours: 24, anchorMs: Date.parse("2026-10-01T00:00Z") };
 
-const renderSection = (canViewFindings = true) =>
-  renderWithProviders(
+const columnPreferences = "litellm_table_columns_lens-traces";
+afterEach(() => localStorage.removeItem(columnPreferences));
+
+const renderSection = (canViewFindings = true) => {
+  localStorage.setItem(columnPreferences, JSON.stringify({ findings: true, feedback: true }));
+  return renderWithProviders(
     <AgentTracesSection accessToken="sk-test" isActive range={ROLLING_DAY} canViewFindings={canViewFindings} />,
   );
+};
 
 // A UTC-pinned day around the fixture runs (2026-09-30 ~06:43 UTC), so they land in the same bucket in any timezone.
 const renderWindowed = (timeControls?: RelativeRangeState) =>
@@ -549,7 +554,7 @@ describe("AgentTracesSection", () => {
     expect(screen.queryByRole("columnheader", { name: "Failed" })).not.toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Cost" })).toBeInTheDocument();
     const costColumn = screen.getAllByRole("columnheader").findIndex((header) => header.textContent === "Cost");
-    expect(within(failed).getAllByRole("cell")[costColumn]).toHaveTextContent("—");
+    expect(within(failed).getAllByRole("cell")[costColumn]).toHaveTextContent(/^-$/);
   });
 
   it("shows and filters step errors even when the overall run did not fail", async () => {
@@ -726,7 +731,7 @@ describe("AgentTracesSection", () => {
     renderSection();
     await screen.findAllByTestId("agent-trace-row");
 
-    expect(screen.getByRole("columnheader", { name: "Agent" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Agent / model" })).toBeInTheDocument();
     await user.type(screen.getByRole("combobox", { name: "Search runs" }), "agent:");
     const suggestions = screen.getByRole("listbox", {
       name: "Search suggestions",
@@ -752,18 +757,27 @@ describe("AgentTracesSection", () => {
           ...runs[0],
           agent_names: ["research-bot"],
           frameworks: ["claude-agent-sdk", "claude-code"],
+          models: [],
         },
-        { ...runs[1], agent_names: [], frameworks: ["claude-code"] },
-        { ...runs[2], frameworks: [] },
+        { ...runs[1], agent_names: [], frameworks: ["claude-code"], models: [] },
+        { ...runs[2], frameworks: [], models: [] },
+        {
+          ...runs[1],
+          trace_id: "cross-provider-run",
+          trace_ref: "",
+          agent_names: ["custom-agent"],
+          frameworks: ["opencode"],
+          models: ["openai/gpt-5.4"],
+        },
       ],
     });
     renderSection();
-    const [sdkRun, cliRun, plainRun] = await screen.findAllByTestId("agent-trace-row");
-    const agentColumn = screen.getAllByRole("columnheader").findIndex((header) => header.textContent === "Agent");
+    const [sdkRun, cliRun, plainRun, crossProviderRun] = await screen.findAllByTestId("agent-trace-row");
+    const agentColumn = screen.getAllByRole("columnheader").findIndex((header) => header.textContent === "Agent / model");
     const agentCell = (row: HTMLElement) => within(row).getAllByRole("cell")[agentColumn];
 
     expect(agentCell(sdkRun)).toHaveTextContent(/^research-bot$/);
-    expect(within(agentCell(sdkRun)).getByTitle("research-bot · Claude Agent SDK")).toBeInTheDocument();
+    expect(within(agentCell(sdkRun)).getByTitle("research-bot, Claude Agent SDK")).toBeInTheDocument();
     expect(
       within(sdkRun).getByRole("img", {
         name: "Claude Agent SDK logo",
@@ -774,6 +788,11 @@ describe("AgentTracesSection", () => {
     expect(within(plainRun).queryByRole("img", { hidden: true })).not.toBeInTheDocument();
     expect(within(plainRun).getByTestId("span-icon")).toBeInTheDocument();
     expect(agentCell(plainRun)).toHaveTextContent((runs[2].agent_names ?? [runs[2].service]).join(", "));
+    const crossProvider = within(agentCell(crossProviderRun));
+    expect(crossProvider.getByText("OpenCode")).toBeVisible();
+    expect(crossProvider.getByText("openai/gpt-5.4")).toBeVisible();
+    expect(crossProvider.getByRole("img", { name: "OpenCode logo", hidden: true })).toHaveAttribute("src", expect.stringContaining("opencode.svg"));
+    expect(crossProvider.getByRole("img", { name: "openai logo" })).toHaveAttribute("src", expect.stringContaining("openai_small.svg"));
   });
 
   it("opens a run in a side drawer over the list and swaps runs without closing it", async () => {

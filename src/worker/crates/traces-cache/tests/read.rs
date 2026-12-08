@@ -366,6 +366,7 @@ fn span(index: usize) -> TraceSpansRow {
         service: "test".into(),
         input_preview: format!("span input {index}"),
         reply_preview: String::new(),
+        tool_output: String::new(),
         model: String::new(),
         input_tokens: 0,
         output_tokens: 0,

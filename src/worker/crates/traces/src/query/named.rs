@@ -158,6 +158,8 @@ pub struct TraceSpansRow {
     pub input_preview: String,
     #[serde(default)]
     pub reply_preview: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tool_output: String,
     pub model: String,
     pub input_tokens: u32,
     pub output_tokens: u32,

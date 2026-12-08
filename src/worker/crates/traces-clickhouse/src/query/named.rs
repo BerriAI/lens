@@ -129,6 +129,8 @@ struct TraceSpansRowEncoding {
     pub input_preview: String,
     #[serde(default)]
     pub reply_preview: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tool_output: String,
     pub model: String,
     #[serde(deserialize_with = "super::number::deserialize")]
     pub input_tokens: u32,

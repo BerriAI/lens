@@ -15,21 +15,21 @@ import { Skeleton } from "../../../ui/skeleton";
 import { cn } from "../../../../lib/cva.config";
 import {
   formatActivityTimestamp,
+  formatListedRunTimestamp,
   formatRunTimestamp,
-  localTimeZoneAbbreviation,
 } from "../../../../utils/activityTimestamp";
 import { copyToClipboard } from "../../../../utils/dataUtils";
 
-import { SpanIcon } from "../ui/SpanIcon";
 import type { TraceFindingState } from "./useTraceFindings";
 import { flaggedSignals, isFlagged, typedSignalAnswers, type TraceSignalState } from "./useTraceSignals";
 import type { SignalConfig } from "../../model/types";
 import { LOW_SCORE, isLowFeedback, type TraceFeedbackState } from "./useTraceFeedback";
 import { SignalPills } from "../ui/SignalPills";
-import { FrameworkLogo, traceFramework } from "../ui/TraceFramework";
+import { TraceAgentModel } from "../ui/TraceAgentModel";
 import type { SignalFlag, TraceSort, TraceSummary } from "../types";
 import { traceRefOf } from "../routing";
-import { fmtMs, previewText, traceAgentNames } from "../utils";
+import { fmtMs, previewText } from "../utils";
+import { OutcomesCell, TaskTypesCell } from "./TraceOutcomeCells";
 
 interface AgentTracesTableProps {
   traces: TraceSummary[];
@@ -87,7 +87,7 @@ export const runCost = ({
 
 function CostCell({ run }: { run: TraceSummary }) {
   const cost = runCost(run);
-  if (!cost) return "—";
+  if (!cost) return <span className="text-muted-foreground" title="No priced calls">-</span>;
   if (!cost.partial) return cost.label;
   return (
     <span className="inline-flex items-baseline gap-1.5" title={cost.partial.long}>
@@ -115,7 +115,7 @@ const SignalSetupContext = createContext<{
   onSetUp?: () => void;
   onOpen?: (run: TraceSummary, flag: SignalFlag) => void;
 }>({ configured: false });
-const FLAGGED_ROW = "bg-destructive/[0.04] shadow-[inset_2px_0_0_var(--color-destructive)] hover:bg-destructive/[0.07]";
+const FLAGGED_ROW = "shadow-[inset_2px_0_0_var(--color-destructive)]";
 const SortContext = createContext<{
   sort: TraceSort;
   onChange?: (sort: TraceSort) => void;
@@ -123,18 +123,6 @@ const SortContext = createContext<{
 const FeedbackContext = createContext<ReadonlyMap<string, TraceFeedbackState>>(new Map());
 const NO_FEEDBACK: ReadonlyMap<string, TraceFeedbackState> = new Map();
 const feedbackOrEmpty = (feedback?: ReadonlyMap<string, TraceFeedbackState>) => feedback ?? NO_FEEDBACK;
-
-function AgentCell({ run }: { run: TraceSummary }) {
-  const framework = traceFramework(run);
-  const agents = traceAgentNames(run).join(", ");
-  const title = [agents, framework?.label].filter(Boolean).join(" · ");
-  return (
-    <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={title}>
-      {framework ? <FrameworkLogo framework={framework} /> : <SpanIcon type="agent" size="sm" />}
-      <span className="truncate">{agents || framework?.label || "—"}</span>
-    </div>
-  );
-}
 
 function PreviewText({ preview, empty }: { preview: string; empty: string }) {
   const text = singleLine(previewText(preview));
@@ -250,7 +238,12 @@ function SignalsCell({ run }: { run: TraceSummary }) {
   const flags = flaggedSignals(state.signals);
   const answers = typedSignalAnswers(state.signals);
   if (!flags.length && !answers.length && status === "failed")
-    return muted("Not checked", "The System 1 model could not check this run");
+    return (
+      <span className="text-muted-foreground" title="The System 1 model could not check this run">
+        <span aria-hidden>-</span>
+        <span role="img" aria-label="Not checked" />
+      </span>
+    );
   if (!flags.length && !answers.length)
     return state.signals.partial ? (
       muted("Partial check", "Some signal checks could not be completed")
@@ -279,7 +272,7 @@ export function FeedbackScore({ run }: { run: TraceSummary }) {
     return <Skeleton aria-label="Loading feedback" className="ml-auto h-3 w-8" />;
   if (state.status === "error") return <span title="Could not load feedback">Unavailable</span>;
   const { count, average, lowest } = state.summary;
-  if (count === 0 || average == null) return <span title="No feedback yet">—</span>;
+  if (count === 0 || average == null) return <span title="No feedback yet">-</span>;
   const low = lowest != null && lowest <= LOW_SCORE;
   return (
     <span
@@ -302,10 +295,7 @@ function SortHeader({ sort, label }: { sort: TraceSort; label: string }) {
   const active = current === sort;
   const content = (
     <>
-      {label} {active && <ArrowDown className="size-2.5" />}
-      <span className="font-normal normal-case tracking-normal text-muted-foreground/70">
-        {localTimeZoneAbbreviation()}
-      </span>
+      {label} {active && <ArrowDown aria-hidden className="size-2.5" />}
     </>
   );
   if (!onChange) return <span className="inline-flex items-center gap-1 whitespace-nowrap">{content}</span>;
@@ -314,7 +304,7 @@ function SortHeader({ sort, label }: { sort: TraceSort; label: string }) {
       type="button"
       aria-pressed={active}
       title={`Sort by ${label}, newest first`}
-      className="inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-[inherit] hover:text-foreground"
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 normal-case tracking-normal hover:text-foreground active:bg-muted disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
       onClick={() => onChange(sort)}
     >
       {content}
@@ -349,23 +339,88 @@ function OwnerCell({ owner }: { owner: TraceSummary["owner"] }) {
   );
 }
 
-const DEFAULT_VISIBILITY = { owner: false, traceId: false };
+const DEFAULT_VISIBILITY = {
+  lastActivity: false,
+  owner: false,
+  output: false,
+  traceId: false,
+  agents: false,
+  steps: false,
+  findings: false,
+  feedback: false,
+};
 
 const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
   {
-    id: "time",
-    size: 170,
+    id: "input",
+    header: "Trace",
+    cell: ({ row }) => <InputCell run={row.original} />,
+  },
+  {
+    id: "cost",
+    size: 108,
+    header: "Cost",
+    cell: ({ row }) => <CostCell run={row.original} />,
+    meta: { numeric: true, className: NUM },
+  },
+  {
+    id: "outcomes",
+    size: 108,
+    header: "Outcomes",
+    cell: ({ row }) => <OutcomesCell outcomes={row.original.outcomes} />,
+  },
+  {
+    id: "duration",
+    size: 88,
+    header: "Duration",
+    cell: ({ row }) => fmtMs(row.original.duration_ms),
+    meta: { numeric: true, className: NUM },
+  },
+  {
+    id: "taskType",
+    size: 132,
+    header: "Task type",
+    cell: ({ row }) => <TaskTypesCell tasks={row.original.task_types} />,
+  },
+  {
+    id: "agent",
+    size: 190,
     enableHiding: false,
-    header: () => <SortHeader sort="start" label="Time" />,
+    header: "Agent / model",
+    cell: ({ row }) => <TraceAgentModel run={row.original} />,
+    meta: {
+      renderSkeleton: () => (
+        <div className="flex items-center gap-1.5">
+          <Skeleton className="size-3.5 rounded-full" />
+          <Skeleton className="h-3 w-20" />
+        </div>
+      ),
+    },
+  },
+  {
+    id: "signals",
+    size: 180,
+    header: () => <SignalsHeader />,
+    cell: ({ row }) => <SignalsCell run={row.original} />,
+    meta: {
+      title: "Signals",
+      renderSkeleton: () => <Skeleton className="h-3 w-16" />,
+    },
+  },
+  {
+    id: "time",
+    size: 132,
+    enableHiding: false,
+    header: () => <SortHeader sort="start" label="Started" />,
     cell: ({ row }) => (
-      <span title={formatActivityTimestamp(row.original.start_time)}>
-        {formatRunTimestamp(row.original.start_time)}
-      </span>
+      <time dateTime={row.original.start_time} title={formatActivityTimestamp(row.original.start_time)}>
+        {formatListedRunTimestamp(row.original.start_time)}
+      </time>
     ),
     meta: {
-      title: "Time",
+      title: "Started",
       className: "font-mono tabular-nums text-muted-foreground",
-      renderSkeleton: () => <Skeleton className="h-3 w-24" />,
+      renderSkeleton: () => <Skeleton className="h-3 w-20" />,
     },
   },
   {
@@ -380,40 +435,10 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     },
   },
   {
-    id: "agent",
-    size: 160,
-    enableHiding: false,
-    header: "Agent",
-    cell: ({ row }) => <AgentCell run={row.original} />,
-    meta: {
-      renderSkeleton: () => (
-        <div className="flex items-center gap-1.5">
-          <Skeleton className="size-3.5 rounded-full" />
-          <Skeleton className="h-3 w-20" />
-        </div>
-      ),
-    },
-  },
-  {
     id: "owner",
     size: 180,
     header: "Owner",
     cell: ({ row }) => <OwnerCell owner={row.original.owner} />,
-  },
-  {
-    id: "input",
-    header: "First Input",
-    cell: ({ row }) => <InputCell run={row.original} />,
-  },
-  {
-    id: "signals",
-    size: 300,
-    header: () => <SignalsHeader />,
-    cell: ({ row }) => <SignalsCell run={row.original} />,
-    meta: {
-      title: "Signals",
-      renderSkeleton: () => <Skeleton className="h-3 w-16" />,
-    },
   },
   {
     id: "output",
@@ -426,20 +451,6 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
     header: "Trace ID",
     cell: ({ row }) => <TraceIdCell run={row.original} />,
     meta: { className: MUTED_NUM },
-  },
-  {
-    id: "cost",
-    size: 80,
-    header: "Cost",
-    cell: ({ row }) => <CostCell run={row.original} />,
-    meta: { numeric: true, className: NUM },
-  },
-  {
-    id: "duration",
-    size: 86,
-    header: "Duration",
-    cell: ({ row }) => fmtMs(row.original.duration_ms),
-    meta: { numeric: true, className: NUM },
   },
   {
     id: "agents",
@@ -612,7 +623,14 @@ export function AgentTracesTable({
                 onOpen: onOpenSignal,
               }}
             >
-              <InspectorTable.Root table={table} data-testid="runs-table" className="lens-table border-t">
+              <InspectorTable.Root
+                table={table}
+                data-testid="runs-table"
+                role="region"
+                aria-label="Trace table scroll area"
+                tabIndex={0}
+                className="lens-table min-w-0 max-w-full overscroll-x-contain border-t focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+              >
                 <InspectorTable.Grid
                   aria-label="Agent runs"
                   aria-busy={isFetching}

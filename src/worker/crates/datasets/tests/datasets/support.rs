@@ -86,6 +86,8 @@ pub fn trace(spans: Vec<Span>) -> Trace {
             frameworks: vec![],
             input_preview: String::new(),
             output_preview: String::new(),
+            outcomes: Vec::new(),
+            task_types: Vec::new(),
             start_time: String::new(),
             last_activity_time: String::new(),
             duration_ms: 1.0,
