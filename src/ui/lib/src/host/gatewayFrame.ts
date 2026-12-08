@@ -31,6 +31,7 @@ const gatewayFrameCommand = z.discriminatedUnion("type", [
   z.object({ type: z.literal("theme"), theme: z.enum(["light", "dark"]) }),
   z.object({ type: z.literal("tab"), value: z.string() }),
   z.object({ type: z.literal("agent"), value: z.string() }),
+  z.object({ type: z.literal("workspace-view"), value: z.enum(["developer", "company", "settings"]) }),
   z.object({
     type: z.literal("auth"),
     accessToken: z.string().regex(/^[\x21-\x7e]+$/),

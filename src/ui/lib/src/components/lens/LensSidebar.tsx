@@ -25,6 +25,7 @@ import { ALL_AGENTS } from "./traces/routing";
 import type { LensAgents } from "./agents/AgentScoped";
 import { LensBrand } from "./LensBrand";
 import { LensTabs } from "./LensTabs";
+import { WorkspaceViewSwitch, type WorkspaceViewControl } from "./company/ViewControls";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
 import type { LensTab } from "./route";
@@ -39,6 +40,7 @@ export interface CompanyNavigation {
 }
 interface LensSidebarProps {
   readonly company?: CompanyNavigation;
+  readonly viewControl?: WorkspaceViewControl | null;
   readonly showSettings?: boolean;
   readonly counts?: Partial<Record<LensTab, number>>;
   readonly agents?: LensAgents;
@@ -56,6 +58,10 @@ export function LensSidebar(props: LensSidebarProps) {
   const mobile = useMediaQuery("(max-width: 767px)", {
     initializeWithValue: false,
   });
+  const closeOverlay = () => {
+    setMobileOpen(false);
+    host.navigation?.onNavigate();
+  };
   const navigate = (tab: LensTab) => {
     props.onNavigate(tab);
     setMobileOpen(false);
@@ -65,10 +71,10 @@ export function LensSidebar(props: LensSidebarProps) {
       {...props}
       collapsed={compact}
       onNavigate={navigate}
+      onSelectView={closeOverlay}
       onSelectAgent={(agent) => {
         props.agents?.select(agent);
-        setMobileOpen(false);
-        host.navigation?.onNavigate();
+        closeOverlay();
       }}
     />
   );
@@ -150,6 +156,7 @@ export function LensSidebar(props: LensSidebarProps) {
 
 function SidebarNavigation({
   company,
+  viewControl,
   showSettings,
   agents,
   counts,
@@ -160,13 +167,20 @@ function SidebarNavigation({
   collapsed,
   onNavigate,
   onSelectAgent,
+  onSelectView,
 }: LensSidebarProps & {
   readonly collapsed: boolean;
   readonly onSelectAgent: (agent: string) => void;
+  readonly onSelectView: () => void;
 }) {
   const host = useLensHost();
   return (
     <>
+      {viewControl && (
+        <div className="mb-4">
+          <WorkspaceViewSwitch control={viewControl} compact={collapsed} afterChange={onSelectView} />
+        </div>
+      )}
       {company && <div className={collapsed ? "mb-4 [&_.org-picker]:justify-center [&_.org-picker]:px-0 [&_.org-picker_span]:sr-only [&_.org-picker_svg:last-child:not(:first-child)]:hidden" : "mb-4"}>{company.picker}</div>}
       {!collapsed && agents && (agents.agent || agents.all) && (
         <div className="mb-4 min-w-0 [&>button]:h-10 [&>button]:w-full [&>button]:max-w-none [&>button]:justify-start [&>button]:border-0 [&>button]:bg-muted/50 [&>button]:px-2.5 [&>button]:text-[13px] [&>button>svg:last-child]:ml-auto">

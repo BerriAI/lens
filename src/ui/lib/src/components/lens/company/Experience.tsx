@@ -9,7 +9,7 @@ import { useLensAccessToken } from "../data/LensServices";
 import { useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
 import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
-import { WorkspaceViewSwitch, type View } from "./ViewControls";
+import type { View, WorkspaceViewControl } from "./ViewControls";
 import type { Experience, Mode, StorageCapacity } from "./types";
 
 const viewParser = parseAsStringLiteral(["company", "developer"] as const);
@@ -21,7 +21,7 @@ export function ExperienceBoundary({
   admin,
   canViewOptimizations,
 }: {
-  developer: (settings: ReactNode, controls: ReactNode, onDemo: (next: boolean) => void) => ReactNode;
+  developer: (settings: ReactNode, controls: WorkspaceViewControl | null, onDemo: (next: boolean) => void) => ReactNode;
   renderToggle: (onChange: (next: boolean) => void) => ReactNode;
   readOnly: boolean;
   admin: boolean;
@@ -160,13 +160,11 @@ export function ExperienceBoundary({
         error={error}
       />
     ) : null;
-  const controls = data.mode === "both" ? (
-    <WorkspaceViewSwitch current={current} onChange={choose} />
-  ) : data.mode === "company" && data.can_manage && route.tab !== "settings" ? (
-    <Button variant="outline" size="sm" onClick={() => route.setTab("settings")}>
-      Set up both views
-    </Button>
-  ) : null;
+  const controls: WorkspaceViewControl | null = data.mode === "both"
+    ? { current, onChange: choose }
+    : data.mode === "company" && data.can_manage && route.tab !== "settings"
+      ? { current: null, onSetup: () => route.setTab("settings") }
+      : null;
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
       {!route.demo && data.can_scope && data.storage_capacity && <CapacityNotice initial={data.storage_capacity} />}

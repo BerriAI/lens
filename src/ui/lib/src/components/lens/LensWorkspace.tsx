@@ -3,6 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExperienceBoundary } from "./company/Experience";
+import { WorkspaceViewSwitch, type WorkspaceViewControl } from "./company/ViewControls";
 import { Tabs } from "@base-ui/react/tabs";
 import { ArrowLeft, Github, Loader2, X } from "lucide-react";
 import { useLensHost } from "../../host/LensHost";
@@ -131,7 +132,7 @@ function DeveloperContent({
   onDemo,
 }: Omit<WorkspaceProps, "accessToken"> & {
   experienceSettings: ReactNode;
-  experienceControls: ReactNode;
+  experienceControls: WorkspaceViewControl | null;
   onDemo: (next: boolean) => void;
 }) {
   const host = useLensHost();
@@ -258,6 +259,7 @@ function DeveloperContent({
           >
             {host.gatewayFrameNavigation ? (
               <GatewayFrameNavigation
+                viewControl={host.gatewayFrameViewNavigation ? experienceControls : null}
                 showSettings={!!experienceSettings}
                 counts={counts}
                 activeTab={activeTab}
@@ -270,6 +272,7 @@ function DeveloperContent({
               />
             ) : (
               <LensSidebar
+                viewControl={experienceControls}
                 showSettings={!!experienceSettings}
                 counts={counts}
                 agents={agents}
@@ -293,7 +296,9 @@ function DeveloperContent({
                   <LensPageHelp page={activeTab} />
                 </div>
                 <div className="lens-workspace-actions">
-                  {experienceControls}
+                  {host.gatewayFrameNavigation && !host.gatewayFrameViewNavigation && experienceControls && (
+                    <div className="w-48"><WorkspaceViewSwitch control={experienceControls} /></div>
+                  )}
                   <DemoToggle demo={demo} onChange={toggleDemo} />
                 </div>
               </header>

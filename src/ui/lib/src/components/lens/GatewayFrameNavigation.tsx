@@ -11,6 +11,7 @@ import type { LensAgents } from "./agents/AgentScoped";
 import { ALL_AGENTS_LABEL } from "./agents/AgentPicker";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
 import { requiresModels, setupHint } from "./company/modelSetup";
+import { selectWorkspaceView, workspaceViewNavigation, type WorkspaceViewControl } from "./company/ViewControls";
 import { visibleNavigationItems } from "./LensTabs";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
@@ -18,6 +19,7 @@ import { LENS_TABS, type LensTab } from "./route";
 import { ALL_AGENTS } from "./traces/routing";
 
 interface GatewayFrameNavigationProps {
+  readonly viewControl?: WorkspaceViewControl | null;
   readonly counts?: Partial<Record<LensTab, number>>;
   readonly activeTab: LensTab;
   readonly agents?: LensAgents;
@@ -31,6 +33,7 @@ interface GatewayFrameNavigationProps {
 }
 
 export function GatewayFrameNavigation({
+  viewControl,
   activeTab,
   counts = {},
   company,
@@ -96,13 +99,16 @@ export function GatewayFrameNavigation({
           agents: agentOptions,
           agentLabel: company?.label ?? "Agent",
           bookCallLabel: "Book a call",
+          workspaceView: viewControl ? workspaceViewNavigation(viewControl) : undefined,
         },
       },
       window.location.origin,
     );
   });
   const receive = useEffectEvent((command: GatewayFrameCommand) => {
-    if (command.type === "tab") {
+    if (command.type === "workspace-view") {
+      if (viewControl) selectWorkspaceView(viewControl, command.value);
+    } else if (command.type === "tab") {
       const tab = visibleTabs.find(({ value }) => value === command.value);
       if (tab && !(company?.modelsLocked && requiresModels(tab.value))) onNavigate(tab.value);
     } else if (

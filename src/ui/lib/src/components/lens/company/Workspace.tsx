@@ -43,6 +43,7 @@ import {
 } from "./types";
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
 import { OnboardingProvider } from "../onboarding/OnboardingContext";
+import { WorkspaceViewSwitch, type WorkspaceViewControl } from "./ViewControls";
 
 const companyTabs = ["overview", "traces", "work", "insights", "opportunities", "signals", "settings"];
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
@@ -65,7 +66,7 @@ export function CompanyWorkspace({
 }: {
   experience: Experience;
   settings: ReactNode;
-  controls: ReactNode;
+  controls: WorkspaceViewControl | null;
   toggle: ReactNode;
 }) {
   const token = useLensAccessToken();
@@ -361,15 +362,17 @@ export function CompanyWorkspace({
             className="@container/lens-frame flex min-h-0 min-w-0 flex-1"
           >
             {host.gatewayFrameNavigation ? (
-              <GatewayFrameNavigation {...nav} activeTab={active} />
+              <GatewayFrameNavigation {...nav} activeTab={active} viewControl={host.gatewayFrameViewNavigation ? controls : null} />
             ) : (
-              <LensSidebar {...nav} />
+              <LensSidebar {...nav} viewControl={controls} />
             )}
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <header className="lens-workspace-header lens-mobile-navigation">
                 <h1 className="text-base font-semibold">{LENS_TABS[active]}</h1>
                 <div className="lens-company-controls">
-                  {controls}
+                  {host.gatewayFrameNavigation && !host.gatewayFrameViewNavigation && controls && (
+                    <div className="w-48"><WorkspaceViewSwitch control={controls} /></div>
+                  )}
                   {active !== "settings" && (
                     <>
                       {host.gatewayFrameNavigation && nav.company.picker}

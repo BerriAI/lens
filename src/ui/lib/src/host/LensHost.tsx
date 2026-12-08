@@ -37,6 +37,7 @@ export interface LensHost {
   readonly endpointEvals?: boolean;
   readonly agentRegistration?: boolean;
   readonly gatewayFrameNavigation?: boolean;
+  readonly gatewayFrameViewNavigation?: boolean;
   readonly navigation?: {
     readonly Container: ComponentType<{ readonly children: ReactNode }>;
     readonly collapsed: boolean;

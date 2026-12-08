@@ -1657,6 +1657,7 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
         host={{
           surface: "standalone",
           gatewayFrameNavigation: Boolean(forcedTheme),
+          gatewayFrameViewNavigation: true,
         }}
       >
         <LensWorkspace accessToken="" userRole="Admin" readOnly={false} />
@@ -1686,7 +1687,7 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
   };
   try {
     renderWithProviders(<HostedWorkspace />, {
-      searchParams: "?demo=true&agent=support_agent&tab=traces",
+      searchParams: "?demo=true&demo_mode=both&agent=support_agent&tab=traces",
       onUrlUpdate,
     });
     expect(postMessage).toHaveBeenCalledWith({ channel: "litellm-lens:v1", type: "ready" }, window.location.origin);
@@ -1705,6 +1706,7 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
           currentAgent: "support_agent",
           agentLabel: "Agent",
           tabs: expect.arrayContaining([expect.objectContaining({ value: "findings" })]),
+          workspaceView: expect.objectContaining({ current: "developer" }),
         }),
       }),
       window.location.origin,
@@ -1717,6 +1719,9 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
     await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("findings"));
     send({ type: "agent", value: "release_agent" });
     await expectUrl(onUrlUpdate, (url) => expect(url.get("agent")).toBe("release_agent"));
+    send({ type: "workspace-view", value: "company" });
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeVisible();
+    await expectUrl(onUrlUpdate, (url) => expect(url.get("demo_view")).toBe("company"));
     send({ type: "theme", theme: "light" });
     expect(document.documentElement).toHaveClass("light");
     expect(window.localStorage.getItem("lens-frame-test")).toBeNull();
@@ -1991,25 +1996,27 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
   }
 });
 
-it("switches both workspace menus from the header without changing workspace settings", async () => {
+it("switches both workspace menus from the sidebar without changing workspace settings", async () => {
   const user = userEvent.setup();
   const onUrlUpdate = vi.fn();
   renderWithProviders(<LensWorkspace accessToken="" userRole="Admin" readOnly={false} />, {
     searchParams: "?demo=true&demo_mode=both&demo_view=company",
     onUrlUpdate,
   });
-
-  expect(screen.getByRole("button", { name: "Exec/Admin view", pressed: true })).toBeVisible();
+  const sidebar = () => within(screen.getByRole("complementary", { name: "Lens navigation" }));
+  expect(sidebar().getByRole("button", { name: "Exec/Admin view", pressed: true })).toBeVisible();
   expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
   expect(screen.queryByRole("tab", { name: "Model optimizations" })).not.toBeInTheDocument();
 
-  await user.click(screen.getByRole("button", { name: "Dev view" }));
-  expect(screen.getByRole("button", { name: "Dev view", pressed: true })).toBeVisible();
+  await user.click(sidebar().getByRole("button", { name: "Collapse navigation" }));
+  expect(sidebar().getByRole("button", { name: "Dev view" })).toHaveAttribute("title", "Dev view");
+  await user.click(sidebar().getByRole("button", { name: "Dev view" }));
+  expect(sidebar().getByRole("button", { name: "Dev view", pressed: true })).toBeVisible();
   expect(screen.getByRole("tab", { name: "Model optimizations" })).toBeVisible();
   expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
   await expectUrl(onUrlUpdate, (params) => expect(params.get("demo_view")).toBe("developer"));
 
-  await user.click(screen.getByRole("button", { name: "Exec/Admin view" }));
+  await user.click(sidebar().getByRole("button", { name: "Exec/Admin view" }));
   expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
   await expectUrl(onUrlUpdate, (params) => expect(params.get("demo_mode")).toBe("both"));
 });

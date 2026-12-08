@@ -304,6 +304,8 @@ function Surface({
               ? "embedded"
               : "standalone",
           gatewayFrameNavigation: Boolean(accessToken) || Boolean(forcedTheme),
+          gatewayFrameViewNavigation: typeof window !== "undefined"
+            && window.frameElement?.hasAttribute("data-lens-view-navigation"),
           user,
         }}
       >
