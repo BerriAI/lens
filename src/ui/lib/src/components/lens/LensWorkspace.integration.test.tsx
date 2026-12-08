@@ -2001,13 +2001,18 @@ it("switches between the developer and company views from the sidebar without ch
     if (path === "/v1/traces/agents") return Response.json({ agents: [] });
     return defaultResponse(path, true);
   });
-  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  const onUrlUpdate = vi.fn();
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?agent=support_agent",
+    onUrlUpdate,
+  });
   const views = within(await screen.findByRole("group", { name: "View" }));
   expect(views.getByRole("button", { name: "Developer" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("tab", { name: "Agents" })).toBeVisible();
   await user.click(views.getByRole("button", { name: "Company" }));
   expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("tab", { name: "Agents" })).not.toBeInTheDocument();
+  await expectUrl(onUrlUpdate, (url) => expect(url.get("agent")).toBeNull());
   await user.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Developer" }));
   expect(await screen.findByRole("tab", { name: "Traces" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("tab", { name: "Agents" })).toBeVisible();

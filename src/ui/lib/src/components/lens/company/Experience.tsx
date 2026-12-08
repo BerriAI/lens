@@ -32,6 +32,7 @@ export function ExperienceBoundary({
   const [demoMode, setDemoMode] = useQueryState("demo_mode", demoModes);
   const [view, setView] = useQueryState("experience", viewParser);
   const [demoView, setDemoView] = useQueryState("demo_view", viewParser);
+  const [, setAgent] = useQueryState("agent", parseAsString);
   const cache = useQueryClient();
   const key = useMemo(() => ["workspace-experience", token], [token]);
   const live = useQuery<Experience | null>({
@@ -88,9 +89,10 @@ export function ExperienceBoundary({
         /* URL remains usable. */
       }
       void (route.demo ? setDemoView : setView)(next);
+      if (next === "company") void setAgent(null);
       route.setTab(next === "company" ? "overview" : "traces");
     },
-    [prefKey, route, setView, setDemoView],
+    [prefKey, route, setView, setDemoView, setAgent],
   );
   const mutation = useMutation({
     mutationFn: async (input: { mode: Mode; view: View; backfill: boolean }) => {
