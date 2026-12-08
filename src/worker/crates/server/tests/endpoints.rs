@@ -229,6 +229,12 @@ async fn registered_endpoint_runs_pinned_cases_after_restart(
         let stored = store.get("", id).await.unwrap();
         assert_eq!(stored.run.status, RunStatus::Cancelled);
         assert!(stored.trials.is_empty());
+        let job = store
+            .state()
+            .read(&format!("eval-endpoint-job/{id}"))
+            .await
+            .unwrap();
+        assert!(job.value.is_null());
         return;
     }
     tokio::try_join!(restarted.dispatch_pending(), restarted.dispatch_pending()).unwrap();
