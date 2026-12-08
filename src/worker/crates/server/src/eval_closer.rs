@@ -2,7 +2,9 @@ use std::{collections::BTreeMap, future::Future, time::Duration};
 
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use lens_contract::eval::{CaseError, CaseResult, RunStatus, Scorer, Summary, TraceRef};
+use lens_contract::eval::{
+    CaseError, CaseResult, RunStatus, Scorer, ScorerCheck, Summary, TraceRef,
+};
 use litellm_storage_clickhouse::evals::{
     EvalStore, RunCompletion, ScoringLease, StoredRun, StoredTrial,
 };
@@ -35,6 +37,7 @@ pub struct RunScoreInput {
 pub struct ScoredRun {
     pub summary: Summary,
     pub verdicts: BTreeMap<String, bool>,
+    pub judge_checks: BTreeMap<String, Vec<Vec<ScorerCheck>>>,
 }
 
 pub trait ScoreRun: Send + Sync {
@@ -114,7 +117,7 @@ impl<T: TraceSource, S: ScoreRun> EvalCloser<T, S> {
             baseline,
         };
         match self.score_with_lease(&input, &lease).await {
-            Ok(scored) => {
+            Ok(mut scored) => {
                 self.store
                     .complete(
                         &run.team,
@@ -122,7 +125,21 @@ impl<T: TraceSource, S: ScoreRun> EvalCloser<T, S> {
                         &lease,
                         RunCompletion {
                             summary: scored.summary,
-                            trials: input.trials.into_iter().map(|trial| trial.stored).collect(),
+                            trials: input
+                                .trials
+                                .into_iter()
+                                .map(|trial| {
+                                    let mut stored = trial.stored;
+                                    if let Some(checks) = scored
+                                        .judge_checks
+                                        .get_mut(&stored.case_id)
+                                        .and_then(|checks| checks.get_mut(stored.trial as usize))
+                                    {
+                                        stored.judge_checks = std::mem::take(checks);
+                                    }
+                                    stored
+                                })
+                                .collect(),
                             verdicts: scored.verdicts,
                         },
                         now.max(Utc::now()),
@@ -354,6 +371,7 @@ mod tests {
     #[fixture]
     fn trial(submitted_at: DateTime<Utc>) -> StoredTrial {
         StoredTrial {
+            judge_checks: Vec::new(),
             case_id: "case-1".into(),
             trial: 0,
             result: CaseResult {

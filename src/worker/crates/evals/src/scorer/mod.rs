@@ -6,7 +6,7 @@ pub use called_before::called_before;
 pub use judge::{JUDGE_PASS_THRESHOLD, Judge, JudgeRequest};
 pub use task_completed::{root, task_completed};
 
-use lens_contract::eval::{CalledBefore, Judge as JudgeScorer, Scorer};
+use lens_contract::eval::{CalledBefore, Judge as JudgeScorer, Scorer, ScorerCheck};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -43,7 +43,16 @@ pub async fn passes<J: Judge>(
     spans: &[EvalSpan],
     judge: &J,
 ) -> Result<bool> {
-    passes_with_evidence(scorer, case_id, spans, None, judge).await
+    Ok(check(
+        scorer,
+        scorer.kind().to_owned(),
+        case_id,
+        spans,
+        None,
+        judge,
+    )
+    .await?
+    .passed)
 }
 
 pub async fn passes_output<J: Judge>(
@@ -52,23 +61,33 @@ pub async fn passes_output<J: Judge>(
     output: &str,
     judge: &J,
 ) -> Result<bool> {
-    passes_with_evidence(scorer, case_id, &[], Some(output), judge).await
+    Ok(check(
+        scorer,
+        scorer.kind().to_owned(),
+        case_id,
+        &[],
+        Some(output),
+        judge,
+    )
+    .await?
+    .passed)
 }
 
-pub(crate) async fn passes_with_evidence<J: Judge>(
+pub(crate) async fn check<J: Judge>(
     scorer: &Scorer,
+    name: String,
     case_id: &str,
     spans: &[EvalSpan],
     output: Option<&str>,
     judge: &J,
-) -> Result<bool> {
-    match scorer {
-        Scorer::TaskCompleted(_) => Ok(task_completed(spans)),
+) -> Result<ScorerCheck> {
+    let (passed, judge) = match scorer {
+        Scorer::TaskCompleted(_) => (task_completed(spans), None),
         Scorer::CalledBefore(CalledBefore { first, then }) => {
-            Ok(!spans.is_empty() && called_before(spans, first, then))
+            (!spans.is_empty() && called_before(spans, first, then), None)
         }
         Scorer::Judge(JudgeScorer { prompt, model }) => {
-            judge::passes(
+            let result = judge::score(
                 judge,
                 JudgeRequest {
                     case_id,
@@ -78,7 +97,13 @@ pub(crate) async fn passes_with_evidence<J: Judge>(
                     output,
                 },
             )
-            .await
+            .await?;
+            (result.score >= JUDGE_PASS_THRESHOLD, Some(result))
         }
-    }
+    };
+    Ok(ScorerCheck {
+        scorer: name,
+        passed,
+        judge,
+    })
 }

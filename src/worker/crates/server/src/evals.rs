@@ -605,11 +605,12 @@ async fn run_case<R: SessionRepository>(
             }
             _ => (Vec::new(), Vec::new()),
         };
-        let checks = if spans.is_empty() {
+        let mut checks = if spans.is_empty() {
             Vec::new()
         } else {
             scorer_checks(&stored.request.scorers, &spans)
         };
+        checks.extend(trial.judge_checks.iter().cloned());
         let steps = tool_steps(spans);
         trials.push(TrialSteps {
             trial: trial.trial,
@@ -672,6 +673,7 @@ fn scorer_checks(
             Some(ScorerCheck {
                 scorer: name,
                 passed,
+                judge: None,
             })
         })
         .collect()

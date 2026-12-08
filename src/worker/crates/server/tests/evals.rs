@@ -747,6 +747,7 @@ impl lens_server::eval_closer::ScoreRun for ErrorScorer {
         input: &lens_server::eval_closer::RunScoreInput,
     ) -> Result<lens_server::eval_closer::ScoredRun, lens_server::EvalCloserError> {
         Ok(lens_server::eval_closer::ScoredRun {
+            judge_checks: Default::default(),
             summary: lens_contract::eval::Summary {
                 passed: 0,
                 total: input.run.cases.len() as u64,
@@ -775,6 +776,105 @@ impl lens_server::eval_closer::ScoreRun for ErrorScorer {
                 .collect(),
         })
     }
+}
+
+struct JudgeScorer;
+
+impl lens_server::eval_closer::ScoreRun for JudgeScorer {
+    async fn score(
+        &self,
+        input: &lens_server::eval_closer::RunScoreInput,
+    ) -> Result<lens_server::eval_closer::ScoredRun, lens_server::EvalCloserError> {
+        let mut result = lens_server::eval_closer::ScoreRun::score(&ErrorScorer, input).await?;
+        result.judge_checks.insert(
+            "case-1".into(),
+            vec![
+                vec![],
+                vec![
+                    serde_json::from_value(json!({
+                        "scorer": "judge",
+                        "passed": false,
+                        "judge": {
+                            "score": 0.25,
+                            "rationale": "The reply gave a date but omitted the order number",
+                            "musts": [
+                                {"requirement": "Give a date", "passed": true},
+                                {"requirement": "Give the order number", "passed": false}
+                            ]
+                        }
+                    }))
+                    .unwrap(),
+                ],
+            ],
+        );
+        Ok(result)
+    }
+}
+
+#[rstest]
+#[tokio::test]
+async fn case_results_return_the_persisted_judge_checks_for_the_right_trial(
+    #[future(awt)] eval_fixture: EvalFixture,
+) {
+    let mut payload = create_payload();
+    payload["scorers"] = json!([{"kind":"judge","prompt":"Check the answer"}]);
+    let response = eval_fixture
+        .app
+        .clone()
+        .oneshot(request("POST", "/lens/evals/runs", "team-a", Some(payload)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 201);
+    let run: EvalRun = body(response).await;
+    let mut submission = request(
+        "PUT",
+        &format!("/lens/evals/runs/{}/results/case-1/1", run.id),
+        "team-a",
+        Some(json!({"output": "It arrives on Monday"})),
+    );
+    submission
+        .headers_mut()
+        .insert("x-lens-contract", HeaderValue::from_static("2"));
+    let response = eval_fixture.app.clone().oneshot(submission).await.unwrap();
+    assert_eq!(response.status(), 204);
+    let stored = eval_fixture
+        .store
+        .finish("team-a", &run.id, Utc::now())
+        .await
+        .unwrap();
+    lens_server::eval_closer::EvalCloser::new(eval_fixture.store.clone(), NoTraces, JudgeScorer)
+        .advance(&stored, Utc::now())
+        .await
+        .unwrap();
+    let response = eval_fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/lens/evals/runs/{}/cases/case-1", run.id),
+            "team-a",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let case: Value = body(response).await;
+    assert_eq!(case["trials"][0]["checks"], json!([]));
+    assert_eq!(
+        case["trials"][1]["checks"],
+        json!([{
+            "scorer": "judge",
+            "passed": false,
+            "judge": {
+                "score": 0.25,
+                "rationale": "The reply gave a date but omitted the order number",
+                "musts": [
+                    {"requirement": "Give a date", "passed": true},
+                    {"requirement": "Give the order number", "passed": false}
+                ]
+            }
+        }])
+    );
 }
 
 #[rstest]

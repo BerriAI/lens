@@ -1,4 +1,4 @@
-use lens_contract::eval::Scorer;
+use lens_contract::eval::{Scorer, ScorerCheck};
 
 use crate::{
     Result,
@@ -41,10 +41,11 @@ pub fn majority(passing: usize, trials: usize) -> bool {
 
 pub(crate) async fn score_trial<J: Judge>(
     scorers: &[Scorer],
+    names: &[String],
     case_id: &str,
     trial: Option<&Trial>,
     judge: &J,
-) -> Result<Option<Vec<bool>>> {
+) -> Result<Option<Vec<ScorerCheck>>> {
     let (spans, output) = match trial.map(|trial| &trial.outcome) {
         Some(TrialOutcome::Trace(spans)) => (spans.as_slice(), None),
         Some(TrialOutcome::TraceWithOutput { spans, output }) => {
@@ -53,9 +54,9 @@ pub(crate) async fn score_trial<J: Judge>(
         Some(TrialOutcome::Output(output)) => (&[][..], Some(output.as_str())),
         Some(TrialOutcome::Error) | None => return Ok(None),
     };
-    let mut passes = Vec::with_capacity(scorers.len());
-    for scorer in scorers {
-        passes.push(scorer::passes_with_evidence(scorer, case_id, spans, output, judge).await?);
+    let mut checks = Vec::with_capacity(scorers.len());
+    for (scorer, name) in scorers.iter().zip(names) {
+        checks.push(scorer::check(scorer, name.clone(), case_id, spans, output, judge).await?);
     }
-    Ok(Some(passes))
+    Ok(Some(checks))
 }

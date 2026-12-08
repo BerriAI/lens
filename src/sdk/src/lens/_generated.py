@@ -72,6 +72,25 @@ class JsonPointer(RootModel[str]):
     root: str = Field(..., pattern="^(?:/(?:[^~/]|~[01])*)*$")
 
 
+class JudgeMust(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+    )
+    passed: bool
+    requirement: str
+
+
+class JudgeResult(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+    )
+    musts: Sequence[JudgeMust]
+    rationale: str
+    score: float
+
+
 class OutputMapping(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -144,6 +163,7 @@ class ScorerCheck(BaseModel):
         extra="forbid",
         frozen=True,
     )
+    judge: JudgeResult | None = None
     passed: bool
     scorer: str
 

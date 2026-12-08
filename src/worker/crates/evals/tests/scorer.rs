@@ -1,6 +1,6 @@
 mod support;
 
-use lens_contract::eval::{CalledBefore, Scorer, TaskCompleted};
+use lens_contract::eval::{CalledBefore, JudgeResult, Scorer, TaskCompleted};
 use lens_evals::{Error, EvalSpan, Judge, JudgeError, JudgeRequest, SpanStatus, scorer};
 use rstest::rstest;
 use support::{FakeJudge, judge_scorer, root, span, tool};
@@ -107,12 +107,16 @@ fn span_status_accepts_clickhouse_alias(#[case] json: &str, #[case] expected: Sp
 struct OutputJudge;
 
 impl Judge for OutputJudge {
-    async fn score(&self, request: JudgeRequest<'_>) -> Result<f64, JudgeError> {
+    async fn score(&self, request: JudgeRequest<'_>) -> Result<JudgeResult, JudgeError> {
         assert_eq!(request.case_id, "output-case");
         assert_eq!(request.prompt, "Check the answer");
         assert!(request.spans.is_empty());
         assert_eq!(request.output, Some("The answer is 42"));
-        Ok(0.75)
+        Ok(JudgeResult {
+            score: 0.75,
+            rationale: "The answer is correct".into(),
+            musts: Vec::new(),
+        })
     }
 }
 

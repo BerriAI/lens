@@ -48,6 +48,43 @@ describe("Eval case results", () => {
     expect(await screen.findByText(visible)).toBeVisible();
     expect(screen.queryByText("Trace unavailable")).not.toBeInTheDocument();
   });
+
+  it("shows the selected trial's judge rationale and the verdict for each expected outcome", async () => {
+    const user = userEvent.setup();
+    const result = {
+      ...failed,
+      trials: [
+        trial(1, [], { output: "Order 42 arrives Monday", checks: [{
+          scorer: "judge", passed: true, judge: {
+            score: 1, rationale: "The reply includes the date and order number.", musts: [
+              { requirement: "Give the order number", passed: true },
+              { requirement: "Give the delivery date", passed: true },
+            ],
+          },
+        }] }),
+        trial(2, [], { output: "It arrives Monday", checks: [{
+          scorer: "judge", passed: false, judge: {
+            score: 0.25, rationale: "The reply omitted the order number.", musts: [
+              { requirement: "Give the order number", passed: false },
+              { requirement: "Give the delivery date", passed: true },
+            ],
+          },
+        }] }),
+      ],
+    };
+    serveRun(completed, [result]);
+    renderWithLens(<RunDetail runId={completed.id} caseId={result.case_id} onBack={vi.fn()} onOpenCase={vi.fn()} />);
+
+    const checks = await screen.findByRole("list", { name: "Checks" });
+    expect(within(checks).getByText("The reply includes the date and order number.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Trial 2" }));
+    expect(within(screen.getByRole("list", { name: "Checks" })).getByText("The reply omitted the order number.")).toBeVisible();
+    expect(screen.queryByText("The reply includes the date and order number.")).not.toBeInTheDocument();
+    const outcomes = within(screen.getByRole("list", { name: "Expected outcomes" })).getAllByRole("listitem");
+    expect(outcomes[0]).toHaveTextContent("FailedGive the order number");
+    expect(outcomes[1]).toHaveTextContent("PassedGive the delivery date");
+  });
+
   it("should show failed run checks even when every case passes", async () => {
     const run = evalRun("policy-failed", {
       summary: summary({

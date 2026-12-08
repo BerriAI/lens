@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use chrono::{DateTime, Utc};
-use lens_contract::eval::{CaseResult, CreateEvalRun, EvalRun, Summary};
+use lens_contract::eval::{CaseResult, CreateEvalRun, EvalRun, ScorerCheck, Summary};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -26,6 +26,8 @@ pub struct StoredTrial {
     pub trial: u32,
     pub result: CaseResult,
     pub submitted_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub judge_checks: Vec<ScorerCheck>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

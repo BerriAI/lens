@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use lens_contract::eval::{Gate, Scorer, Summary, scorer_names};
+use lens_contract::eval::{Gate, Scorer, ScorerCheck, Summary, scorer_names};
 
 use crate::{
     Error, Result,
@@ -32,6 +32,7 @@ pub struct RunInput {
 pub struct Evaluation {
     pub summary: Summary,
     pub verdicts: BTreeMap<String, bool>,
+    pub judge_checks: BTreeMap<String, Vec<Vec<ScorerCheck>>>,
     pub resolved_traces: BTreeMap<String, Vec<lens_contract::feedback::TraceIdentity>>,
 }
 
@@ -39,30 +40,51 @@ struct CaseScore {
     passed: bool,
     errors: usize,
     scorer_passes: Vec<usize>,
+    judge_checks: Vec<Vec<ScorerCheck>>,
     cost: f64,
 }
 
-async fn score_case<J: Judge>(run: &RunInput, case: &CaseInput, judge: &J) -> Result<CaseScore> {
+async fn score_case<J: Judge>(
+    run: &RunInput,
+    names: &[String],
+    case: &CaseInput,
+    judge: &J,
+) -> Result<CaseScore> {
     let mut passing = 0;
     let mut errors = 0;
     let mut scorer_passes = vec![0; run.scorers.len()];
+    let mut judge_checks = Vec::with_capacity(run.trials);
     for index in 0..run.trials {
-        let Some(passes) =
-            score_trial(&run.scorers, &case.case_id, case.trials.get(index), judge).await?
+        let Some(checks) = score_trial(
+            &run.scorers,
+            names,
+            &case.case_id,
+            case.trials.get(index),
+            judge,
+        )
+        .await?
         else {
             errors += 1;
+            judge_checks.push(Vec::new());
             continue;
         };
-        passing += usize::from(passes.iter().all(|passed| *passed));
+        passing += usize::from(checks.iter().all(|check| check.passed));
         scorer_passes
             .iter_mut()
-            .zip(&passes)
-            .for_each(|(count, passed)| *count += usize::from(*passed));
+            .zip(&checks)
+            .for_each(|(count, check)| *count += usize::from(check.passed));
+        judge_checks.push(
+            checks
+                .into_iter()
+                .filter(|check| check.judge.is_some())
+                .collect(),
+        );
     }
     Ok(CaseScore {
         passed: majority(passing, run.trials),
         errors,
         scorer_passes,
+        judge_checks,
         cost: case.trials.iter().map(Trial::cost).sum(),
     })
 }
@@ -93,15 +115,16 @@ fn validate(run: &RunInput) -> Result<()> {
 
 pub async fn evaluate<J: Judge>(run: &RunInput, judge: &J) -> Result<Evaluation> {
     validate(run)?;
+    let names = scorer_names(&run.scorers);
     let mut scored = Vec::with_capacity(run.cases.len());
     for case in &run.cases {
-        scored.push(score_case(run, case, judge).await?);
+        scored.push(score_case(run, &names, case, judge).await?);
     }
     let total = run.cases.len();
     let passed = scored.iter().filter(|case| case.passed).count();
     let pass_rate = passed as f64 / total as f64;
     let cost_per_case = scored.iter().map(|case| case.cost).sum::<f64>() / total as f64;
-    let scores: BTreeMap<String, f64> = scorer_names(&run.scorers)
+    let scores: BTreeMap<String, f64> = names
         .into_iter()
         .enumerate()
         .map(|(index, key)| {
@@ -157,5 +180,11 @@ pub async fn evaluate<J: Judge>(run: &RunInput, judge: &J) -> Result<Evaluation>
             fixed,
             gate,
         },
+        judge_checks: run
+            .cases
+            .iter()
+            .zip(scored)
+            .map(|(case, score)| (case.case_id.clone(), score.judge_checks))
+            .collect(),
     })
 }

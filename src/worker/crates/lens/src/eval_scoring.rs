@@ -87,6 +87,7 @@ impl ScoreRun for EvalScorer {
         Ok(ScoredRun {
             summary: evaluation.summary,
             verdicts: evaluation.verdicts,
+            judge_checks: evaluation.judge_checks,
         })
     }
 }

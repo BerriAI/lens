@@ -222,6 +222,7 @@ impl EvalStore {
                 trial,
                 result: result.clone(),
                 submitted_at,
+                judge_checks: Vec::new(),
             });
             run.trials.sort_by(|left, right| {
                 (&left.case_id, left.trial).cmp(&(&right.case_id, right.trial))
@@ -275,6 +276,7 @@ impl EvalStore {
                         ..CaseResult::default()
                     },
                     submitted_at: now,
+                    judge_checks: Vec::new(),
                 })
                 .collect();
             run.trials.extend(missing);
