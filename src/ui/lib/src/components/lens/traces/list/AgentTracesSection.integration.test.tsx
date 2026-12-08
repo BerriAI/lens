@@ -554,7 +554,7 @@ describe("AgentTracesSection", () => {
     expect(screen.queryByRole("columnheader", { name: "Failed" })).not.toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Cost" })).toBeInTheDocument();
     const costColumn = screen.getAllByRole("columnheader").findIndex((header) => header.textContent === "Cost");
-    expect(within(failed).getAllByRole("cell")[costColumn]).toHaveTextContent("—");
+    expect(within(failed).getAllByRole("cell")[costColumn]).toHaveTextContent(/^-$/);
   });
 
   it("shows and filters step errors even when the overall run did not fail", async () => {

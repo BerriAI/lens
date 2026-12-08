@@ -5,6 +5,10 @@ import { SpanIcon } from "./SpanIcon";
 import { useSpanProvider } from "./spanProvider";
 import { FrameworkLogo, traceFramework } from "./TraceFramework";
 
+const MARK = "size-3 shrink-0 object-contain grayscale opacity-70";
+const FALLBACK_MARK =
+  "grid size-3 shrink-0 place-items-center grayscale opacity-70 [&>span]:size-3";
+
 export function TraceAgentModel({ run }: { run: TraceSummary }) {
   const framework = traceFramework(run);
   const agents = traceAgentNames(run).join(", ");
@@ -23,12 +27,11 @@ export function TraceAgentModel({ run }: { run: TraceSummary }) {
       {model && (
         <div className="flex min-w-0 items-center gap-1.5 text-foreground">
           {provider ? (
-            <ProviderLogo
-              provider={provider}
-              className="size-3.5 shrink-0 object-contain"
-            />
+            <ProviderLogo provider={provider} className={MARK} />
           ) : (
-            <SpanIcon type="llm" size="sm" />
+            <span className={FALLBACK_MARK}>
+              <SpanIcon type="llm" size="sm" />
+            </span>
           )}
           <span className="truncate">
             {model}
@@ -39,9 +42,11 @@ export function TraceAgentModel({ run }: { run: TraceSummary }) {
       {(tool || !model) && (
         <div className="flex min-w-0 items-center gap-1.5">
           {framework ? (
-            <FrameworkLogo framework={framework} />
+            <FrameworkLogo framework={framework} className={MARK} />
           ) : (
-            <SpanIcon type="agent" size="sm" />
+            <span className={FALLBACK_MARK}>
+              <SpanIcon type="agent" size="sm" />
+            </span>
           )}
           <span
             className={

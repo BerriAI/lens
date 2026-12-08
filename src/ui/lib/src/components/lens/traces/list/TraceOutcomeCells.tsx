@@ -20,6 +20,14 @@ import type { TraceSummary } from "../types";
 type Outcome = NonNullable<TraceSummary["outcomes"]>[number];
 type TaskType = NonNullable<TraceSummary["task_types"]>[number];
 
+function MoreCount({ count }: { count: number }) {
+  return (
+    <span className="rounded bg-muted px-1 text-muted-foreground tabular-nums">
+      +{count}
+    </span>
+  );
+}
+
 function OutcomeLink({ outcome }: { outcome: Outcome }) {
   switch (outcome.kind) {
     case "pr":
@@ -62,9 +70,9 @@ export function OutcomesCell({
           <PopoverTrigger
             aria-label={`Show ${rest.length} more ${rest.length === 1 ? "outcome" : "outcomes"}`}
             onClick={(event) => event.stopPropagation()}
-            className="min-h-6 rounded bg-muted px-1.5 text-foreground hover:bg-accent active:bg-border disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring"
+            className="min-h-6 rounded hover:bg-accent active:bg-border disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring"
           >
-            +{rest.length}
+            <MoreCount count={rest.length} />
           </PopoverTrigger>
           <PopoverContent
             align="start"
@@ -141,9 +149,7 @@ export function TaskTypesCell({
           <TaskIcon key={task.kind} task={task} />
         ))}
         {tasks.length > MAX_TASK_ICONS && (
-          <span className="text-muted-foreground">
-            +{tasks.length - MAX_TASK_ICONS}
-          </span>
+          <MoreCount count={tasks.length - MAX_TASK_ICONS} />
         )}
       </PopoverTrigger>
       <PopoverContent

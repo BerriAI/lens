@@ -1,7 +1,9 @@
 import moment from "moment";
 
 const parseStoredTimestamp = (value: string): Date => {
-  const normalized = value.includes("T") ? value : value.replace(" ", "T").slice(0, 23) + "Z";
+  const normalized = value.includes("T")
+    ? value
+    : value.replace(" ", "T").slice(0, 23) + "Z";
   return new Date(normalized);
 };
 
@@ -28,9 +30,9 @@ export function formatRunTimestamp(value: string): string {
   return moment(date).format(RUN_TIMESTAMP_FORMAT);
 }
 
-export function localTimeZoneAbbreviation(at: Date = new Date()): string {
-  const part = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
-    .formatToParts(at)
-    .find((p) => p.type === "timeZoneName");
-  return part?.value ?? "";
+export function formatListedRunTimestamp(value: string): string {
+  const date = parseStoredTimestamp(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : moment(date).format("MMM DD HH:mm");
 }

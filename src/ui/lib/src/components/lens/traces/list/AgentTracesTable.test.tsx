@@ -178,7 +178,7 @@ describe("AgentTracesTable cost cell", () => {
   });
 
   it("shows a dash when no call is priced", () => {
-    expect(costCell({ spend: null, priced_calls: 0 })).toHaveTextContent("—");
+    expect(costCell({ spend: null, priced_calls: 0 })).toHaveTextContent(/^-$/);
   });
 });
 
@@ -427,7 +427,10 @@ describe("AgentTracesTable last activity column", () => {
       "start",
     );
     expect(cellUnder("Last Activity")).toHaveTextContent(":42:07");
-    expect(cellUnder("Started")).toHaveTextContent(":00:00");
+    const started = within(cellUnder("Started")).getByText(/\d{2}:\d{2}$/);
+    expect(started).toHaveAttribute("datetime", "2026-10-03T10:00:00+00:00");
+    expect(started).toHaveAttribute("title", expect.stringMatching(/:\d{2}:00/));
+    expect(screen.getByRole("button", { name: "Started", exact: true })).toBeVisible();
   });
 
   it("puts Last Activity right after Started when enabled", () => {
@@ -763,7 +766,7 @@ describe("AgentTracesTable signals", () => {
   const key = (run: TraceSummary) => run.trace_ref || run.trace_id;
   const result = (
     run: TraceSummary,
-    status: "classified" | "unclassified",
+    status: "classified" | "unclassified" | "failed",
     flags: { signal_id: string; name: string; score: number }[] = [],
   ) => ({
     status: "ready" as const,
@@ -776,7 +779,7 @@ describe("AgentTracesTable signals", () => {
       classified_at: null,
     },
   });
-  const renderTable = (showSignals: boolean, onSetUpSignals?: () => void) =>
+  const renderTable = (showSignals: boolean, onSetUpSignals?: () => void, cleanStatus: "classified" | "failed" = "classified") =>
     renderWithProviders(
       inList(
         <AgentTracesTable
@@ -799,7 +802,7 @@ describe("AgentTracesTable signals", () => {
                   },
                 ]),
               ],
-              [key(cleanRun), result(cleanRun, "classified")],
+              [key(cleanRun), result(cleanRun, cleanStatus)],
               [key(queuedRun), result(queuedRun, "unclassified")],
             ])
           }
@@ -829,6 +832,14 @@ describe("AgentTracesTable signals", () => {
     expect(flagged).toHaveAttribute("title", "Signals: User frustration (92%), Repeated request (71%)");
     expect(within(rows[1]).getByTitle("No signals detected")).toBeInTheDocument();
     expect(within(rows[2]).getByText("Checking")).toBeInTheDocument();
+  });
+
+  it("shows a quiet dash and keeps the explanation for an unsuccessful signal check", () => {
+    renderTable(true, undefined, "failed");
+    const row = within(screen.getAllByTestId("agent-trace-row")[1]);
+    const reason = row.getByTitle("The System 1 model could not check this run");
+    expect(within(reason).getByText("-")).toBeVisible();
+    expect(within(reason).getByRole("img", { name: "Not checked" })).toBeInTheDocument();
   });
 
   it("shows no signal state for a run made by Lens itself, which is never checked", () => {

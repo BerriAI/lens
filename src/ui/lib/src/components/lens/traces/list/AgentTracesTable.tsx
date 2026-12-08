@@ -15,8 +15,8 @@ import { Skeleton } from "../../../ui/skeleton";
 import { cn } from "../../../../lib/cva.config";
 import {
   formatActivityTimestamp,
+  formatListedRunTimestamp,
   formatRunTimestamp,
-  localTimeZoneAbbreviation,
 } from "../../../../utils/activityTimestamp";
 import { copyToClipboard } from "../../../../utils/dataUtils";
 
@@ -87,7 +87,7 @@ export const runCost = ({
 
 function CostCell({ run }: { run: TraceSummary }) {
   const cost = runCost(run);
-  if (!cost) return "—";
+  if (!cost) return <span className="text-muted-foreground" title="No priced calls">-</span>;
   if (!cost.partial) return cost.label;
   return (
     <span className="inline-flex items-baseline gap-1.5" title={cost.partial.long}>
@@ -115,7 +115,7 @@ const SignalSetupContext = createContext<{
   onSetUp?: () => void;
   onOpen?: (run: TraceSummary, flag: SignalFlag) => void;
 }>({ configured: false });
-const FLAGGED_ROW = "bg-destructive/[0.04] shadow-[inset_2px_0_0_var(--color-destructive)] hover:bg-destructive/[0.07]";
+const FLAGGED_ROW = "shadow-[inset_2px_0_0_var(--color-destructive)]";
 const SortContext = createContext<{
   sort: TraceSort;
   onChange?: (sort: TraceSort) => void;
@@ -238,7 +238,12 @@ function SignalsCell({ run }: { run: TraceSummary }) {
   const flags = flaggedSignals(state.signals);
   const answers = typedSignalAnswers(state.signals);
   if (!flags.length && !answers.length && status === "failed")
-    return muted("Not checked", "The System 1 model could not check this run");
+    return (
+      <span className="text-muted-foreground" title="The System 1 model could not check this run">
+        <span aria-hidden>-</span>
+        <span role="img" aria-label="Not checked" />
+      </span>
+    );
   if (!flags.length && !answers.length)
     return state.signals.partial ? (
       muted("Partial check", "Some signal checks could not be completed")
@@ -290,10 +295,7 @@ function SortHeader({ sort, label }: { sort: TraceSort; label: string }) {
   const active = current === sort;
   const content = (
     <>
-      {label} {active && <ArrowDown className="size-2.5" />}
-      <span className="font-normal text-muted-foreground">
-        {localTimeZoneAbbreviation()}
-      </span>
+      {label} {active && <ArrowDown aria-hidden className="size-2.5" />}
     </>
   );
   if (!onChange) return <span className="inline-flex items-center gap-1 whitespace-nowrap">{content}</span>;
@@ -407,18 +409,18 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
   },
   {
     id: "time",
-    size: 170,
+    size: 132,
     enableHiding: false,
     header: () => <SortHeader sort="start" label="Started" />,
     cell: ({ row }) => (
-      <span title={formatActivityTimestamp(row.original.start_time)}>
-        {formatRunTimestamp(row.original.start_time)}
-      </span>
+      <time dateTime={row.original.start_time} title={formatActivityTimestamp(row.original.start_time)}>
+        {formatListedRunTimestamp(row.original.start_time)}
+      </time>
     ),
     meta: {
       title: "Started",
       className: "font-mono tabular-nums text-muted-foreground",
-      renderSkeleton: () => <Skeleton className="h-3 w-24" />,
+      renderSkeleton: () => <Skeleton className="h-3 w-20" />,
     },
   },
   {
