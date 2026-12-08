@@ -22,6 +22,8 @@ pub(super) enum Error {
     Data(#[from] serde_json::Error),
     #[error(transparent)]
     Traces(#[from] lens_server::tracing::TraceReadError),
+    #[error("Agent findings could not be loaded")]
+    Findings(#[from] lens_investigations::RepositoryError),
     #[error("The selected gateway model could not propose a valid configuration")]
     Gateway(#[source] crate::error::OptimizationError),
     #[error("No system prompt was detected in recent model calls for this agent and team")]
@@ -44,7 +46,7 @@ impl IntoResponse for Error {
                     .into_response();
             }
             Self::Storage(_) | Self::Data(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::Traces(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Traces(_) | Self::Findings(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Gateway(_) => StatusCode::BAD_GATEWAY,
         };
         (status, Json(json!({"detail": self.to_string()}))).into_response()

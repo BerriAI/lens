@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use axum::{
     Json,
@@ -7,16 +10,21 @@ use axum::{
 };
 use chrono::Utc;
 use lens_auth::SessionRepository;
-use lens_contract::agent_config::{
-    Config, DetectedPrompt, ImproveConfig, Params, Prompt, Proposal,
+use lens_contract::{
+    agent_config::{Config, DetectedPrompt, ImproveConfig, Params, Prompt, Proposal},
+    execution::ExecutionId,
+    investigations::Scope,
+    worker::{ExecutionSource, Finding},
 };
+use lens_investigations::LensRepository;
 use lens_server::tracing::TraceReader;
+use litellm_storage_clickhouse::investigations::Investigations;
 use litellm_traces::{
     ChatRole, ObservationType, TraceSummary, UiContent,
     query::named::ReadAccessParams,
     request::{TraceDetailRequest, TraceSpanRequest},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{App, Error, Selection, identity, namespace, prefix};
 
@@ -126,6 +134,63 @@ pub(super) async fn detect<R: SessionRepository>(
     Err(Error::NoPrompt)
 }
 
+fn finding_summaries<'a>(
+    findings: impl Iterator<Item = &'a Finding>,
+    executions: &BTreeSet<String>,
+) -> Vec<Value> {
+    findings
+        .filter(|finding| {
+            finding.occurrences.iter().any(|id| executions.contains(id))
+                || finding
+                    .evidence
+                    .iter()
+                    .any(|item| executions.contains(&item.execution_id))
+        })
+        .take(10)
+        .map(|finding| {
+            json!({
+                "title": finding.title,
+                "description": finding.description,
+                "kind": finding.kind,
+                "priority": finding.priority,
+                "status": finding.status,
+            })
+        })
+        .collect()
+}
+
+async fn recent_findings<R>(
+    app: &App<R>,
+    team: String,
+    traces: &[TraceSummary],
+) -> Result<Vec<Value>, Error> {
+    if traces.is_empty() {
+        return Ok(Vec::new());
+    }
+    let executions = traces
+        .iter()
+        .map(|trace| {
+            ExecutionId {
+                source: ExecutionSource::Traces.to_string(),
+                team_id: team.clone(),
+                trace_id: trace.trace_id.clone(),
+                trace_ref: trace.trace_ref.clone(),
+            }
+            .encode()
+        })
+        .collect();
+    let investigations = Investigations(app.store.clone())
+        .lenses(&Scope {
+            team_id: team,
+            ..Scope::default()
+        })
+        .await?;
+    Ok(finding_summaries(
+        investigations.iter().flat_map(|lens| lens.findings.iter()),
+        &executions,
+    ))
+}
+
 pub(super) async fn improve<R: SessionRepository>(
     State(app): State<Arc<App<R>>>,
     headers: HeaderMap,
@@ -139,7 +204,8 @@ pub(super) async fn improve<R: SessionRepository>(
     if request.instruction.trim().is_empty() || request.instruction.len() > 4096 {
         return Err(Error::Invalid("instruction must have 1–4096 bytes".into()));
     }
-    let (_, traces) = recent(&app, selection.agent, team, 10).await?;
+    let (_, traces) = recent(&app, selection.agent, team.clone(), 10).await?;
+    let findings = recent_findings(&app, team, &traces).await?;
     let summaries = traces
         .into_iter()
         .map(|trace| {
@@ -156,10 +222,48 @@ pub(super) async fn improve<R: SessionRepository>(
             })
         })
         .collect::<Vec<_>>();
-    let payload = json!({"instruction": request.instruction, "config": request.config, "recent_traces": summaries});
+    let payload = json!({"instruction": request.instruction, "config": request.config, "recent_traces": summaries, "recent_findings": findings});
     app.optimizations
         .propose_config(&request.model, &payload)
         .await
         .map(Json)
         .map_err(Error::Gateway)
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::evidence("recent", Vec::new(), true)]
+    #[case::occurrence("older", vec!["recent"], true)]
+    #[case::unrelated("older", vec!["also older"], false)]
+    fn includes_only_linked_findings_without_raw_evidence(
+        #[case] evidence: &str,
+        #[case] occurrences: Vec<&str>,
+        #[case] matched: bool,
+    ) {
+        let finding: Finding = serde_json::from_value(json!({
+            "id": "finding", "title": "Repeated tool failure", "description": "The card tool timed out",
+            "check_id": "check", "first_seen": "2026-01-01T00:00:00Z",
+            "last_seen": "2026-01-01T00:00:00Z", "revision": 1,
+            "occurrences": occurrences,
+            "evidence": [{"execution_id": evidence, "span_id": "span", "quote": "private evidence"}]
+        })).unwrap();
+        let summaries = finding_summaries(
+            std::iter::once(&finding),
+            &BTreeSet::from(["recent".into()]),
+        );
+        let expected = if matched {
+            vec![json!({
+                "title": "Repeated tool failure", "description": "The card tool timed out",
+                "kind": "issue", "priority": "medium", "status": "open"
+            })]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(summaries, expected);
+    }
 }
