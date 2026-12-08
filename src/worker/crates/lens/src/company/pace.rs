@@ -116,9 +116,16 @@ impl Pace {
         self.next = Some(self.next.map_or(now, |next| next.max(earliest)) + self.gap());
     }
 
+    fn unmeasured(&mut self) {
+        self.budget = None;
+        self.adjusted = None;
+        self.drained = false;
+    }
+
     pub(super) fn answered(&mut self, now: Instant, headroom: Option<Headroom>) {
         self.parallel = (self.parallel + 1).min(MEASURED_PARALLEL);
         let Some(headroom) = headroom else {
+            self.unmeasured();
             return;
         };
         let (own, tokens) = self.recent(now);
@@ -160,7 +167,7 @@ impl Pace {
 
     pub(super) fn limited(&mut self, now: Instant) -> Option<f64> {
         self.parallel = 1;
-        self.budget = self.budget.map(|_| 0.0);
+        self.unmeasured();
         let own = self.recent(now).0;
         let exceeded = if own >= MATERIAL_PER_MINUTE {
             Some(own)
@@ -332,6 +339,45 @@ mod tests {
         assert_eq!(pace.turn(now, 0), Turn::Wait(PROBE));
         pace.answered(now, quota(100, 5));
         assert_eq!(pace.turn(now, 0), Turn::Wait(MINUTE));
+    }
+
+    #[rstest]
+    fn a_learned_ceiling_paces_requests_after_quota_headers_stop() {
+        let mut pace = Pace::default();
+        let start = Instant::now();
+        for n in 0..40 {
+            let now = start + Duration::from_secs(n);
+            pace.sent(now, 0.0);
+            pace.answered(now, quota(1500, 1400));
+        }
+        let ceiling = pace.limited(start + Duration::from_secs(40));
+        assert_eq!(ceiling, Some(20.0));
+        pace.bound(ceiling);
+        let resumed = start + Duration::from_secs(100);
+        assert_eq!(pace.turn(resumed, 0), Turn::Send);
+        pace.sent(resumed, 0.0);
+        pace.answered(resumed, None);
+        let Turn::Wait(first) = pace.turn(resumed, 0) else {
+            panic!("the next request must wait");
+        };
+        assert!(first <= Duration::from_secs(3), "{first:?}");
+        let next = resumed + first;
+        pace.sent(next, 0.0);
+        pace.answered(next, None);
+        assert_eq!(pace.turn(next, 0), Turn::Wait(Duration::from_secs(3)));
+    }
+
+    #[rstest]
+    fn an_answer_without_quota_headers_returns_to_the_unmeasured_ceiling() {
+        let mut pace = Pace::default();
+        let now = Instant::now();
+        for _ in 0..100 {
+            pace.answered(now, quota(30_000, 30_000));
+        }
+        assert_eq!(pace.turn(now, MEASURED_PARALLEL - 1), Turn::Send);
+        pace.answered(now, None);
+        assert_eq!(pace.turn(now, UNMEASURED_PARALLEL), Turn::Busy);
+        assert_eq!(pace.turn(now, UNMEASURED_PARALLEL - 1), Turn::Send);
     }
 
     #[rstest]
