@@ -775,33 +775,23 @@ async fn company_reads_reject_invalid_requests(
     assert_eq!(read(&server, ADMIN, path).await.0, expected);
 }
 
-#[rstest]
-#[tokio::test]
-async fn provider_cooldown_survives_restart_and_preserves_finished_work(
-    #[future(awt)] database: Database,
-) {
+fn debugging() -> wiremock::ResponseTemplate {
+    wiremock::ResponseTemplate::new(200).set_body_json(json!({"answers":{
+        "work":{"type":"choice","choice":"Debugging","confidence":1.0},
+        "routine":{"type":"noul","noul":0.2},"offline":{"type":"noul","noul":0.1}
+    }}))
+}
+
+async fn judge(
+    respond: impl Fn(&wiremock::Request) -> wiremock::ResponseTemplate + Send + Sync + 'static,
+) -> (wiremock::MockServer, Models) {
     use lens_decisions::{Deployment, Provider, Secret};
     use lens_server::models::ModelCatalog;
-    use litellm_storage_clickhouse::state::Change;
-    use std::sync::{Arc, Mutex};
-    use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
     let provider = MockServer::start().await;
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let observed = calls.clone();
     Mock::given(method("POST"))
-        .respond_with(move |_: &Request| {
-            let mut times = observed.lock().unwrap();
-            times.push(std::time::Instant::now());
-            if times.len() == 2 {
-                ResponseTemplate::new(429).insert_header("llm_provider-retry-after", "2")
-            } else {
-                ResponseTemplate::new(200).set_body_json(json!({"answers":{
-                    "work":{"type":"choice","choice":"Debugging","confidence":1.0},
-                    "routine":{"type":"noul","noul":0.2},"offline":{"type":"noul","noul":0.1}
-                }}))
-            }
-        })
+        .respond_with(respond)
         .mount(&provider)
         .await;
     Mock::given(method("GET"))
@@ -830,6 +820,388 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
     )
     .unwrap();
     assert!(models.refresh().await.connected);
+    (provider, models)
+}
+
+async fn judged_workspace(database: &Database) {
+    use litellm_storage_clickhouse::state::Change;
+    for (key, value) in [
+        (
+            company::POLICY,
+            json!({"mode":"company","company_since_ms":0}),
+        ),
+        (
+            "company/config",
+            json!({"model":"judge","embedding_model":"vector","efficient_model":"writer","smart_model":"writer",
+                   "categories":["Debugging"],"signals":[]}),
+        ),
+    ] {
+        database
+            .sessions
+            .commit(vec![Change {
+                previous: database.sessions.read(key).await.unwrap(),
+                value,
+            }])
+            .await
+            .unwrap();
+    }
+}
+
+fn steps(request: &wiremock::Request) -> Vec<String> {
+    let body: Value = serde_json::from_slice(&request.body).unwrap();
+    body["state"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["content"].as_str().unwrap().trim().to_owned())
+        .collect()
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_session_is_judged_from_its_own_sampled_steps_read_in_one_pass(
+    #[future(awt)] database: Database,
+) {
+    use std::sync::{Arc, Mutex};
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let observed = seen.clone();
+    let (_provider, models) = judge(move |request: &wiremock::Request| {
+        observed.lock().unwrap().push(steps(request));
+        debugging()
+    })
+    .await;
+    let hour = chrono::Utc::now() - chrono::Duration::hours(2);
+    let at = |second: u8| {
+        (hour + chrono::Duration::seconds(i64::from(second)))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    };
+    let long = format!("{:032x}", 1);
+    let short = format!("{:032x}", 2);
+    let silent = format!("{:032x}", 3);
+    let mut spans: Vec<_> = (0..30)
+        .map(|n| {
+            span(
+                &long,
+                "owner",
+                &at(n),
+                n,
+                json!({"Input": format!("step-{n:02}")}),
+            )
+        })
+        .collect();
+    spans.push(span(
+        &long,
+        "owner",
+        &at(6),
+        6,
+        json!({"Input":"step-06 corrected","EngineReceivedMs":2}),
+    ));
+    spans.push(span(
+        &short,
+        "owner",
+        &at(3),
+        0,
+        json!({"Input":"other-00"}),
+    ));
+    spans.push(span(
+        &short,
+        "owner",
+        &at(9),
+        1,
+        json!({"Output":"other-01"}),
+    ));
+    spans.push(span(&silent, "owner", &at(4), 0, json!({})));
+    insert(&database, "otel_traces", &spans).await;
+    judged_workspace(&database).await;
+
+    let worker = tokio::spawn(
+        company::CompanyWorker {
+            wake: Default::default(),
+            models,
+            state: database.state.clone(),
+            store: database.sessions.clone(),
+        }
+        .serve(),
+    );
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while analyzed(&database).await.len() != 3 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    worker.abort();
+
+    let work = analyzed(&database).await;
+    let category = |trace: &str| {
+        work.iter()
+            .find(|row| row["TraceRef"] == reference(trace))
+            .map(|row| row["Category"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(category(&long).as_deref(), Some("Debugging"));
+    assert_eq!(category(&short).as_deref(), Some("Debugging"));
+    assert_eq!(category(&silent).as_deref(), Some(""));
+    let mut requests = seen.lock().unwrap().clone();
+    requests.sort();
+    let sampled: Vec<String> = (0..30)
+        .filter(|n| n % 3 == 0 || *n == 29)
+        .map(|n| {
+            if n == 6 {
+                "step-06 corrected".to_owned()
+            } else {
+                format!("step-{n:02}")
+            }
+        })
+        .collect();
+    assert_eq!(
+        requests,
+        [vec!["other-00".to_owned(), "other-01".to_owned()], sampled]
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn advertised_quota_without_spare_headroom_holds_the_next_sessions(
+    #[future(awt)] database: Database,
+) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let (_provider, models) = judge(move |_: &wiremock::Request| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        debugging()
+            .insert_header("x-ratelimit-limit-requests", "100")
+            .insert_header("x-ratelimit-remaining-requests", "50")
+    })
+    .await;
+    let at = (chrono::Utc::now() - chrono::Duration::hours(2))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let spans: Vec<_> = (1..=4)
+        .map(|n| {
+            span(
+                &format!("{n:032x}"),
+                "owner",
+                &at,
+                0,
+                json!({"Input":"Inspect the failing tests"}),
+            )
+        })
+        .collect();
+    insert(&database, "otel_traces", &spans).await;
+    judged_workspace(&database).await;
+
+    let worker = tokio::spawn(
+        company::CompanyWorker {
+            wake: Default::default(),
+            models,
+            state: database.state.clone(),
+            store: database.sessions.clone(),
+        }
+        .serve(),
+    );
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while analyzed(&database).await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    worker.abort();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(analyzed(&database).await.len(), 1);
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_rate_limit_at_a_material_rate_halves_the_pace_after_the_pause(
+    #[future(awt)] database: Database,
+) {
+    use std::sync::{Arc, Mutex};
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let (_provider, models) = judge(move |_: &wiremock::Request| {
+        let mut times = observed.lock().unwrap();
+        times.push(std::time::Instant::now());
+        if times.len() == 41 {
+            wiremock::ResponseTemplate::new(429).insert_header("retry-after", "1")
+        } else {
+            debugging()
+        }
+    })
+    .await;
+    let at = (chrono::Utc::now() - chrono::Duration::hours(2))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let spans: Vec<_> = (1..=50)
+        .map(|n| {
+            span(
+                &format!("{n:032x}"),
+                "owner",
+                &at,
+                0,
+                json!({"Input":"Inspect the failing tests"}),
+            )
+        })
+        .collect();
+    insert(&database, "otel_traces", &spans).await;
+    judged_workspace(&database).await;
+
+    let worker = tokio::spawn(
+        company::CompanyWorker {
+            wake: Default::default(),
+            models,
+            state: database.state.clone(),
+            store: database.sessions.clone(),
+        }
+        .serve(),
+    );
+    let resumed = |times: &[std::time::Instant]| -> Vec<std::time::Instant> {
+        match times.get(40) {
+            Some(limited) => times
+                .iter()
+                .filter(|at| at.duration_since(*limited) >= Duration::from_millis(900))
+                .copied()
+                .collect(),
+            None => Vec::new(),
+        }
+    };
+    let key = format!("company/model-pause/{:x}", Sha256::digest(b"judge"));
+    let pause = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let pause = database.sessions.read(&key).await.unwrap().value;
+            if resumed(&calls.lock().unwrap()).len() >= 2 && pause["retry_at"].is_null() {
+                break pause;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    worker.abort();
+
+    let ceiling = pause["ceiling"]["per_minute"].as_f64().unwrap();
+    assert!(
+        (20.0..=24.0).contains(&ceiling),
+        "half of the 41 to 48 requests sent in the minute before the limit, got {ceiling}"
+    );
+    let after = resumed(&calls.lock().unwrap());
+    assert!(
+        after[1].duration_since(after[0]) + Duration::from_millis(200)
+            >= Duration::from_secs_f64(60.0 / ceiling)
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_second_rate_limit_at_a_low_rate_teaches_a_ceiling(#[future(awt)] database: Database) {
+    use std::sync::{Arc, Mutex};
+
+    let seen = Arc::new(Mutex::new((0, None::<std::time::Instant>, 0)));
+    let observed = seen.clone();
+    let (_provider, models) = judge(move |_: &wiremock::Request| {
+        let mut seen = observed.lock().unwrap();
+        let now = std::time::Instant::now();
+        seen.0 += 1;
+        let limited = match seen.1 {
+            None => seen.0 == 2,
+            Some(first) if now.duration_since(first) >= Duration::from_millis(900) => {
+                seen.2 += 1;
+                seen.2 == 2
+            }
+            Some(_) => false,
+        };
+        if limited {
+            seen.1.get_or_insert(now);
+            wiremock::ResponseTemplate::new(429).insert_header("retry-after", "1")
+        } else {
+            debugging()
+        }
+    })
+    .await;
+    let at = (chrono::Utc::now() - chrono::Duration::hours(2))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let spans: Vec<_> = (1..=8)
+        .map(|n| {
+            span(
+                &format!("{n:032x}"),
+                "owner",
+                &at,
+                0,
+                json!({"Input":"Inspect the failing tests"}),
+            )
+        })
+        .collect();
+    insert(&database, "otel_traces", &spans).await;
+    judged_workspace(&database).await;
+
+    let worker = tokio::spawn(
+        company::CompanyWorker {
+            wake: Default::default(),
+            models,
+            state: database.state.clone(),
+            store: database.sessions.clone(),
+        }
+        .serve(),
+    );
+    let key = format!("company/model-pause/{:x}", Sha256::digest(b"judge"));
+    let limited = |taught: bool| {
+        let (database, key) = (&database, &key);
+        async move {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                loop {
+                    let pause = database.sessions.read(key).await.unwrap().value;
+                    if pause["limited_at"].is_string() && pause["ceiling"].is_null() != taught {
+                        break pause;
+                    }
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    limited(false).await;
+    let pause = limited(true).await;
+    worker.abort();
+
+    assert_eq!(
+        pause["ceiling"]["per_minute"], 6.0,
+        "half of the few requests sent, held at one request every ten seconds"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn provider_cooldown_survives_restart_and_preserves_finished_work(
+    #[future(awt)] database: Database,
+) {
+    use litellm_storage_clickhouse::state::Change;
+    use std::sync::{Arc, Mutex};
+    use wiremock::{Request, ResponseTemplate};
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let (_provider, models) = judge(move |_: &Request| {
+        let mut times = observed.lock().unwrap();
+        times.push(std::time::Instant::now());
+        if times.len() == 2 {
+            ResponseTemplate::new(429).insert_header("llm_provider-retry-after", "2")
+        } else {
+            debugging()
+        }
+    })
+    .await;
     let server = database
         .serve_with_gateway(false, Vec::new(), models.clone())
         .await;
@@ -897,7 +1269,9 @@ async fn provider_cooldown_survives_restart_and_preserves_finished_work(
         &format!("/lens/company/breakdown?start={day}&end={day}"),
     )
     .await;
-    assert_eq!(summary["rows"][0]["traces"], 2);
+    let answered = calls.lock().unwrap().len() - 1;
+    assert!(answered >= 1);
+    assert_eq!(summary["rows"][0]["traces"], answered);
     assert_eq!(summary["rows"][0]["name"], "Debugging");
     let latest = summary["rows"][0]["latest"].as_array().unwrap();
     assert_eq!(latest[1], reference(latest[0].as_str().unwrap()));

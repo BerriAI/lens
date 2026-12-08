@@ -6,6 +6,7 @@ use lens_contract::{
     worker::{ModelMessage, ModelMessageRole, ModelRequest, ModelRequestPurpose},
 };
 use lens_decisions::EvaluationModels;
+use lens_inference::Headroom;
 use lens_signals::{
     DecisionLimits, DecisionRequest, Decisions, DecisionsError, Question, is_evidence_question,
 };
@@ -52,7 +53,22 @@ impl SignalModels {
             && self.analysis.models().iter().any(|alias| alias == model)
     }
 
-    async fn judge(&self, request: &DecisionRequest) -> Result<Value, DecisionsError> {
+    pub(crate) async fn metered(
+        &self,
+        request: &DecisionRequest,
+    ) -> Result<(Value, Option<Headroom>), DecisionsError> {
+        if !self.judges(&request.model) {
+            return Ok(self.evaluation.evaluate_metered(request).await?);
+        }
+        tokio::time::timeout(request.timeout, self.judge(request))
+            .await
+            .map_err(|_| DecisionsError::Timeout)?
+    }
+
+    async fn judge(
+        &self,
+        request: &DecisionRequest,
+    ) -> Result<(Value, Option<Headroom>), DecisionsError> {
         let questions: Vec<Value> = request
             .questions
             .iter()
@@ -105,7 +121,9 @@ impl SignalModels {
         if completion.result.finish_reason.is_some() {
             return Err(DecisionsError::Answer);
         }
-        answers(&completion.result.content, request).ok_or(DecisionsError::Answer)
+        answers(&completion.result.content, request)
+            .map(|answers| (answers, completion.headroom))
+            .ok_or(DecisionsError::Answer)
     }
 }
 
@@ -198,12 +216,7 @@ impl Decisions for SignalModels {
     }
 
     async fn complete(&self, request: &DecisionRequest) -> Result<Value, DecisionsError> {
-        if !self.judges(&request.model) {
-            return self.evaluation.complete(request).await;
-        }
-        tokio::time::timeout(request.timeout, self.judge(request))
-            .await
-            .map_err(|_| DecisionsError::Timeout)?
+        Ok(self.metered(request).await?.0)
     }
 }
 

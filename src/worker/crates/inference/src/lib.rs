@@ -3,6 +3,7 @@
 mod budget;
 mod error;
 mod gateway;
+mod headroom;
 mod messages;
 mod pricing;
 mod response;
@@ -13,6 +14,7 @@ pub use budget::{
 };
 pub use error::Error;
 pub use gateway::{GatewayBase, LENS_AGENT};
+pub use headroom::{Allowance, Headroom};
 pub use messages::{cache_injection_points, request_messages};
 pub use pricing::{
     DeploymentEstimate, ModelCapacity, OutputLimits, Prices, deployment_exceeds_context,

@@ -7,6 +7,7 @@ use std::{
 };
 
 use lens_contract::signals::TypedAnswer;
+use lens_inference::Headroom;
 use lens_signals::{DecisionRequest, Decisions, DecisionsError, Question};
 use litellm_model_catalog::{Catalog, Mode};
 use serde::Deserialize;
@@ -192,6 +193,13 @@ impl EvaluationModels {
     }
 
     pub async fn evaluate(&self, request: &DecisionRequest) -> Result<Value, Error> {
+        Ok(self.evaluate_metered(request).await?.0)
+    }
+
+    pub async fn evaluate_metered(
+        &self,
+        request: &DecisionRequest,
+    ) -> Result<(Value, Option<Headroom>), Error> {
         let group = self
             .models
             .get(&request.model)
@@ -208,7 +216,11 @@ impl EvaluationModels {
         .map_err(|_| Error::Timeout)?
     }
 
-    async fn send(&self, deployment: &Resolved, request: &DecisionRequest) -> Result<Value, Error> {
+    async fn send(
+        &self,
+        deployment: &Resolved,
+        request: &DecisionRequest,
+    ) -> Result<(Value, Option<Headroom>), Error> {
         let body = if deployment.config.provider == Provider::DecisionsCompatible {
             crate::compatible::request(&deployment.model, request)?
         } else {
@@ -245,6 +257,12 @@ impl EvaluationModels {
                         })
                 })
             });
+        let headroom = Headroom::advertised(|name| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+        });
         if response
             .content_length()
             .is_some_and(|length| length > self.limits.max_response_bytes as u64)
@@ -290,7 +308,7 @@ impl EvaluationModels {
         }
         let mut response: Value = serde_json::from_slice(&bytes)?;
         if deployment.config.provider == Provider::DecisionsCompatible {
-            return crate::compatible::response(response, request);
+            return Ok((crate::compatible::response(response, request)?, headroom));
         }
         if deployment.config.provider == Provider::Cloudflare
             && response.get("answers").is_none()
@@ -298,7 +316,7 @@ impl EvaluationModels {
         {
             response = result.clone();
         }
-        native_response(response, request)
+        Ok((native_response(response, request)?, headroom))
     }
 }
 
@@ -344,9 +362,9 @@ fn native_response(mut response: Value, request: &DecisionRequest) -> Result<Val
     Ok(response)
 }
 
-impl Decisions for EvaluationModels {
-    async fn complete(&self, request: &DecisionRequest) -> Result<Value, DecisionsError> {
-        self.evaluate(request).await.map_err(|error| match error {
+impl From<Error> for DecisionsError {
+    fn from(error: Error) -> Self {
+        match error {
             Error::Provider {
                 status,
                 retry_after_seconds,
@@ -358,7 +376,13 @@ impl Decisions for EvaluationModels {
             Error::Timeout => DecisionsError::Timeout,
             Error::ResponseLimit => DecisionsError::ResponseLimit,
             error => DecisionsError::Unavailable(Box::new(error)),
-        })
+        }
+    }
+}
+
+impl Decisions for EvaluationModels {
+    async fn complete(&self, request: &DecisionRequest) -> Result<Value, DecisionsError> {
+        Ok(self.evaluate(request).await?)
     }
 }
 

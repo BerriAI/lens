@@ -3,7 +3,10 @@ mod writer;
 use super::SignalModels;
 use crate::{
     SourceReader,
-    company::analysis::{decision_state, excerpts, rows},
+    company::{
+        analysis::{decision_state, rows},
+        evidence::{self, Session},
+    },
     gateway::Models,
 };
 use axum::{
@@ -118,8 +121,9 @@ struct Trial {
 struct Record {
     id: String,
     team: String,
-    owner: String,
     started: String,
+    started_ms: i64,
+    updated_ms: i64,
 }
 
 impl App {
@@ -220,17 +224,20 @@ impl App {
                 .await
                 .map_err(|_| unavailable())?
         } else {
+            let session = Session {
+                reference,
+                id: &record.id,
+                team: &record.team,
+                started: record.started_ms,
+                updated: record.updated_ms,
+            };
             decision_state(
-                excerpts(
-                    &self.sources.0,
-                    &BTreeMap::from([
-                        ("id".into(), Parameter::Text(record.id)),
-                        ("team".into(), Parameter::Text(record.team)),
-                        ("key".into(), Parameter::Text(record.owner)),
-                    ]),
-                )
-                .await
-                .map_err(|_| unavailable())?,
+                evidence::read(&self.sources.0, &[session], true)
+                    .await
+                    .map_err(|_| unavailable())?
+                    .remove(reference)
+                    .unwrap_or_default()
+                    .steps,
             )
         };
         if state.steps.is_empty() {
@@ -246,7 +253,7 @@ impl App {
         {
             return Err(invalid("Select a recorded trace."));
         }
-        let sql = "SELECT TraceId AS id, TeamId AS team, ApiKeyHash AS owner, toString(StartTs, 'UTC') AS started FROM agent_traces_by_key FINAL WHERE TraceId={id:String} AND hex(SHA256(concat(TeamId,char(0),ApiKeyHash,char(0),TraceId)))={ref:String} LIMIT 1";
+        let sql = "SELECT TraceId AS id, TeamId AS team, toString(StartTs, 'UTC') AS started, toUnixTimestamp64Milli(toDateTime64(StartTs,3)) AS started_ms, toUnixTimestamp64Milli(toDateTime64(EndTs,3)) AS updated_ms FROM agent_traces_by_key FINAL WHERE TraceId={id:String} AND hex(SHA256(concat(TeamId,char(0),ApiKeyHash,char(0),TraceId)))={ref:String} LIMIT 1 SETTINGS output_format_json_quote_64bit_integers=0";
         rows(
             &self.sources.0,
             sql,

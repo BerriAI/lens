@@ -972,6 +972,67 @@ async fn stored_trace_without_an_agent_reply_lists_its_last_model_reply(
 
 #[rstest]
 #[tokio::test]
+async fn a_span_with_its_own_content_loads_without_reading_the_rest_of_the_trace(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+    admin_access: TestResult<contracts::ReadAccessParams>,
+) -> TestResult {
+    let fixture = migrated_database?;
+    let trace_id = "5b8efff798038103d269b633813fc60c";
+    let span = |id: u16,
+                kind: &str,
+                input: String|
+     -> TestResult<BTreeMap<String, serde_json::Value>> {
+        Ok(serde_json::from_value(serde_json::json!({
+            "Timestamp": 1_700_000_000_000_000_000_i64 + i64::from(id) * 1_000_000_000,
+            "TraceId": trace_id, "SpanId": format!("{id:016x}"),
+            "ParentSpanId": if id == 0 { String::new() } else { format!("{:016x}", 0) },
+            "TeamId": "team-a", "ApiKeyHash": "key-a", "SpanName": kind, "ObservationType": kind,
+            "Input": input, "Output": "done",
+        }))?)
+    };
+    let mut rows = vec![span(0, "agent", "Summarize the incident".into())?];
+    for id in 1..=400 {
+        rows.push(span(id, "llm", "x".repeat(256 * 1024))?);
+    }
+    rows.push(span(401, "tool", "{\"query\":\"status\"}".into())?);
+    insert_rows(
+        &fixture.database.client,
+        &Connection::writer(&fixture.database.url)?,
+        DATABASE,
+        InsertTable::OtelTraces,
+        rows,
+    )
+    .await?;
+    let budgeted = Connection::reader(
+        &format!("{}?max_memory_usage=67108864", fixture.database.url),
+        DATABASE,
+    )?;
+    let access = admin_access?;
+    for (id, input) in [
+        (401, "{\"query\":\"status\"}"),
+        (0, "Summarize the incident"),
+    ] {
+        let params = SpanDetailParams {
+            access: access.clone(),
+            trace_id: trace_id.to_owned(),
+            trace_ref: String::new(),
+            span_id: format!("{id:016x}"),
+        };
+        let detail = fetch::<SpanDetail>(&fixture.database.client, &budgeted, &params)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or("missing span")?;
+        assert_eq!(
+            (detail.input.as_str(), detail.output.as_str()),
+            (input, "done")
+        );
+    }
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test]
 async fn stored_span_events_are_returned_with_the_span_detail(
     #[future(awt)] migrated_database: TestResult<SeededDatabase>,
     admin_access: TestResult<contracts::ReadAccessParams>,
