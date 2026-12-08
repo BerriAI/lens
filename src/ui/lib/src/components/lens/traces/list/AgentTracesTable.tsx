@@ -133,15 +133,15 @@ function AgentCell({ run }: { run: TraceSummary }) {
   const models = run.models ?? [];
   const model = models[0];
   const provider = useSpanProvider(framework ? null : model ?? null);
-  const title = [agents, framework?.label, models.join(", ")].filter(Boolean).join(" · ");
+  const title = [agents, framework?.label, models.join(", ")].filter(Boolean).join(", ");
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={title}>
       {framework ? <FrameworkLogo framework={framework} /> : provider ? (
         <ProviderLogo provider={provider} className="size-3.5 shrink-0" />
       ) : <SpanIcon type="agent" size="sm" />}
       <span className="min-w-0 leading-tight">
-        <span className="block truncate text-foreground">{model ?? (agents || framework?.label || "—")}{models.length > 1 && ` +${models.length - 1}`}</span>
-        {model && (agents || framework) && <span className="block truncate text-[10px]">{agents || framework?.label}</span>}
+        <span className="block truncate text-foreground">{model ?? (agents || framework?.label || "-")}{models.length > 1 && ` +${models.length - 1}`}</span>
+        {model && (agents || framework) && <span className="block truncate text-[11px] font-normal tracking-normal [font-kerning:normal]">{agents || framework?.label}</span>}
       </span>
     </div>
   );
@@ -290,7 +290,7 @@ export function FeedbackScore({ run }: { run: TraceSummary }) {
     return <Skeleton aria-label="Loading feedback" className="ml-auto h-3 w-8" />;
   if (state.status === "error") return <span title="Could not load feedback">Unavailable</span>;
   const { count, average, lowest } = state.summary;
-  if (count === 0 || average == null) return <span title="No feedback yet">—</span>;
+  if (count === 0 || average == null) return <span title="No feedback yet">-</span>;
   const low = lowest != null && lowest <= LOW_SCORE;
   return (
     <span
@@ -314,7 +314,7 @@ function SortHeader({ sort, label }: { sort: TraceSort; label: string }) {
   const content = (
     <>
       {label} {active && <ArrowDown className="size-2.5" />}
-      <span className="font-normal normal-case tracking-normal text-muted-foreground/70">
+      <span className="font-normal text-muted-foreground">
         {localTimeZoneAbbreviation()}
       </span>
     </>
@@ -325,7 +325,7 @@ function SortHeader({ sort, label }: { sort: TraceSort; label: string }) {
       type="button"
       aria-pressed={active}
       title={`Sort by ${label}, newest first`}
-      className="inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-[inherit] hover:text-foreground"
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 normal-case tracking-normal hover:text-foreground active:bg-muted disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
       onClick={() => onChange(sort)}
     >
       {content}
@@ -644,7 +644,14 @@ export function AgentTracesTable({
                 onOpen: onOpenSignal,
               }}
             >
-              <InspectorTable.Root table={table} data-testid="runs-table" className="lens-table border-t">
+              <InspectorTable.Root
+                table={table}
+                data-testid="runs-table"
+                role="region"
+                aria-label="Trace table scroll area"
+                tabIndex={0}
+                className="lens-table min-w-0 max-w-full overscroll-x-contain border-t focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+              >
                 <InspectorTable.Grid
                   aria-label="Agent runs"
                   aria-busy={isFetching}

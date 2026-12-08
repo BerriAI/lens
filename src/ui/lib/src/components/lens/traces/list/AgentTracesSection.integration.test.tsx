@@ -769,7 +769,7 @@ describe("AgentTracesSection", () => {
     const agentCell = (row: HTMLElement) => within(row).getAllByRole("cell")[agentColumn];
 
     expect(agentCell(sdkRun)).toHaveTextContent(/^research-bot$/);
-    expect(within(agentCell(sdkRun)).getByTitle("research-bot · Claude Agent SDK")).toBeInTheDocument();
+    expect(within(agentCell(sdkRun)).getByTitle("research-bot, Claude Agent SDK")).toBeInTheDocument();
     expect(
       within(sdkRun).getByRole("img", {
         name: "Claude Agent SDK logo",

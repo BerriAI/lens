@@ -232,6 +232,21 @@ describe("AgentTracesTable outcomes and task types", () => {
     expect(await screen.findByText("70%")).toBeVisible();
     expect(screen.getByText("30%")).toBeVisible();
     expect(screen.getByText("claude-sonnet")).toBeVisible();
+
+    await user.keyboard("{Escape}");
+    pr.focus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Show 1 more outcome" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("link", { name: "#43" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await user.tab();
+    const taskTrigger = screen.getByRole("button", { name: "Show task type breakdown" });
+    expect(taskTrigger).toHaveFocus();
+    await user.keyboard(" ");
+    expect(await screen.findByRole("dialog", { name: "Task types" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(taskTrigger).toHaveFocus();
   });
 });
 
@@ -926,6 +941,6 @@ describe("AgentTracesTable feedback column", () => {
       summary: { count: 0, average: null, lowest: null },
     });
     expect(screen.queryByTestId("feedback-score")).not.toBeInTheDocument();
-    expect(screen.getByTitle("No feedback yet")).toHaveTextContent("—");
+    expect(screen.getByTitle("No feedback yet")).toHaveTextContent("-");
   });
 });
