@@ -229,7 +229,13 @@ function SignalsCell({ run }: { run: TraceSummary }) {
   const muted = mutedCell;
   if (!configured) return muted("-", "Signals are not set up");
   if (!state || state.status === "pending") return <Skeleton aria-label="Loading signals" className="h-3 w-16" />;
-  if (state.status === "error") return muted("Unavailable", "Could not load signals");
+  if (state.status === "error")
+    return (
+      <span className="text-muted-foreground" title="Could not load signals">
+        <span aria-hidden>-</span>
+        <span role="img" aria-label="Could not load signals" />
+      </span>
+    );
   const { status } = state.signals;
   if (status === "unclassified" && run.agent_names?.includes(LENS_AGENT))
     return <span title="Lens does not check its own model calls" />;

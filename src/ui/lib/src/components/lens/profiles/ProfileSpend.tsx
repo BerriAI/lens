@@ -15,11 +15,15 @@ const GROUP_LABELS = { work: "Work type", tool: "Tool", model: "Model", team: "T
 type Figures = components["schemas"]["ProfileSpendFigures"];
 type Spend = components["schemas"]["ProfileSpend"];
 
+function counted(count: number, noun: string) {
+  return `${formatCount(count)} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 function Coverage({ figures }: { figures: Figures }) {
   return (
     <span className="text-xs text-muted-foreground">
       {figures.requests
-        ? `${formatShare(figures.priced / figures.requests)} priced · ${formatShare(figures.classified / figures.requests)} classified · ${formatCount(figures.requests)} requests`
+        ? `${formatShare(figures.priced / figures.requests)} priced · ${formatShare(figures.classified / figures.requests)} classified · ${counted(figures.requests, "request")}`
         : "No observed requests"}
     </span>
   );
@@ -89,8 +93,8 @@ export function ProfileSpend({ window }: { window: TimeWindow }) {
                           <div className="tabular-nums">{formatUsd(row[period].spend) ?? "No price data"}</div>
                           <Coverage figures={row[period]} />
                           {row[period].trace_count > 0 && (
-                            <Button variant="link" size="sm" className="block h-auto px-0" aria-label={`${formatCount(row[period].trace_count)} traces for ${label}, ${period} period`} onClick={() => openSpendTraces({ ...query, label, previous: period === "previous" })}>
-                              {formatCount(row[period].trace_count)} traces
+                            <Button variant="link" size="sm" className="block h-auto px-0" aria-label={`${counted(row[period].trace_count, "trace")} for ${label}, ${period} period`} onClick={() => openSpendTraces({ ...query, label, previous: period === "previous" })}>
+                              {counted(row[period].trace_count, "trace")}
                             </Button>
                           )}
                         </td>

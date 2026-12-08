@@ -782,7 +782,7 @@ describe("AgentTracesTable signals", () => {
       classified_at: null,
     },
   });
-  const renderTable = (showSignals: boolean, onSetUpSignals?: () => void, cleanStatus: "classified" | "failed" = "classified") =>
+  const renderTable = (showSignals: boolean, onSetUpSignals?: () => void, cleanStatus: "classified" | "failed" | "error" = "classified") =>
     renderWithProviders(
       inList(
         <AgentTracesTable
@@ -805,7 +805,7 @@ describe("AgentTracesTable signals", () => {
                   },
                 ]),
               ],
-              [key(cleanRun), result(cleanRun, cleanStatus)],
+              [key(cleanRun), cleanStatus === "error" ? { status: "error" as const } : result(cleanRun, cleanStatus)],
               [key(queuedRun), result(queuedRun, "unclassified")],
             ])
           }
@@ -843,6 +843,14 @@ describe("AgentTracesTable signals", () => {
     const reason = row.getByTitle("The System 1 model could not check this run");
     expect(within(reason).getByText("-")).toBeVisible();
     expect(within(reason).getByRole("img", { name: "Not checked" })).toBeInTheDocument();
+  });
+
+  it("shows a quiet dash and keeps the explanation when signals cannot be loaded", () => {
+    renderTable(true, undefined, "error");
+    const row = within(screen.getAllByTestId("agent-trace-row")[1]);
+    const reason = row.getByTitle("Could not load signals");
+    expect(reason).toHaveTextContent(/^-$/);
+    expect(within(reason).getByRole("img", { name: "Could not load signals" })).toBeInTheDocument();
   });
 
   it("shows no signal state for a run made by Lens itself, which is never checked", () => {
