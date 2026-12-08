@@ -74,6 +74,7 @@ pub struct AnalysisCompletion {
     pub result: ModelResult,
     pub usage: UsageEnvelope,
     pub cost_is_estimate: bool,
+    pub headroom: Option<lens_inference::Headroom>,
 }
 
 impl AnalysisModels {
@@ -544,6 +545,9 @@ impl AnalysisModels {
                 usage: Some(usage),
             },
             cost_is_estimate,
+            headroom: lens_inference::Headroom::advertised(|name| {
+                headers.get(name).and_then(|value| value.to_str().ok())
+            }),
         })
     }
 }
@@ -611,5 +615,6 @@ fn context_completion() -> AnalysisCompletion {
         },
         usage: UsageEnvelope::default(),
         cost_is_estimate: false,
+        headroom: None,
     }
 }
