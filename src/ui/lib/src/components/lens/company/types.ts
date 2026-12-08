@@ -48,6 +48,8 @@ export interface Metrics {
   input: number;
   output: number;
   cached: number;
+  difficulty?: number;
+  rated?: number;
 }
 export interface Opportunity {
   dollars: number;
