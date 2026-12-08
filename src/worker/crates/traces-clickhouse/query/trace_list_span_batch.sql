@@ -10,7 +10,8 @@ SELECT o.TraceId AS trace_id, o.SpanAttributes['lens.original_trace_id'] AS orig
           argMaxIf(o.InputPreview, tuple(o.SpanAttributes['lens.codex.prompt_kind'] != 'title', o.EngineReceivedMs), o.InputPreview != '') OVER
               (PARTITION BY o.TeamId, o.ApiKeyHash, o.TraceId, o.SpanId),
           o.InputPreview) AS input_preview, o.ReplyPreview AS reply_preview, o.Model AS model,
-       if(o.ObservationType = 'tool' AND position(o.Output, 'https://github.com/') > 0,
+       if(o.ObservationType = 'tool' AND (position(o.Output, 'https://github.com/') > 0
+          OR (position(o.Output, 'To git@github.com:') > 0 AND position(o.Output, ' -> ') > 0)),
           substring(o.Output, 1, 8192), '') AS tool_output,
        o.InputTokens AS input_tokens, o.OutputTokens AS output_tokens,
        o.LiteLLMRequestId AS litellm_request_id,

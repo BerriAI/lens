@@ -256,6 +256,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("compares cross-agent spend and opens the exact previous-period trace filter", async () => {
+  const proxy = stubGateway();
+  routes(proxy);
+  const serve = proxy.get.getMockImplementation();
+  proxy.get.mockImplementation(async (path, request) => {
+    if (path !== "/lens/profiles/spend") return serve?.(path, request);
+    const current = { spend: 4, requests: 4, priced: 2, classified: 3 };
+    const previous = { spend: 1, requests: 2, priced: 1, classified: 1 };
+    return { current, previous, rows: { Testing: { current: { ...current, trace_count: 3 }, previous: { ...previous, trace_count: 2 } } }, partial: false };
+  });
+  const onUrlUpdate = vi.fn();
+  const user = userEvent.setup();
+  renderWithLens(<ProfilesView agents={agents} />, { onUrlUpdate });
+  await user.click(screen.getByRole("button", { name: "Compare spend" }));
+  const row = await screen.findByRole("row", { name: /^Testing/ });
+  expect(row).toHaveTextContent("50% priced · 75% classified");
+  expect(row).toHaveTextContent("+$3.00");
+  await user.click(within(row).getByRole("button", { name: "2 traces for Testing, previous period" }));
+  await waitFor(() => expect(onUrlUpdate).toHaveBeenCalledWith(expect.objectContaining({
+    searchParams: expect.any(URLSearchParams),
+  })));
+  const params = onUrlUpdate.mock.lastCall?.[0].searchParams;
+  expect(params.get("tab")).toBe("traces");
+  expect(params.get("spend_group")).toBe("work");
+  expect(params.get("spend_label")).toBe("Testing");
+  expect(params.get("spend_previous")).toBe("true");
+});
+
 it("filters the page through a removable chip and restores all profiles on clear", async () => {
   const user = userEvent.setup();
   const proxy = stubGateway();

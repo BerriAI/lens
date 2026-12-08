@@ -9,7 +9,7 @@ import {
   useQueryStates,
 } from "nuqs";
 import { useCallback } from "react";
-import { OPEN_TRACE_PARSERS, RUN_FILTER_PARSERS } from "./traces/routing";
+import { ALL_AGENTS, OPEN_TRACE_PARSERS, RUN_FILTER_PARSERS, SPEND_TRACE_PARSERS, type SpendTraceFilter } from "./traces/routing";
 import { TIME_RANGE_PARSERS } from "../shared/timeRange/routing";
 import { isRangeHours } from "../shared/timeRange/timeRange";
 
@@ -213,6 +213,7 @@ const CLEARED_SESSION = nulls(Object.keys(SESSION_PARSERS).filter((key) => key !
 const CLEARED_RESULTS = nulls(Object.keys(RESULT_PARSERS));
 const CLEARED_AGENT_VIEW = {
   ...nulls(Object.keys(OPEN_TRACE_PARSERS)),
+  ...nulls(Object.keys(SPEND_TRACE_PARSERS)),
   ...nulls(Object.keys(RESULT_PARSERS)),
   ...nulls(Object.keys(DATASET_PARSERS)),
   ...nulls(Object.keys(EVAL_PARSERS)),
@@ -240,6 +241,7 @@ export interface LensRoute {
   readonly settingUp: boolean;
   setTab(tab: LensTab): void;
   openAgent(agent: string, page?: LensTab): void;
+  openSpendTraces(filter: SpendTraceFilter): void;
   setLensId(lensId: string | null): void;
   setDemo(demo: boolean): void;
   setSetup(settingUp: boolean): void;
@@ -270,6 +272,19 @@ export function useLensRoute(): LensRoute {
     (agent: string, page: LensTab = "traces") => void setParams({ ...CLEARED_AGENT_VIEW, agent, tab: page }),
     [setParams],
   );
+  const openSpendTraces = useCallback((filter: SpendTraceFilter) => void setParams({
+    ...CLEARED_AGENT_VIEW,
+    tab: "traces",
+    agent: ALL_AGENTS,
+    from: null,
+    to: null,
+    match: null,
+    spend_group: filter.group,
+    spend_label: filter.label,
+    spend_start: filter.start_ms,
+    spend_end: filter.end_ms,
+    spend_previous: filter.previous,
+  }), [setParams]);
   const setLensId = useCallback(
     (next: string | null) =>
       void setParams({
@@ -293,6 +308,7 @@ export function useLensRoute(): LensRoute {
     settingUp: setup === "lens",
     setTab,
     openAgent,
+    openSpendTraces,
     setLensId,
     setDemo,
     setSetup,

@@ -20,6 +20,13 @@ import type { TraceSummary } from "../types";
 type Outcome = NonNullable<TraceSummary["outcomes"]>[number];
 type TaskType = NonNullable<TraceSummary["task_types"]>[number];
 
+const RELATION_LABELS = {
+  created: "Created",
+  pushed: "Pushed",
+  reviewed: "Reviewed",
+  referenced: "Referenced",
+} satisfies Record<NonNullable<Outcome["relation"]>, string>;
+
 function MoreCount({ count }: { count: number }) {
   return (
     <span className="rounded bg-muted px-1 text-muted-foreground tabular-nums">
@@ -32,7 +39,8 @@ function OutcomeLink({ outcome }: { outcome: Outcome }) {
   switch (outcome.kind) {
     case "pr":
       return (
-        <a
+        <div className="flex min-w-0 flex-col">
+          <a
           href={outcome.url}
           target="_blank"
           rel="noreferrer"
@@ -45,7 +53,14 @@ function OutcomeLink({ outcome }: { outcome: Outcome }) {
             className="size-3.5 text-muted-foreground"
           />
           #{outcome.number}
-        </a>
+          </a>
+          <span className="whitespace-nowrap text-[11px] text-muted-foreground">
+            {RELATION_LABELS[outcome.relation ?? "referenced"]}
+            {outcome.state === "merged" && (
+              <> · <time dateTime={outcome.merged_at} title={outcome.merged_at}>Merged</time></>
+            )}
+          </span>
+        </div>
       );
   }
 }

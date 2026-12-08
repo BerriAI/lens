@@ -1,16 +1,23 @@
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use serde_json::Value;
 
 use crate::{TraceTaskKind, TraceTaskType, query::named::TraceSpansRow};
 
+pub(super) fn shell_command(input: &str) -> Cow<'_, str> {
+    if let Ok(data) = serde_json::from_str::<Value>(input)
+        && let Some(command) = data
+            .get("command")
+            .or_else(|| data.get("cmd"))
+            .and_then(Value::as_str)
+    {
+        return Cow::Owned(command.to_owned());
+    }
+    Cow::Borrowed(input)
+}
+
 fn shell_task(input: &str) -> Option<TraceTaskKind> {
-    let parsed = serde_json::from_str::<Value>(input).ok();
-    let command = parsed
-        .as_ref()
-        .and_then(|data| data.get("command").or_else(|| data.get("cmd")))
-        .and_then(Value::as_str)
-        .unwrap_or(input);
+    let command = shell_command(input);
     let mut words = command.split_whitespace();
     match (words.next()?, words.next(), words.next()) {
         ("gh", Some("pr"), Some("view" | "diff" | "review")) => Some(TraceTaskKind::CodeReview),

@@ -205,6 +205,23 @@ impl Remote {
         .await
     }
 
+    pub(super) async fn pull(
+        &self,
+        credentials: &RemoteCredentials,
+        number: u32,
+    ) -> Result<super::outcomes::Pull, GitHubError> {
+        self.request(
+            Method::GET,
+            &format!(
+                "/lens/github/service/connections/{}/pulls/{number}",
+                credentials.connection_id
+            ),
+            Some(credentials),
+            None,
+        )
+        .await
+    }
+
     pub(super) async fn rerun(
         &self,
         credentials: &RemoteCredentials,

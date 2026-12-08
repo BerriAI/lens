@@ -130,6 +130,18 @@ export interface paths {
             responses: { 200: { content: { "application/json": import("./worker").ProfilesFlow } } };
         };
     };
+    "/lens/profiles/spend": {
+        get: {
+            parameters: { query: { start_ms: number; end_ms: number; group: "work" | "tool" | "model" | "team" } };
+            responses: { 200: { content: { "application/json": components["schemas"]["ProfileSpend"] } } };
+        };
+    };
+    "/lens/profiles/spend/traces": {
+        get: {
+            parameters: { query: paths["/lens/profiles/spend"]["get"]["parameters"]["query"] & { label: string; previous: boolean; offset?: string } };
+            responses: { 200: { content: { "application/json": components["schemas"]["TracePage"] } } };
+        };
+    };
     "/lens/profiles/detail": {
         get: {
             parameters: { query: { agent: string; start_ms: string; end_ms: string; profile_id: string; signal_id?: string; flow_model?: string; flow_harness?: string } };
@@ -48491,6 +48503,18 @@ export interface components {
             trace_ref: string;
         };
         /** TracePage */
+        ProfileSpendFigures: {
+            spend: number | null;
+            requests: number;
+            priced: number;
+            classified: number;
+        };
+        ProfileSpend: {
+            current: components["schemas"]["ProfileSpendFigures"];
+            previous: components["schemas"]["ProfileSpendFigures"];
+            rows: Record<string, Record<"current" | "previous", components["schemas"]["ProfileSpendFigures"] & { trace_count: number }>>;
+            partial: boolean;
+        };
         TracePage: {
             /** Data */
             data: components["schemas"]["TraceSummary"][];
@@ -48737,7 +48761,9 @@ export interface components {
             url: string;
             number: number;
             repo: string;
+            relation?: "created" | "pushed" | "reviewed" | "referenced";
             state?: "open" | "draft" | "closed" | "merged";
+            merged_at?: string;
         };
         TraceTaskType: {
             kind: "implementation" | "documentation" | "testing" | "code_review" | "investigation" | "planning";

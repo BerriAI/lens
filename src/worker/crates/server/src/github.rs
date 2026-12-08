@@ -1,5 +1,6 @@
 mod client;
 mod credentials;
+mod outcomes;
 mod remote;
 mod report;
 mod rerun;
@@ -30,6 +31,7 @@ pub use crate::error::GitHubError;
 use crate::{auth, routing::PublicRoutes};
 pub use client::GitHubApp;
 use credentials::CredentialCipher;
+pub use outcomes::OutcomeSync;
 use remote::Remote;
 
 const STATE_COOKIE: &str = "lens_github_state";
@@ -87,7 +89,21 @@ pub fn router<R: SessionRepository + 'static>(
     store: GitHubStore,
     settings: GitHubSettings,
 ) -> Router {
-    Router::new()
+    router_with_outcomes(authentication, store, settings).0
+}
+
+pub fn router_with_outcomes<R: SessionRepository + 'static>(
+    authentication: Arc<Authentication<R>>,
+    store: GitHubStore,
+    settings: GitHubSettings,
+) -> (Router, OutcomeSync<R>) {
+    let state = Arc::new(App {
+        authentication,
+        store,
+        settings,
+        admission: service::Admission::default(),
+    });
+    let router = Router::new()
         .public_route("/lens/github/status", get(status::<R>))
         .public_route("/lens/github/authorize", post(authorize::<R>))
         .public_route("/lens/github/authorizations/{id}", get(authorization::<R>))
@@ -122,6 +138,10 @@ pub fn router<R: SessionRepository + 'static>(
             "/lens/github/service/connections/{id}/rerun",
             post(service::rerun::<R>),
         )
+        .public_route(
+            "/lens/github/service/connections/{id}/pulls/{number}",
+            get(outcomes::service_pull::<R>),
+        )
         .public_route(remote::CALLBACK_PATH, get(remote::callback::<R>))
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
@@ -136,12 +156,8 @@ pub fn router<R: SessionRepository + 'static>(
                 response
             },
         ))
-        .with_state(Arc::new(App {
-            authentication,
-            store,
-            settings,
-            admission: service::Admission::default(),
-        }))
+        .with_state(state.clone());
+    (router, OutcomeSync::new(state))
 }
 
 fn owner(identity: &Identity, write: bool) -> Result<Owner, GitHubError> {

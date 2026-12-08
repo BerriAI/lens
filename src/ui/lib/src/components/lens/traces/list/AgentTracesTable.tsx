@@ -365,7 +365,7 @@ const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
   },
   {
     id: "outcomes",
-    size: 108,
+    size: 152,
     header: "Outcomes",
     cell: ({ row }) => <OutcomesCell outcomes={row.original.outcomes} />,
   },

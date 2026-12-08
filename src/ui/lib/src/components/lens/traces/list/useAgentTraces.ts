@@ -1,3 +1,6 @@
+import type { SpendTraceFilter } from "../routing";
+import type { paths } from "../../../../lib/http/schema";
+import { apiClient } from "../../../../lib/http/requests";
 import { useTracesApi } from "../api";
 import { keepPreviousData, useInfiniteQuery, useQuery, type UseQueryOptions } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -46,6 +49,7 @@ interface UseAgentTracesOptions {
   agent: string;
   includeInternal: boolean;
   sort: TraceSort;
+  spend?: SpendTraceFilter | null;
 }
 
 export interface AgentTracesResult {
@@ -77,23 +81,31 @@ export function useAgentTraces({
   agent,
   includeInternal,
   sort,
+  spend,
 }: UseAgentTracesOptions): AgentTracesResult {
   const traces = useTracesApi(accessToken);
   const fetchPage = async (pageParam: unknown, signal: AbortSignal): Promise<LoadedTracePage> => {
-    const window = (pageParam as TraceWindow | null) ?? timeWindow(range, Date.now());
+    const page = pageParam as TraceWindow | null;
+    if (spend) {
+      const duration = spend.previous ? spend.end_ms - spend.start_ms : 0;
+      const window = { startMs: spend.start_ms - duration, endMs: spend.end_ms - duration };
+      const query = { ...spend, offset: page?.cursor ?? undefined } satisfies paths["/lens/profiles/spend/traces"]["get"]["parameters"]["query"];
+      return { ...(await apiClient.get<TracePage>("/lens/profiles/spend/traces", { accessToken, query, signal, timeoutMs: 30_000 })), window };
+    }
+    const window = page ?? timeWindow(range, Date.now());
     return { ...(await traces.list(window, { agent, includeInternal, sort }, signal)), window };
   };
   const queryOptions: Parameters<typeof useInfiniteQuery<LoadedTracePage, Error>>[0] = {
-    queryKey: ["agentTraces", accessToken, range.hours, range.anchorMs, agent, includeInternal, sort],
+    queryKey: ["agentTraces", accessToken, range.hours, range.anchorMs, agent, includeInternal, sort, spend],
     queryFn: ({ pageParam, signal }) => fetchPage(pageParam, signal),
     initialPageParam: null,
     getNextPageParam: (lastPage) =>
       lastPage.next_cursor ? { ...lastPage.window, cursor: lastPage.next_cursor } : undefined,
     enabled,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => !spend && !previous?.queryKey[7] ? keepPreviousData(data) : undefined,
     staleTime: LIVE_TAIL_INTERVAL_MS,
     retry: (failureCount, error) => !requiresUserAction(error) && failureCount < 1,
-    refetchInterval: (q) => (isLive(range) && !requiresUserAction(q.state.error) ? LIVE_TAIL_INTERVAL_MS : false),
+    refetchInterval: (q) => (!spend && isLive(range) && !requiresUserAction(q.state.error) ? LIVE_TAIL_INTERVAL_MS : false),
     refetchOnWindowFocus: (q) => !requiresUserAction(q.state.error),
     refetchOnReconnect: (q) => !requiresUserAction(q.state.error),
     refetchIntervalInBackground: false,

@@ -1,5 +1,6 @@
 use litellm_traces::{
-    AgentNode, RunSourceType, SpanStatus, SpendMatch, iso_time, listed_summary, model_calls,
+    AgentNode, PullRequestRelation, RunSourceType, SpanStatus, SpendMatch, iso_time,
+    listed_summary, model_calls,
     query::named::{ListTracesRow, SpendByResponseIdsRow, TraceSpansRow},
     resolve_trace,
 };
@@ -61,21 +62,24 @@ fn at(mut span: TraceSpansRow, start_ms: i64, duration_ms: u64) -> TraceSpansRow
     "Bash",
     r#"{"command":"gh pr create --fill"}"#,
     r#"{"content":"https://github.com/example/widgets/pull/42\n"}"#,
-    None
+    None,
+    PullRequestRelation::Created
 )]
 #[case::codex(
     "openai-codex",
     "exec_command",
     r#"{"cmd":"gh pr view 42 --json url,state,isDraft"}"#,
     r#"{"url":"https://github.com/example/widgets/pull/42","state":"OPEN","isDraft":true}"#,
-    Some(litellm_traces::PullRequestState::Draft)
+    Some(litellm_traces::PullRequestState::Draft),
+    PullRequestRelation::Referenced
 )]
 #[case::push_output(
     "openai-codex",
     "exec_command",
     r#"{"cmd":"git push"}"#,
     "remote: Existing pull request: https://github.com/example/widgets/pull/42/files",
-    None
+    None,
+    PullRequestRelation::Referenced
 )]
 fn detects_pull_requests_in_tool_output(
     #[case] framework: &str,
@@ -83,6 +87,7 @@ fn detects_pull_requests_in_tool_output(
     #[case] input: &str,
     #[case] output: &str,
     #[case] state: Option<litellm_traces::PullRequestState>,
+    #[case] relation: PullRequestRelation,
 ) {
     let tool = TraceSpansRow {
         framework: framework.into(),
@@ -105,8 +110,68 @@ fn detects_pull_requests_in_tool_output(
             url: "https://github.com/example/widgets/pull/42".into(),
             repo: "example/widgets".into(),
             number: 42,
+            relation,
             state,
+            merged_at: None,
         }]
+    );
+}
+
+#[rstest]
+#[case::matching_head(
+    "git@github.com:example/widgets.git",
+    "topic",
+    PullRequestRelation::Pushed
+)]
+#[case::different_branch(
+    "git@github.com:example/widgets.git",
+    "other",
+    PullRequestRelation::Referenced
+)]
+#[case::different_repo(
+    "https://github.com/fork/widgets.git",
+    "topic",
+    PullRequestRelation::Referenced
+)]
+fn push_requires_matching_remote_and_head(
+    #[case] remote: &str,
+    #[case] branch: &str,
+    #[case] expected: PullRequestRelation,
+) {
+    let inspect = TraceSpansRow {
+        input_preview: r#"{"cmd":"gh pr view 42 --json url,headRefName"}"#.into(),
+        tool_output:
+            r#"{"url":"https://github.com/example/widgets/pull/42","headRefName":"topic"}"#.into(),
+        ..row("inspect", "", "exec_command", "tool", "codex")
+    };
+    let push = TraceSpansRow {
+        input_preview: r#"{"cmd":"git push origin HEAD:topic"}"#.into(),
+        tool_output: format!("To {remote}\n   111..222  HEAD -> {branch}"),
+        ..row("push", "", "exec_command", "tool", "codex")
+    };
+    let summary = resolve_trace("session", "", &[inspect, push], &[])
+        .unwrap()
+        .summary;
+    let [litellm_traces::TraceOutcome::Pr { relation, .. }] = summary.outcomes.as_slice() else {
+        panic!("expected exactly one PR");
+    };
+    assert_eq!(*relation, expected);
+}
+
+#[rstest]
+#[case::review("gh pr review 42 --repo example/widgets --approve")]
+#[case::diff("gh pr diff https://github.com/example/widgets/pull/42")]
+#[case::checkout("gh pr checkout 42 -R example/widgets")]
+fn explicit_review_commands_identify_the_pr(#[case] command: &str) {
+    let tool = TraceSpansRow {
+        input_preview: serde_json::json!({"command": command}).to_string(),
+        ..row("review", "", "Bash", "tool", "claude-code")
+    };
+    let summary = resolve_trace("session", "", &[tool], &[]).unwrap().summary;
+    assert!(
+        matches!(summary.outcomes.as_slice(), [litellm_traces::TraceOutcome::Pr {
+        number: 42, repo, relation: PullRequestRelation::Reviewed, ..
+    }] if repo == "example/widgets")
     );
 }
 

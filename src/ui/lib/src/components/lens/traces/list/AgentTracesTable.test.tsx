@@ -197,8 +197,8 @@ describe("AgentTracesTable outcomes and task types", () => {
             frameworks: ["claude-code"],
             models: ["claude-sonnet"],
             outcomes: [
-              { kind: "pr", url: first, repo: "example/widgets", number: 42 },
-              { kind: "pr", url: second, repo: "example/widgets", number: 43 },
+              { kind: "pr", url: first, repo: "example/widgets", number: 42, relation: "created", state: "merged", merged_at: "2026-12-08T10:00:00Z" },
+              { kind: "pr", url: second, repo: "example/widgets", number: 43, relation: "reviewed" },
             ],
             task_types: [
               { kind: "implementation", count: 7 },
@@ -221,10 +221,13 @@ describe("AgentTracesTable outcomes and task types", () => {
     const pr = screen.getByRole("link", { name: "#42" });
     expect(pr).toHaveAttribute("href", first);
     expect(pr).toHaveAttribute("target", "_blank");
+    expect(screen.getByText("Created", { exact: false })).toBeVisible();
+    expect(screen.getByText("Merged")).toHaveAttribute("datetime", "2026-12-08T10:00:00Z");
     fireEvent.click(pr);
     expect(onSelectedChange).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Show 1 more outcome" }));
     expect(await screen.findByRole("link", { name: "#43" })).toHaveAttribute("href", second);
+    expect(screen.getByText("Reviewed")).toBeVisible();
     await user.keyboard("{Escape}");
     expect(onSelectedChange).not.toHaveBeenCalled();
 
