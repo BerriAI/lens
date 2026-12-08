@@ -4,6 +4,7 @@ export const tiers = ["SIMPLE", "MEDIUM", "COMPLEX", "REASONING"] as const;
 export type Tier = (typeof tiers)[number];
 export const tierLabels: Record<Tier, string> = { SIMPLE: "Low", MEDIUM: "Medium", COMPLEX: "High", REASONING: "Very high" };
 // LiteLLM's "latest" aliases: the gateway resolves each one to the newest model of that family.
+// One model per difficulty level, all in one family, so a conversation changes model rarely.
 export const families: Record<string, { label: string; models: Record<Tier, string> }> = {
   anthropic: {
     label: "Anthropic",
@@ -29,6 +30,33 @@ export interface RouteRow {
   work: string;
   average: number;
   sessions: number;
+  spend: number;
+  input: number;
+  output: number;
+  cached: number;
+}
+// Dollars per million tokens as [input, output, cached input], from LiteLLM's model cost map. The live export reads them from the gateway.
+const prices: Record<string, [number, number, number]> = {
+  "anthropic/claude-haiku-latest": [0.1, 0.5, 0.01],
+  "anthropic/claude-sonnet-latest": [2, 10, 0.1],
+  "anthropic/claude-opus-latest": [4, 20, 0.2],
+  "anthropic/claude-fable-latest": [8, 40, 0.2],
+  "openai/gpt-luna-latest": [0.1, 0.5, 0.01],
+  "openai/gpt-terra-latest": [1, 5, 0.05],
+  "openai/gpt-sol-latest": [2, 10, 0.1],
+  "openai/gpt-astra-latest": [8, 40, 0.4],
+  "gemini/gemini-flash-lite-latest": [0.3, 2.5, 0.03],
+  "gemini/gemini-flash-latest": [0.75, 3.75, 0.075],
+  "gemini/gemini-pro-latest": [2, 12, 0.2],
+};
+// Share of the rows' actual spend saved had each work type run on its routed model; null without spend.
+export function expectedSavings(rows: RouteRow[], model: (row: RouteRow) => string) {
+  const spend = rows.reduce((sum, row) => sum + row.spend, 0);
+  const routed = rows.reduce((sum, row) => {
+    const [input, output, cached] = prices[model(row)];
+    return sum + ((row.input - row.cached) * input + row.output * output + row.cached * cached) / 1e6;
+  }, 0);
+  return spend > 0 ? 1 - routed / spend : null;
 }
 const tierName = (work: string) => work.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
@@ -45,6 +73,7 @@ export function autorouterModel(name: string, rows: RouteRow[], family: string, 
       complexity_router_config: {
         classifier_type: "oss_classifier",
         opensource_classifier_config: { deployment_name: decisionModel },
+        classification_mode: "user_turn",
         classification_prompt: "Choose the work type that best describes the request.",
         tier_definitions: [
           ...rows.map((row) => ({

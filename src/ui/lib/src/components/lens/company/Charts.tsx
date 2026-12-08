@@ -547,7 +547,7 @@ export function UsageCharts({
           <Trend {...{ data, metric, days, startMs }} />
         </Panel>
       </div>
-      <div className="lens-panel eff-kpis" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
+      <div className={`lens-panel eff-kpis${stats.length > 4 ? " eff-kpis-5" : ""}`}>
         {stats.map(([label, num, detail]) => (
           <div key={label}>
             <span className="eff-muted">{label}</span>

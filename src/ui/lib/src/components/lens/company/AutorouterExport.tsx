@@ -4,7 +4,7 @@ import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
-import { autorouterModel, difficultyText, difficultyTier, families, tiers, type RouteRow } from "./autorouter";
+import { autorouterModel, difficultyText, difficultyTier, expectedSavings, families, tiers, type RouteRow } from "./autorouter";
 
 const scopeName = (scope: string) =>
   scope === "all" ? "Organization" : scope === "self" ? "You" : scope.replace(/^team:/, "Team · ").replace(/^user:/, "User · ");
@@ -24,6 +24,7 @@ export function AutorouterExport({ rows, scope, decisionModel, close }: {
   const [created, setCreated] = useState(false);
   const models = families[family].models;
   const options = [...new Set(tiers.map((tier) => models[tier]))];
+  const savings = expectedSavings(rows, (row) => overrides[row.work] ?? models[difficultyTier(row.average)]);
   const body = useMemo(
     () => autorouterModel(name, rows, family, overrides, decisionModel, scope),
     [name, rows, family, overrides, decisionModel, scope],
@@ -36,7 +37,7 @@ export function AutorouterExport({ rows, scope, decisionModel, close }: {
           <DialogDescription>
             {created
               ? `${name} is now a model in LiteLLM. Requests sent to it are classified by work type and routed to the model below.`
-              : "Each work type becomes an option for the decision model. Its average difficulty picks the model that serves it."}
+              : "Each work type becomes an option for the decision model. Its average difficulty picks the model that serves it. The model is re-picked on each new user message, from the four models of one family."}
           </DialogDescription>
         </DialogHeader>
         {!created && (
@@ -59,6 +60,12 @@ export function AutorouterExport({ rows, scope, decisionModel, close }: {
               <p className="py-1.5 font-medium">{scopeName(scope)}</p>
             </div>
           </div>
+        )}
+        {savings !== null && (
+          <p className="text-sm">
+            <strong>{savings < 0 ? `${Math.round(-savings * 100)}% more spend` : `${Math.round(savings * 100)}% expected savings`}</strong>
+            <span className="text-muted-foreground"> for {scopeName(scope)}, had these sessions run on the models below.</span>
+          </p>
         )}
         <div className="max-h-80 overflow-auto rounded-md border">
           <table className="org-table">
