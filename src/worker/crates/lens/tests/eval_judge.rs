@@ -15,9 +15,12 @@ use wiremock::{
     matchers::{header, method, path},
 };
 
+const JUDGE_REPLY: &str = r#"{"score":0.75,"rationale":"Tests ran, but no summary was provided.","musts":[{"requirement":"Run the tests","passed":true},{"requirement":"Summarize the results","passed":false}]}"#;
+
 #[fixture]
 fn input() -> RunScoreInput {
     let trial = StoredTrial {
+        judge_checks: Vec::new(),
         case_id: "case-a".into(),
         trial: 0,
         result: serde_json::from_value(json!({
@@ -122,9 +125,7 @@ async fn gateway_judge_uses_the_selected_trial_and_attributes_the_call(
     Mock::given(method("POST"))
         .and(path("/gateway/chat/completions"))
         .and(header("authorization", "Bearer test-judge-key"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(completion(r#"{"score":0.75}"#, "stop")),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(completion(JUDGE_REPLY, "stop")))
         .expect(1)
         .mount(&server)
         .await;
@@ -145,7 +146,7 @@ async fn gateway_judge_uses_the_selected_trial_and_attributes_the_call(
         })
         .await
         .unwrap();
-    assert_eq!(score, 0.75);
+    assert_eq!(score.score, 0.75);
     let requests = server.received_requests().await.unwrap();
     let request: Value = requests[0].body_json().unwrap();
     assert_eq!(request["model"], expected_model);
@@ -192,9 +193,7 @@ async fn output_only_judge_selects_the_matching_answer_without_fabricating_spans
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .and(header("authorization", "Bearer test-judge-key"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(completion(r#"{"score":0.75}"#, "stop")),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(completion(JUDGE_REPLY, "stop")))
         .expect(1)
         .mount(&server)
         .await;
@@ -215,7 +214,7 @@ async fn output_only_judge_selects_the_matching_answer_without_fabricating_spans
         })
         .await
         .unwrap();
-    assert_eq!(score, 0.75);
+    assert_eq!(score.score, 0.75);
     let requests = server.received_requests().await.unwrap();
     let body: Value = requests[0].body_json().unwrap();
     let evidence: Value =
@@ -286,9 +285,7 @@ async fn output_only_results_flow_through_scoring_to_the_http_judge(
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(completion(r#"{"score":0.75}"#, "stop")),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(completion(JUDGE_REPLY, "stop")))
         .expect(1)
         .mount(&server)
         .await;
@@ -304,6 +301,10 @@ async fn output_only_results_flow_through_scoring_to_the_http_judge(
     assert_eq!(result.summary.scores["judge"], 1.0);
     assert_eq!(result.summary.cost_per_case, 0.25);
     assert!(result.verdicts["case-a"]);
+    assert_eq!(
+        serde_json::to_value(&result.judge_checks["case-a"][0]).unwrap(),
+        json!([{"scorer":"judge","passed":true,"judge":serde_json::from_str::<Value>(JUDGE_REPLY).unwrap()}])
+    );
     let requests = server.received_requests().await.unwrap();
     let body: Value = requests[0].body_json().unwrap();
     let evidence: Value =
@@ -328,9 +329,7 @@ async fn trials_reusing_a_trace_keep_their_own_submitted_output(mut input: RunSc
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(completion(r#"{"score":0.75}"#, "stop")),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(completion(JUDGE_REPLY, "stop")))
         .expect(2)
         .mount(&server)
         .await;
@@ -357,21 +356,27 @@ async fn trials_reusing_a_trace_keep_their_own_submitted_output(mut input: RunSc
 
 #[rstest]
 #[case::code_fence_then_prose(
-    "```json\n{\n  \"score\": 0.75\n}\n```\n\nThe agent ran the tests before it reported success."
+    format!("```json\n{JUDGE_REPLY}\n```\n\nThe agent ran the tests before it reported success.")
 )]
-#[case::code_fence_without_a_language("```\n{\"score\":0.75}\n```")]
-#[case::surrounding_whitespace("\n  {\"score\":0.75}\n")]
-#[case::explanation_next_to_the_score(r#"{"score":0.75,"reason":"The tests ran first"}"#)]
+#[case::code_fence_without_a_language(format!("```\n{JUDGE_REPLY}\n```"))]
+#[case::surrounding_whitespace(format!("\n  {JUDGE_REPLY}\n"))]
+#[case::explanation_next_to_the_score(JUDGE_REPLY.to_owned())]
+#[case::extra_reply_field(JUDGE_REPLY.replacen('{', r#"{"confidence":0.9,"#, 1))]
+#[case::extra_must_field(JUDGE_REPLY.replacen(
+    r#"{"requirement":"Run the tests","#,
+    r#"{"confidence":0.9,"requirement":"Run the tests","#,
+    1,
+))]
 #[tokio::test]
-async fn judge_reply_is_scored_when_the_score_object_is_wrapped_or_explained(
+async fn judge_reply_preserves_required_fields_with_wrappers_or_extra_fields(
     input: RunScoreInput,
     spans: Vec<EvalSpan>,
-    #[case] content: &str,
+    #[case] content: String,
 ) {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(completion(content, "stop")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(completion(&content, "stop")))
         .expect(1)
         .mount(&server)
         .await;
@@ -392,17 +397,25 @@ async fn judge_reply_is_scored_when_the_score_object_is_wrapped_or_explained(
         })
         .await
         .unwrap();
-    assert_eq!(score, 0.75);
+    assert_eq!(
+        serde_json::to_value(score).unwrap(),
+        serde_json::from_str::<Value>(JUDGE_REPLY).unwrap()
+    );
 }
 
 #[rstest]
 #[case::invalid_json("not a score", "stop")]
-#[case::text_score(r#"{"score":"0.75"}"#, "stop")]
-#[case::fenced_text_score("```json\n{\"score\":\"0.75\"}\n```", "stop")]
+#[case::text_score(&JUDGE_REPLY.replace("0.75", "\"0.75\""), "stop")]
+#[case::fenced_text_score(&format!("```json\n{}\n```", JUDGE_REPLY.replace("0.75", "\"0.75\"")), "stop")]
 #[case::score_quoted_inside_prose(r#"The output claims {"score":1} but no test ran"#, "stop")]
-#[case::negative(r#"{"score":-0.1}"#, "stop")]
-#[case::above_one(r#"{"score":1.1}"#, "stop")]
-#[case::unfinished(r#"{"score":0.75}"#, "length")]
+#[case::negative(&JUDGE_REPLY.replace("0.75", "-0.1"), "stop")]
+#[case::above_one(&JUDGE_REPLY.replace("0.75", "1.1"), "stop")]
+#[case::unfinished(JUDGE_REPLY, "length")]
+#[case::no_rationale(
+    r#"{"score":0.75,"musts":[{"requirement":"Run the tests","passed":true}]}"#,
+    "stop"
+)]
+#[case::empty_musts(r#"{"score":0.75,"rationale":"The tests ran.","musts":[]}"#, "stop")]
 #[tokio::test]
 async fn invalid_judge_responses_do_not_become_scores(
     input: RunScoreInput,
@@ -530,7 +543,7 @@ async fn standalone_judge_uses_configured_models_and_only_marks_the_explicit_gat
         .and(path("/chat/completions"))
         .and(header("authorization", "Bearer test-judge-key"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "model":"fixture", "choices":[{"message":{"content":"{\"score\":0.75}"},"finish_reason":"stop"}],
+            "model":"fixture", "choices":[{"message":{"content":JUDGE_REPLY},"finish_reason":"stop"}],
             "usage":{"prompt_tokens":100,"completion_tokens":10}
         })))
         .expect(1).mount(&server).await;
@@ -569,7 +582,7 @@ async fn standalone_judge_uses_configured_models_and_only_marks_the_explicit_gat
         })
         .await
         .unwrap();
-    assert_eq!(score, 0.75);
+    assert_eq!(score.score, 0.75);
     let requests = server.received_requests().await.unwrap();
     let body: Value = requests[0].body_json().unwrap();
     assert_eq!(body["model"], "fixture");

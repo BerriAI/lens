@@ -117,7 +117,7 @@ pub enum Error {
     EvalJudgeUnavailable,
     #[error("Eval evidence exceeds the judge model context window")]
     EvalJudgeContext,
-    #[error("The eval judge returned an incomplete or invalid score")]
+    #[error("The eval judge returned an incomplete or invalid response")]
     EvalJudgeResponse,
     #[error("The eval judge could not match the trial to its recorded evidence")]
     EvalJudgeEvidence,

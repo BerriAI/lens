@@ -95,11 +95,28 @@ function TrialResult({ trial, active, onBack }: { trial: TrialSteps; active: boo
         </div>
       )}
       {trial.checks.length > 0 && (
-        <ul aria-label="Checks" className="flex flex-wrap gap-x-5 gap-y-2 border-b px-5 py-3 text-xs">
+        <ul aria-label="Checks" className="flex max-h-64 shrink-0 flex-wrap gap-x-5 gap-y-2 overflow-auto border-b px-5 py-3 text-xs">
           {trial.checks.map((check) => (
-            <li key={check.scorer} className="flex items-center gap-2">
-              <StatusBadge status={check.passed ? "Passed" : "Failed"} />
-              <span>{check.scorer}</span>
+            <li key={check.scorer} className={cn("min-w-0", check.judge && "w-full space-y-2")}>
+              <div className="flex items-center gap-2">
+                <StatusBadge status={check.passed ? "Passed" : "Failed"} />
+                <span>{check.judge ? (check.scorer === "judge" ? "Judge" : check.scorer) : check.scorer}</span>
+              </div>
+              {check.judge && (
+                <>
+                  <p className="whitespace-pre-wrap break-words text-muted-foreground">{check.judge.rationale}</p>
+                  {check.judge.musts.length > 0 && (
+                    <ul aria-label="Expected outcomes" className="space-y-1">
+                      {check.judge.musts.map((must, index) => (
+                        <li key={`${index}:${must.requirement}`} className="flex items-start gap-2">
+                          <StatusBadge status={must.passed ? "Passed" : "Failed"} />
+                          <span className="min-w-0 break-words">{must.requirement}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
             </li>
           ))}
         </ul>

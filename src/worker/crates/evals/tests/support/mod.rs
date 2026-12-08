@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use lens_contract::eval::{Gate, Scorer, TaskCompleted};
+use lens_contract::eval::{Gate, JudgeResult, Scorer, TaskCompleted};
 use lens_evals::{
     Baseline, CaseInput, EvalSpan, Judge, JudgeError, JudgeRequest, RunInput, SpanStatus, Trial,
     TrialOutcome,
@@ -20,11 +20,16 @@ impl FakeJudge {
 }
 
 impl Judge for FakeJudge {
-    async fn score(&self, request: JudgeRequest<'_>) -> Result<f64, JudgeError> {
+    async fn score(&self, request: JudgeRequest<'_>) -> Result<JudgeResult, JudgeError> {
         self.0
             .get(request.prompt)
             .or_else(|| self.0.get(""))
             .copied()
+            .map(|score| JudgeResult {
+                score,
+                rationale: "Fixture".into(),
+                musts: Vec::new(),
+            })
             .ok_or_else(|| format!("no score for prompt {}", request.prompt).into())
     }
 }

@@ -61,6 +61,11 @@ export interface ToolStep {
 export interface ScorerCheck {
   readonly scorer: string;
   readonly passed: boolean;
+  readonly judge?: {
+    readonly score: number;
+    readonly rationale: string;
+    readonly musts: readonly { readonly requirement: string; readonly passed: boolean }[];
+  } | null;
 }
 
 export interface TrialTrace {

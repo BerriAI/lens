@@ -689,6 +689,46 @@
         }
       ]
     },
+    "JudgeMust": {
+      "additionalProperties": false,
+      "properties": {
+        "passed": {
+          "type": "boolean"
+        },
+        "requirement": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "requirement",
+        "passed"
+      ],
+      "type": "object"
+    },
+    "JudgeResult": {
+      "additionalProperties": false,
+      "properties": {
+        "musts": {
+          "items": {
+            "$ref": "#/$defs/JudgeMust"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "score": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "score",
+        "rationale",
+        "musts"
+      ],
+      "type": "object"
+    },
     "OutputMapping": {
       "additionalProperties": false,
       "properties": {
@@ -883,8 +923,17 @@
     },
     "ScorerCheck": {
       "additionalProperties": false,
-      "description": "A deterministic scorer re-run against one trial's trace, so the UI can say which rule failed",
       "properties": {
+        "judge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JudgeResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "passed": {
           "type": "boolean"
         },

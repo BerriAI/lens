@@ -314,11 +314,27 @@ pub struct TrialSteps {
     pub steps: Vec<ToolStep>,
 }
 
-/// A deterministic scorer re-run against one trial's trace, so the UI can say which rule failed
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScorerCheck {
     pub scorer: String,
+    pub passed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge: Option<JudgeResult>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JudgeResult {
+    pub score: f64,
+    pub rationale: String,
+    pub musts: Vec<JudgeMust>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JudgeMust {
+    pub requirement: String,
     pub passed: bool,
 }
 
