@@ -9,9 +9,9 @@ import { useLensAccessToken } from "../data/LensServices";
 import { useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
 import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
+import { WorkspaceViewSwitch, type View } from "./ViewControls";
 import type { Experience, Mode, StorageCapacity } from "./types";
 
-type View = "company" | "developer";
 const viewParser = parseAsStringLiteral(["company", "developer"] as const);
 const demoModes = parseAsStringLiteral(["company", "developer", "both", "unconfigured"] as const);
 export function ExperienceBoundary({
@@ -19,11 +19,13 @@ export function ExperienceBoundary({
   renderToggle,
   readOnly,
   admin,
+  canViewOptimizations,
 }: {
-  developer: (settings: ReactNode, onDemo: (next: boolean) => void) => ReactNode;
+  developer: (settings: ReactNode, controls: ReactNode, onDemo: (next: boolean) => void) => ReactNode;
   renderToggle: (onChange: (next: boolean) => void) => ReactNode;
   readOnly: boolean;
   admin: boolean;
+  canViewOptimizations: boolean;
 }) {
   const token = useLensAccessToken();
   const route = useLensRoute();
@@ -72,7 +74,9 @@ export function ExperienceBoundary({
   };
   const current: View =
     data?.mode === "both"
-      ? ((route.demo ? demoView : view) ?? (stored() === "company" ? "company" : "developer"))
+      ? route.tab === "optimizations" && canViewOptimizations
+        ? "developer"
+        : ((route.demo ? demoView : view) ?? (stored() === "company" ? "company" : "developer"))
       : (data?.mode === "company" || data?.mode === "unconfigured")
         ? "company"
         : "developer";
@@ -137,7 +141,7 @@ export function ExperienceBoundary({
     );
   if (!route.demo && live.isPending)
     return <p className="m-auto text-sm text-muted-foreground">Opening Lens…</p>;
-  if (!data) return <>{developer(null, onDemo)}</>;
+  if (!data) return <>{developer(null, null, onDemo)}</>;
   const select = (mode: Mode, next: View, backfill = false) =>
     mutation.mutate({ mode, view: next, backfill });
   const error = mutation.isError ? (
@@ -146,23 +150,29 @@ export function ExperienceBoundary({
     </p>
   ) : null;
   const settings =
-    (data.can_manage && !readOnly) || data.mode === "both" ? (
+    data.can_manage || data.mode === "both" ? (
       <ModeSettings
         key={data.mode}
-        data={{ ...data, can_manage: data.can_manage && !readOnly }}
+        data={data}
         current={current}
-        onView={choose}
         onSave={select}
         busy={mutation.isPending}
         error={error}
       />
     ) : null;
+  const controls = data.mode === "both" ? (
+    <WorkspaceViewSwitch current={current} onChange={choose} />
+  ) : data.mode === "company" && data.can_manage && route.tab !== "settings" ? (
+    <Button variant="outline" size="sm" onClick={() => route.setTab("settings")}>
+      Set up both views
+    </Button>
+  ) : null;
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
       {!route.demo && data.can_scope && data.storage_capacity && <CapacityNotice initial={data.storage_capacity} />}
       {current === "company"
-        ? <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
-        : developer(settings, onDemo)}
+        ? <CompanyWorkspace experience={data} settings={settings} controls={controls} toggle={toggle} />
+        : developer(settings, controls, onDemo)}
     </div>
   );
 }
@@ -199,14 +209,12 @@ function CapacityNotice({ initial }: { initial: StorageCapacity }) {
 function ModeSettings({
   data,
   current,
-  onView,
   onSave,
   busy,
   error,
 }: {
   data: Experience;
   current: View;
-  onView: (v: View) => void;
   onSave: (m: Mode, v: View, backfill?: boolean) => void;
   busy: boolean;
   error: ReactNode;
@@ -216,19 +224,6 @@ function ModeSettings({
   return (
     <section className="rounded-lg border bg-card p-5 text-sm">
       <h2 className="mb-3 font-semibold">Workspace experience</h2>
-      {data.mode === "both" && (
-        <label className="mb-4 flex items-center gap-3">
-          My view
-          <select
-            className="rounded-md border bg-background px-2 py-1.5"
-            value={current}
-            onChange={(e) => onView(e.target.value as View)}
-          >
-            <option value="company">Company usage</option>
-            <option value="developer">Developer</option>
-          </select>
-        </label>
-      )}
       {data.can_manage ? (
         <>
           <label className="flex flex-wrap items-center gap-3">

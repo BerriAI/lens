@@ -60,10 +60,12 @@ function configPollInterval(config?: Configuration): number | false {
 export function CompanyWorkspace({
   experience,
   settings,
+  controls,
   toggle,
 }: {
   experience: Experience;
   settings: ReactNode;
+  controls: ReactNode;
   toggle: ReactNode;
 }) {
   const token = useLensAccessToken();
@@ -367,6 +369,7 @@ export function CompanyWorkspace({
               <header className="lens-workspace-header lens-mobile-navigation">
                 <h1 className="text-base font-semibold">{LENS_TABS[active]}</h1>
                 <div className="lens-company-controls">
+                  {controls}
                   {active !== "settings" && (
                     <>
                       {host.gatewayFrameNavigation && nav.company.picker}

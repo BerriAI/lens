@@ -108,13 +108,15 @@ function LensContent(props: Omit<WorkspaceProps, "accessToken">) {
     <ExperienceBoundary
       admin={isProxyAdminRole(props.userRole) && !props.readOnly}
       readOnly={props.readOnly}
+      canViewOptimizations={isProxyAdminTierRole(props.userRole)}
       renderToggle={(onChange) => (
         <DemoToggle demo={route.demo} onChange={onChange} />
       )}
-      developer={(settings, onDemo) => (
+      developer={(settings, controls, onDemo) => (
         <DeveloperContent
           {...props}
           experienceSettings={settings}
+          experienceControls={controls}
           onDemo={onDemo}
         />
       )}
@@ -125,9 +127,11 @@ function DeveloperContent({
   userRole,
   readOnly,
   experienceSettings,
+  experienceControls,
   onDemo,
 }: Omit<WorkspaceProps, "accessToken"> & {
   experienceSettings: ReactNode;
+  experienceControls: ReactNode;
   onDemo: (next: boolean) => void;
 }) {
   const host = useLensHost();
@@ -289,6 +293,7 @@ function DeveloperContent({
                   <LensPageHelp page={activeTab} />
                 </div>
                 <div className="lens-workspace-actions">
+                  {experienceControls}
                   <DemoToggle demo={demo} onChange={toggleDemo} />
                 </div>
               </header>

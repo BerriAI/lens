@@ -251,7 +251,7 @@ const preserveInvestigationTab = (tab: LensTab | null, lens: string | null) =>
 /** Lens navigation lives in the URL, sample session included, so any view is a shareable link. */
 export function useLensRoute(): LensRoute {
   const [
-    { tab, lens, demo, setup, issue, report, report_view, dataset, eval: evaluation, eval_run, findings_view },
+    { tab, lens, demo, setup, issue, report, report_view, dataset, eval: evaluation, eval_run, findings_view, optimization, optimization_new },
     setParams,
   ] = useQueryStates(SESSION_PARSERS, { history: "push" });
   const defaultTab: LensTab = lens
@@ -286,7 +286,9 @@ export function useLensRoute(): LensRoute {
   );
   const setSetup = useCallback((next: boolean) => void setParams({ setup: next ? "lens" : null }), [setParams]);
   return {
-    tab: findings_view === "investigations" && (tab === "findings" || tab === null) ? "investigations" : tab,
+    tab: findings_view === "investigations" && (tab === "findings" || tab === null)
+      ? "investigations"
+      : tab ?? (optimization || optimization_new ? "optimizations" : null),
     defaultTab,
     lensId: lens,
     demo,
