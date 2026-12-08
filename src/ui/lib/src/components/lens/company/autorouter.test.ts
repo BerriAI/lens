@@ -13,9 +13,9 @@ it("averages only rated sessions", () => {
 
 it("exports each work type as a classifier option with the model for its difficulty", () => {
   const rows = [{ work: "Debugging", average: 4.3, sessions: 10 }, { work: "Testing & evaluation", average: 1.5, sessions: 10 }];
-  const model = autorouterModel("lens-engineering", rows, "anthropic", { "Testing & evaluation": "claude-sonnet-5" }, "jev", "team:Engineering");
+  const model = autorouterModel("lens-engineering", rows, "anthropic", { "Testing & evaluation": "anthropic/claude-sonnet-latest" }, "jev", "team:Engineering");
   const config = model.litellm_params.complexity_router_config;
-  expect(config.tiers).toEqual({ debugging: "claude-fable-5-1", testing_evaluation: "claude-sonnet-5", other: "claude-sonnet-5" });
+  expect(config.tiers).toEqual({ debugging: "anthropic/claude-fable-latest", testing_evaluation: "anthropic/claude-sonnet-latest", other: "anthropic/claude-sonnet-latest" });
   expect(config.tier_definitions.map((tier) => tier.name)).toEqual(["debugging", "testing_evaluation", "other"]);
   expect(model.model_info).toEqual({ team_id: "Engineering" });
 });

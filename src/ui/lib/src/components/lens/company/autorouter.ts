@@ -3,19 +3,19 @@ import type { Metrics } from "./types";
 export const tiers = ["SIMPLE", "MEDIUM", "COMPLEX", "REASONING"] as const;
 export type Tier = (typeof tiers)[number];
 export const tierLabels: Record<Tier, string> = { SIMPLE: "Low", MEDIUM: "Medium", COMPLEX: "High", REASONING: "Very high" };
-// Mirrors the Auto Router family templates the gateway ships.
+// LiteLLM's "latest" aliases: the gateway resolves each one to the newest model of that family.
 export const families: Record<string, { label: string; models: Record<Tier, string> }> = {
   anthropic: {
     label: "Anthropic",
-    models: { SIMPLE: "claude-haiku-4-5", MEDIUM: "claude-sonnet-5", COMPLEX: "claude-opus-5-5", REASONING: "claude-fable-5-1" },
+    models: { SIMPLE: "anthropic/claude-haiku-latest", MEDIUM: "anthropic/claude-sonnet-latest", COMPLEX: "anthropic/claude-opus-latest", REASONING: "anthropic/claude-fable-latest" },
   },
   openai: {
     label: "OpenAI",
-    models: { SIMPLE: "gpt-6-luna", MEDIUM: "gpt-5.6-terra", COMPLEX: "gpt-6-sol", REASONING: "gpt-6-astra" },
+    models: { SIMPLE: "openai/gpt-luna-latest", MEDIUM: "openai/gpt-terra-latest", COMPLEX: "openai/gpt-sol-latest", REASONING: "openai/gpt-astra-latest" },
   },
   gemini: {
     label: "Gemini",
-    models: { SIMPLE: "gemini-3.5-flash-lite", MEDIUM: "gemini-3.8-flash", COMPLEX: "gemini-3.8-flash", REASONING: "gemini-3.1-pro-preview" },
+    models: { SIMPLE: "gemini/gemini-flash-lite-latest", MEDIUM: "gemini/gemini-flash-latest", COMPLEX: "gemini/gemini-pro-latest", REASONING: "gemini/gemini-pro-latest" },
   },
 };
 
