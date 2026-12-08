@@ -10,6 +10,7 @@ import { useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
 import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
 import type { Experience, Mode, StorageCapacity } from "./types";
+import { LensViewContext } from "./ViewSwitch";
 
 type View = "company" | "developer";
 const viewParser = parseAsStringLiteral(["company", "developer"] as const);
@@ -65,17 +66,17 @@ export function ExperienceBoundary({
   const prefKey = (route.demo ? "lens-demo-view:" : "lens-view:") + (data?.user_id ?? "");
   const stored = () => {
     try {
-      return window.localStorage.getItem(prefKey);
+      const saved = window.localStorage.getItem(prefKey);
+      return saved === "company" || saved === "developer" ? saved : null;
     } catch {
       return null;
     }
   };
   const current: View =
-    data?.mode === "both"
-      ? ((route.demo ? demoView : view) ?? (stored() === "company" ? "company" : "developer"))
-      : (data?.mode === "company" || data?.mode === "unconfigured")
-        ? "company"
-        : "developer";
+    (route.demo ? demoView : view) ??
+    (stored() as View | null) ??
+    (data?.mode === "company" || data?.mode === "unconfigured" ? "company" : "developer");
+  const [, clearContext] = useQueryStates({ company_scope: parseAsString, match: parseAsString, agent: parseAsString });
   const choose = useCallback(
     (next: View) => {
       try {
@@ -84,10 +85,12 @@ export function ExperienceBoundary({
         /* URL remains usable. */
       }
       void (route.demo ? setDemoView : setView)(next);
+      void clearContext({ company_scope: null, match: null, agent: null });
       route.setTab(next === "company" ? "overview" : "traces");
     },
-    [prefKey, route, setView, setDemoView],
+    [prefKey, route, setView, setDemoView, clearContext],
   );
+  const viewState = useMemo(() => ({ current, choose }), [current, choose]);
   const mutation = useMutation({
     mutationFn: async (input: { mode: Mode; view: View; backfill: boolean }) => {
       if (route.demo) {
@@ -122,7 +125,7 @@ export function ExperienceBoundary({
         ? (data?.mode ?? "developer")
         : null,
     );
-    void setDemoView(next && data?.mode === "both" ? current : null);
+    void setDemoView(next ? current : null);
     route.setDemo(next);
   };
   const toggle = renderToggle(onDemo);
@@ -146,7 +149,7 @@ export function ExperienceBoundary({
     </p>
   ) : null;
   const settings =
-    (data.can_manage && !readOnly) || data.mode === "both" ? (
+    data.can_manage && !readOnly && !route.demo ? (
       <ModeSettings
         key={data.mode}
         data={{ ...data, can_manage: data.can_manage && !readOnly }}
@@ -158,12 +161,14 @@ export function ExperienceBoundary({
       />
     ) : null;
   return (
+    <LensViewContext.Provider value={viewState}>
     <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
       {!route.demo && data.can_scope && data.storage_capacity && <CapacityNotice initial={data.storage_capacity} />}
       {current === "company"
         ? <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
         : developer(settings, onDemo)}
     </div>
+    </LensViewContext.Provider>
   );
 }
 function CapacityNotice({ initial }: { initial: StorageCapacity }) {
@@ -215,20 +220,7 @@ function ModeSettings({
   const [backfill, setBackfill] = useState(false);
   return (
     <section className="rounded-lg border bg-card p-5 text-sm">
-      <h2 className="mb-3 font-semibold">Workspace experience</h2>
-      {data.mode === "both" && (
-        <label className="mb-4 flex items-center gap-3">
-          My view
-          <select
-            className="rounded-md border bg-background px-2 py-1.5"
-            value={current}
-            onChange={(e) => onView(e.target.value as View)}
-          >
-            <option value="company">Company usage</option>
-            <option value="developer">Developer</option>
-          </select>
-        </label>
-      )}
+      <h2 className="mb-3 font-semibold">Background analysis</h2>
       {data.can_manage ? (
         <>
           <label className="flex flex-wrap items-center gap-3">

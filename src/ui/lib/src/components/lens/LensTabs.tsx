@@ -7,7 +7,6 @@ import {
   BriefcaseBusiness,
   Lightbulb,
   Flag,
-  Bell,
   Bot,
   ChartNoAxesColumn,
   Database,
@@ -15,7 +14,6 @@ import {
   FlaskConical,
   Plug,
   Settings,
-  Sparkles,
   type LucideIcon,
 } from "lucide-react";
 import { requiresModels, setupHint } from "./company/modelSetup";
@@ -25,7 +23,7 @@ import { TabsList, TabsTrigger } from "../ui/tabs";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
-import type { LensTab } from "./route";
+import { useLensRoute, type LensTab } from "./route";
 
 interface LensTabsProps {
   readonly company?: boolean;
@@ -44,24 +42,17 @@ interface LensTabsProps {
 export const NAVIGATION_ITEMS = [
   { value: "traces", label: "Traces", icon: Activity, group: "" },
   { value: "agents", label: "Agents", icon: Bot, group: "" },
-  { value: "findings", label: "Findings", icon: Sparkles, group: "Monitor" },
-  { value: "alerts", label: "Alerts", icon: Bell, group: "Monitor" },
-  {
-    value: "profiles",
-    label: "Profiles",
-    icon: ChartNoAxesColumn,
-    group: "Monitor",
-  },
-  { value: "reports", label: "Reports", icon: FileText, group: "Monitor" },
-  { value: "datasets", label: "Datasets", icon: Database, group: "Improve" },
-  { value: "evals", label: "Evals", icon: FlaskConical, group: "Improve" },
+  { value: "alerts", label: "Signals", icon: Flag, group: "" },
+  { value: "prompts", label: "Prompts", icon: FileText, group: "" },
+  { value: "datasets", label: "Datasets", icon: Database, group: "" },
+  { value: "evals", label: "Evals", icon: FlaskConical, group: "" },
   {
     value: "optimizations",
     label: "Model optimizations",
     icon: ChartNoAxesColumn,
-    group: "Improve",
+    group: "",
   },
-  { value: "connectors", label: "Connectors", icon: Plug, group: "Workspace" },
+  { value: "connectors", label: "Connectors", icon: Plug, group: "" },
 ] as const;
 
 export const COMPANY_ITEMS = [
@@ -76,14 +67,16 @@ export const COMPANY_ITEMS = [
     group: "",
   },
   { value: "signals", label: "Signals", icon: Flag, group: "" },
+  { value: "connectors", label: "Connectors", icon: Plug, group: "" },
 ] as const;
 export function visibleNavigationItems(
   canViewAlerts: boolean,
   company = false,
+  prompts = false,
 ) {
   if (company) return COMPANY_ITEMS;
   return NAVIGATION_ITEMS.filter(
-    ({ value }) => (value !== "alerts" && value !== "reports") || canViewAlerts,
+    ({ value }) => (value !== "alerts" || canViewAlerts) && (value !== "prompts" || prompts),
   );
 }
 
@@ -101,7 +94,8 @@ export function LensTabs({
 }: LensTabsProps) {
   const connected = useWorkerConnected(workers);
   const vertical = orientation === "vertical";
-  const items = visibleNavigationItems(canViewAlerts, company);
+  const { demo } = useLensRoute();
+  const items = visibleNavigationItems(canViewAlerts, company, demo);
   const item = (
     value: LensTab,
     label: string,
