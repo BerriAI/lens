@@ -16,7 +16,7 @@ use lens_contract::{
     auth::Role,
     eval::{
         CaseResult, CreateEvalRun, EvalDefinition, EvalRun, EvalSpec, ResolvedDataset, RunCase,
-        RunCaseSummary, RunStatus, Scorer, ScorerCheck, ToolStep, TrialSteps,
+        RunCaseSummary, Scorer, ScorerCheck, ToolStep, TrialSteps,
     },
 };
 use litellm_storage_clickhouse::{
@@ -171,6 +171,7 @@ fn routers<R: SessionRepository + 'static>(
             put(result::<R>),
         )
         .public_route("/lens/evals/runs/{run}/finish", post(finish::<R>))
+        .public_route("/lens/evals/runs/{run}/cancel", post(cancel::<R>))
         .public_route("/lens/evals/runs/{run}/cases", get(run_cases::<R>))
         .public_route("/lens/evals/runs/{run}/cases/{case_id}", get(run_case::<R>))
         .public_route("/lens/datasets/resolve", get(resolve::<R>));
@@ -452,6 +453,15 @@ async fn finish<R: SessionRepository>(
     Ok((StatusCode::ACCEPTED, Json(without_ci(stored.run))).into_response())
 }
 
+async fn cancel<R: SessionRepository>(
+    State(state): State<Arc<EvalState<R>>>,
+    Extension(team): Extension<Team>,
+    Path(run): Path<String>,
+) -> Result<Json<EvalRun>, EvalApiError> {
+    let stored = state.store.cancel(&team.0, &run, Utc::now()).await?;
+    Ok(Json(without_ci(stored.run)))
+}
+
 #[derive(Default, Deserialize)]
 struct WaitQuery {
     #[serde(default)]
@@ -469,9 +479,7 @@ async fn read<R: SessionRepository>(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(query.wait.min(30));
     let mut latest = state.store.get(&team.0, &run).await?.run;
     loop {
-        if matches!(latest.status, RunStatus::Done | RunStatus::Failed)
-            || tokio::time::Instant::now() >= deadline
-        {
+        if !latest.status.is_active() || tokio::time::Instant::now() >= deadline {
             return Ok(Json(without_ci(latest)));
         }
         tokio::time::sleep_until(

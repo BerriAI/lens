@@ -200,6 +200,45 @@ async fn lost_write_ack_reuses_run_and_recovers_finish(spec: EvalSpec, #[case] p
 
 #[rstest]
 #[tokio::test]
+async fn cancelled_run_returns_a_terminal_error(spec: EvalSpec) {
+    use axum::{
+        Json,
+        body::to_bytes,
+        extract::Request,
+        middleware::{self, Next},
+        response::IntoResponse,
+    };
+    let app = devserver::router(devserver::sample_cases(2), "lens-dev".into()).layer(
+        middleware::from_fn(|request: Request, next: Next| async {
+            let finish = request.uri().path().ends_with("/finish");
+            let response = next.run(request).await;
+            if !finish {
+                return response;
+            }
+            let body = to_bytes(response.into_body(), 65536).await.unwrap();
+            let mut run: EvalRun = serde_json::from_slice(&body).unwrap();
+            run.status = RunStatus::Cancelled;
+            Json(run).into_response()
+        }),
+    );
+    let server = support::serve(app).await;
+    let error = engine::evaluate(
+        &server.client,
+        &spec,
+        "demo",
+        &context("main", "cancelled"),
+        |_| async { good() },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Infrastructure("The Lens eval run was cancelled")
+    ));
+}
+
+#[rstest]
+#[tokio::test]
 async fn upload_failure_is_infrastructure(#[future] server: Server, spec: EvalSpec) {
     let server = server.await;
     let wrong = lens_evals_sdk::client::Client::new(&server.address, "wrong").unwrap();

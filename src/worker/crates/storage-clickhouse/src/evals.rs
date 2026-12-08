@@ -149,7 +149,7 @@ impl EvalStore {
                 value: encode(&run)?,
             })
             .chain(endpoint.map(|_| Change {
-                previous: Snapshot::empty(format!("eval-endpoint-job/{id}")),
+                previous: Snapshot::empty(endpoint_job_key(&id)),
                 value: serde_json::json!({"team":team,"run":id}),
             }))
             .chain(self.missing_definition(team, &run.request, now).await?)
@@ -196,9 +196,7 @@ impl EvalStore {
         for attempt in 0..ATTEMPTS {
             let previous = self.state.read(&run_key(team, id)).await?;
             let mut run = stored_run(&previous, team)?;
-            if run.run.status != RunStatus::Running {
-                return Err(EvalError::RunClosed);
-            }
+            require_running(run.run.status)?;
             if !run.cases.iter().any(|case| case.id == case_id) {
                 return Err(EvalError::UnknownCase);
             }
@@ -252,9 +250,7 @@ impl EvalStore {
         for attempt in 0..ATTEMPTS {
             let previous = self.state.read(&run_key(team, id)).await?;
             let mut run = stored_run(&previous, team)?;
-            if run.run.status != RunStatus::Running {
-                return Err(EvalError::RunClosed);
-            }
+            require_running(run.run.status)?;
             let missing: Vec<_> = run
                 .cases
                 .iter()
@@ -294,6 +290,53 @@ impl EvalStore {
                     })?,
                 },
             ];
+            match self.state.commit(changes).await {
+                Ok(()) => return Ok(run),
+                Err(Error::StateConflict) => retry(attempt).await,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(Error::StateConflict.into())
+    }
+
+    pub async fn cancel(
+        &self,
+        team: &str,
+        id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<StoredRun, EvalError> {
+        for attempt in 0..ATTEMPTS {
+            let previous = self.state.read(&run_key(team, id)).await?;
+            let mut run = stored_run(&previous, team)?;
+            if run.run.status == RunStatus::Cancelled {
+                return Ok(run);
+            }
+            if !run.run.status.is_active() {
+                return Err(EvalError::RunClosed);
+            }
+            let mut changes = Vec::new();
+            if run.run.status == RunStatus::Scoring {
+                changes.push(Change {
+                    previous: self.state.read(&scoring_key(team, id)).await?,
+                    value: serde_json::Value::Null,
+                });
+            }
+            if run.endpoint.is_some() {
+                let job = self.state.read(&endpoint_job_key(id)).await?;
+                if !job.value.is_null() {
+                    changes.push(Change {
+                        previous: job,
+                        value: serde_json::Value::Null,
+                    });
+                }
+            }
+            run.run.status = RunStatus::Cancelled;
+            run.finished_at = Some(now);
+            run.scoring_lease = None;
+            changes.push(Change {
+                previous,
+                value: encode(&run)?,
+            });
             match self.state.commit(changes).await {
                 Ok(()) => return Ok(run),
                 Err(Error::StateConflict) => retry(attempt).await,
@@ -419,5 +462,17 @@ impl EvalStore {
             }
         }
         Ok(ScoringPage { runs, next })
+    }
+}
+
+fn endpoint_job_key(id: &str) -> String {
+    format!("eval-endpoint-job/{id}")
+}
+
+fn require_running(status: RunStatus) -> Result<(), EvalError> {
+    match status {
+        RunStatus::Running => Ok(()),
+        RunStatus::Cancelled => Err(EvalError::RunCancelled),
+        _ => Err(EvalError::RunClosed),
     }
 }

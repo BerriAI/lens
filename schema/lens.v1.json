@@ -107,6 +107,7 @@
         "run_not_found",
         "eval_not_found",
         "run_closed",
+        "run_cancelled",
         "unknown_case",
         "contract_version",
         "unauthorized"
@@ -810,7 +811,8 @@
         "running",
         "scoring",
         "done",
-        "failed"
+        "failed",
+        "cancelled"
       ],
       "type": "string"
     },

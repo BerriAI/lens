@@ -279,6 +279,7 @@ pub enum RunStatus {
     Scoring,
     Done,
     Failed,
+    Cancelled,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

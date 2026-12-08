@@ -543,6 +543,35 @@ describe("Evals", () => {
     expect(new URLSearchParams(onUrlUpdate.mock.lastCall?.[0].queryString).get("eval_run")).toBe(redRun.id);
   });
 
+  it("cancels a running eval from the history without opening the row", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    const run = evalRun("run-active", { status: "running", summary: null, received_trials: 0 });
+    let current = run;
+    proxy.get.mockImplementation((path) => path === "/lens/evals/runs" ? [current, mainRun] : null);
+    proxy.post.mockImplementation(() => {
+      current = { ...run, status: "cancelled" };
+      return current;
+    });
+    renderWithLens(
+      <RunsTab definition={definition} datasetName={dataset.name} revision={dataset.revision} onOpen={onOpen} />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Cancel run" }));
+    const backdrop = document.querySelector("[data-slot='dialog-overlay']");
+    if (!backdrop) throw new Error("No cancellation dialog backdrop");
+    await user.click(backdrop);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(proxy.post).not.toHaveBeenCalled();
+
+    await user.click(await screen.findByRole("button", { name: "Cancel run" }));
+    const dialog = screen.getByRole("dialog", { name: "Cancel this eval run?" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel run" }));
+
+    expect(await screen.findByText("Cancelled")).toBeVisible();
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(proxy.post).toHaveBeenCalledWith(`/lens/evals/runs/${run.id}/cancel`, expect.anything());
+  });
+
   it("serves an empty run list in sample mode without calling the proxy", async () => {
     renderWithProviders(
       <LensServicesProvider services={createLensDemo()}>

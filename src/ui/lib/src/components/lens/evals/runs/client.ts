@@ -13,6 +13,7 @@ export interface EvalRunsApi {
   runDemo?(name: string): Promise<void>;
   list(filter: EvalRunFilter): Promise<readonly EvalRun[]>;
   get(runId: string): Promise<EvalRun>;
+  cancel?(runId: string): Promise<EvalRun>;
   cases(runId: string): Promise<readonly RunCaseSummary[]>;
   runCase(runId: string, caseId: string): Promise<RunCase>;
   evals(): Promise<readonly EvalDefinition[]>;
@@ -49,6 +50,8 @@ export function liveEvalRunsApi(apiClient: ApiClient, accessToken: string): Eval
         accessToken,
         headers: CONTRACT,
       }),
+    cancel: (runId) =>
+      apiClient.post<EvalRun>(`${evalRunPath(runId)}/cancel`, { accessToken, headers: CONTRACT }),
     cases: (runId) =>
       apiClient.get<readonly RunCaseSummary[]>(`${evalRunPath(runId)}/cases`, { accessToken, headers: READ_CONTRACT }),
     runCase: (runId, caseId) =>

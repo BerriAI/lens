@@ -7,10 +7,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use lens_auth::SessionRepository;
-use lens_contract::{
-    eval::{EvalRun, RunStatus},
-    github::Connection,
-};
+use lens_contract::{eval::EvalRun, github::Connection};
 use litellm_storage_clickhouse::evals::EvalStore;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -83,7 +80,7 @@ pub(super) async fn request_rerun(
     if input.run.agent != connection.agent {
         return Err(GitHubError::Forbidden);
     }
-    if !matches!(input.run.status, RunStatus::Done | RunStatus::Failed) {
+    if input.run.status.is_active() {
         return Err(GitHubError::Invalid(
             "Wait for this eval run to finish before running it again",
         ));
@@ -120,6 +117,7 @@ pub(super) async fn request_rerun(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lens_contract::eval::RunStatus;
     use rstest::{fixture, rstest};
     use serde_json::json;
     use wiremock::{

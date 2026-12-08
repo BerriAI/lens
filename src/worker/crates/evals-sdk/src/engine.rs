@@ -238,6 +238,9 @@ async fn wait(client: &Client, run: EvalRun, timeout: Duration) -> Result<EvalRu
                         "Lens failed to score the run; see its run page",
                     ));
                 }
+                RunStatus::Cancelled => {
+                    return Err(Error::Infrastructure("The Lens eval run was cancelled"));
+                }
                 RunStatus::Running | RunStatus::Scoring => {}
             }
             current = client.get(&current.id, true).await?;

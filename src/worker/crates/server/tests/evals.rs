@@ -492,10 +492,94 @@ async fn should_reject_cases_outside_the_run(
 }
 
 #[rstest]
+#[case::late_result("PUT", "/results/case-1/0", Some(json!({"error":{"type":"Error","message":"late"}})))]
+#[case::late_finish("POST", "/finish", None)]
+#[tokio::test]
+async fn cancel_running_run_stops_future_writes(
+    #[future(awt)] eval_fixture: EvalFixture,
+    #[case] method: &str,
+    #[case] suffix: &str,
+    #[case] payload: Option<Value>,
+) {
+    let run = create(&eval_fixture).await;
+    let path = format!("/lens/evals/runs/{}", run.id);
+    let send = |method, path: String, payload| {
+        eval_fixture
+            .app
+            .clone()
+            .oneshot(request(method, &path, "team-a", payload))
+    };
+    let accepted = send(
+        "PUT",
+        format!("{path}/results/case-1/0"),
+        Some(json!({"trace":{"value":"before-cancellation"}})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(accepted.status(), 204);
+    let response = send("POST", format!("{path}/cancel"), None).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let cancelled = body::<EvalRun>(response).await;
+    assert_eq!(cancelled.status, RunStatus::Cancelled);
+    assert_eq!(cancelled.received_trials, 1);
+    let response = send(method, format!("{path}{suffix}"), payload)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409);
+    assert_eq!(
+        body::<ApiError>(response).await.code,
+        ApiErrorCode::RunCancelled
+    );
+    let response = send("POST", format!("{path}/cancel"), None).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        send("GET", format!("{path}?wait=30"), None),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(body::<EvalRun>(response).await, cancelled);
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancel_scoring_run_removes_it_from_the_queue(#[future(awt)] eval_fixture: EvalFixture) {
+    let run = create(&eval_fixture).await;
+    let store = &eval_fixture.store;
+    store.finish("team-a", &run.id, Utc::now()).await.unwrap();
+    let lease = store
+        .claim_scoring("team-a", &run.id, Utc::now())
+        .await
+        .unwrap()
+        .unwrap();
+    let response = eval_fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/lens/evals/runs/{}/cancel", run.id),
+            "team-a",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(body::<EvalRun>(response).await.status, RunStatus::Cancelled);
+    assert!(store.scoring("", 100).await.unwrap().runs.is_empty());
+    assert!(matches!(
+        store
+            .renew_scoring("team-a", &run.id, &lease, Utc::now())
+            .await,
+        Err(litellm_storage_clickhouse::EvalError::LeaseLost)
+    ));
+}
+
+#[rstest]
 #[case::get("GET", "", None)]
 #[case::case_list("GET", "/cases", None)]
 #[case::case_detail("GET", "/cases/case-1", None)]
 #[case::finish("POST", "/finish", None)]
+#[case::cancel("POST", "/cancel", None)]
 #[case::put("PUT", "/results/case-1/0", Some(json!({"error":{"type":"Error","message":"failed"}})))]
 #[tokio::test]
 async fn should_hide_other_teams_runs(
@@ -527,6 +611,7 @@ async fn should_hide_other_teams_runs(
 #[case::create("POST", "/lens/evals/runs")]
 #[case::put("PUT", "/lens/evals/runs/unknown/results/case-1/0")]
 #[case::finish("POST", "/lens/evals/runs/unknown/finish")]
+#[case::cancel("POST", "/lens/evals/runs/unknown/cancel")]
 #[case::get("GET", "/lens/evals/runs/unknown")]
 #[case::list("GET", "/lens/evals/runs")]
 #[case::resolve("GET", "/lens/datasets/resolve?name=regressions")]
@@ -849,6 +934,32 @@ async fn should_persist_missing_traces_as_errors_before_publishing_summary(
     assert_eq!(cases.len(), 2);
     assert_eq!(cases[0].passed, Some(false));
     assert_eq!(cases[1].passed, Some(false));
+    let response = eval_fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/lens/evals/runs/{}/cancel", run.id),
+            "team-a",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409);
+    assert_eq!(
+        body::<ApiError>(response).await.code,
+        ApiErrorCode::RunClosed
+    );
+    assert_eq!(
+        eval_fixture
+            .store
+            .get("team-a", &run.id)
+            .await
+            .unwrap()
+            .run
+            .status,
+        RunStatus::Done
+    );
 }
 
 #[rstest]

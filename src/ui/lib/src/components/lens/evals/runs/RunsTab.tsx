@@ -16,6 +16,7 @@ import { StateMessage } from "../../../shared/StateMessage";
 import { FINDING_PANEL_WIDTH_KEY } from "../../storage";
 
 import { useEvalRuns } from "./api";
+import { CancelRunButton } from "./CancelRunButton";
 import { ConnectAgent } from "./ConnectAgent";
 import { shortSha } from "./format";
 import { RunStatusBadge } from "./RunBadges";
@@ -155,6 +156,12 @@ const COLUMNS: ColumnDef<EvalRun>[] = [
         {row.original.id.slice(-8)}
       </span>
     ),
+  },
+  {
+    id: "actions",
+    size: 110,
+    header: "Actions",
+    cell: ({ row }) => <CancelRunButton run={row.original} />,
   },
 ];
 

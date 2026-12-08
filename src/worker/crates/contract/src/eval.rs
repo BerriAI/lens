@@ -339,6 +339,13 @@ pub enum RunStatus {
     Scoring,
     Done,
     Failed,
+    Cancelled,
+}
+
+impl RunStatus {
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Running | Self::Scoring)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -379,6 +386,7 @@ pub enum ApiErrorCode {
     RunNotFound,
     EvalNotFound,
     RunClosed,
+    RunCancelled,
     UnknownCase,
     ContractVersion,
     Unauthorized,

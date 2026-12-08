@@ -7,7 +7,7 @@ use futures_util::{StreamExt, stream};
 use lens_contract::eval::{CaseError, CaseResult, RunStatus};
 use lens_evals_sdk::model::Case;
 use litellm_storage_clickhouse::{
-    Error as StorageError,
+    Error as StorageError, EvalError,
     state::{Change, Snapshot},
 };
 use serde::{Deserialize, Serialize};
@@ -51,7 +51,9 @@ impl Endpoints {
                 .map(|row| self.dispatch(row))
                 .buffer_unordered(4);
             while let Some(result) = work.next().await {
-                if let Err(error) = result {
+                if let Err(error) = result
+                    && !matches!(error, EvalApiError::EvalStore(EvalError::RunCancelled))
+                {
                     tracing::warn!(%error, "Endpoint dispatch will retry");
                 }
             }
@@ -118,37 +120,58 @@ impl Endpoints {
                     digest(serde_json::to_vec(&(&job.run, &case.id, trial))?)
                 );
                 let started = Instant::now();
-                let result = match self.policy.executor(&endpoint_url(url)?, io).await {
-                    Ok(executor) => {
-                        let input = Case {
-                            id: case.id.clone(),
-                            input: case.input.clone(),
-                            expected: case.expected.clone(),
-                            followups: case.followups.clone(),
-                            meta: Default::default(),
-                        };
-                        if !litellm_storage_clickhouse::workspace::developer(state).await {
-                            return Ok(());
+                let execute = async {
+                    let result = match self.policy.executor(&endpoint_url(url)?, io).await {
+                        Ok(executor) => {
+                            let input = Case {
+                                id: case.id.clone(),
+                                input: case.input.clone(),
+                                expected: case.expected.clone(),
+                                followups: case.followups.clone(),
+                                meta: Default::default(),
+                            };
+                            if !litellm_storage_clickhouse::workspace::developer(state).await {
+                                return Ok::<_, EvalApiError>(None);
+                            }
+                            let result = executor
+                                .run(
+                                    input,
+                                    request_id,
+                                    Duration::from_millis(run.request.timeout_per_trial_ms),
+                                )
+                                .await;
+                            serde_json::from_value(serde_json::to_value(result)?)?
                         }
-                        let result = executor
-                            .run(
-                                input,
-                                request_id,
-                                Duration::from_millis(run.request.timeout_per_trial_ms),
-                            )
-                            .await;
-                        serde_json::from_value(serde_json::to_value(result)?)?
+                        Err(error) => CaseResult {
+                            trace: None,
+                            output: None,
+                            error: Some(CaseError {
+                                r#type: "AgentError".into(),
+                                message: error.to_string(),
+                            }),
+                            cost_usd: None,
+                            duration_ms: None,
+                        },
+                    };
+                    Ok(Some(result))
+                };
+                let cancelled = async {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        if state.read(&key).await?.value != claim {
+                            return Ok::<_, StorageError>(());
+                        }
                     }
-                    Err(error) => CaseResult {
-                        trace: None,
-                        output: None,
-                        error: Some(CaseError {
-                            r#type: "AgentError".into(),
-                            message: error.to_string(),
-                        }),
-                        cost_usd: None,
-                        duration_ms: None,
-                    },
+                };
+                let result = tokio::select! {
+                    result = execute => result?,
+                    stopped = cancelled => {
+                        stopped?;
+                        return Ok(());
+                    }
+                };
+                let Some(result) = result else {
+                    return Ok(());
                 };
                 self.store
                     .put_result(

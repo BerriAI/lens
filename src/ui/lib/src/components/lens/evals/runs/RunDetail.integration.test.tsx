@@ -38,6 +38,29 @@ function serveRun(run: EvalRun, cases: readonly RunCase[]) {
 }
 
 describe("Eval case results", () => {
+  it("cancels a scoring run from its detail and removes the cancel action", async () => {
+    const user = userEvent.setup();
+    const run = evalRun("scoring-run", { status: "scoring", summary: null });
+    const cancelled: EvalRun = { ...run, status: "cancelled" };
+    serveRun(run, []);
+    gateway.post.mockImplementation(() => {
+      serveRun(cancelled, []);
+      return cancelled;
+    });
+    renderWithLens(<RunDetail runId={run.id} caseId={null} onBack={vi.fn()} onOpenCase={vi.fn()} />);
+
+    await user.click(await screen.findByRole("button", { name: "Cancel run" }));
+    const dialog = screen.getByRole("dialog", { name: "Cancel this eval run?" });
+    await user.click(within(dialog).getByRole("button", { name: "Keep running" }));
+    expect(gateway.post).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancel run" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel run" }));
+
+    expect(await screen.findByText("Cancelled")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
+    expect(gateway.post).toHaveBeenCalledWith(`/lens/evals/runs/${run.id}/cancel`, expect.anything());
+  });
+
   it.each([
     ["Billing: duplicate charge", "Billing: duplicate charge"],
     ["", "(empty string)"],

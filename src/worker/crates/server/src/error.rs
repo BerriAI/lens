@@ -900,6 +900,9 @@ impl IntoResponse for EvalApiError {
             Self::EvalStore(EvalError::RunClosed) => {
                 (StatusCode::CONFLICT, ApiErrorCode::RunClosed)
             }
+            Self::EvalStore(EvalError::RunCancelled) => {
+                (StatusCode::CONFLICT, ApiErrorCode::RunCancelled)
+            }
             Self::EvalStore(EvalError::InvalidTrial) => {
                 return ApiError::InvalidRequest("trial is outside the run's trial range")
                     .into_response();

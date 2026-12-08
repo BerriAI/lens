@@ -138,7 +138,7 @@ impl EvalStore {
         for attempt in 0..ATTEMPTS {
             let previous = self.state.read(&run_key(team, id)).await?;
             let mut run = stored_run(&previous, team)?;
-            if matches!(run.run.status, RunStatus::Done | RunStatus::Failed) {
+            if !run.run.status.is_active() {
                 return Ok(run);
             }
             if run.run.status != RunStatus::Scoring {
