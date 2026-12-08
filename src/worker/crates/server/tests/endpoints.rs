@@ -1,3 +1,5 @@
+use std::{sync::Arc, time::Duration};
+
 #[path = "sessions/support.rs"]
 pub mod support;
 
@@ -15,23 +17,37 @@ use wiremock::{
 };
 
 #[rstest]
+#[case::completes(false)]
+#[case::cancel_in_flight(true)]
 #[tokio::test]
-async fn registered_endpoint_runs_pinned_cases_after_restart(#[future(awt)] database: Database) {
+async fn registered_endpoint_runs_pinned_cases_after_restart(
+    #[future(awt)] database: Database,
+    #[case] cancel: bool,
+) {
     let agent = MockServer::start().await;
     let url = format!("{}/reply/", agent.uri());
     let policy = EndpointPolicy::parse(&json!([{"url":url}]).to_string()).unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
     for (input, output) in [
         ("ping", "ready"),
         ("check again", "available"),
         ("refund?", "issued"),
     ] {
+        let started = started.clone();
         Mock::given(method("POST"))
             .and(path("/reply/"))
             .and(header_exists("idempotency-key"))
             .and(body_json(json!({"ticket":{"question":input}})))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({"response":{"text":output}})),
-            )
+            .respond_with(move |_: &wiremock::Request| {
+                let response =
+                    ResponseTemplate::new(200).set_body_json(json!({"response":{"text":output}}));
+                if cancel && input == "refund?" {
+                    started.notify_one();
+                    response.set_delay(Duration::from_secs(20))
+                } else {
+                    response
+                }
+            })
             .expect(1)
             .mount(&agent)
             .await;
@@ -195,12 +211,35 @@ async fn registered_endpoint_runs_pinned_cases_after_restart(#[future(awt)] data
     assert_eq!(targets[0]["id"], reg["id"]);
     drop(server);
     let restarted = Endpoints::new(store.clone(), policy);
+    let id = run["run_id"].as_str().unwrap();
+    if cancel {
+        let dispatch = restarted.dispatch_pending();
+        let cancel = async {
+            started.notified().await;
+            store.cancel("", id, Utc::now()).await.unwrap();
+            Ok(())
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::try_join!(dispatch, cancel)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        restarted.dispatch_pending().await.unwrap();
+        let stored = store.get("", id).await.unwrap();
+        assert_eq!(stored.run.status, RunStatus::Cancelled);
+        assert!(stored.trials.is_empty());
+        let job = store
+            .state()
+            .read(&format!("eval-endpoint-job/{id}"))
+            .await
+            .unwrap();
+        assert!(job.value.is_null());
+        return;
+    }
     tokio::try_join!(restarted.dispatch_pending(), restarted.dispatch_pending()).unwrap();
     restarted.dispatch_pending().await.unwrap();
-    let stored = store
-        .get("", run["run_id"].as_str().unwrap())
-        .await
-        .unwrap();
+    let stored = store.get("", id).await.unwrap();
     assert_eq!(stored.run.status, RunStatus::Scoring);
     assert_eq!(stored.request.revision, 1);
     assert_eq!(stored.trials.len(), 1);

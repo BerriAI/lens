@@ -1,7 +1,11 @@
 import type { AgentIo } from "../agentIo";
 
 // Mirrors the eval types in schema/lens.v1.json, generated from the lens-contract Rust crate
-export type RunStatus = "running" | "scoring" | "done" | "failed";
+export type RunStatus = "running" | "scoring" | "done" | "failed" | "cancelled";
+
+export function isActiveRun(status: RunStatus) {
+  return status === "running" || status === "scoring";
+}
 
 export interface CaseDiff {
   readonly case_id: string;

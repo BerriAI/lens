@@ -8,6 +8,8 @@ pub enum EvalError {
     EvalNotFound,
     #[error("eval run is closed")]
     RunClosed,
+    #[error("eval run was cancelled")]
+    RunCancelled,
     #[error("case does not belong to this eval run")]
     UnknownCase,
     #[error("trial index is outside this eval run's trial range")]

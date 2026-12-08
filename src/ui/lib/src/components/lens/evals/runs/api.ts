@@ -4,7 +4,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 import { useLensApi } from "../../data/LensServices";
 import { datasetKeys } from "../../datasets/api";
 import type { EvalRunsApi } from "./client";
-import type { EvalRunFilter, EvalSpec } from "./types";
+import { isActiveRun, type EvalRunFilter, type EvalSpec } from "./types";
 
 export const evalKeys = {
   all: () => [...datasetKeys.all(), "evals"] as const,
@@ -69,13 +69,22 @@ const evalRunQueries = {
 
 export const EMPTY_RUNS_POLL_MS = 5000;
 
+export function useCancelEvalRun(cancel: NonNullable<EvalRunsApi["cancel"]>) {
+  const client = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: cancel,
+    onSettled: () => client.invalidateQueries({ queryKey: evalRunKeys.all() }),
+  });
+}
+
 export function useEvalRuns(filter: EvalRunFilter) {
   const api = useLensApi();
   return useQuery({
     ...evalRunQueries.list(api.evalRuns, api.scope, filter),
     refetchInterval: (query) =>
       query.state.data?.length === 0 ||
-      query.state.data?.some((run) => run.status === "running" || run.status === "scoring")
+      query.state.data?.some((run) => isActiveRun(run.status))
         ? EMPTY_RUNS_POLL_MS
         : false,
   });
@@ -86,7 +95,7 @@ export function useEvalRun(runId: string) {
   return useQuery({
     ...evalRunQueries.detail(api.evalRuns, api.scope, runId),
     refetchInterval: (query) =>
-      query.state.data?.status === "running" || query.state.data?.status === "scoring" ? EMPTY_RUNS_POLL_MS : false,
+      query.state.data && isActiveRun(query.state.data.status) ? EMPTY_RUNS_POLL_MS : false,
   });
 }
 

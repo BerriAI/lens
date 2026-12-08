@@ -80,6 +80,12 @@ export interface paths {
             responses: { 200: { content: { "application/json": import("../../components/lens/evals/agentEndpoints").RegisteredEndpoint } } };
         };
     };
+    "/lens/evals/runs/{run}/cancel": {
+        post: {
+            parameters: { path: { run: string } };
+            responses: { 200: { content: { "application/json": import("../../components/lens/evals/runs/types").EvalRun } } };
+        };
+    };
     "/lens/agent-endpoints/{id}/test-runs": {
         post: {
             parameters: { path: { id: string } };

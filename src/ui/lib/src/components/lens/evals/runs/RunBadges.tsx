@@ -18,6 +18,7 @@ const BADGES = {
   Error: { icon: OctagonAlert, tone: "text-destructive" },
   Running: { icon: Loader2, tone: "text-blue-600 dark:text-blue-400" },
   Scoring: { icon: Loader2, tone: "text-blue-600 dark:text-blue-400" },
+  Cancelled: { icon: XCircle, tone: "text-muted-foreground" },
   Pending: { icon: Circle, tone: "text-muted-foreground" },
   "Not scored": { icon: Circle, tone: "text-muted-foreground" },
   "No results": { icon: Circle, tone: "text-muted-foreground" },
@@ -40,6 +41,7 @@ export function StatusBadge({ status, className }: { status: keyof typeof BADGES
 }
 
 export function RunStatusBadge({ run, className }: { run: EvalRun; className?: string }) {
+  if (run.status === "cancelled") return <StatusBadge status="Cancelled" className={className} />;
   const status =
     run.status === "failed"
       ? "Error"

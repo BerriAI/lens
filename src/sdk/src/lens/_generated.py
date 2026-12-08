@@ -219,6 +219,7 @@ class ApiError(BaseModel):
         "run_not_found",
         "eval_not_found",
         "run_closed",
+        "run_cancelled",
         "unknown_case",
         "contract_version",
         "unauthorized",
@@ -269,7 +270,7 @@ class EvalRun(BaseModel):
     id: str
     pr: int | None = Field(default=None, ge=0, le=18446744073709551615)
     received_trials: int = Field(..., ge=0, le=18446744073709551615)
-    status: Literal["running", "scoring", "done", "failed"]
+    status: Literal["running", "scoring", "done", "failed", "cancelled"]
     summary: Summary | None = None
     url: str
     version: str

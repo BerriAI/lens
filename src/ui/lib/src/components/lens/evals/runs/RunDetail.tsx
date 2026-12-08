@@ -8,10 +8,11 @@ import { cn } from "../../../../lib/cva.config";
 
 import { useEvalRun, useRunCases } from "./api";
 import { CaseCompare } from "./CaseCompare";
+import { CancelRunButton } from "./CancelRunButton";
 import { LensPageHeader } from "../../ui/LensPageHeader";
 import { shortSha } from "./format";
 import { caseStatus, CriticalTag, RunStatusBadge, StatusBadge } from "./RunBadges";
-import type { EvalRun, RunCaseSummary } from "./types";
+import { isActiveRun, type EvalRun, type RunCaseSummary } from "./types";
 
 export interface RunDetailProps {
   readonly runId: string;
@@ -64,7 +65,7 @@ function RunHeader({ run, onBack }: { run: EvalRun; onBack: () => void }) {
       }
       title={run.eval}
       actions={
-        run.summary && (
+        run.summary ? (
           <p aria-label="Case totals" className="ml-auto flex items-center gap-4 text-sm tabular-nums">
             <span className="text-success">{run.summary.passed} passed</span>
             <span className={cn(run.summary.total > run.summary.passed ? "text-destructive" : "text-muted-foreground")}>
@@ -72,7 +73,7 @@ function RunHeader({ run, onBack }: { run: EvalRun; onBack: () => void }) {
             </span>
             <span className="text-muted-foreground">{run.summary.total} cases</span>
           </p>
-        )
+        ) : <CancelRunButton run={run} />
       }
       description={
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -111,7 +112,7 @@ function RunBody({
   caseId: string | null;
   onOpenCase: RunDetailProps["onOpenCase"];
 }) {
-  const active = run.status === "running" || run.status === "scoring";
+  const active = isActiveRun(run.status);
   const cases = useRunCases(run.id, active);
   const selected = cases.data?.find((item) => item.case_id === caseId);
   return (
