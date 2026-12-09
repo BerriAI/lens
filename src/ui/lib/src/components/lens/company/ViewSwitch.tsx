@@ -12,6 +12,7 @@ export const viewDocs = (view: LensView) => LENS_VIEWS.find((item) => item.value
 export const LensViewContext = createContext<{
   readonly current: LensView;
   readonly choose: (view: LensView) => void;
+  readonly openTraces: (view: LensView) => void;
 } | null>(null);
 
 export const useLensView = () => useContext(LensViewContext);

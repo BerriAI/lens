@@ -92,7 +92,7 @@ export function ExperienceBoundary({
       }
       void (route.demo ? setDemoView : setView)(next);
       void clearContext({
-        company_scope: null,
+        ...(route.tab === "signals" ? {} : { company_scope: null }),
         match: null,
         agent: null,
         prompt: null,
@@ -100,11 +100,19 @@ export function ExperienceBoundary({
         prompt_view: null,
         prompt_tab: null,
       });
-      route.setTab(tabsForView(next === "company" ? "internal" : "developer")[0] ?? "traces");
+      const home = tabsForView(next === "company" ? "internal" : "developer")[0] ?? "traces";
+      route.setTab(route.tab === "signals" ? "signals" : home);
     },
     [prefKey, route, setView, setDemoView, clearContext],
   );
-  const viewState = useMemo(() => ({ current, choose }), [current, choose]);
+  const openTraces = useCallback((next: View) => {
+    if (next !== current) {
+      void (route.demo ? setDemoView : setView)(next);
+      void clearContext({ agent: null, match: null });
+    }
+    route.setTab("traces");
+  }, [current, route, setDemoView, setView, clearContext]);
+  const viewState = useMemo(() => ({ current, choose, openTraces }), [current, choose, openTraces]);
   const [, clearScope] = useQueryStates({
     company_scope: parseAsString,
     match: parseAsString,

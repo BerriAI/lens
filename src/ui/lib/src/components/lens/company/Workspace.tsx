@@ -11,7 +11,7 @@ import { apiClient } from "../../../lib/http/requests";
 import { ApiError } from "../../../lib/http/client";
 import { LensSidebar } from "../LensSidebar";
 import { GatewayFrameNavigation } from "../GatewayFrameNavigation";
-import { LensPageActionsContext } from "../ui/LensPageHeader";
+import { LensPageActionsContext, LensPageHelp } from "../ui/LensPageHeader";
 import { useLensRoute, useSettingsRoute, LENS_TABS, tabsForView, type LensTab } from "../route";
 import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { useTracesApi, TracesApiContext } from "../traces/api";
@@ -27,7 +27,7 @@ import { Categories, ModelSetup, Signals } from "./ConfigPanels";
 import { companyTraces } from "./traceService";
 import { UserPicker } from "./UserPicker";
 import "./company.css";
-import { ViewSwitch } from "./ViewSwitch";
+import { useLensView, ViewSwitch } from "./ViewSwitch";
 import { ConnectorsView } from "../connectors/ConnectorsView";
 import { Switch } from "../../ui/switch";
 import { DateRange, dayMs, isoDay, trailingDays, validPeriod } from "./DateRange";
@@ -53,6 +53,7 @@ import { LensSettings } from "../settings/LensSettings";
 import { GatewayConnection } from "../settings/GatewayConnection";
 import { SlackIntegration } from "../settings/SlackIntegration";
 import { SignalSettings } from "../settings/signals/SignalSettings";
+import { SignalsPage } from "../signals/SignalsPage";
 import { AlertRuleSettings } from "../alerts/AlertRuleSettings";
 
 const companyTabs = tabsForView("internal");
@@ -71,15 +72,20 @@ function configPollInterval(config?: Configuration): number | false {
 
 export function CompanyWorkspace({
   experience,
-  settingsOnly,
+  panel,
   toggle,
   onExitDemo,
 }: {
   experience: Experience;
-  settingsOnly?: Pick<ComponentProps<typeof LensSettings>, "tracingEnabled" | "onConnectProject" | "onSetup">;
+  panel?: { tab: "signals" } | {
+    tab: "settings";
+    options: Pick<ComponentProps<typeof LensSettings>, "tracingEnabled" | "onConnectProject" | "onSetup">;
+  };
   toggle: ReactNode;
   onExitDemo: () => void;
 }) {
+  const settingsOnly = panel?.tab === "settings" ? panel.options : undefined;
+  const view = useLensView();
   const token = useLensAccessToken();
   const api = useLensApi();
   const host = useLensHost();
@@ -127,11 +133,11 @@ export function CompanyWorkspace({
   const startMs = Date.parse(period.start),
     endMs = Date.parse(period.end) + dayMs;
   const days = (endMs - startMs) / dayMs;
-  const requested = settingsOnly ? "settings" : trace.trace
+  const requested = panel?.tab ?? (trace.trace
     ? "traces"
     : route.tab && companyTabs.includes(route.tab)
       ? route.tab
-      : "overview";
+      : "overview");
   const cfgKey = ["company-config", token];
   const catalogKey = ["company-models", token];
   const liveConfig = useQuery<Configuration>({
@@ -310,20 +316,20 @@ export function CompanyWorkspace({
       value: scope,
       options,
       onSelect: chooseScope,
-      picker: modeled || active === "traces" || scope !== "all" ? picker : null,
+      picker: active !== "signals" && (modeled || active === "traces" || scope !== "all") ? picker : null,
     },
     activity: "idle" as const,
     workers: null,
-    canViewAlerts: false,
+    canViewSignals: true,
     canViewInvestigations: false,
     onNavigate: navigate,
   };
   const [kind, ...rest] = (params.match ?? "").split(":");
   const filter = rest.join(":");
   const openMatches = (kind: string, key: string) => {
+    view?.openTraces("company");
     trace.openTrace(null);
     void setParams({ match: kind + ":" + key, from: null, to: null, q: null, agent: null, status: null, internal: null });
-    route.setTab("traces");
   };
   const openTrace = (id: string, ref: string) => {
     navigate("traces");
@@ -358,6 +364,24 @@ export function CompanyWorkspace({
   const configStatus = liveConfig.isError
     ? <WorkspaceReadError title="Lens couldn’t load analysis settings" error={liveConfig.error} admin={canManage} retry={refresh} />
     : <p role="status" className="text-sm text-muted-foreground">Loading workspace settings…</p>;
+  const savedSignals = (kind?: "decision" | "metadata") => savedConfig && traceApi ? (
+    <TracesApiContext.Provider value={traceApi}>
+      <Signals
+        config={savedConfig}
+        kind={kind}
+        counts={data?.signals}
+        analyzed={data && Object.entries(data.groups.work ?? {}).reduce((sum, [name, row]) =>
+          ["Gateway only", "Awaiting analysis", "Not classified"].includes(name) ? sum : sum + (row.traces ?? row.sessions), 0)}
+        openSetup={showModels}
+        save={(next) => save({ ...(route.demo ? sampleConfig : savedConfig), signals: next.signals })}
+        demo={route.demo}
+        manage={canManage}
+        openTraces={active === "signals" && !kind ? (id) => openMatches("signal", id) : undefined}
+      />
+    </TracesApiContext.Provider>
+  ) : configStatus;
+  const modelSignals = savedConfig?.signals.some((s) => s.kind === "decision") ? savedSignals("decision") : undefined;
+  const signalRules = savedConfig && traceApi ? savedSignals("metadata") : <>{liveConfig.isError && <AlertRuleSettings />}{configStatus}</>;
   const settingsPage = active === "settings" && (
     <>
       <LensSettings
@@ -412,18 +436,8 @@ export function CompanyWorkspace({
         )}
         signals={canManage && (
           <>
-            {savedConfig && traceApi ? (
-              <TracesApiContext.Provider value={traceApi}>
-                <Signals config={savedConfig} openSetup={showModels}
-                  save={(next) => save({ ...(route.demo ? sampleConfig : savedConfig), signals: next.signals })}
-                  demo={route.demo} manage />
-              </TracesApiContext.Provider>
-            ) : configStatus}
-            <section aria-label="Developer signals and rules" className="space-y-4">
-              <h2 className="font-semibold">Developer signals and rules</h2>
-              <SignalSettings section="signals" />
-              <AlertRuleSettings />
-            </section>
+            <SignalSettings section="signals" additionalSignals={modelSignals} />
+            {signalRules}
             <SlackIntegration />
             <SignalSettings section="slack" />
           </>
@@ -461,7 +475,23 @@ export function CompanyWorkspace({
       />
     );
   }
-  if (settingsOnly) return settingsPage;
+  const signalsPage = active === "signals" && (
+    <>
+      <SignalsPage
+        showActivity={experience.can_scope && scope === "all" && !usageDenied}
+        canConfigure={canManage}
+        showAllUsers={experience.can_scope && scope !== "all" && !usageDenied ? () => chooseScope("all") : undefined}
+        savedSignals={savedConfig?.signals.length ? savedSignals() : !savedConfig ? configStatus : undefined}
+        modelSignals={modelSignals}
+        ruleSettings={signalRules}
+        filters={(!!savedConfig?.signals.length || scope !== "all") && (
+          <div className="lens-company-controls">{picker}<DateRange period={period} today={today} apply={choosePeriod} /></div>
+        )}
+      />
+      {modelDialog && conf && modelSetup(conf)}
+    </>
+  );
+  if (panel) return panel.tab === "signals" ? signalsPage : settingsPage;
   return (
     <OnboardingProvider
       value={{
@@ -496,17 +526,21 @@ export function CompanyWorkspace({
               <header className="lens-workspace-header lens-mobile-navigation">
                 <div className="flex min-w-0 items-center gap-3">
                   <h1 className="truncate text-base font-semibold">{LENS_TABS[active]}</h1>
+                  {active === "signals" && <LensPageHelp page="signals" />}
                 </div>
                 <div className="lens-company-controls">
                   {host.gatewayFrameNavigation && nav.company.picker}
-                  {active !== "settings" && active !== "connectors" && active !== "opportunities" && (
+                  {active !== "signals" && active !== "settings" && active !== "connectors" && active !== "opportunities" && (
                     <DateRange period={period} today={today} apply={choosePeriod} />
                   )}
                   {toggle}
                   <ViewSwitch />
                 </div>
               </header>
-              <div className="lens-page-toolbar"><div ref={setPageActions} className="ml-auto" /></div>
+              <div className="lens-page-toolbar">
+                <div ref={setPageActions} data-lens-page-actions role="group" aria-label="Page actions"
+                  className="ml-auto flex max-w-full flex-wrap items-center gap-2" />
+              </div>
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
                 {(failed || loading) && !usageDenied && showsCharts && first.data?.rows?.length ? (
                   <div className="mx-auto w-full max-w-[1500px] px-[var(--lens-page-gutter)] pt-5">
@@ -519,7 +553,7 @@ export function CompanyWorkspace({
                     <DecisionModelPause pause={settingsData.analysis_pause} />
                   </div>
                 )}
-                {active === "settings" ? settingsPage : failed ? (
+                {active === "settings" ? settingsPage : active === "signals" ? signalsPage : failed ? (
                   <div className="p-5">
                     <WorkspaceReadError
                       title={conf ? "Usage couldn’t load for this date range" : "Lens couldn’t load analysis settings"}
@@ -623,21 +657,6 @@ export function CompanyWorkspace({
                         )}
                         {active === "opportunities" && (
                           <PotentialSkills scope={scope} token={token} today={today} date={skillDate} setDate={setSkillDate} sample={sample} openTrace={openTrace} />
-                        )}
-                        {active === "signals" && traceApi && (
-                          <TracesApiContext.Provider value={traceApi}>
-                            <Signals
-                              config={conf}
-                              counts={data?.signals}
-                              analyzed={data && Object.entries(data.groups.work ?? {}).reduce((sum, [name, row]) =>
-                                ["Gateway only", "Awaiting analysis", "Not classified"].includes(name) ? sum : sum + (row.traces ?? row.sessions), 0)}
-                              openSetup={showModels}
-                              save={(next) => save({ ...(route.demo ? sampleConfig : conf), signals: next.signals })}
-                              demo={route.demo}
-                              manage={experience.can_manage}
-                              openTraces={(s) => openMatches("signal", s)}
-                            />
-                          </TracesApiContext.Provider>
                         )}
                       </div>
                     )}

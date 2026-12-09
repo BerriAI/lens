@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  createParser,
   parseAsBoolean,
   parseAsInteger,
   parseAsNumberLiteral,
@@ -25,7 +26,6 @@ export const LENS_TABS = {
   agents: "Agents",
   prompts: agentConfigLabel,
   traces: "Traces",
-  alerts: "Signals",
   profiles: "Profiles",
   reports: "Reports",
   findings: "Findings",
@@ -38,6 +38,11 @@ export const LENS_TABS = {
 } as const;
 export type LensTab = keyof typeof LENS_TABS;
 const lensTabs = Object.keys(LENS_TABS) as LensTab[];
+const tabLiteral = parseAsStringLiteral(lensTabs);
+export const lensTabParser = createParser<LensTab>({
+  parse: (value) => value === "alerts" ? "signals" : tabLiteral.parse(value),
+  serialize: (tab) => tab,
+});
 const validPlacements = new Set(["developer", "internal", "both", null]);
 
 if (lensTabs.some((tab) => !Object.hasOwn(views, tab) || !validPlacements.has(views[tab])) ||
@@ -56,7 +61,7 @@ export const LENS_DIALOGS = ["new", "edit", "duplicate", "run_now", "monitoring"
 export type LensDialog = (typeof LENS_DIALOGS)[number];
 
 const LENS_PARSERS = {
-  tab: parseAsStringLiteral(lensTabs),
+  tab: lensTabParser,
   lens: parseAsString,
   demo: parseAsBoolean.withDefault(false),
   setup: parseAsStringLiteral(["lens"]),

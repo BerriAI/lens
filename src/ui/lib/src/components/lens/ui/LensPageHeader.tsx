@@ -12,7 +12,7 @@ export const LensPageActionsContext = createContext<{
 const PAGE_GUIDES: Partial<Record<LensTab, string>> = {
   findings: "findings",
   investigations: "investigations",
-  alerts: "alerts",
+  signals: "signals",
   profiles: "profiles",
   datasets: "datasets",
   evals: "evals",

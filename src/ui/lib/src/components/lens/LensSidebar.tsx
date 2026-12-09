@@ -44,7 +44,7 @@ interface LensSidebarProps {
   readonly agents?: LensAgents;
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
-  readonly canViewAlerts: boolean;
+  readonly canViewSignals: boolean;
   readonly canViewInvestigations: boolean;
   readonly onNavigate: (tab: LensTab) => void;
 }
@@ -155,7 +155,7 @@ function SidebarNavigation({
   counts,
   activity,
   workers,
-  canViewAlerts,
+  canViewSignals,
   canViewInvestigations,
   collapsed,
   onNavigate,
@@ -167,7 +167,7 @@ function SidebarNavigation({
   const host = useLensHost();
   return (
     <>
-      {company && <div className={collapsed ? "mb-4 [&_.org-picker]:justify-center [&_.org-picker]:px-0 [&_.org-picker_span]:sr-only [&_.org-picker_svg:last-child:not(:first-child)]:hidden" : "mb-4"}>{company.picker}</div>}
+      {company?.picker && <div className={collapsed ? "mb-4 [&_.org-picker]:justify-center [&_.org-picker]:px-0 [&_.org-picker_span]:sr-only [&_.org-picker_svg:last-child:not(:first-child)]:hidden" : "mb-4"}>{company.picker}</div>}
       {!company && agents && (
         <div className={collapsed ? "mb-4 [&_.org-picker]:justify-center [&_.org-picker]:px-0 [&_.org-picker_span]:sr-only [&_.org-picker_svg:last-child:not(:first-child)]:hidden" : "mb-4"}>
           <AgentScopePicker agents={agents} onSelect={onSelectAgent} />
@@ -182,7 +182,7 @@ function SidebarNavigation({
         activity={activity}
         workers={workers}
         collapsed={collapsed}
-        canViewAlerts={canViewAlerts}
+        canViewSignals={canViewSignals}
         canViewInvestigations={canViewInvestigations}
         onNavigate={onNavigate}
       />

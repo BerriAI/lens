@@ -13,7 +13,7 @@ import { requiresModels, setupHint } from "./company/modelSetup";
 import { visibleNavigationItems } from "./LensTabs";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
-import { LENS_TABS, tabsForView, type LensTab } from "./route";
+import { LENS_TABS, lensTabParser, tabsForView, type LensTab } from "./route";
 import { viewDocs } from "./company/ViewSwitch";
 
 interface GatewayFrameNavigationProps {
@@ -24,7 +24,7 @@ interface GatewayFrameNavigationProps {
   readonly showSettings?: boolean;
   readonly activity: InvestigationActivity;
   readonly workers: LensList["workers"] | null;
-  readonly canViewAlerts: boolean;
+  readonly canViewSignals: boolean;
   readonly canViewInvestigations: boolean;
   readonly onNavigate: (tab: LensTab) => void;
 }
@@ -35,11 +35,12 @@ export function GatewayFrameNavigation({
   company,
   showSettings,
   workers,
-  canViewAlerts,
+  canViewSignals,
+  canViewInvestigations,
   onNavigate,
 }: GatewayFrameNavigationProps) {
   const connected = useWorkerConnected(workers);
-  const tabs = visibleNavigationItems(canViewAlerts, !!company).map(
+  const tabs = visibleNavigationItems(canViewSignals, canViewInvestigations, !!company).map(
     ({ value, label, group }) => ({
       value,
       label,
@@ -85,7 +86,8 @@ export function GatewayFrameNavigation({
   });
   const receive = useEffectEvent((command: GatewayFrameCommand) => {
     if (command.type === "tab") {
-      const tab = visibleTabs.find(({ value }) => value === command.value);
+      const requested = lensTabParser.parse(command.value);
+      const tab = visibleTabs.find(({ value }) => value === requested);
       if (tab && !(company?.modelsLocked && requiresModels(tab.value))) onNavigate(tab.value);
     }
   });

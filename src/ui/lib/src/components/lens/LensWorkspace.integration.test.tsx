@@ -23,6 +23,14 @@ const defaultResponse = (path: string, connected: boolean) =>
   Response.json(
     path === "/lens/workspace/experience"
       ? {mode:"developer", revision:1, can_manage:true, can_scope:true, user_id:"example", name:"Example"}
+      : path === "/lens/admin/signals/overview"
+      ? { since: new Date().toISOString(), limit: 500, truncated: false, matches: [], evaluated: 0, failed: 0, partial: 0 }
+      : path === "/lens/admin/signals"
+      ? { signals: [], model: "", threshold: 0.9 }
+      : path === "/lens/admin/alerts/rules"
+      ? { revision: 1, rules: [] }
+      : path === "/lens/company/config"
+      ? { revision: 1, config: defaultConfig }
       : path === "/lens/admin/alerts/rules/overview"
       ? {
           since: new Date().toISOString(),
@@ -229,7 +237,7 @@ it("opens the evidence step from an Alerts match without an overview excerpt", a
       name: `Open ${flag.name} in trace ${trace_id}`,
     }),
   );
-  const evidence = within(await screen.findByRole("dialog", { name: "Alert evidence" }));
+  const evidence = within(await screen.findByRole("dialog", { name: "Signal evidence" }));
   expect(await evidence.findByText(quote)).toBeVisible();
   await user.click(evidence.getByRole("button", { name: "Open trace", exact: true }));
   expect(await screen.findByRole("mark")).toHaveTextContent(quote);
@@ -961,8 +969,8 @@ it("uses the vertical sidebar when embedded and restores the selected view from 
   await user.click(sidebar.getByRole("button", { name: "Collapse navigation" }));
   expect(sidebar.getByRole("tab", { name: "Signals", selected: true })).toBeVisible();
   await user.click(sidebar.getByRole("button", { name: "Expand navigation" }));
-  expect(sidebar.getByRole("button", { name: "Filter agents: support_agent" })).toBeVisible();
-  await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("alerts"));
+  expect(sidebar.queryByRole("button", { name: /Filter agents/ })).not.toBeInTheDocument();
+  await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("signals"));
   const searchParams = lastUrl(onUrlUpdate);
   expect(searchParams.get("agent")).toBe("support_agent");
   expect(searchParams.get("demo")).toBe("true");
@@ -1027,7 +1035,9 @@ it("renders navigation in the gateway sidebar and follows its collapsed state", 
   await user.keyboard("{Enter}");
   expect(within(tabs).getByRole("tab", { name: "Signals", selected: true })).toBeVisible();
   expect(onNavigate).toHaveBeenCalled();
-  await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("alerts"));
+  await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("signals"));
+  expect(sidebar.queryByRole("button", { name: /Filter agents/ })).not.toBeInTheDocument();
+  await user.click(sidebar.getByRole("tab", { name: "Traces" }));
   onNavigate.mockClear();
   await user.click(sidebar.getByRole("button", { name: "Filter agents: support_agent" }));
   await user.click(
@@ -1116,7 +1126,7 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
           currentAgent: null,
           agents: [],
           docsUrl: "https://docs.litellm.ai/docs/proxy/lens/agent-development",
-          tabs: expect.arrayContaining([expect.objectContaining({ value: "alerts", label: "Signals" })]),
+          tabs: expect.arrayContaining([expect.objectContaining({ value: "signals", label: "Signals" })]),
         }),
       }),
       window.location.origin,
@@ -1127,7 +1137,7 @@ it("accepts navigation and live themes from its same-origin gateway parent", asy
     expect(onUrlUpdate).not.toHaveBeenCalled();
     send({ type: "tab", value: "alerts" });
     expect(await screen.findByRole("heading", { name: "Signals", level: 1 })).toBeVisible();
-    await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("alerts"));
+    await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("signals"));
     send({ type: "theme", theme: "light" });
     expect(document.documentElement).toHaveClass("light");
     expect(window.localStorage.getItem("lens-frame-test")).toBeNull();
@@ -1385,51 +1395,111 @@ it("activates only the Company preset an admin saves", async () => {
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
     searchParams: "?tab=signals",
   });
-  expect(await screen.findByText("No trace signals configured.")).toBeVisible();
+  expect(await screen.findByText("No signals configured.")).toBeVisible();
   expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/lens/company/dashboard");
-  await user.click(screen.getByRole("button", { name: "Add signal" }));
-  await user.click(await screen.findByRole("menuitem", { name: "User frustration" }));
-  expect(within(await screen.findByRole("dialog")).getByLabelText("Signal name")).toHaveValue("User frustration");
-  await user.keyboard("{Escape}");
-  expect(writes).toHaveLength(0);
-  await user.click(screen.getByRole("button", { name: "Add signal" }));
+  await user.click(screen.getByRole("button", { name: "Configure signals" }));
+  await user.click(await screen.findByRole("tab", { name: "Rules" }));
+  await user.click(await screen.findByRole("button", { name: "Add rule" }));
   await user.click(await screen.findByRole("menuitem", { name: "Multiple step errors" }));
-  const editor = within(await screen.findByRole("dialog"));
+  const editor = within(await screen.findByRole("dialog", { name: "Add signal" }));
   expect(editor.queryByRole("button", { name: "Tune from traces" })).not.toBeInTheDocument();
   fireEvent.change(editor.getByRole("spinbutton"), { target: { value: "3" } });
   await user.click(editor.getByRole("button", { name: "Save signal" }));
+  await screen.findByRole("button", { name: "Edit Multiple step errors" });
+  await user.keyboard("{Escape}");
   expect(await screen.findByRole("button", { name: "Edit Multiple step errors" })).toBeVisible();
   expect(writes).toEqual([expect.objectContaining({ revision: 1, config: configured })]);
 });
 
-it("creates a Choice signal in the company demo and reopens its alert and tuning controls", async () => {
+it("saves a Choice signal from a legacy Developer link and reopens it in Internal", async () => {
   const user = userEvent.setup();
+  const onUrlUpdate = vi.fn();
   renderWithProviders(<LensWorkspace accessToken="" userRole="Admin" readOnly={false} />, {
-    searchParams: "?demo=true&experience=company&tab=signals",
+    searchParams: "?demo=true&tab=alerts", onUrlUpdate,
   });
-  expect(await screen.findByText("No trace signals configured.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Tune from traces", exact: true })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Filter Prompt injection, 1 match" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Configure signals" }));
+  await user.click(await screen.findByRole("button", { name: "Add signal" }));
+  fireEvent.change(screen.getByLabelText("Signal name"), { target: { value: "Requested review" } });
+  fireEvent.change(screen.getByLabelText("Question for Requested review"), { target: { value: "Which review was requested?" } });
+  await user.click(screen.getByRole("radio", { name: "Choice" }));
+  fireEvent.change(screen.getByLabelText("Option 1"), { target: { value: "Code" } });
+  fireEvent.change(screen.getByLabelText("Option 2"), { target: { value: "Design" } });
+  await user.click(screen.getByLabelText("Alert when answer is Code"));
   await user.click(screen.getByRole("button", { name: "Add signal" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Custom signal" }));
-  const editor = within(await screen.findByRole("dialog"));
-  await user.type(editor.getByLabelText("Signal name"), "Requested review");
-  await user.type(editor.getByLabelText("Question for Requested review"), "Which review was requested?");
-  await user.click(editor.getByRole("radio", { name: "Choice" }));
-  await user.type(editor.getByLabelText("Option 1"), "Code");
-  await user.type(editor.getByLabelText("Option 2"), "Design");
-  await user.click(editor.getByLabelText("Alert when answer is Code"));
-  await user.click(editor.getByRole("button", { name: "Save signal" }));
+  await screen.findByRole("button", { name: "Edit Requested review" });
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("radio", { name: "Internal" }));
+  await expectUrl(onUrlUpdate, (url) => expect(url.get("tab")).toBe("signals"));
+  expect(await screen.findByRole("button", { name: "Filter Requested review, 0 matches" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Configure signals" }));
   await user.click(await screen.findByRole("button", { name: "Edit Requested review" }));
-  const saved = within(await screen.findByRole("dialog"));
-  expect(saved.getByLabelText("Option 1")).toHaveValue("Code");
-  expect(saved.getByLabelText("Alert when answer is Code")).toBeChecked();
-  await user.click(saved.getByRole("button", { name: "Tune from traces" }));
-  const tuning = within(await screen.findByRole("region", { name: "Tune from traces" }));
-  expect(await tuning.findByRole("button", { name: "Code" })).toBeEnabled();
-  expect(tuning.getByRole("button", { name: "Design" })).toBeEnabled();
+  expect(screen.getByLabelText("Option 1")).toHaveValue("Code");
+  expect(screen.getByLabelText("Alert when answer is Code")).toBeChecked();
 });
 
-it("loads scope-filtered traces when tuning an internal signal from Settings", async () => {
+it("opens a usage signal’s matching traces with the same team and dates from Developer", async () => {
+  const user = userEvent.setup();
+  const onUrlUpdate = vi.fn();
+  const matches = vi.fn();
+  const original = network.getMockImplementation()!;
+  network.mockImplementation(async (input, init) => {
+    const { path, query } = await readRequest(input, init);
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+      ...defaultConfig, signals: [{ id: "errors", name: "Tool errors", kind: "metadata", field: "tool_errors", minimum: 2 }],
+    } });
+    if (path === "/lens/company/dashboard") return Response.json({ totals: emptyMetrics(), groups: {}, signals: { errors: 2 } });
+    if (path === "/lens/company/matches") {
+      matches(Object.fromEntries(query));
+      return Response.json({ data: [], summaries: [], next_cursor: null });
+    }
+    return original(input, init);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?experience=developer&tab=signals&company_scope=team%3APlatform&start=2026-10-01&end=2026-10-03", onUrlUpdate,
+  });
+  expect(await screen.findByText("2 matches")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "View traces" }));
+  await expectUrl(onUrlUpdate, (params) => expect(Object.fromEntries(params)).toMatchObject({
+    experience: "company", tab: "traces", company_scope: "team:Platform", match: "signal:errors",
+  }));
+  await waitFor(() => expect(matches).toHaveBeenCalledWith(expect.objectContaining({
+    match: "signal:errors", start: "2026-10-01", end: "2026-10-03", scope: "team:Platform",
+  })));
+  expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/lens/admin/signals/overview");
+});
+
+it("loads only personal signal activity for an Internal user following an all-users link", async () => {
+  const user = userEvent.setup();
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience") return Response.json({
+      mode: "company", can_manage: false, can_scope: false, user_id: "example",
+    });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+      ...defaultConfig, signals: [{ id: "errors", name: "Tool errors", kind: "metadata", field: "tool_errors", minimum: 2 }],
+    } });
+    if (path === "/lens/company/dashboard") return Response.json({ totals: emptyMetrics(), groups: {}, signals: { errors: 1 } });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Internal User" readOnly={false} />, {
+    searchParams: "?tab=signals&company_scope=all",
+  });
+  expect(await screen.findByText("1 match")).toBeVisible();
+  expect(screen.getByRole("button", { name: "View Tool errors" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Add signal" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("radio", { name: "Developer" }));
+  expect(await screen.findByRole("tab", { name: "Signals", selected: true })).toBeVisible();
+  expect(await screen.findByText("1 match")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Configure signals" })).not.toBeInTheDocument();
+  const requests = await Promise.all(network.mock.calls.map(([input, init]) => readRequest(input, init)));
+  expect(requests.find(({ path }) => path === "/lens/company/dashboard")?.query.get("scope")).toBe("self");
+  expect(requests.map(({ path }) => path)).not.toContain("/lens/admin/signals/overview");
+  expect(requests.map(({ path }) => path)).not.toContain("/lens/admin/alerts/rules/overview");
+});
+
+it.each(["?tab=settings&settings_section=signals", "?tab=signals&alert_settings=signals"])(
+  "tunes a saved model signal from %s using traces in the selected scope", async (page) => {
   const user = userEvent.setup();
   const { trace } = createLensDemoData().runs[0];
   network.mockImplementation(async (input, init) => {
@@ -1449,9 +1519,11 @@ it("loads scope-filtered traces when tuning an internal signal from Settings", a
     return defaultResponse(path, true);
   });
   renderWithProviders(<LensWorkspace accessToken="fixture" userRole="Admin" readOnly={false} />, {
-    searchParams: "?tab=settings&settings_section=signals&company_scope=team%3AEngineering",
+    searchParams: page + "&company_scope=team%3AEngineering",
   });
-  await user.click(await screen.findByRole("button", { name: "Tune Review requested from traces" }));
+  const editor = page.startsWith("?tab=signals")
+    ? within(await screen.findByRole("dialog", { name: "Configure signals" })) : screen;
+  await user.click(await editor.findByRole("button", { name: "Tune Review requested from traces" }));
   const tuning = within(await screen.findByRole("region", { name: "Tune from traces" }));
   expect(await tuning.findByRole("button", { name: /skip/i })).toBeEnabled();
 });
@@ -1561,7 +1633,7 @@ it.each([
   else expect(screen.queryByText(/ClickHouse/)).not.toBeInTheDocument();
   expect(await screen.findByRole("row", { name: "Measured model 127 $42.00" })).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "Signals" }));
-  expect(await screen.findByRole("button", { name: "Add signal" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Configure signals" })).toBeVisible();
   expect(screen.getByText("Count unavailable")).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "Settings" }));
   await user.click(await screen.findByRole("tab", { name: "Models & analysis" }));
@@ -2002,12 +2074,14 @@ it("opens traces before setup and unlocks analytics immediately after saving all
   await user.click(nav.getByRole("tab", { name: "Work" }));
   expect(nav.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
   await user.click(nav.getByRole("tab", { name: "Signals" }));
-  expect(await screen.findByText("No trace signals configured.")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Add signal" }));
+  await user.click(await screen.findByRole("button", { name: "Configure signals" }));
+  await user.click(await screen.findByRole("tab", { name: "Rules" }));
+  await user.click(await screen.findByRole("button", { name: "Add rule" }));
   await user.click(await screen.findByRole("menuitem", { name: "Tool-heavy run" }));
-  const metadataEditor = within(await screen.findByRole("dialog"));
+  const metadataEditor = within(await screen.findByRole("dialog", { name: "Add signal" }));
   expect(metadataEditor.getByRole("spinbutton")).toHaveValue(100);
   expect(metadataEditor.queryByRole("button", { name: "Tune from traces" })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
   await user.click(nav.getByRole("tab", { name: "Traces" }));
   expect(await screen.findByRole("heading", { name: "Traces", level: 1 })).toBeVisible();

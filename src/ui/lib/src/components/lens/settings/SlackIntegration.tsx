@@ -17,16 +17,14 @@ import { StatusDot } from "../../shared/StatusDot";
 import { useLensApi } from "../data/LensServices";
 import type { SignalAlertView } from "../model/types";
 import { useOptionalOnboarding } from "../onboarding/OnboardingContext";
-import { useSettingsRoute } from "../route";
+import { useAlertsRoute, useLensRoute, useSettingsRoute } from "../route";
 import { SettingsCard, SettingsSection } from "./SettingsSection";
 
-export function SlackIntegration({
-  onOpenAlerts,
-}: {
-  onOpenAlerts?: () => void;
-}) {
+export function SlackIntegration() {
   const api = useLensApi();
   const route = useSettingsRoute();
+  const { setTab } = useLensRoute();
+  const alerts = useAlertsRoute();
   const onboarding = useOptionalOnboarding();
   const canConfigure = !!onboarding?.canInvestigate && !onboarding.readOnly;
   const query = useQuery({
@@ -109,7 +107,7 @@ export function SlackIntegration({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
                     <div className="min-w-0 flex-1 basis-52">
-                      <h3 className="text-sm font-medium">Alerts</h3>
+                      <h3 className="text-sm font-medium">Signals</h3>
                       <p className="mt-1 text-sm text-muted-foreground">
                         Quick notifications when a run matches a flag you
                         choose, such as prompt injection
@@ -120,12 +118,13 @@ export function SlackIntegration({
                           : "Notifications off"}
                       </p>
                     </div>
-                    {onOpenAlerts && (
-                      <Button variant="outline" onClick={onOpenAlerts}>
-                        <Bell aria-hidden className="size-4" />
-                        Configure alerts
-                      </Button>
-                    )}
+                    <Button variant="outline" onClick={() => {
+                      setTab("signals");
+                      alerts.setSettings("slack");
+                    }}>
+                      <Bell aria-hidden className="size-4" />
+                      Configure signal notifications
+                    </Button>
                   </div>
                 </div>
               </>

@@ -59,7 +59,7 @@ export function AlertEvidence({
           </p>
         </div>
       ) : flag.answer ? null : result?.status === "pending" ? (
-        <Skeleton aria-label="Loading alert evidence" className="h-24 w-full" />
+        <Skeleton aria-label="Loading signal evidence" className="h-24 w-full" />
       ) : current?.evidence?.quote ? (
         <blockquote className="border-l-2 border-primary bg-muted/30 px-4 py-3 text-sm leading-7 whitespace-pre-wrap wrap-anywhere">
           {current.evidence.quote}
