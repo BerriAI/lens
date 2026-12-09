@@ -268,15 +268,14 @@ export function CompanyWorkspace({
       },
       ...teams
         .filter((v) => v !== "Unattributed")
-        .sort()
         .map((v) => ({
           value: "team:" + v,
           label: teamDisplayName(org, v),
           caption: org?.team_orgs?.[v],
-        })),
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
       ...users
         .filter((v) => v !== "Unattributed")
-        .sort()
         .map((v) => ({
           value: "user:" + v,
           label: userDisplayName(org, v),
@@ -284,7 +283,8 @@ export function CompanyWorkspace({
             v === experience.user_id || (route.demo && v === "Alex Morgan")
               ? "You"
               : (sample?.find((e) => e.person === v)?.team ?? (userContext(org, v) || undefined)),
-        })),
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
     ];
   }, [sample, data, scope, experience, route.demo, active]);
   const navigate = (tab: LensTab) => {

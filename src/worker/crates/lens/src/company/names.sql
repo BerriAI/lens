@@ -5,9 +5,10 @@ WITH scoped_spend AS (
            start_time,
            JSONExtractString(metadata, 'user_api_key_user_email') AS email,
            JSONExtractString(metadata, 'user_api_key_org_alias') AS org
-    FROM spend_logs
+    FROM spend_logs FINAL
     WHERE start_time >= toDateTime({start:String}, 'UTC')
       AND start_time < toDateTime({end:String}, 'UTC') + INTERVAL 1 DAY
+      AND NOT arrayExists(x -> startsWith(x, 'litellm-lens'), request_tags)
       AND (has({users:Array(String)}, user) OR has({teams:Array(String)}, toString(team_id)))
 )
 SELECT 'user_email' AS kind, UserId AS id,
