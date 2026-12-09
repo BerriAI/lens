@@ -312,12 +312,17 @@ pub(super) async fn directory(
     end: chrono::NaiveDate,
     search: &str,
     gateway: bool,
+    started_only: bool,
 ) -> Result<Vec<Value>, Error> {
     let params = BTreeMap::from([
         ("start".into(), Parameter::Text(start.to_string())),
         ("end".into(), Parameter::Text(end.to_string())),
         ("search".into(), Parameter::Text(search.into())),
         ("gateway".into(), Parameter::Unsigned(u64::from(gateway))),
+        (
+            "started_only".into(),
+            Parameter::Unsigned(u64::from(started_only)),
+        ),
     ]);
     rows(state, include_str!("directory.sql"), &params).await
 }

@@ -3,9 +3,9 @@ import { getRequestBaseUrl, resolveRequestPath } from "../../../../../lib/http/r
 import type { TimeWindow } from "../../../../shared/timeRange/timeRange";
 import type { TraceQueryBody } from "../../types";
 
-import { isNegatedOp, valueMatcher } from "../../../../shared/search/language";
+import { isGlobOp, isNegatedOp, valueMatcher } from "../../../../shared/search/language";
 import type { SearchFilter, SearchQuery } from "../../../../shared/search/searchQuery";
-import type { RunField } from "./runQuery";
+import { splitPromptConfigFilters, type RunField } from "./runQuery";
 
 const RUN_SELECT = `SELECT TraceId AS trace_id, any(RootName) AS name, any(RootInput) AS input, sum(ErrorCount) AS errors,
        if(sum(ErrorCount) > 0 OR ifNull(any(RootStatus), '') IN ('STATUS_CODE_ERROR', 'error'), 'error', 'ok') AS status,
@@ -26,7 +26,8 @@ LEFT JOIN (
   SELECT TeamId, ApiKeyHash, TraceId,
          argMaxIf(KeyAlias, tuple(Timestamp, KeyAlias), KeyAlias != '') AS key_alias,
          argMaxIf(UserEmail, tuple(Timestamp, UserEmail, UserId), UserEmail != '') AS user_email,
-         argMaxIf(UserId, tuple(Timestamp, UserEmail, UserId), UserEmail != '') AS email_user
+         argMaxIf(UserId, tuple(Timestamp, UserEmail, UserId), UserEmail != '') AS email_user,
+         groupUniqArrayIf(tuple(SpanAttributes['lens.config.id'], SpanAttributes['lens.config.version']), SpanAttributes['lens.config.id'] != '') AS configs
   FROM otel_traces
   WHERE ${timeBound(range, "Timestamp", true)}
     AND (TeamId, ApiKeyHash, TraceId) IN (
@@ -64,6 +65,8 @@ const FIELD_PREDICATES: Record<RunField, (value: string) => string> = {
   agent: (value) => anyMatches("agents", likePattern(value)),
   status: statusPredicate,
   model: (value) => anyMatches("models", likePattern(value)),
+  config_id: (value) => anyMatches("arrayMap(x -> x.1, any(labels.configs))", likePattern(value)),
+  config_version: (value) => anyMatches("arrayMap(x -> x.2, arrayFilter(x -> x.2 != '', any(labels.configs)))", likePattern(value)),
   input: (value) => matches("input", likePattern(value)),
   trace_id: (value) => matches("trace_id", likePattern(value)),
   user: (value) => anyMatches("arrayFilter(x -> x != '', [owner_user, owner_email])", likePattern(value)),
@@ -88,14 +91,19 @@ const timeBound = (range: TimeWindow | undefined, column = "min(StartTs)", bound
     ? `${column} >= fromUnixTimestamp64Milli(${range.startMs}) AND ${column} < fromUnixTimestamp64Milli(${range.endMs})`
     : `${column} >= now() - INTERVAL 1 DAY${boundDefaultEnd ? ` AND ${column} < now()` : ""}`;
 
-export const runPredicates = (query: SearchQuery<RunField>): string[] => [
-  ...query.text.map(textPredicate),
-  ...query.filters.map(filterPredicate),
-];
+export function runPredicates(query: SearchQuery<RunField>): string[] {
+  const { paired, remaining } = splitPromptConfigFilters(query.filters);
+  const predicates = [...query.text.map(textPredicate), ...remaining.map(filterPredicate)];
+  if (paired.length === 0) return predicates;
+  const pair = paired.map(({ field, op, value }) => matches(
+    field === "config_id" ? "x.1" : "x.2", isGlobOp(op) ? likePattern(value) : likeLiteral(value),
+  ));
+  return [...predicates, `arrayExists(x -> x.2 != '' AND ${pair.join(" AND ")}, any(labels.configs))`];
+}
 
 /** The runs list as a trace query: one row per trace from the per-key rollup, filtered like the list. */
 export function runQuerySql(query: SearchQuery<RunField>, range?: TimeWindow): string {
-  const withOwner = query.filters.some(({ field }) => field === "user" || field === "key" || field === "team");
+  const withOwner = query.filters.some(({ field }) => field === "user" || field === "key" || field === "team" || field === "config_id" || field === "config_version");
   const having = [timeBound(range, "min(StartTs)", withOwner), ...runPredicates(query)].join("\n   AND ");
   return `${withOwner ? ownerRows(range) : RUN_ROWS}\nHAVING ${having}\nORDER BY min(StartTs) DESC\nLIMIT 100`;
 }

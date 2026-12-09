@@ -166,7 +166,7 @@ it("publishes the view and the open prompt to the gateway so a refresh restores 
     searchParams: "?demo=true&demo_view=developer&tab=prompts&prompt=support%2Ftriage&prompt_version=1&prompt_tab=config",
   });
   authenticate();
-  expect(await screen.findByRole("heading", { level: 1, name: "Prompts" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Prompt Management" })).toBeVisible();
   expect(published()).toEqual({
     tab: "prompts",
     demo: "true",

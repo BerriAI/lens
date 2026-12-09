@@ -19,6 +19,7 @@ use serde_json::json;
 use std::sync::{Arc, RwLock};
 
 use crate::error::OptimizationError as Error;
+pub(crate) use gateway::Model;
 pub use http::router;
 use store::{Record, Store, digest, key};
 
@@ -45,9 +46,7 @@ impl Optimizations {
     pub fn configure(&self, models: &crate::gateway::Models) -> Result<(), Error> {
         let gateway = models
             .optimization_config()
-            .map(|(config, identity)| {
-                gateway::Gateway::new(config, identity).map(|g| g.scoped(self.0.store.0.clone()))
-            })
+            .map(|(config, identity)| gateway::Gateway::new(config, identity))
             .transpose()?;
         *self
             .0
@@ -68,6 +67,17 @@ impl Optimizations {
 
     pub async fn models(&self) -> Result<Vec<gateway::Model>, Error> {
         self.gateway()?.models().await
+    }
+
+    pub(crate) async fn team_ids(&self) -> Result<Vec<String>, Error> {
+        self.gateway()?.team_ids().await
+    }
+
+    pub(crate) async fn config_chat_turn(
+        &self,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        self.gateway()?.config_chat_turn(payload).await
     }
 
     async fn create(&self, config: OptimizationConfig) -> Result<OptimizationRun, Error> {

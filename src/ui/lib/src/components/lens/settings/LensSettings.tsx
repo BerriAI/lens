@@ -1,30 +1,36 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Activity, ArrowUpRight, Cpu } from "lucide-react";
+import { Activity, ArrowUpRight } from "lucide-react";
 import { Button } from "../../ui/button";
 import { StatusDot } from "../../shared/StatusDot";
 import { SettingsCard, SettingsSection } from "./SettingsSection";
-import type { LensList } from "../model/types";
 import { STANDALONE_DOCS_URL, useLensHost } from "../../../host/LensHost";
-import { DeploymentAnalysis } from "./worker/DeploymentAnalysis";
 import { LensPageHeader } from "../ui/LensPageHeader";
-import { GatewayConnection } from "./GatewayConnection";
 import { McpConnection } from "./McpConnection";
 import { TracingKeysDialog } from "../onboarding/tracing/TracingKeysDialog";
 import { useTracesLive } from "../traces/api";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
-import { useSettingsRoute } from "../route";
-import { SlackIntegration } from "./SlackIntegration";
+import { SETTINGS_SECTIONS, useSettingsRoute, type SettingsSection as Section } from "../route";
+import { DeleteTraces } from "../traces/list/DeleteTraces";
+import { useLensAccessToken } from "../data/LensServices";
 
 const TRACING_DOCS = "https://docs.litellm.ai/docs/proxy/lens";
+const labels: Record<Section, string> = {
+  general: "General",
+  analysis: "Models & analysis",
+  signals: "Signals & Slack",
+  categories: "Categories",
+  integrations: "Connectors",
+  access: "Access",
+};
 
 function TracingSection({
   enabled,
   onConnectProject,
   onSetup,
 }: {
-  enabled: boolean;
+  enabled?: boolean;
   onConnectProject?: () => void;
   onSetup?: () => void;
 }) {
@@ -38,7 +44,7 @@ function TracingSection({
       description="Where your agents send runs so Lens can read them."
     >
       <SettingsCard className="space-y-4">
-        <div className="flex items-center gap-3 text-sm">
+        {enabled !== undefined && <div className="flex items-center gap-3 text-sm">
           <span
             role="status"
             className="inline-flex items-center gap-2 text-sm"
@@ -46,7 +52,7 @@ function TracingSection({
             <StatusDot state={enabled ? "ok" : "off"} />
             {enabled ? "Tracing enabled" : "Tracing is not enabled"}
           </span>
-        </div>
+        </div>}
         <div className="flex flex-wrap items-center gap-2 border-t pt-3">
           {onConnectProject && (
             <Button size="sm" onClick={onConnectProject}>
@@ -86,75 +92,62 @@ function TracingSection({
 }
 
 export function LensSettings({
-  list,
-  workerReadyAction,
+  models,
+  signals,
+  categories,
+  canManageAccess,
+  canDeleteTraces,
+  tracingEnabled,
   onConnectProject,
   onSetup,
-  onOpenAlerts,
 }: {
-  list: LensList;
-  workerReadyAction?: ReactNode;
+  models?: ReactNode;
+  signals?: ReactNode;
+  categories?: ReactNode;
+  canManageAccess: boolean;
+  canDeleteTraces: boolean;
+  tracingEnabled?: boolean;
   onConnectProject?: () => void;
   onSetup?: () => void;
-  onOpenAlerts?: () => void;
 }) {
   const route = useSettingsRoute();
+  const token = useLensAccessToken();
+  const sections: Record<Section, ReactNode> = {
+    general: (
+      <SettingsSection heading="Workspace" description="Settings apply to both the Developer and Executive views.">
+        {canDeleteTraces && <DeleteTraces key={token} accessToken={token} />}
+      </SettingsSection>
+    ),
+    analysis: models,
+    signals,
+    categories,
+    integrations: <McpConnection />,
+    access: canManageAccess ? <TracingSection enabled={tracingEnabled} onConnectProject={onConnectProject} onSetup={onSetup} /> : null,
+  };
   return (
     <div aria-label="Settings" role="region" className="flex w-full flex-col">
       <LensPageHeader
         page="settings"
         title="Settings"
-        description="Manage connections and automatic analysis"
+        description="Manage settings for your Lens workspace"
       />
       <Tabs
-        value={route.section}
-        onValueChange={(value) =>
-          route.select(value as "analysis" | "tracing" | "integrations")
-        }
+        value={sections[route.section] ? route.section : "general"}
+        onValueChange={(value: Section) => route.select(value)}
         className="min-w-0 gap-0"
       >
         <div className="shrink-0 overflow-x-auto border-b px-[var(--lens-page-gutter)]">
           <TabsList variant="line" aria-label="Settings sections">
-            <TabsTrigger value="analysis">Models &amp; analysis</TabsTrigger>
-            <TabsTrigger value="tracing">Tracing</TabsTrigger>
-            <TabsTrigger value="integrations">Integrations</TabsTrigger>
+            {SETTINGS_SECTIONS.filter((section) => sections[section]).map((section) =>
+              <TabsTrigger key={section} value={section}>{labels[section]}</TabsTrigger>
+            )}
           </TabsList>
         </div>
-        <TabsContent
-          value="tracing"
-          keepMounted
-          className="lens-page-body max-w-5xl"
-        >
-          <TracingSection
-            enabled={list.tracing_enabled}
-            onConnectProject={onConnectProject}
-            onSetup={onSetup}
-          />
-        </TabsContent>
-        <TabsContent
-          value="integrations"
-          className="lens-page-body max-w-5xl divide-y divide-border"
-        >
-          <SlackIntegration onOpenAlerts={onOpenAlerts} />
-          <McpConnection />
-        </TabsContent>
-        <TabsContent
-          value="analysis"
-          keepMounted
-          className="lens-page-body max-w-5xl divide-y divide-border"
-        >
-          <GatewayConnection />
-          <SettingsSection
-            heading="Analysis"
-            icon={<Cpu aria-hidden="true" className="size-4" />}
-            description="Lens analyzes traces and surfaces issues in Findings."
-          >
-            <DeploymentAnalysis
-              workers={list.workers}
-              readyAction={workerReadyAction}
-            />
-          </SettingsSection>
-        </TabsContent>
+        {SETTINGS_SECTIONS.filter((section) => sections[section]).map((section) =>
+          <TabsContent key={section} value={section} keepMounted={section === "general"} className="lens-page-body max-w-5xl space-y-4">
+            {sections[section]}
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

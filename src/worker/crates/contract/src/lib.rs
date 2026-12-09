@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod agent_config;
 pub mod agent_io;
 pub mod auth;
 pub mod datasets;

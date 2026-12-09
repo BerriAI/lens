@@ -24,7 +24,7 @@ import { TabsList, TabsTrigger } from "../ui/tabs";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
-import { useLensRoute, type LensTab } from "./route";
+import { LENS_TABS, tabsForView, type LensTab } from "./route";
 
 interface LensTabsProps {
   readonly company?: boolean;
@@ -40,47 +40,39 @@ interface LensTabsProps {
   readonly canViewInvestigations: boolean;
 }
 
-export const NAVIGATION_ITEMS = [
-  { value: "traces", label: "Traces", icon: Activity, group: "" },
-  { value: "agents", label: "Agents", icon: Bot, group: "" },
-  { value: "alerts", label: "Signals", icon: Flag, group: "" },
-  { value: "prompts", label: "Prompts", icon: FileText, group: "" },
-  { value: "datasets", label: "Datasets", icon: Database, group: "" },
-  { value: "evals", label: "Evals", icon: FlaskConical, group: "" },
-  {
-    value: "optimizations",
-    label: "Model optimizations",
-    icon: ChartNoAxesColumn,
-    group: "",
-  },
-  { value: "connectors", label: "Connectors", icon: Plug, group: "" },
-] as const;
+const icons: Partial<Record<LensTab, LucideIcon>> = {
+  overview: LayoutDashboard,
+  approvals: ShieldCheck,
+  traces: Activity,
+  agents: Bot,
+  alerts: Flag,
+  prompts: FileText,
+  datasets: Database,
+  evals: FlaskConical,
+  optimizations: ChartNoAxesColumn,
+  work: BriefcaseBusiness,
+  insights: ChartNoAxesColumn,
+  opportunities: Lightbulb,
+  signals: Flag,
+  connectors: Plug,
+};
 
-export const COMPANY_ITEMS = [
-  { value: "overview", label: "Overview", icon: LayoutDashboard, group: "", sub: false },
-  { value: "approvals", label: "Approval Requests", icon: ShieldCheck, group: "Spend Management", sub: true },
-  { value: "work", label: "Work", icon: BriefcaseBusiness, group: "Spend Management", sub: true },
-  { value: "traces", label: "Traces", icon: Activity, group: "Observability", sub: false },
-  { value: "insights", label: "Insights", icon: ChartNoAxesColumn, group: "Observability", sub: false },
-  {
-    value: "opportunities",
-    label: "Potential Skills",
-    icon: Lightbulb,
-    group: "Observability",
-    sub: false,
-  },
-  { value: "signals", label: "Signals", icon: Flag, group: "Observability", sub: false },
-  { value: "connectors", label: "Connectors", icon: Plug, group: "", sub: false },
-] as const;
-export function visibleNavigationItems(
-  canViewAlerts: boolean,
-  company = false,
-  prompts = false,
-) {
-  if (company) return COMPANY_ITEMS;
-  return NAVIGATION_ITEMS.filter(
-    ({ value }) => (value !== "alerts" || canViewAlerts) && (value !== "prompts" || prompts),
-  );
+const companyNavMeta: Partial<Record<LensTab, { group: string; sub: boolean }>> = {
+  approvals: { group: "Spend Management", sub: true },
+  work: { group: "Spend Management", sub: true },
+  traces: { group: "Observability", sub: false },
+  insights: { group: "Observability", sub: false },
+  opportunities: { group: "Observability", sub: false },
+  signals: { group: "Observability", sub: false },
+};
+
+export function visibleNavigationItems(canViewAlerts: boolean, company = false) {
+  return tabsForView(company ? "executive" : "developer").flatMap((value) => {
+    const icon = icons[value];
+    if (!icon || ((value === "alerts" || value === "prompts") && !canViewAlerts)) return [];
+    const meta = company ? companyNavMeta[value] : undefined;
+    return [{ value, label: LENS_TABS[value], icon, group: meta?.group ?? "", sub: meta?.sub ?? false }];
+  });
 }
 
 export function LensTabs({
@@ -97,8 +89,7 @@ export function LensTabs({
 }: LensTabsProps) {
   const connected = useWorkerConnected(workers);
   const vertical = orientation === "vertical";
-  const { demo } = useLensRoute();
-  const items = visibleNavigationItems(canViewAlerts, company, demo);
+  const items = visibleNavigationItems(canViewAlerts, company);
   const item = (
     value: LensTab,
     label: string,
@@ -156,9 +147,10 @@ export function LensTabs({
           )}
         />
       )}
-      {value === "settings" && !company && !connected && (
+      {value === "settings" && status === "Configure analysis" && (
         <span
-          aria-hidden="true"
+          role="img"
+          aria-label="Analysis disconnected"
           className={cn(
             "size-1.5 shrink-0 rounded-full bg-warning",
             collapsed ? "absolute top-1.5 right-1.5" : "ml-auto",
@@ -185,26 +177,23 @@ export function LensTabs({
           : "h-9 w-max justify-start gap-1",
       )}
     >
-      {items.map((nav, index) => {
-        const { value, label, icon, group } = nav;
-        const sub = "sub" in nav ? nav.sub : false;
-        return (
-          <Fragment key={value}>
-            {vertical && group && group !== items[index - 1]?.group && (
-              <span
-                className={cn(
-                  "px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground/80 first:pt-0",
-                  collapsed && "mx-2 my-2 border-t border-sidebar-border p-0",
-                )}
-              >
-                <span className={cn(collapsed && "sr-only")}>{group}</span>
-              </span>
-            )}
-            {item(value, label, icon, undefined, sub)}
-          </Fragment>
-        );
-      })}
-      {(workers || showSettings || company) &&
+      {items.map(({ value, label, icon, group, sub }, index) => (
+        <Fragment key={value}>
+          {vertical && group && group !== items[index - 1]?.group && (
+            <span
+              className={cn(
+                "px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground/80 first:pt-0",
+                collapsed && "mx-2 my-2 border-t border-sidebar-border p-0",
+              )}
+            >
+              <span className={cn(collapsed && "sr-only")}>{group}</span>
+            </span>
+          )}
+          {item(value, label, icon, undefined, sub)}
+        </Fragment>
+      ))}
+      {tabsForView(company ? "executive" : "developer").includes("settings") &&
+        (workers || showSettings || company) &&
         item(
           "settings",
           "Settings",

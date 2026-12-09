@@ -49,7 +49,9 @@ export function ConversationStep({ item, onOpenStep }: { item: ConversationItem;
                 {item.model}
               </span>
             )}
-            <span className="shrink-0 tabular-nums">{fmtMs(item.time ?? item.span.start_offset_ms)}</span>
+            <span className="shrink-0 tabular-nums">
+              {fmtMs(item.gatewayModel ? item.span.duration_ms : (item.time ?? item.span.start_offset_ms))}
+            </span>
           </div>
           <Button
             variant="ghost"
@@ -64,7 +66,7 @@ export function ConversationStep({ item, onOpenStep }: { item: ConversationItem;
       )}
       {item.showError && <ErrorBlock span={item.span} />}
       {item.messages.map((message, index) => (
-        <ConversationMessage key={index} message={message} />
+        <ConversationMessage key={index} message={message} step={{ item, onOpenStep }} />
       ))}
       {item.toolResult !== undefined && <ConversationTool item={item} onOpenStep={onOpenStep} />}
     </section>
@@ -72,8 +74,10 @@ export function ConversationStep({ item, onOpenStep }: { item: ConversationItem;
 }
 
 function ConversationTool({ item, onOpenStep }: { item: ConversationItem; onOpenStep: (id: string) => void }) {
-  const [open, setOpen] = useState(item.span.status === "error");
-  const failed = item.span.status === "error";
+  const client = item.toolCall?.client;
+  const name = item.toolCall?.name ?? item.span.name;
+  const failed = !client && item.span.status === "error";
+  const [open, setOpen] = useState(failed);
   const summary = toolSummary(item.toolCall?.args);
   return (
     <div className={cn("min-w-0 overflow-hidden rounded-md border", failed && "border-destructive/40")}>
@@ -81,7 +85,7 @@ function ConversationTool({ item, onOpenStep }: { item: ConversationItem; onOpen
         <button
           type="button"
           aria-expanded={open}
-          aria-label={`${open ? "Collapse" : "Expand"} ${item.span.name} tool call`}
+          aria-label={`${open ? "Collapse" : "Expand"} ${name} tool call`}
           onClick={() => setOpen((value) => !value)}
           className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/40"
         >
@@ -90,7 +94,7 @@ function ConversationTool({ item, onOpenStep }: { item: ConversationItem; onOpen
           />
           <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium">{item.span.name}</span>
+            <span className="block truncate font-medium">{name}</span>
             {summary && !open && (
               <span className="mt-1 block truncate font-mono text-xs text-muted-foreground" title={summary}>
                 {summary}
@@ -98,13 +102,13 @@ function ConversationTool({ item, onOpenStep }: { item: ConversationItem; onOpen
             )}
           </span>
           <span className={cn("ml-auto shrink-0 text-xs", failed ? "text-destructive" : "text-muted-foreground")}>
-            {failed ? "Failed" : "Completed"}
+            {client ? (client.result === undefined ? "Requested" : "Result returned") : failed ? "Failed" : "Completed"}
           </span>
         </button>
         <Button
           variant="ghost"
           size="xs"
-          aria-label={`Inspect step ${item.span.name}`}
+          aria-label={`Inspect step ${name}`}
           onClick={() => onOpenStep(item.span.span_id)}
           className="my-2.5 shrink-0 text-muted-foreground"
         >
@@ -114,17 +118,12 @@ function ConversationTool({ item, onOpenStep }: { item: ConversationItem; onOpen
       {open && (
         <div className="min-w-0 space-y-3 border-t px-3 py-3">
           {item.toolCall && <ToolArguments args={item.toolCall.args} />}
-          {item.span.error && item.span.error !== item.toolResult && (
+          {failed && item.span.error && item.span.error !== item.toolResult && (
             <p className="text-sm text-destructive">{item.span.error}</p>
           )}
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>Result</span>
-            <CopyButton
-              variant="action"
-              value={item.toolResult ?? ""}
-              label={`Copy ${item.span.name} result`}
-              iconOnly
-            />
+            <CopyButton variant="action" value={item.toolResult ?? ""} label={`Copy ${name} result`} iconOnly />
           </div>
           {item.toolResult ? (
             <ToolOutput result={item.toolResult} failed={failed} />
@@ -137,7 +136,13 @@ function ConversationTool({ item, onOpenStep }: { item: ConversationItem; onOpen
   );
 }
 
-export function ConversationMessage({ message }: { message: TraceMessage }) {
+export function ConversationMessage({
+  message,
+  step,
+}: {
+  message: TraceMessage;
+  step?: { item: ConversationItem; onOpenStep: (id: string) => void };
+}) {
   if (message.role === "system" && (message.content.startsWith("Agent ") || message.content === CONTEXT_COMPACTED))
     return <p className="text-xs text-muted-foreground">{message.content}</p>;
   if (message.role === "system")
@@ -157,14 +162,22 @@ export function ConversationMessage({ message }: { message: TraceMessage }) {
           <Markdown text={message.content} />
         </div>
       )}
-      {message.tool_calls?.map((call, index) => (
-        <details key={index} className="rounded-md border p-3 text-sm">
-          <summary className="cursor-pointer">{call.name}</summary>
-          <div className="pt-3">
-            <ToolCallBlock call={call} />
-          </div>
-        </details>
-      ))}
+      {message.tool_calls?.map((call, index) =>
+        call.client && step ? (
+          <ConversationTool
+            key={call.id}
+            item={{ ...step.item, toolCall: call, toolResult: call.client.result }}
+            onOpenStep={step.onOpenStep}
+          />
+        ) : (
+          <details key={index} className="rounded-md border p-3 text-sm">
+            <summary className="cursor-pointer">{call.name}</summary>
+            <div className="pt-3">
+              <ToolCallBlock call={call} />
+            </div>
+          </details>
+        ),
+      )}
     </div>
   );
 }

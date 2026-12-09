@@ -289,6 +289,11 @@ export function RunHeader({
           />
         )}
         <Totals summary={summary} />
+        {summary.prompt_configs?.map(({ id, version }) => (
+          <span key={JSON.stringify([id, version])} className="break-all rounded border px-1 font-mono" title="Prompt configuration">
+            {id} · v{version}
+          </span>
+        ))}
         <CacheTotals cache={trace.prompt_cache} />
         <TabsList aria-label="Trace view" className={cn(styles.viewTabs, "ml-auto")}>
           <TabsTrigger value="thread">

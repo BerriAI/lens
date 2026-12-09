@@ -34,7 +34,10 @@ const isCompaction = (message: TraceMessage): boolean =>
 const isContext = (message: TraceMessage): boolean => message.role === "system" && !isCompaction(message);
 const isHeading = (message: TraceMessage): boolean => isPrompt(message) || isContext(message) || isCompaction(message);
 const isReply = (message: TraceMessage): boolean =>
-  message.role === "assistant" && Boolean(message.content.trim()) && !message.tool_calls?.length;
+  message.role === "assistant" &&
+  !message.intermediate &&
+  Boolean(message.content.trim()) &&
+  !message.tool_calls?.length;
 
 function itemSpanMs(item: ConversationItem): { start: number; end: number } {
   const start = item.time ?? item.span.start_offset_ms;
@@ -60,9 +63,13 @@ function piece(group: ConversationGroup): Piece {
 
 function countWork(work: readonly ThreadWork[]): { llmCalls: number; toolCalls: number; failed: boolean } {
   const items = work.flatMap((w) => (w.kind === "step" ? [w.item] : flatItems(w.groups)));
+  const requested = items
+    .flatMap((item) => item.messages)
+    .flatMap((message) => message.tool_calls ?? [])
+    .filter((call) => call.client);
   return {
     llmCalls: items.filter((item) => item.span.type === "llm").length,
-    toolCalls: items.filter((item) => item.toolResult !== undefined).length,
+    toolCalls: items.filter((item) => item.toolResult !== undefined).length + requested.length,
     failed: items.some((item) => item.span.status === "error"),
   };
 }
@@ -87,9 +94,10 @@ function lastReply(pieces: readonly Piece[]): { item: ConversationItem; message:
   const latest = (items: readonly ConversationItem[]) =>
     items
       .filter((i) => i.messages.some(isReply))
-      .reduce<
-        ConversationItem | undefined
-      >((best, i) => (!best || itemSpanMs(i).end >= itemSpanMs(best).end ? i : best), undefined);
+      .reduce<ConversationItem | undefined>(
+        (best, i) => (!best || itemSpanMs(i).end >= itemSpanMs(best).end ? i : best),
+        undefined,
+      );
   const item = direct.findLast((i) => i.messages.some(isReply)) ?? latest(nested);
   const message = item?.messages.findLast(isReply);
   return item && message ? { item, message } : null;

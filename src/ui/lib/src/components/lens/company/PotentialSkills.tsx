@@ -128,9 +128,9 @@ export function PotentialSkills({
     refetchInterval: (q) =>
       q.state.data?.status === "pending" || q.state.data?.status === "running"
         ? 15_000
-        : q.state.data?.status === "failed" &&
-            date === today &&
-            q.state.data.retrying !== false
+        : date === today &&
+            (q.state.data?.status === "paused" ||
+              (q.state.data?.status === "failed" && q.state.data.retrying !== false))
           ? 60_000
           : false,
   });
@@ -210,6 +210,7 @@ export function PotentialSkills({
                   : "Skill discovery was interrupted. Lens will retry automatically."
                 : "Skill discovery did not finish for this day.",
               unconfigured: "Set up your models to enable skill discovery.",
+              paused: "Background analysis is paused.",
             }[report.status]
           }
         </p>

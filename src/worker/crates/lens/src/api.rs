@@ -418,7 +418,7 @@ pub async fn initialize(
     let eval_runtime = EvalRuntime::new(
         EvalStore::new(store.clone()),
         traces_reader.clone(),
-        evals.judge.scoped(store.clone()),
+        evals.judge,
         endpoints,
     );
     let (eval_api, eval_cases) = lens_server::evals::split_router_with_traces(
@@ -446,8 +446,14 @@ pub async fn initialize(
             .merge(lens_server::datasets::router(
                 authentication.clone(),
                 Datasets(store.clone()),
-                state.storage.dataset_reader(store),
+                state.storage.dataset_reader(store.clone()),
                 datasets,
+            ))
+            .merge(crate::agent_configs::router(
+                authentication.clone(),
+                store.clone(),
+                optimizations.clone(),
+                state.clone(),
             ))
             .merge(lens_server::tracing::router(
                 authentication.clone(),

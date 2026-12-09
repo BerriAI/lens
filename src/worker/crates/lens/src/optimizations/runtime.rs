@@ -38,9 +38,6 @@ impl Optimizations {
     }
 
     async fn step(&self, cursor: usize) -> Result<bool, Error> {
-        if !crate::company::developer(&self.0.store.0).await {
-            return Ok(false);
-        }
         let lease = self.0.store.0.read("optimization-worker").await?;
         let now = Utc::now().timestamp_millis();
         if lease

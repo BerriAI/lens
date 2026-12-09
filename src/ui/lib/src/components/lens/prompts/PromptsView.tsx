@@ -14,6 +14,7 @@ import { StateMessage } from "../../shared/StateMessage";
 import { cn } from "../../../lib/cva.config";
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
 import { usePromptRoute } from "../route";
+import { agentConfigLabel } from "../agents/agentConfig";
 import { LensPageHeader } from "../ui/LensPageHeader";
 import { demoPrompts } from "./demo";
 import {
@@ -64,7 +65,7 @@ export function PromptsView() {
   const prompt = prompts.find(({ name }) => name === route.prompt);
   const replace = (next: Prompt) => save(prompts.map((item) => (item.name === next.name ? next : item)));
   return (
-    <section aria-label="Prompts" className="flex w-full min-w-0 flex-1 flex-col">
+    <section aria-label={agentConfigLabel} className="flex w-full min-w-0 flex-1 flex-col">
       {route.prompt_view === "new" ? (
         <PromptEditor
           title="New prompt"
@@ -112,7 +113,7 @@ function PromptList({ prompts, now }: { prompts: Prompt[]; now: number }) {
     <>
       <LensPageHeader
         page="prompts"
-        title="Prompts"
+        title={agentConfigLabel}
         description="Version prompts and choose which version each environment serves"
         actions={
           <Button size="sm" onClick={() => route.set({ prompt_view: "new" })}>
@@ -268,7 +269,7 @@ function PromptDetail({
         actions={
           <>
             <Button variant="ghost" size="sm" onClick={() => route.set({ prompt: null, prompt_version: null })}>
-              <ArrowLeft aria-hidden /> Prompts
+              <ArrowLeft aria-hidden /> {agentConfigLabel}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setConfirmDelete(true)}>
               <Trash2 aria-hidden /> Delete

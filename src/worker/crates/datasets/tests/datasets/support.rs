@@ -84,6 +84,7 @@ pub fn trace(spans: Vec<Span>) -> Trace {
             service: "svc".into(),
             agent_names: vec![],
             frameworks: vec![],
+            prompt_configs: vec![],
             input_preview: String::new(),
             output_preview: String::new(),
             outcomes: Vec::new(),

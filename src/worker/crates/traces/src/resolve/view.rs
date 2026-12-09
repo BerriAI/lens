@@ -8,7 +8,7 @@ use crate::{
     query::named::{ListTracesRow, SpendByResponseIdsRow as SpendRow, TraceSpansRow},
     view::{
         AgentNode, PromptCacheUsage, RunSource, RunSourceType, Span, SpanStatus, SpendMatch, Trace,
-        TraceOwner, TracePromptCache, TraceSummary,
+        TraceOwner, TracePromptCache, TracePromptConfig, TraceSummary,
     },
 };
 
@@ -299,6 +299,18 @@ pub fn resolve_trace(
             .into_iter()
             .collect(),
         frameworks: sorted_unique(spans.iter().map(|span| span.framework.as_str())),
+        prompt_configs: rows
+            .iter()
+            .filter_map(|row| {
+                let version = row.config_version.parse::<u32>().ok()?;
+                (!row.config_id.is_empty() && version > 0).then(|| TracePromptConfig {
+                    id: row.config_id.clone(),
+                    version,
+                })
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
         input_preview: turn_input
             .or_else(|| optional(&spans[root].input_preview))
             .unwrap_or(first_input),
@@ -417,6 +429,7 @@ pub fn listed_summary(row: &ListTracesRow) -> TraceSummary {
         owner: listed_owner(row),
         agent_names: row.agent_names.clone(),
         frameworks: row.frameworks.clone(),
+        prompt_configs: Vec::new(),
         input_preview: row.input_preview.clone(),
         output_preview: String::new(),
         outcomes: Vec::new(),

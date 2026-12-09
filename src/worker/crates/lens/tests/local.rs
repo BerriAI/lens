@@ -553,7 +553,7 @@ async fn investigation_creation_rejects_unavailable_analysis_models(
 #[case::changed_concurrency(false, "concurrency")]
 #[case::changed_trace(false, "trace")]
 #[tokio::test]
-async fn interrupted_investigation_reuses_grouping_and_finished_checks_after_restart(
+async fn legacy_investigation_reuses_checkpoints_on_retry_and_stops_after_migration(
     #[future(awt)] database: Database,
     trace: Value,
     #[case] with_finding: bool,
@@ -726,15 +726,13 @@ async fn interrupted_investigation_reuses_grouping_and_finished_checks_after_res
             .error_for_status()
             .unwrap();
     }
-    drop(server);
-    let restarted = database.serve_models(true, vec![config]).await;
     let window = if changed == "trace" {
         json!({"start": window["start"], "end": chrono::Utc::now() + chrono::TimeDelta::seconds(1)})
     } else {
         window
     };
     client
-        .post(format!("{}/lens/admin/{}/runs", restarted.url, created.id))
+        .post(format!("{}/lens/admin/{}/runs", server.url, created.id))
         .bearer_auth(ADMIN)
         .json(&window)
         .send()
@@ -742,7 +740,9 @@ async fn interrupted_investigation_reuses_grouping_and_finished_checks_after_res
         .unwrap()
         .error_for_status()
         .unwrap();
-    assert!(restarted.worker.as_ref().unwrap().run_once().await.unwrap());
+    assert!(server.worker.as_ref().unwrap().run_once().await.unwrap());
+    drop(server);
+    let restarted = database.serve_models(true, vec![config]).await;
     let recovered: Lens = client
         .get(format!("{}/lens/{}", restarted.url, created.id))
         .bearer_auth(ADMIN)
@@ -772,4 +772,14 @@ async fn interrupted_investigation_reuses_grouping_and_finished_checks_after_res
     );
     assert_eq!(recovered.jobs[0].coverage.investigated, 2);
     assert_eq!(recovered.findings.len(), usize::from(with_finding));
+    client
+        .post(format!("{}/lens/admin/{}/runs", restarted.url, created.id))
+        .bearer_auth(ADMIN)
+        .json(&window)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert!(!restarted.worker.as_ref().unwrap().run_once().await.unwrap());
 }

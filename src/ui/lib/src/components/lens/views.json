@@ -1,0 +1,22 @@
+{
+  "overview": "executive",
+  "approvals": "executive",
+  "work": "executive",
+  "traces": "both",
+  "agents": "developer",
+  "alerts": "developer",
+  "prompts": "developer",
+  "datasets": "developer",
+  "evals": "developer",
+  "optimizations": "developer",
+  "insights": "executive",
+  "opportunities": "executive",
+  "signals": "executive",
+  "connectors": "both",
+  "settings": "both",
+  "home": "developer",
+  "profiles": null,
+  "reports": null,
+  "findings": null,
+  "investigations": null
+}
