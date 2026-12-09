@@ -557,10 +557,12 @@ async fn promote<R: SessionRepository>(
     } else if request.approve {
         return Err(Error::DeploymentConflict);
     }
-    let previous_version = history.labels.insert(request.label, request.version);
-    if previous_version == Some(request.version) {
+    if current == request.version {
         return Ok(Json(history));
     }
+    let revision = load_revision(&app.store, &prefix, request.version).await?;
+    trial::check_model(&app.optimizations, &revision.config).await?;
+    let previous_version = history.labels.insert(request.label, request.version);
     history.deployments.push(DeploymentEvent {
         label: request.label,
         previous_version,

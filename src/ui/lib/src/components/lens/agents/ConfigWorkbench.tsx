@@ -68,14 +68,13 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
   const activeLabel = history.data?.labels[label];
   const pending = history.data?.pending_release;
   const pickup = useQuery({ queryKey: [...key, "pickup"], queryFn: api.pickup, enabled: Object.keys(history.data?.labels ?? {}).length > 0, refetchInterval: 10_000 });
-  const latestPickup = pickup.data?.reduce<{ version: number; last_seen_ms: number } | undefined>((latest, row) => !latest || row.last_seen_ms > latest.last_seen_ms ? row : latest, undefined);
   function pickupLabel(environment: Label) {
     const version = history.data?.labels[environment];
     if (version === undefined) return environment;
     const seen = pickup.data?.find((row) => row.version === version);
     const uptime = seen && Math.max(0, Math.floor((Date.now() - seen.last_seen_ms) / 1000));
-    const state = pickup.isError ? "Status unavailable" : pickup.isPending ? "Checking runtime" : environment === "production" && latestPickup && latestPickup.version !== version
-      ? `Stale · last seen v${latestPickup.version}` : uptime === undefined ? "No traffic in 24h" : `Last seen ${uptime < 60 ? `${uptime}s` : `${Math.floor(uptime / 60)}m`} ago`;
+    const state = pickup.isError ? "Status unavailable" : pickup.isPending ? "Checking runtime"
+      : uptime === undefined ? "No traffic in 24h" : `Last seen ${uptime < 60 ? `${uptime}s` : `${Math.floor(uptime / 60)}m`} ago`;
     return `${environment} v${version} · ${state}`;
   }
   const displayedVersion = selectedVersion ?? activeLabel ?? newest;
@@ -142,6 +141,7 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
     try { return JSON.stringify(trial.config) === JSON.stringify(parseDraft(draft)) ? trial.result : undefined; }
     catch { return undefined; }
   })();
+  const productionOutput = result && (result.production_error ? `Production error: ${result.production_error}` : result.production ?? "No production release");
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -156,8 +156,9 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
       setError(stale
         ? "The configuration changed. Reload the draft or compare versions before trying again."
         : error instanceof Error ? error.message : String(error));
-      if (stale || (conflict && deployment)) {
+      if (conflict) {
         if (deployment) setDeployment(undefined);
+        if (!viewing) setEditing(true);
         await history.refetch();
       }
     } finally {
@@ -236,7 +237,7 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
           {deployment.checked && <p className="text-sm">Typed contract and model capability checks passed.</p>}
           {deployment.draft && <p className="text-sm text-muted-foreground">{result ? "Test case results" : "No case run for this draft."}</p>}
           {deployment.draft && result && <div className="grid gap-2 sm:grid-cols-2">
-            <pre className="whitespace-pre-wrap break-words text-xs">{result.production ?? "No production release"}</pre>
+            <pre className="whitespace-pre-wrap break-words text-xs">{productionOutput}</pre>
             <pre className="whitespace-pre-wrap break-words text-xs">{result.draft}</pre>
           </div>}
           <label className={labelClass}>Deployment reason (required)
@@ -308,7 +309,7 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
         <Button size="sm" variant="outline" className="justify-self-start" disabled={busy || loading || !caseInput.trim()} onClick={runCase}>Run case</Button>
         {result && <>
           <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-            <div className="min-w-0"><h4 className="text-xs font-medium">Production</h4><pre className="whitespace-pre-wrap break-words text-xs">{result.production ?? "No production release"}</pre></div>
+            <div className="min-w-0"><h4 className="text-xs font-medium">Production</h4><pre className="whitespace-pre-wrap break-words text-xs">{productionOutput}</pre></div>
             <div className="min-w-0"><h4 className="text-xs font-medium">{viewing ? `v${displayedVersion}` : "Draft"}</h4><pre className="whitespace-pre-wrap break-words text-xs">{result.draft}</pre></div>
           </div>
           {result.production !== null && (result.production === result.draft ? <p className="text-xs">No output changes.</p> : <ConfigChanges changes={[{ field: "Output", before: result.production, after: result.draft }]} />)}

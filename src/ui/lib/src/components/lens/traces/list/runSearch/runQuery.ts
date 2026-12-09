@@ -3,8 +3,9 @@ import { Bot, Box, Braces, CircleDashed, Hash, KeyRound, SquareChevronRight, Use
 import type { TraceSummary } from "../../types";
 import { previewText, traceAgentNames } from "../../utils";
 
-import { type ClientIndex, filterItems } from "../../../../shared/search/evaluate";
-import { ALL_OPERATORS, type FieldSpec, type QueryLanguage } from "../../../../shared/search/language";
+import { type ClientIndex, evaluate } from "../../../../shared/search/evaluate";
+import { ALL_OPERATORS, exactMatcher, isGlobOp, isNegatedOp, parseQuery, valueMatcher, type FieldSpec, type QueryLanguage } from "../../../../shared/search/language";
+import { toSearchQuery, type SearchFilter } from "../../../../shared/search/searchQuery";
 
 const RUN_FIELDS = {
   name: { group: "Run attributes", icon: SquareChevronRight, suggestValues: true },
@@ -23,6 +24,15 @@ const RUN_FIELDS = {
 export type RunField = keyof typeof RUN_FIELDS;
 
 export const RUN_QUERY: QueryLanguage<RunField> = { fields: RUN_FIELDS, ops: ALL_OPERATORS };
+
+export function splitPromptConfigFilters(filters: readonly SearchFilter<RunField>[]) {
+  const paired = filters.filter(({ field, op }) =>
+    (field === "config_id" || field === "config_version") && !isNegatedOp(op),
+  );
+  return paired.some(({ field }) => field === "config_id") && paired.some(({ field }) => field === "config_version")
+    ? { paired, remaining: filters.filter((filter) => !paired.includes(filter)) }
+    : { paired: [], remaining: filters };
+}
 
 const runStatus = (run: TraceSummary): "ok" | "error" =>
   run.status === "error" || run.error_count > 0 ? "error" : "ok";
@@ -54,5 +64,14 @@ export function filterRuns(
 ): TraceSummary[] {
   const matchesAgent = (run: TraceSummary) => !filters.agent || traceAgentNames(run).includes(filters.agent);
   const matchesStatus = (run: TraceSummary) => filters.status === "all" || runStatus(run) === filters.status;
-  return filterItems(RUN_QUERY, RUN_INDEX, runs, query).filter((run) => matchesAgent(run) && matchesStatus(run));
+  const search = toSearchQuery(parseQuery(RUN_QUERY, query));
+  const { paired, remaining } = splitPromptConfigFilters(search.filters);
+  const configMatches = paired.map(({ field, op, value }) => {
+    const match = isGlobOp(op) ? valueMatcher(value) : exactMatcher(value);
+    return (config: NonNullable<TraceSummary["prompt_configs"]>[number]) => match(field === "config_id" ? config.id : String(config.version));
+  });
+  return evaluate(RUN_INDEX, runs, { ...search, filters: remaining }).filter((run) =>
+    matchesAgent(run) && matchesStatus(run) &&
+    (configMatches.length === 0 || run.prompt_configs?.some((config) => configMatches.every((match) => match(config)))),
+  );
 }

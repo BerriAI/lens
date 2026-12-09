@@ -167,12 +167,24 @@ it.each([
     body: { detail: "Enable developer analysis in workspace Settings." },
     expected: "Enable developer analysis in workspace Settings.",
   },
-])("shows $expected for a save conflict", async ({ body, expected }) => {
+  {
+    body: { detail: "Configuration changed; refresh and try again" },
+    expected: "Configuration changed; refresh and try again",
+    concurrentSave: true,
+  },
+])("shows $expected for a save conflict", async ({ body, expected, concurrentSave }) => {
   const user = userEvent.setup();
-  vi.mocked(apiClient.get).mockImplementation(async (path) => path.endsWith("/models")
-    ? { data: [{ model_group: "gateway-model" }] }
-    : { versions: [], labels: {} });
-  vi.mocked(apiClient.post).mockRejectedValueOnce(new ApiError(body.detail, 409, body));
+  const revision = { id: "orders-id", agent: "orders", version: 1, author: "editor", message: "Other update", created_at: "2026-01-01T00:00:00Z", config: { model: "gateway-model", params: {}, prompts: { system: { template: "Other draft" } } } };
+  let versions: typeof revision[] = [];
+  vi.mocked(apiClient.get).mockImplementation(async (path) => {
+    if (path.endsWith("/models")) return { data: [{ model_group: "gateway-model" }] };
+    if (path.endsWith("/versions/1")) return revision;
+    return { versions, labels: {} };
+  });
+  vi.mocked(apiClient.post).mockImplementationOnce(async () => {
+    if (concurrentSave) versions = [revision];
+    throw new ApiError(body.detail, 409, body);
+  });
   renderWithProviders(<ConfigWorkbench name="orders" accessToken="" readOnly={false} onBack={() => {}} />);
   const model = await screen.findByRole("combobox", { name: "Model" });
   await within(model).findByRole("option", { name: "gateway-model" });
@@ -183,6 +195,31 @@ it.each([
   await user.click(screen.getByRole("button", { name: "Save as v1" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(expected);
   expect(template).toHaveValue("Keep this draft");
+  if (concurrentSave) {
+    const load = await screen.findByRole("button", { name: "Load latest" });
+    expect(screen.getByRole("button", { name: "Save as v2" })).toBeDisabled();
+    await user.click(load);
+    expect(await screen.findByLabelText("Template")).toHaveTextContent("Other draft");
+  }
+});
+
+it("shows production pickup and replay independently of newer staging traffic", async () => {
+  const user = userEvent.setup();
+  const revision = { id: "orders-id", agent: "orders", version: 1, author: "editor", message: "Production prompt", created_at: "2026-01-01T00:00:00Z", config: { model: "gateway-model", params: {}, prompts: { system: { template: "Production template" } } } };
+  vi.mocked(apiClient.get).mockImplementation(async (path) => {
+    if (path.endsWith("/models")) return { data: [{ model_group: "gateway-model" }] };
+    if (path.endsWith("/pickup")) return [{ version: 1, last_seen_ms: Date.now() - 20_000 }, { version: 2, last_seen_ms: Date.now() }];
+    if (path.endsWith("/versions/1")) return revision;
+    return { versions: [revision, { ...revision, version: 2 }], labels: { production: 1, staging: 2 } };
+  });
+  vi.mocked(apiClient.post).mockResolvedValueOnce({ production: null, production_error: "The production model could not complete this case.", draft: "Dispatched" });
+  renderWithProviders(<ConfigWorkbench name="orders" accessToken="" readOnly={false} onBack={() => {}} />);
+  expect(await screen.findByText(/production v1 · Last seen/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Try it" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "User message" }), { target: { value: "Has my card shipped?" } });
+  await user.click(screen.getByRole("button", { name: "Run case" }));
+  expect(await screen.findByText("Production error: The production model could not complete this case.")).toBeVisible();
+  expect(screen.getByText("Dispatched")).toBeVisible();
 });
 
 it("blocks saving a non-default temperature after switching models and lets users clear it", async () => {

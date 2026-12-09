@@ -7,6 +7,10 @@ async fn check(app: &Optimizations, config: &Config) -> Result<(), Error> {
     if !config.prompts.contains_key("system") {
         return Err(Error::Invalid("A system prompt is required.".into()));
     }
+    check_model(app, config).await
+}
+
+pub(super) async fn check_model(app: &Optimizations, config: &Config) -> Result<(), Error> {
     let models = app.models().await.map_err(Error::Gateway)?;
     let model = models
         .iter()
@@ -143,18 +147,29 @@ pub(super) async fn run<R: SessionRepository>(
     }
     check(&app.optimizations, &trial.config).await?;
     let (_, history) = load_history(&app.store, &prefix).await?;
-    let draft = payload(&trial.config, &trial.case)?;
+    let draft = output(&app.optimizations, &payload(&trial.config, &trial.case)?).await?;
     let production = match history.labels.get(&Label::Production) {
         Some(version) => {
             let revision = load_revision(&app.store, &prefix, *version).await?;
-            let production = payload(&revision.config, &trial.case)?;
-            Some(output(&app.optimizations, &production).await?)
+            match payload(&revision.config, &trial.case) {
+                Ok(payload) => output(&app.optimizations, &payload)
+                    .await
+                    .map(Some)
+                    .map_err(|_| "The production model could not complete this case.".into()),
+                Err(Error::Invalid(detail)) => Err(detail),
+                Err(_) => Err("The production prompt could not render this case.".into()),
+            }
         }
-        None => None,
+        None => Ok(None),
+    };
+    let (production, production_error) = match production {
+        Ok(value) => (value, None),
+        Err(detail) => (None, Some(detail)),
     };
     Ok(Json(TrialResult {
         production,
-        draft: output(&app.optimizations, &draft).await?,
+        production_error,
+        draft,
     }))
 }
 

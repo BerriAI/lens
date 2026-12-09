@@ -70,7 +70,7 @@ export const historySchema = z.object({
   pending_release: z.object({ label: z.enum(labels), version: z.number(), base_version: z.number(), requester: z.string(), reason: z.string().nullish() }).nullish(),
 });
 export const pickupSchema = z.array(z.object({ version: z.number(), last_seen_ms: z.number() }));
-export const trialResultSchema = z.object({ production: z.string().nullable(), draft: z.string() });
+export const trialResultSchema = z.object({ production: z.string().nullable(), production_error: z.string().optional(), draft: z.string() });
 export const detectedSchema = z.object({ trace_id: z.string(), config: configSchema });
 export const chatReplySchema = z.object({
   config: draftConfigSchema,

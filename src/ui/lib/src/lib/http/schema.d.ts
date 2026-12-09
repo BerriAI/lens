@@ -44,7 +44,7 @@ export interface paths {
         get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<{ version: number; last_seen_ms: number }[]> } };
     };
     "/lens/admin/agents/config/try": {
-        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").Trial>; responses: { 200: LensJson<{ production: string | null; draft: string }> } };
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").Trial>; responses: { 200: LensJson<{ production: string | null; production_error?: string; draft: string }> } };
     };
     "/lens/admin/agents/config/review": {
         post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").Config>; responses: { 200: LensJson<{ valid: boolean }> } };

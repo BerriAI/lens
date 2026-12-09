@@ -6,7 +6,7 @@ use datasets::support::{ADMIN, Database, GATEWAY, database};
 use jsonwebtoken::{EncodingKey, Header, encode};
 use lens_contract::agent_config::{History, Revision};
 use reqwest::{Client, StatusCode};
-use rstest::rstest;
+use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -41,10 +41,36 @@ fn release_admin(user: &str) -> String {
     .unwrap()
 }
 
+#[fixture]
+async fn catalog_gateway() -> MockServer {
+    let gateway = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/model_group/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[
+            {"model_group":"gateway-model","mode":"chat"},
+            {"model_group":"model-one","mode":"chat"},
+            {"model_group":"model-two","mode":"chat"}
+        ]})))
+        .mount(&gateway)
+        .await;
+    gateway
+}
+
+fn gateway_models(gateway: &MockServer) -> litellm_lens::gateway::Models {
+    let config =
+        litellm_lens::gateway::GatewayConfig::new(&gateway.uri(), "<API_KEY>".into()).unwrap();
+    litellm_lens::gateway::Models::new(vec![], vec![], None, Some(config)).unwrap()
+}
+
 #[rstest]
 #[tokio::test]
-async fn approval_requires_a_second_user_and_records_both_users(#[future(awt)] database: Database) {
-    let server = database.serve(true).await;
+async fn approval_requires_a_second_user_and_records_both_users(
+    #[future(awt)] database: Database,
+    #[future(awt)] catalog_gateway: MockServer,
+) {
+    let server = database
+        .serve_registry(true, gateway_models(&catalog_gateway))
+        .await;
     let admin = format!("{}/lens/admin/agents/config", server.url);
     let client = Client::new();
     let requester = release_admin("requester");
@@ -119,9 +145,20 @@ fn draft(model: &str, template: &str) -> Value {
 }
 
 #[rstest]
+#[case::no_release(None, None)]
+#[case::render_failure(
+    Some("Find delivery for {{reference}}."),
+    Some("Missing or invalid case variable: reference")
+)]
+#[case::model_failure(
+    Some("Return the delivery status."),
+    Some("The production model could not complete this case.")
+)]
 #[tokio::test]
 async fn standalone_case_renders_typed_variables_and_runs_through_gateway(
     #[future(awt)] database: Database,
+    #[case] production: Option<&str>,
+    #[case] production_error: Option<&str>,
 ) {
     use wiremock::matchers::body_partial_json;
     let gateway = MockServer::start().await;
@@ -141,14 +178,56 @@ async fn standalone_case_renders_typed_variables_and_runs_through_gateway(
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"model":"gateway-model","choices":[{"message":{"role":"assistant","content":"Dispatched"}}]})))
         .expect(1).mount(&gateway).await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_partial_json(json!({"messages":[{"role":"system","content":"Return the delivery status."},{"role":"user","content":"Has my card shipped?"}]})))
+        .respond_with(ResponseTemplate::new(400))
+        .expect(u64::from(production == Some("Return the delivery status.")))
+        .mount(&gateway).await;
     let gateway_config =
         litellm_lens::gateway::GatewayConfig::new(&gateway.uri(), "<API_KEY>".into()).unwrap();
     let models =
         litellm_lens::gateway::Models::new(vec![], vec![], None, Some(gateway_config)).unwrap();
     let server = database.serve_registry(true, models).await;
-    let result = Client::new()
-        .post(format!("{}/lens/admin/agents/config/try", server.url))
-        .query(&[("name", "card-delivery"), ("team", "payments-team")])
+    let client = Client::new();
+    let admin = format!("{}/lens/admin/agents/config", server.url);
+    let selection = [("name", "card-delivery"), ("team", "payments-team")];
+    if let Some(template) = production {
+        let mut revision = draft("gateway-model", template);
+        revision["config"]["prompts"]["system"]["variables"] = if template.contains("{{reference}}")
+        {
+            json!({"reference":{"type":"str"}})
+        } else {
+            json!({})
+        };
+        assert_eq!(
+            client
+                .post(&admin)
+                .query(&selection)
+                .bearer_auth(ADMIN)
+                .json(&revision)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::CREATED
+        );
+        assert_eq!(
+            client
+                .put(format!("{admin}/labels"))
+                .query(&selection)
+                .bearer_auth(ADMIN)
+                .json(&json!({"label":"production","version":1}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+    }
+    let result = client
+        .post(format!("{admin}/try"))
+        .query(&selection)
         .bearer_auth(ADMIN)
         .json(
             &json!({"config":draft("gateway-model","Find delivery for {{name}}.")["config"],
@@ -160,7 +239,90 @@ async fn standalone_case_renders_typed_variables_and_runs_through_gateway(
     let status = result.status();
     let body = result.json::<Value>().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body, json!({"production":null,"draft":"Dispatched"}));
+    let expected = match production_error {
+        Some(detail) => json!({"production":null,"draft":"Dispatched","production_error":detail}),
+        None => json!({"production":null,"draft":"Dispatched"}),
+    };
+    assert_eq!(body, expected);
+}
+
+#[rstest]
+#[case::catalog_down(None, StatusCode::BAD_GATEWAY, "gateway error")]
+#[case::unknown_model(Some(json!([])), StatusCode::BAD_REQUEST, "Choose a model")]
+#[case::unsupported_parameter(
+    Some(json!([{"model_group":"gateway-model","mode":"chat","supports_sampling_params":false}])),
+    StatusCode::BAD_REQUEST,
+    "does not support custom temperature"
+)]
+#[tokio::test]
+async fn offline_save_does_not_bypass_promotion_validation(
+    #[future(awt)] database: Database,
+    #[case] catalog: Option<Value>,
+    #[case] expected: StatusCode,
+    #[case] detail: &str,
+) {
+    let gateway = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/model_group/info"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&gateway)
+        .await;
+    let server = database
+        .serve_registry(true, gateway_models(&gateway))
+        .await;
+    let client = Client::new();
+    let admin = format!(
+        "{}/lens/admin/agents/config?name=card-delivery&team=payments-team",
+        server.url
+    );
+    let mut revision = draft("gateway-model", "Hello {{name}}");
+    revision["config"]["params"] = json!({"temperature":0.5});
+    let saved = client
+        .post(&admin)
+        .bearer_auth(ADMIN)
+        .json(&revision)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::CREATED);
+
+    if let Some(data) = catalog {
+        gateway.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/model_group/info"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":data})))
+            .mount(&gateway)
+            .await;
+    }
+    let rejected = client
+        .put(format!("{}/lens/admin/agents/config/labels", server.url))
+        .query(&[("name", "card-delivery"), ("team", "payments-team")])
+        .bearer_auth(ADMIN)
+        .json(&json!({"label":"production","version":1}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), expected);
+    assert!(
+        rejected.json::<Value>().await.unwrap()["detail"]
+            .as_str()
+            .unwrap()
+            .contains(detail)
+    );
+    let history = client
+        .get(&admin)
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<History>()
+        .await
+        .unwrap();
+    assert_eq!(history.versions[0].version, 1);
+    assert!(history.labels.is_empty());
+    assert!(history.deployments.is_empty());
 }
 
 #[rstest]
@@ -245,8 +407,13 @@ async fn select_company_mode(client: &Client, url: &str) {
 #[tokio::test]
 async fn company_mode_can_save_promote_and_resolve_a_standalone_prompt(
     #[future(awt)] database: Database,
+    #[future(awt)] catalog_gateway: MockServer,
 ) {
     let server = database.serve(false).await;
+    server
+        .optimizations
+        .configure(&gateway_models(&catalog_gateway))
+        .unwrap();
     let client = Client::new();
     select_company_mode(&client, &server.url).await;
     let analysis_write = client
@@ -384,8 +551,15 @@ async fn company_mode_prompt_chat_reaches_the_gateway(
 
 #[rstest]
 #[tokio::test]
-async fn versioning_is_immutable_and_runtime_is_team_scoped(#[future(awt)] database: Database) {
+async fn versioning_is_immutable_and_runtime_is_team_scoped(
+    #[future(awt)] database: Database,
+    #[future(awt)] catalog_gateway: MockServer,
+) {
     let server = database.serve(false).await;
+    server
+        .optimizations
+        .configure(&gateway_models(&catalog_gateway))
+        .unwrap();
     let client = Client::new();
     let admin = format!("{}/lens/admin/agents/config", server.url);
     let runtime = format!("{}/lens/agents/config?agent=assistant%2Ftest", server.url);
