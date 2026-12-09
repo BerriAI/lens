@@ -76,7 +76,15 @@ export function ExperienceBoundary({
     (route.demo ? demoView : view) ??
     (stored() as View | null) ??
     (data?.mode === "company" || data?.mode === "unconfigured" ? "company" : "developer");
-  const [, clearContext] = useQueryStates({ company_scope: parseAsString, match: parseAsString, agent: parseAsString });
+  const [, clearContext] = useQueryStates({
+    company_scope: parseAsString,
+    match: parseAsString,
+    agent: parseAsString,
+    prompt: parseAsString,
+    prompt_version: parseAsString,
+    prompt_view: parseAsString,
+    prompt_tab: parseAsString,
+  });
   const choose = useCallback(
     (next: View) => {
       try {
@@ -85,7 +93,15 @@ export function ExperienceBoundary({
         /* URL remains usable. */
       }
       void (route.demo ? setDemoView : setView)(next);
-      void clearContext({ company_scope: null, match: null, agent: null });
+      void clearContext({
+        company_scope: null,
+        match: null,
+        agent: null,
+        prompt: null,
+        prompt_version: null,
+        prompt_view: null,
+        prompt_tab: null,
+      });
       route.setTab(next === "company" ? "overview" : "traces");
     },
     [prefKey, route, setView, setDemoView, clearContext],
