@@ -40,7 +40,8 @@ describe("Deployment analysis setup", () => {
           />
         </LensHostProvider>,
       );
-      expect(await screen.findByRole("tab", { name: "General", selected: true })).toBeVisible();
+      expect(await screen.findByRole("tab", { name: "Connectors", selected: true })).toBeVisible();
+      expect(screen.queryByRole("tab", { name: "General" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "New investigation" })).not.toBeInTheDocument();
       await user.click(screen.getByRole("tab", { name: "Access" }));
       expect(await screen.findByText("Tracing enabled")).toBeVisible();
