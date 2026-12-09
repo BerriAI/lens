@@ -74,6 +74,25 @@ async fn frozen_preview_deletes_whole_traces_and_preserves_new_arrivals(
 ) {
     let server = database.serve(true).await;
     write(&server,"INSERT INTO otel_traces (Timestamp,TeamId,ApiKeyHash,TraceId,SpanId,ServiceName) VALUES (now64(),'a','one','same','1','worker'),(now64(),'a','one','same','2','child'),(now64(),'b','two','same','3','other')").await;
+    write(
+        &server,
+        "INSERT INTO spend_logs (request_id, start_time, spend) VALUES ('kept',now64(),1)",
+    )
+    .await;
+    let reference = count(
+        &server,
+        "SELECT hex(SHA256(concat('a',char(0),'one',char(0),'same'))) AS n",
+    )
+    .await;
+    let previous = server.store.read("company/recent-sample").await.unwrap();
+    server
+        .store
+        .commit(vec![Change {
+            previous,
+            value: json!([reference, "unrelated"]),
+        }])
+        .await
+        .unwrap();
     let preview = call(&server, "/preview", Some(scope)).await;
     assert_eq!(preview["count"], matched);
     assert_eq!(
@@ -89,6 +108,19 @@ async fn frozen_preview_deletes_whole_traces_and_preserves_new_arrivals(
     assert_eq!(
         count(&server, "SELECT toUInt32(count()) AS n FROM otel_traces").await,
         remaining
+    );
+    assert_eq!(
+        count(&server, "SELECT toUInt32(count()) AS n FROM spend_logs").await,
+        1
+    );
+    assert_eq!(
+        server
+            .store
+            .read("company/recent-sample")
+            .await
+            .unwrap()
+            .value,
+        json!(["unrelated"])
     );
     assert_eq!(count(&server,"SELECT toUInt32(uniqExact(tuple(TeamId,ApiKeyHash,TraceId))) AS n FROM agent_traces_by_key").await,remaining);
     assert_eq!(
@@ -309,4 +341,164 @@ async fn requires_an_explicit_scope(#[future(awt)] database: Database, #[case] b
         .await
         .unwrap();
     assert_eq!(response.status(), 422);
+}
+
+#[rstest]
+#[case::usage_only(0)]
+#[case::with_traces(1)]
+#[tokio::test]
+async fn clears_only_lens_activity_through_the_preview_cutoff(
+    #[future(awt)] database: Database,
+    #[case] traces: u64,
+) {
+    let server = database.serve(true).await;
+    write(&server, &format!("INSERT INTO otel_traces (Timestamp,TraceId) SELECT now64(),toString(number) FROM numbers({traces})")).await;
+    write(
+        &server,
+        "INSERT INTO spend_logs (request_id, start_time, spend) VALUES ('old',now64(),4.57)",
+    )
+    .await;
+    write(
+        &server,
+        "INSERT INTO lens_call_costs (key_value, start_time) VALUES ('old',now64())",
+    )
+    .await;
+    write(
+        &server,
+        "INSERT INTO otel_logs (RecordId, Timestamp) VALUES ('old',now64())",
+    )
+    .await;
+    write(
+        &server,
+        "INSERT INTO lens_company_usage (Day,Kind) VALUES (today(),'owner_sessions')",
+    )
+    .await;
+    write(
+        &server,
+        "CREATE TABLE gateway_billing_sentinel (amount UInt32) ENGINE=Memory",
+    )
+    .await;
+    write(&server, "INSERT INTO gateway_billing_sentinel VALUES (42)").await;
+    let sample = server.store.read("company/recent-sample").await.unwrap();
+    let coverage = server.store.read("company/usage-days").await.unwrap();
+    let config = server.store.read("company/config").await.unwrap();
+    server
+        .store
+        .commit(vec![
+            Change {
+                previous: sample,
+                value: json!(["old-trace"]),
+            },
+            Change {
+                previous: coverage,
+                value: json!({"first":null,"days":{}}),
+            },
+            Change {
+                previous: config,
+                value: json!({"model":"example-model","categories":[],"signals":[]}),
+            },
+        ])
+        .await
+        .unwrap();
+    let dashboard = || async {
+        reqwest::Client::new()
+            .get(format!(
+                "{}/lens/company/dashboard?scope=all&days=1&work_models=false",
+                server.url
+            ))
+            .bearer_auth(ADMIN)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let before = dashboard().await;
+    assert_eq!(before["totals"]["spend"], 4.57);
+    let preview = call(&server, "/preview", Some(json!({"scope":"activity"}))).await;
+    assert_eq!(preview["count"], traces);
+    assert_eq!(
+        preview["activity"],
+        json!({"usage_records":1,"log_records":1})
+    );
+    let later = preview["cutoff_ms"].as_i64().unwrap() + 1;
+    write(&server, &format!("INSERT INTO spend_logs (request_id, start_time, spend, EngineReceivedMs) VALUES ('new',now64(),0.05,{later})")).await;
+    let path = format!("/{}", preview["id"].as_str().unwrap());
+    call(&server, &path, Some(json!({}))).await;
+    let done = wait_for_job(&server, &path).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    let after = dashboard().await;
+    assert_eq!(after["totals"]["spend"], 0.05);
+    assert_eq!(after["top_sessions"], json!([]));
+
+    assert_eq!(
+        count(
+            &server,
+            "SELECT toUInt32(count()) AS n FROM spend_logs WHERE request_id='old'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &server,
+            "SELECT toUInt32(count()) AS n FROM spend_logs WHERE request_id='new'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &server,
+            "SELECT toUInt32(count()) AS n FROM lens_call_costs"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&server, "SELECT toUInt32(count()) AS n FROM otel_logs").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &server,
+            "SELECT toUInt32(count()) AS n FROM lens_company_usage"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&server, "SELECT amount AS n FROM gateway_billing_sentinel").await,
+        42
+    );
+    assert_eq!(
+        server
+            .store
+            .read("company/recent-sample")
+            .await
+            .unwrap()
+            .value,
+        Value::Null
+    );
+    assert_eq!(
+        server.store.read("company/usage-days").await.unwrap().value,
+        Value::Null
+    );
+    assert_eq!(
+        server.store.read("company/config").await.unwrap().value["model"],
+        "example-model"
+    );
+    let next = call(&server, "/preview", Some(json!({"scope":"activity"}))).await;
+    assert_eq!(next["count"], 0);
+    assert_eq!(next["activity"]["usage_records"], 1);
+    let path = format!("/{}", next["id"].as_str().unwrap());
+    call(&server, &path, Some(json!({}))).await;
+    assert_eq!(wait_for_job(&server, &path).await["status"], "completed");
+    assert_eq!(
+        count(&server, "SELECT toUInt32(count()) AS n FROM spend_logs").await,
+        0
+    );
 }

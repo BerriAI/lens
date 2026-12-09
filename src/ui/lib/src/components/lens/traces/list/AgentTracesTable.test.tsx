@@ -182,6 +182,29 @@ describe("AgentTracesTable cost cell", () => {
   });
 });
 
+describe("AgentTracesTable prompt configuration", () => {
+  it("shows the version separately from a long config ID and retains the full tooltip", () => {
+    const template = (traceList as TracePage).data[0] as TraceSummary;
+    const id = "agent-config/team/".repeat(4) + "card-status";
+    renderWithProviders(
+      inList(
+        <AgentTracesTable
+          traces={[{ ...template, prompt_configs: [{ id, version: 12 }] }]}
+          findings={new Map()}
+          isLoading={false}
+          error={null}
+          hasMore={false}
+          onLoadMore={vi.fn()}
+          onSetUpTracing={vi.fn()}
+        />,
+      ),
+    );
+    const badge = within(screen.getByTitle(`${id} · v12`));
+    expect(badge.getByText(id)).toBeInTheDocument();
+    expect(badge.getByText("· v12")).toBeInTheDocument();
+  });
+});
+
 describe("AgentTracesTable outcomes and task types", () => {
   it("uses the requested columns and opens outcomes without opening the trace", async () => {
     const user = userEvent.setup();

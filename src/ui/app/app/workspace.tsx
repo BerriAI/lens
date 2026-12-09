@@ -13,6 +13,7 @@ import { z } from "zod";
 import {
   configureLensHttp,
   GATEWAY_FRAME_CHANNEL,
+  gatewayAutorouters,
   gatewaySignalGuardrails,
   hostedApiPath,
   hostedApiRoot,
@@ -106,6 +107,13 @@ const shareableRoute = Object.fromEntries(
     "signal",
     "view",
     "span_tab",
+    "experience",
+    "demo",
+    "demo_view",
+    "prompt",
+    "prompt_version",
+    "prompt_view",
+    "prompt_tab",
   ].map((key) => [key, parseAsString]),
 );
 
@@ -208,6 +216,10 @@ function SessionWorkspace({ auth }: { auth: GatewayFrameAuth | null }) {
           auth,
           session.data.user_role,
         )}
+        autorouters={gatewayAutorouters(
+          typeof window === "undefined" ? undefined : window.location,
+          auth,
+        )}
         endpointEvals={session.data.endpoint_evals}
         agentRegistration={session.data.agent_registration}
         userRole={session.data.user_role}
@@ -275,6 +287,7 @@ function Surface({
   endpointEvals,
   agentRegistration,
   signalGuardrails,
+  autorouters,
   userRole,
   readOnly,
   user,
@@ -283,6 +296,7 @@ function Surface({
   endpointEvals?: boolean;
   agentRegistration?: boolean;
   signalGuardrails?: LensHost["signalGuardrails"];
+  autorouters?: LensHost["autorouters"];
   userRole: string;
   readOnly: boolean;
   user?: LensHost["user"];
@@ -298,6 +312,7 @@ function Surface({
           endpointEvals,
           agentRegistration,
           signalGuardrails,
+          autorouters,
           surface:
             Boolean(accessToken) || Boolean(forcedTheme)
               ? "embedded"

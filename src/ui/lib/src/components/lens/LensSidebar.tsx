@@ -20,8 +20,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "../ui/sheet";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "../../lib/cva.config";
-import { AgentPicker } from "./agents/AgentPicker";
-import { ALL_AGENTS } from "./traces/routing";
+import { AgentScopePicker } from "./agents/AgentScopePicker";
+import { viewDocs } from "./company/ViewSwitch";
 import type { LensAgents } from "./agents/AgentScoped";
 import { LensBrand } from "./LensBrand";
 import { LensTabs } from "./LensTabs";
@@ -168,9 +168,9 @@ function SidebarNavigation({
   return (
     <>
       {company && <div className={collapsed ? "mb-4 [&_.org-picker]:justify-center [&_.org-picker]:px-0 [&_.org-picker_span]:sr-only [&_.org-picker_svg:last-child:not(:first-child)]:hidden" : "mb-4"}>{company.picker}</div>}
-      {!collapsed && agents && (agents.agent || agents.all) && (
-        <div className="mb-4 min-w-0 [&>button]:h-10 [&>button]:w-full [&>button]:max-w-none [&>button]:justify-start [&>button]:border-0 [&>button]:bg-muted/50 [&>button]:px-2.5 [&>button]:text-[13px] [&>button>svg:last-child]:ml-auto">
-          <AgentPicker agent={agents.agent ?? ALL_AGENTS} agents={agents.list.agents} onSelect={onSelectAgent} />
+      {!company && agents && (
+        <div className={collapsed ? "mb-4 [&_.org-picker]:justify-center [&_.org-picker]:px-0 [&_.org-picker_span]:sr-only [&_.org-picker_svg:last-child:not(:first-child)]:hidden" : "mb-4"}>
+          <AgentScopePicker agents={agents} onSelect={onSelectAgent} />
         </div>
       )}
       <LensTabs
@@ -192,7 +192,7 @@ function SidebarNavigation({
         </div>
       )}
       <a
-        href="https://docs.litellm.ai/docs/proxy/lens"
+        href={viewDocs(company ? "company" : "developer")}
         onClick={host.navigation?.onNavigate}
         target="_blank"
         rel="noopener noreferrer"

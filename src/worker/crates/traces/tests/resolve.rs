@@ -8,6 +8,21 @@ use rstest::rstest;
 const T0: i64 = 1_790_742_989_000_000_000;
 const MS: i64 = 1_000_000;
 
+#[rstest]
+fn summary_deduplicates_linked_prompt_revisions() {
+    let mut first = row("first", "", "call", "llm", "");
+    first.config_id = "registry/team/prompt".into();
+    first.config_version = "2".into();
+    let mut second = first.clone();
+    second.span_id = "second".into();
+    let summary = resolve_trace("trace", "ref", &[first, second], &[])
+        .unwrap()
+        .summary;
+    assert_eq!(summary.prompt_configs.len(), 1);
+    assert_eq!(summary.prompt_configs[0].id, "registry/team/prompt");
+    assert_eq!(summary.prompt_configs[0].version, 2);
+}
+
 fn row(span_id: &str, parent: &str, name: &str, kind: &str, agent: &str) -> TraceSpansRow {
     TraceSpansRow {
         trace_id: String::new(),
@@ -39,6 +54,8 @@ fn row(span_id: &str, parent: &str, name: &str, kind: &str, agent: &str) -> Trac
         tool_call_id: String::new(),
         source_type: String::new(),
         source_url: String::new(),
+        config_id: String::new(),
+        config_version: String::new(),
         source_title: String::new(),
         source_user: String::new(),
         git_repo_url: String::new(),

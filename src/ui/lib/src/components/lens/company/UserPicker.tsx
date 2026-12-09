@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../../lib/http/requests";
-import { Check, ChevronsUpDown, Search, UserRound, UsersRound } from "lucide-react";
+import { Bot, Check, ChevronsUpDown, Search, UserRound, UsersRound } from "lucide-react";
 import { Input } from "../../ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 
@@ -21,15 +21,21 @@ export function UserPicker({
   value,
   change,
   fixed = false,
+  agents = false,
   lookup,
   label = "Filter users",
+  searchLabel = "Find a user or team",
+  empty = "No matching users or teams.",
 }: {
   options: ScopeOption[];
   value: string;
   change: (value: string) => void;
   fixed?: boolean;
+  agents?: boolean;
   lookup?: ScopeLookup;
   label?: string;
+  searchLabel?: string;
+  empty?: string;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState("");
@@ -40,18 +46,24 @@ export function UserPicker({
     const timer = setTimeout(() => setSearch(query.trim()), 200);
     return () => clearTimeout(timer);
   }, [query, searchable]);
-  const found = useQuery({
-    queryKey: ["scope-lookup", lookup?.token, lookup?.path, lookup?.query, search],
-    enabled: searchable && !fixed,
+  const cache = useQueryClient();
+  const directory = (term: string, selection = false) => queryOptions({
+    queryKey: [selection ? "scope-selection" : "scope-lookup", lookup?.token, lookup?.path, lookup?.query, term],
     staleTime: 30_000,
     retry: false,
-    queryFn: lookup ? ({ signal }) => apiClient.get<ScopeOption[]>(lookup.path, {
-      accessToken: lookup.token, query: { ...lookup.query, search }, signal, timeoutMs: 20_000,
+    queryFn: lookup ? ({ signal }: { signal: AbortSignal }) => apiClient.get<ScopeOption[]>(lookup.path, {
+      accessToken: lookup.token, query: { ...lookup.query, search: term }, signal, timeoutMs: 20_000,
+    }).then(rows => {
+      if (!Array.isArray(rows)) throw new Error("Invalid user directory response");
+      return rows;
     }) : skipToken,
   });
-  const current = options.find((o) => o.value === value);
-  const labelText = current?.label ?? value.replace(/^(team|user):/, "");
-  const Icon = value.startsWith("user:") || fixed ? UserRound : UsersRound;
+  const directoryScope = /^(user|team):/.test(value);
+  const selected = useQuery({ ...directory(value.replace(/^(user|team):/, ""), true), enabled: !!lookup && !fixed && directoryScope });
+  const found = useQuery({ ...directory(search), enabled: searchable && !fixed });
+  const current = selected.data?.find((o) => o.value === value) ?? options.find((o) => o.value === value);
+  const labelText = current?.label ?? value.replace(/^(team|user|agent):/, "");
+  const Icon = agents ? Bot : value.startsWith("user:") || fixed ? UserRound : UsersRound;
   const selection = (
     <>
       <Icon size={16} aria-hidden />
@@ -61,9 +73,9 @@ export function UserPicker({
   if (fixed) return <div className="org-picker">{selection}</div>;
   const searching = !!lookup && (found.isFetching || search !== query.trim());
   const lookupError = !!lookup && found.isError;
-  const choices = lookup ? [...options.filter(o => o.value === "all"), ...(found.data ?? [])] : options;
+  const choices = lookup && found.data ? [...options.filter(o => o.value === "all"), ...found.data] : options;
   const filtered = choices.filter((o) =>
-    (o.label + " " + (o.caption ?? "")).toLowerCase().includes(query.trim().toLowerCase()),
+    (o.label + " " + o.value + " " + (o.caption ?? "")).toLowerCase().includes(query.trim().toLowerCase()),
   );
   const item = (o: ScopeOption) => (
     <button
@@ -72,6 +84,9 @@ export function UserPicker({
       aria-current={o.value === value || undefined}
       className="org-option w-full text-left"
       onClick={() => {
+        if (lookup && /^(user|team):/.test(o.value) && found.data?.includes(o)) {
+          cache.setQueryData(directory(o.value.slice(5), true).queryKey, [o]);
+        }
         change(o.value);
         setOpen(false);
         setQuery("");
@@ -103,8 +118,8 @@ export function UserPicker({
           />
           <Input
             autoFocus
-            aria-label="Find a user or team"
-            placeholder="Find a user or team"
+            aria-label={searchLabel}
+            placeholder={searchLabel}
             maxLength={128}
             className="h-8 pl-8"
             value={query}
@@ -113,8 +128,8 @@ export function UserPicker({
         </div>
         <div className="org-options">
           {filtered.filter((o) => o.value === "all").map(item)}
-          {(["Teams", "Users"] as const).map((group) => {
-            const rows = filtered.filter((o) => o.value.startsWith(group === "Teams" ? "team:" : "user:"));
+          {(["Agents", "Teams", "Users"] as const).map((group) => {
+            const rows = filtered.filter((o) => o.value.startsWith(group.slice(0, -1).toLowerCase() + ":"));
             return (
               rows.length > 0 && (
                 <section className="org-option-group" aria-label={group} key={group}>
@@ -132,7 +147,7 @@ export function UserPicker({
           {searching && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">Loading users and teams…</p>}
           {lookupError && <p role="alert" className="px-2 py-1 text-sm">Could not load users and teams. <button type="button" className="underline" onClick={() => void found.refetch()}>Retry</button></p>}
           {!searching && !lookupError && !filtered.length && (
-            <p className="p-2 text-sm text-muted-foreground">No matching users or teams.</p>
+            <p className="p-2 text-sm text-muted-foreground">{empty}</p>
           )}
         </div>
       </PopoverContent>

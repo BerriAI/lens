@@ -25,6 +25,7 @@ export type CompanySignal = { id: string; name: string } & (
   | { kind: "metadata"; field: Field; minimum: number }
 );
 export interface Config {
+  background_analysis?: boolean;
   categories: string[];
   disabled_categories?: string[];
   embedding_model?: string;
@@ -48,6 +49,8 @@ export interface Metrics {
   input: number;
   output: number;
   cached: number;
+  difficulty?: number;
+  rated?: number;
 }
 export interface Opportunity {
   dollars: number;
@@ -149,7 +152,7 @@ export const defaultConfig: Config = {
 
 export interface DailySkills {
   date: string;
-  status: "unconfigured" | "unavailable" | "pending" | "running" | "failed" | "ready";
+  status: "unconfigured" | "unavailable" | "paused" | "pending" | "running" | "failed" | "ready";
   window: { start: string; end: string };
   retrying?: boolean;
   eligible_trace_count: number;

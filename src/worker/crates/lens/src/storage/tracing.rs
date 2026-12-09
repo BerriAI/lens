@@ -23,6 +23,24 @@ use crate::{State, wait_for_read_slot};
 pub struct TraceApi(pub Arc<State>);
 
 impl TraceApi {
+    pub(crate) async fn prompt_pickup(
+        &self,
+        config_id: String,
+        team: String,
+    ) -> Result<Vec<litellm_traces_clickhouse::query::lens::PromptPickupRow>, TraceReadError> {
+        use litellm_traces_clickhouse::query::lens::{PromptPickup, PromptPickupParams};
+        let _permit = self.permit().await?;
+        let storage = &self.0.storage;
+        litellm_storage_clickhouse::fetch::<PromptPickup>(
+            &storage.client,
+            storage.config.storage().reader(),
+            &PromptPickupParams { config_id, team },
+        )
+        .await
+        .map_err(Error::from)
+        .map_err(store_error)
+    }
+
     async fn permit(&self) -> Result<OwnedSemaphorePermit, TraceReadError> {
         self.0
             .require_storage()

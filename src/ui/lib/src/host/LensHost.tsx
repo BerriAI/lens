@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type { LogEntry } from "../components/logs/types";
+import type { GatewayAutorouters } from "./gatewayAutorouters";
 import type { SignalGuardrails } from "./gatewayGuardrails";
 
 export const STANDALONE_DOCS_URL =
@@ -33,6 +34,7 @@ export interface LensHost {
   readonly surface?: "standalone" | "embedded";
   readonly GatewaySetup?: ComponentType;
   readonly signalGuardrails?: SignalGuardrails;
+  readonly autorouters?: GatewayAutorouters;
   readonly analysis?: "deployment";
   readonly endpointEvals?: boolean;
   readonly agentRegistration?: boolean;

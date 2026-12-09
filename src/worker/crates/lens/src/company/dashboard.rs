@@ -22,6 +22,9 @@ struct Facet {
     updated: i64,
     savings: f64,
     metadata_savings: f64,
+    #[serde(rename = "difficulty_sum")]
+    difficulty: f64,
+    rated: u64,
 }
 #[derive(Default, Deserialize, Serialize)]
 struct Metrics {
@@ -290,12 +293,17 @@ pub(super) async fn directory(
     end: chrono::NaiveDate,
     search: &str,
     gateway: bool,
+    started_only: bool,
 ) -> Result<Vec<Value>, Error> {
     let params = BTreeMap::from([
         ("start".into(), Parameter::Text(start.to_string())),
         ("end".into(), Parameter::Text(end.to_string())),
         ("search".into(), Parameter::Text(search.into())),
         ("gateway".into(), Parameter::Unsigned(u64::from(gateway))),
+        (
+            "started_only".into(),
+            Parameter::Unsigned(u64::from(started_only)),
+        ),
     ]);
     rows(state, include_str!("directory.sql"), &params).await
 }
@@ -497,6 +505,8 @@ pub(super) async fn read(
                 savings = facet.savings;
                 metadata_savings = facet.metadata_savings;
                 totals = json!(facet.metrics);
+                totals["difficulty"] = json!(facet.difficulty);
+                totals["rated"] = json!(facet.rated);
             }
             "opportunities" => {
                 let teams: BTreeMap<_, _> = facet
@@ -523,6 +533,8 @@ pub(super) async fn read(
                 }
                 let mut metrics = json!(facet.metrics);
                 metrics["traces"] = json!(facet.traces);
+                metrics["difficulty"] = json!(facet.difficulty);
+                metrics["rated"] = json!(facet.rated);
                 groups
                     .entry(facet.dim)
                     .or_default()

@@ -38,13 +38,17 @@ Open [the restored Lens](http://localhost:4320/ui/) and use the administrator to
 
 For production recovery, use your deployment's public URL and TLS proxy. Keep writers pointed at one deployment during cutover. Exporters can resume using retained tracing keys after you have verified the restored data and routed them to it. Data received after the backup is outside that recovery point.
 
-## Delete retained traces
+## Delete Lens activity
 
-As a gateway administrator, open **Lens → Traces → Delete traces**. Choose a service or **All services**, then select **Preview deletion**. The count covers the full retained history, including traces outside the page’s time filter. Selecting a service includes every span of each matching trace.
+As an administrator, open **Settings** in Lens and select **Delete Lens data** under **General**
 
-Confirm **Delete … traces** to start the background job. The preview freezes the selection for one hour. You can close the dialog and reopen it to check completion or retry an interrupted job. Lens checks the selected trace IDs again at the end and removes spans that arrived during deletion. New trace IDs stay in Lens. After completion, Lens accepts new spans even if they reuse a deleted ID. Eval runs, spend logs, datasets and backups have separate lifecycles
+**Traces only** deletes retained traces from all services or one selected service. Lens keeps the usage history shown on the dashboard
 
-API clients can post `{"scope":"service","service":"example-worker"}` or `{"scope":"all"}` to `/lens/admin/trace-deletions/preview`. Review the returned count and cutoff, then post to `/lens/admin/trace-deletions/{id}` using the preview ID. Poll `GET /lens/admin/trace-deletions/{id}` for its status. A completed job reports the time of its final storage check in `cleared_at_ms`, in Unix milliseconds
+**All Lens activity** deletes retained traces, logs, Lens’s copy of usage records, and the dashboard totals calculated from those records. Gateway billing, budgets, keys, and configuration stay in the gateway. Lens keeps its settings, datasets, and eval runs
+
+Select **Preview deletion** to review the counts and cutoff across the full retained history. Confirm the deletion and wait for **Deletion complete**. If it stops, choose **Retry deletion** to resume the same job. Records can continue arriving during deletion
+
+API clients can post `{"scope":"service","service":"example-worker"}`, `{"scope":"all"}` (traces from all services), or `{"scope":"activity"}` to `/lens/admin/trace-deletions/preview`. Confirm within an hour by posting to `/lens/admin/trace-deletions/{id}`. Poll the same path with GET until the job reports `completed` and a final storage check time in `cleared_at_ms`
 
 ## Reclaim old state versions
 

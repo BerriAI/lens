@@ -232,7 +232,7 @@ pub(super) async fn lead(
     key: &str,
     owner: &str,
     held: Option<Snapshot>,
-) -> Result<Option<Snapshot>, Error> {
+) -> Result<Option<Snapshot>, litellm_storage_clickhouse::Error> {
     let previous = store.read(key).await?;
     let now = Utc::now().timestamp_millis();
     if let Some(lease) = held {
@@ -275,6 +275,7 @@ struct Verdict {
     category: String,
     routine: bool,
     offline: bool,
+    difficulty: f64,
     scores: BTreeMap<String, f64>,
 }
 
@@ -310,6 +311,7 @@ struct Run<'a> {
 struct Page {
     lease: Snapshot,
     reached: Option<usize>,
+    interrupted: bool,
     halt: Option<Halt>,
 }
 
@@ -325,7 +327,8 @@ fn request(config: &Config, steps: Vec<SignalStep>) -> DecisionRequest {
     let mut questions=BTreeMap::from([
         ("work".into(), Question::Choice{instructions:"Which category best describes the work across this session? Choose Other if none fit.".into(),criteria:options}),
         ("routine".into(),Question::Noul{instructions:"Is this a routine, bounded task where a cheaper model is worth testing?".into()}),
-        ("offline".into(),Question::Noul{instructions:"Can this entire request run asynchronously without blocking a person or another step?".into()})
+        ("offline".into(),Question::Noul{instructions:"Can this entire request run asynchronously without blocking a person or another step?".into()}),
+        ("difficulty".into(),difficulty_question())
     ]);
     for signal in &config.signals {
         if let Rule::Decision {
@@ -379,8 +382,32 @@ fn verdict(config: &Config, answer: &serde_json::Value) -> Result<Verdict, Error
         category: choice.to_owned(),
         routine: yes("routine"),
         offline: yes("offline"),
+        difficulty: difficulty_rating(&answers["difficulty"]).ok_or(Error::Unavailable)?,
         scores,
     })
+}
+
+const DIFFICULTY_LEVELS: [&str; 5] = [
+    "Trivial: any small model gets this right, such as a lookup, reformat, extraction or one mechanical step",
+    "Easy: a small model usually gets this right, one bounded task with a clear specification and a routine approach",
+    "Moderate: needs a capable general model, several dependent steps or sources with a known approach and some judgment",
+    "Hard: needs a strong model, open-ended diagnosis, design or analysis where the approach must be worked out and weaker models go wrong",
+    "Very hard: only the strongest reasoning models do this reliably, novel reasoning across many files, systems or sources with subtle correctness constraints",
+];
+
+fn difficulty_question() -> Question {
+    Question::Score {
+        instructions: "How hard is the work in this session for an AI model to do correctly? Rate the hardest part of the work itself, not how long the session ran, how many tools it called or how well it went.".into(),
+        levels: DIFFICULTY_LEVELS.map(String::from).to_vec(),
+    }
+}
+
+fn difficulty_rating(answer: &serde_json::Value) -> Option<f64> {
+    let top = (DIFFICULTY_LEVELS.len() - 1) as f64;
+    let score = answer["score"]
+        .as_f64()
+        .filter(|s| (0.0..=top).contains(s))?;
+    Some(score + 1.0)
 }
 
 fn row(c: &Candidate, revision: u64, verdict: &Verdict, hints: &Hints) -> String {
@@ -388,7 +415,7 @@ fn row(c: &Candidate, revision: u64, verdict: &Verdict, hints: &Hints) -> String
         chrono::DateTime::from_timestamp_millis(ms)
             .map(|d| d.format("%Y-%m-%d %H:%M:%S%.3f").to_string())
     };
-    json!({"TraceRef":c.reference,"StartTs":date(c.started),"LastActivityMs":c.updated,"Revision":revision,"Category":verdict.category,"Scores":verdict.scores,"InputHints":hints,"Routine":verdict.routine,"Offline":verdict.offline,"AnalyzedAt":date(Utc::now().timestamp_millis())}).to_string()
+    json!({"TraceRef":c.reference,"StartTs":date(c.started),"LastActivityMs":c.updated,"Revision":revision,"Category":verdict.category,"Scores":verdict.scores,"InputHints":hints,"Routine":verdict.routine,"Offline":verdict.offline,"Difficulty":verdict.difficulty,"AnalyzedAt":date(Utc::now().timestamp_millis())}).to_string()
 }
 
 fn memory_limited(error: &Error) -> bool {
@@ -504,6 +531,9 @@ impl CompanyWorker {
             return Ok(idle);
         }
         let (_, config) = configuration(&self.store).await?;
+        if !config.background_analysis {
+            return Ok(idle);
+        }
         let revision = config.analysis_revision();
         if !config.model.is_empty() && !config.ready(&self.models) {
             return Ok(idle);
@@ -661,7 +691,7 @@ impl CompanyWorker {
             ),
             None => (full, last),
         };
-        if !more {
+        if !more || page.interrupted {
             self.release(page.lease).await?;
         }
         progress.cursor = next_cursor(more, reached, std::mem::take(&mut progress.cursor));
@@ -672,7 +702,7 @@ impl CompanyWorker {
         })
     }
 
-    async fn check_current(&self, revision: u64, lease: &Snapshot) -> Result<(), Error> {
+    async fn check_current(&self, revision: u64, lease: &Snapshot) -> Result<Config, Error> {
         let (_, config) = configuration(&self.store).await?;
         if !policy(&self.store).await?.mode.company()
             || config.analysis_revision() != revision
@@ -681,7 +711,7 @@ impl CompanyWorker {
         {
             return Err(Error::Unavailable);
         }
-        Ok(())
+        Ok(config)
     }
 
     async fn gather(
@@ -791,21 +821,28 @@ impl CompanyWorker {
         let mut settings = run.settings.clone();
         let started = Instant::now();
         let (mut checked, mut written) = (None::<Instant>, started);
-        let (mut reading, mut unread, mut halt, mut woken) = (true, 0, None, false);
+        let (mut reading, mut unread, mut halt, mut interrupted) = (true, 0, None, false);
         loop {
             let now = Instant::now();
-            let sending = halt.is_none() && !woken;
+            if halt.is_none()
+                && !interrupted
+                && checked.is_none_or(|at| now.duration_since(at) >= CHECK_EVERY)
+            {
+                lease = self
+                    .lead(run.owner, lease)
+                    .await?
+                    .ok_or(Error::Unavailable)?;
+                interrupted = !self
+                    .check_current(run.revision, &lease)
+                    .await?
+                    .background_analysis;
+                checked = Some(now);
+            }
+            interrupted |= settings.has_changed().unwrap_or(false);
+            let sending = halt.is_none() && !interrupted;
             let fetching = sending && reading && now.duration_since(started) < PAGE_TIME;
             let mut wait = WRITE_EVERY;
             if sending {
-                if checked.is_none_or(|at| now.duration_since(at) >= CHECK_EVERY) {
-                    lease = self
-                        .lead(run.owner, lease)
-                        .await?
-                        .ok_or(Error::Unavailable)?;
-                    self.check_current(run.revision, &lease).await?;
-                    checked = Some(now);
-                }
                 while let Some((index, evidence)) = ready.pop_front() {
                     let candidate = &due[index];
                     if evidence.steps.is_empty() {
@@ -877,7 +914,7 @@ impl CompanyWorker {
                         None => retry_later(progress, &due[index]),
                     },
                 },
-                _ = settings.changed(), if !woken => woken = true,
+                _ = settings.changed(), if !interrupted => interrupted = true,
                 () = tokio::time::sleep(wait) => {}
             }
             if rows.len() >= WRITE_ROWS || (!rows.is_empty() && written.elapsed() >= WRITE_EVERY) {
@@ -894,6 +931,7 @@ impl CompanyWorker {
         Ok(Page {
             lease,
             reached: (halt.is_none() && next < due.len()).then_some(next),
+            interrupted,
             halt,
         })
     }
@@ -919,6 +957,19 @@ pub(crate) fn decision_state(steps: Vec<SignalStep>) -> SignalState {
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::lowest_level(json!({"type":"score","score":0.0}), Some(1.0))]
+    #[case::between_levels(json!({"type":"score","score":2.5}), Some(3.5))]
+    #[case::highest_level(json!({"type":"score","score":4.0}), Some(5.0))]
+    #[case::beyond_the_scale(json!({"type":"score","score":4.5}), None)]
+    #[case::unanswered(json!(null), None)]
+    fn rates_difficulty_from_one_to_the_number_of_levels(
+        #[case] answer: serde_json::Value,
+        #[case] rating: Option<f64>,
+    ) {
+        assert_eq!(difficulty_rating(&answer), rating);
+    }
 
     #[rstest]
     #[case::same_successes(1, &[("a", 10), ("b", 20)], true)]

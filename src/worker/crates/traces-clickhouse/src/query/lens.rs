@@ -1,5 +1,26 @@
 use litellm_storage_clickhouse::Query;
 
+pub struct PromptPickup;
+
+#[derive(serde::Serialize)]
+pub struct PromptPickupParams {
+    pub config_id: String,
+    pub team: String,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct PromptPickupRow {
+    pub version: u32,
+    pub last_seen_ms: i64,
+}
+
+impl Query for PromptPickup {
+    type Params = PromptPickupParams;
+    type Row = PromptPickupRow;
+
+    const SQL: &'static str = include_str!("../../query/prompt_pickup.sql");
+}
+
 pub const LENS_QUERIES: [litellm_traces::ReadQuery; 9] = [
     litellm_traces::ReadQuery::TraceAgents,
     litellm_traces::ReadQuery::Availability,

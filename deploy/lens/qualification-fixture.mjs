@@ -40,12 +40,12 @@ export async function waitFor(check, label) {
   assert.fail(`Timed out waiting for ${label}`);
 }
 
-export async function selectDeveloperWorkspace(request) {
+export async function selectCompanyWorkspace(request) {
   const endpoint = "/lens/workspace/experience";
   const current = await request("GET", endpoint);
   assert.equal(current.status, 200);
   assert.equal(current.data.mode, "unconfigured");
-  const selected = await request("PUT", endpoint, { mode: "developer", revision: current.data.revision });
+  const selected = await request("PUT", endpoint, { mode: "company", revision: current.data.revision });
   assert.equal(selected.status, 204);
 }
 

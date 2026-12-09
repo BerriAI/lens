@@ -4,6 +4,10 @@
  */
 
 type LensReadUnavailable = { content: { "application/json": { detail: string; code?: "storage_memory_limit" } } };
+type LensAgentConfigQuery = { query: { agent?: string; name?: string; team?: string } };
+type LensJson<T> = { content: { "application/json": T } };
+type LensAgentHistory = import("../../components/lens/agents/agentConfig").History;
+type LensAgentRevision = import("../../components/lens/agents/agentConfig").Revision;
 
 type LensSessionRead = { responses: {
     200: { content: { "application/json": { user_id: string; user_role: string; user_name?: string; agent_registration?: boolean; endpoint_evals?: boolean } } };
@@ -11,6 +15,51 @@ type LensSessionRead = { responses: {
 } };
 
 export interface paths {
+    "/lens/agents/config": {
+        get: { parameters: { query: LensAgentConfigQuery["query"] & { label?: "production" | "staging"; version?: number } }; responses: { 200: LensJson<LensAgentRevision>; 404: LensJson<{ detail: string }> } };
+    };
+    "/lens/admin/agents/config": {
+        get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<LensAgentHistory> } };
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").SaveConfig>; responses: { 201: LensJson<LensAgentRevision>; 400: LensJson<{ detail: string }>; 409: LensJson<{ detail: string; code?: "stale_version" }> } };
+    };
+    "/lens/admin/agents/config/versions/{version}": {
+        get: { parameters: LensAgentConfigQuery & { path: { version: number } }; responses: { 200: LensJson<LensAgentRevision> } };
+    };
+    "/lens/admin/agents/config/labels": {
+        put: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").Promotion>; responses: { 200: LensJson<LensAgentHistory> } };
+    };
+    "/lens/admin/agents/config/detected": {
+        get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").Detected> } };
+    };
+    "/lens/admin/agents/config/teams": {
+        get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<string[]> } };
+    };
+    "/lens/admin/agents/config/list": {
+        get: { parameters: { query: { agent?: string; team?: string } }; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").PromptSummary[]> } };
+    };
+    "/lens/admin/agents/config/chat": {
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").ChatRequest>; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").ChatReply> } };
+    };
+    "/lens/admin/agents/config/pickup": {
+        get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<{ version: number; last_seen_ms: number }[]> } };
+    };
+    "/lens/admin/agents/config/try": {
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").Trial>; responses: { 200: LensJson<{ production: string | null; production_error?: string; draft: string }> } };
+    };
+    "/lens/admin/agents/config/review": {
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").Config>; responses: { 200: LensJson<{ valid: boolean }> } };
+    };
+    "/lens/admin/agents/config/approval": {
+        put: { parameters: LensAgentConfigQuery; requestBody: LensJson<{ require_approval: boolean; cancel_request?: boolean }>; responses: { 200: LensJson<LensAgentHistory> } };
+    };
+    "/lens/admin/optimizations/models": {
+        get: { responses: { 200: LensJson<{ data: (Omit<import("../../components/lens/agents/agentConfig").GatewayModel, "providers"> & {
+            providers: string[];
+            mode: string | null;
+            input_cost_per_token: number | null;
+            output_cost_per_token: number | null;
+        })[] }> } };
+    };
     "/auth/session": { get: LensSessionRead };
     "/lens/auth/session": { get: LensSessionRead };
     "/lens/model-providers": {
@@ -24,7 +73,7 @@ export interface paths {
     };
     "/lens/admin/trace-deletions/preview": {
         post: {
-            requestBody: {content: {"application/json": {scope: "all"} | {scope: "service"; service: string}}};
+            requestBody: {content: {"application/json": {scope: "all" | "activity"} | {scope: "service"; service: string}}};
             responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionPreview"]}}};
         };
     };
@@ -40,7 +89,7 @@ export interface paths {
     };
     "/lens/workspace/experience": {
         get: { responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Experience } } } };
-        put: { requestBody: { content: { "application/json": {mode:import("../../components/lens/company/types").Mode;revision:number;backfill?:boolean} } }; responses: { 503: LensReadUnavailable; 204: { content?: never } } };
+        put: { requestBody: { content: { "application/json": {mode:"company";revision:number;backfill?:boolean} } }; responses: { 503: LensReadUnavailable; 204: { content?: never } } };
     };
     "/lens/company/config": {
         get: { responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };
@@ -25483,7 +25532,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        TraceDeletionPreview: {id: string; service: string; cutoff_ms: number; count: number};
+        TraceDeletionPreview: {id: string; service: string; cutoff_ms: number; count: number; activity?: {usage_records: number; log_records: number}};
         TraceDeletionJob: components["schemas"]["TraceDeletionPreview"] & {status: "running" | "completed" | "failed"; step: number; lease_until_ms: number; cleared_at_ms?: number};
         /**
          * APIKeySecurityScheme
@@ -48747,6 +48796,7 @@ export interface components {
         TraceSummary: {
             owner?: import("./traces").TraceOwner | null;
             git?: import("./traces").TraceGit | null;
+            prompt_configs?: { id: string; version: number }[];
             /** Agent Count */
             agent_count: number;
             /** Agent Invocations */

@@ -49,6 +49,15 @@ export interface DemoEntry {
   index: number;
   estimates: Record<string, number>;
 }
+const difficultyByWork: Record<string, number> = {
+  Debugging: 4.4, Implementation: 3.7, Research: 3.5, "Product strategy": 3.4, "Data analysis": 3.3, "Code review": 3.1,
+  "Product design": 3, Planning: 2.9, "Testing & evaluation": 2.7, Operations: 2.4, "Technical documentation": 2.3,
+  "Writing & editing": 2.1, "Customer support": 2, Spreadsheets: 1.9, "Data extraction": 1.6, Summarization: 1.4,
+  Translation: 1.3, "Classification & tagging": 1.2,
+};
+// Stands in for the 1 to 5 difficulty the decision model would return with the work type.
+const demoDifficulty = (work: string, team: string, routine: boolean, index: number) =>
+  Math.min(5, Math.max(1, Math.round((difficultyByWork[work] ?? 2.5) + (team === "Engineering" ? 0.4 : 0) - (routine ? 1 : 0) + ((index % 5) - 2) * 0.25)));
 export function companyDemo(now: number): DemoEntry[] {
   const rows = z.record(z.string(), z.array(sampleRow)).parse(snapshot);
   const entries: DemoEntry[] = [];
@@ -97,6 +106,8 @@ export function companyDemo(now: number): DemoEntry[] {
             cached,
             priced: calls,
             sessions: 1,
+            difficulty: demoDifficulty(work, team, routine, index),
+            rated: 1,
           },
         });
       }
@@ -241,7 +252,7 @@ export function demoDashboard(
   for (const e of entries.filter((e) => includesOwner(e, scope) && e.time >= startMs && e.time < endMs)) {
     const m = e.metrics;
     const add = (dest: Metrics) => {
-      for (const key of Object.keys(m) as (keyof Metrics)[]) dest[key] += m[key];
+      for (const key of Object.keys(m) as (keyof Metrics)[]) dest[key] = (dest[key] ?? 0) + (m[key] ?? 0);
     };
     add(result.totals);
     const work = modeled ? (config.categories.includes(e.work) ? e.work : "Other") : "Awaiting analysis";

@@ -8,14 +8,13 @@ import {
 } from "../../host/gatewayFrame";
 import type { CompanyNavigation } from "./LensSidebar";
 import type { LensAgents } from "./agents/AgentScoped";
-import { ALL_AGENTS_LABEL } from "./agents/AgentPicker";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
 import { requiresModels, setupHint } from "./company/modelSetup";
 import { visibleNavigationItems } from "./LensTabs";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
-import { LENS_TABS, type LensTab } from "./route";
-import { ALL_AGENTS } from "./traces/routing";
+import { LENS_TABS, tabsForView, type LensTab } from "./route";
+import { viewDocs } from "./company/ViewSwitch";
 
 interface GatewayFrameNavigationProps {
   readonly counts?: Partial<Record<LensTab, number>>;
@@ -35,8 +34,6 @@ export function GatewayFrameNavigation({
   counts = {},
   company,
   showSettings,
-  agents,
-  activity,
   workers,
   canViewAlerts,
   onNavigate,
@@ -53,37 +50,21 @@ export function GatewayFrameNavigation({
           ? "9+"
           : String(counts[value])
         : undefined,
-      badgeLabel: counts[value]
-        ? `${counts[value]} ${value === "findings" ? "unread findings" : ""}`
-        : undefined,
-      status:
-        value === "findings" && activity !== "idle"
-          ? `Analysis is ${activity}`
-          : undefined,
     }),
   );
   const visibleTabs =
-    workers || company || showSettings
+    tabsForView(company ? "executive" : "developer").includes("settings") &&
+    (workers || company || showSettings)
       ? [
           ...tabs,
           {
             value: "settings" as const,
             label: LENS_TABS.settings,
             group: "Workspace",
-            status: company || connected ? undefined : "Configure analysis",
+            status: !company && workers && !connected ? "Configure analysis" : undefined,
           },
         ]
       : tabs;
-  const agentOptions = company
-    ? []
-    : [
-        { value: ALL_AGENTS, label: ALL_AGENTS_LABEL },
-        ...(agents?.list.agents ?? []).map(({ name }) => ({
-          value: name,
-          label: name,
-        })),
-      ];
-  const currentAgent = agents?.all ? ALL_AGENTS : (agents?.agent ?? null);
   const publish = useEffectEvent(() => {
     window.parent.postMessage(
       {
@@ -92,10 +73,11 @@ export function GatewayFrameNavigation({
         navigation: {
           activeTab,
           tabs: visibleTabs,
-          currentAgent,
-          agents: agentOptions,
-          agentLabel: company?.label ?? "Agent",
+          currentAgent: null,
+          agents: [],
+          agentLabel: "Agent",
           bookCallLabel: "Book a call",
+          docsUrl: viewDocs(company ? "company" : "developer"),
         },
       },
       window.location.origin,
@@ -105,12 +87,6 @@ export function GatewayFrameNavigation({
     if (command.type === "tab") {
       const tab = visibleTabs.find(({ value }) => value === command.value);
       if (tab && !(company?.modelsLocked && requiresModels(tab.value))) onNavigate(tab.value);
-    } else if (
-      command.type === "agent" &&
-      agentOptions.some(({ value }) => value === command.value)
-    ) {
-      if (company) company.onSelect(command.value);
-      else agents?.select(command.value);
     }
   });
   useEffect(() => onGatewayFrameCommand((command) => receive(command)), []);

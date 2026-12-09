@@ -6,6 +6,7 @@ import { ArrowRight } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/tabs";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
+import { averageDifficulty, difficultyText } from "./autorouter";
 import { hasModelBreakdown, isWorkCategory } from "./types";
 import type { Breakdown, Configuration, Dashboard, Dimension, Metrics, TopSession } from "./types";
 export const usd = (n: number) =>
@@ -254,6 +255,7 @@ interface ChartProps {
   navigate: (s: "work" | "traces" | "opportunities") => void;
   onTrace: (s: TopSession) => void;
   onEdit?: () => void;
+  onExport?: () => void;
 }
 export function UsageCharts({
   data,
@@ -275,6 +277,7 @@ export function UsageCharts({
   onTrace,
   navigate,
   onEdit,
+  onExport,
 }: ChartProps) {
   const [selectedMetric, setMetric] = useState<Metric | null>(null),
     [org, setOrg] = useState<"teams" | "users">(() => Object.keys(data.groups.teams ?? {}).some((t) => t !== "Unattributed") ? "teams" : "users"),
@@ -356,6 +359,7 @@ export function UsageCharts({
   );
   const table = (dim: Dimension, full: boolean) => {
     const showTopModel = full && dim === "work";
+    const showDifficulty = dim !== "models" && !!m.rated;
     const rows = Object.entries(data.groups[dim] ?? {}).sort(
       (a, b) => value(b[1], metric) - value(a[1], metric),
     );
@@ -393,6 +397,7 @@ export function UsageCharts({
               {[
                 label,
                 ...(showTopModel ? ["Most used model"] : []),
+                ...(showDifficulty ? ["Avg difficulty"] : []),
                 "Share of " + metric,
                 "Sessions",
                 "Tokens",
@@ -423,6 +428,7 @@ export function UsageCharts({
                   )}
                 </td>
                 {showTopModel && <td>{data.work_top_models?.[name] ?? "—"}</td>}
+                {showDifficulty && <td>{difficultyText(averageDifficulty(r))}</td>}
                 <td>
                   <div className="org-share">
                     <span className="eff-bar">
@@ -473,6 +479,11 @@ export function UsageCharts({
           />
           <div className="flex flex-wrap gap-2">
             {measure}
+            {onExport && workDim === "work" && !!m.rated && (
+              <Button size="sm" onClick={onExport}>
+                Export as Autorouter
+              </Button>
+            )}
             {onEdit && (
               <Button size="sm" variant="outline" onClick={onEdit}>
                 Edit categories
@@ -491,6 +502,7 @@ export function UsageCharts({
     ["Sessions", m.sessions.toLocaleString(), counted(Object.keys(data.groups.users ?? {}).filter((name) => name !== "Unattributed").length, "identified user")],
     ["Total tokens", compact(m.input + m.output), m.calls.toLocaleString() + " model responses"],
     ["Cached input share", percent(m.cached, m.input), "Weighted by input tokens"],
+    ...(m.rated ? [["Average difficulty", difficultyText(averageDifficulty(m)), counted(m.rated, "rated session") + " · 1 to 5"]] : []),
   ];
   const by = scope.startsWith("team:") ? "users" : org;
   const top = data.top_sessions?.[0];
@@ -535,7 +547,7 @@ export function UsageCharts({
           <Trend {...{ data, metric, days, startMs }} />
         </Panel>
       </div>
-      <div className="lens-panel eff-kpis">
+      <div className={`lens-panel eff-kpis${stats.length > 4 ? " eff-kpis-5" : ""}`}>
         {stats.map(([label, num, detail]) => (
           <div key={label}>
             <span className="eff-muted">{label}</span>

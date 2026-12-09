@@ -1,8 +1,8 @@
 , traces AS (
     SELECT c.raw AS raw, c.ref AS ref, c.team AS team, c.id AS id, c.title AS title, c.owners AS owners, c.started AS started, c.started_ms AS started_ms,
            c.tools AS tools, c.errors AS errors, c.input AS trace_input, c.output AS trace_output, c.calls AS trace_calls, c.models AS models,
-           w.Category AS category, w.Scores AS scores, w.Routine AS routine, w.Offline AS offline, toUnixTimestamp64Milli(w.AnalyzedAt) AS analyzed
-    FROM (SELECT toFixedString(unhex(TraceRef),32) AS raw, Category, Scores, Routine, Offline, AnalyzedAt
+           w.Category AS category, w.Scores AS scores, w.Routine AS routine, w.Offline AS offline, w.Difficulty AS difficulty, toUnixTimestamp64Milli(w.AnalyzedAt) AS analyzed
+    FROM (SELECT toFixedString(unhex(TraceRef),32) AS raw, Category, Scores, Routine, Offline, Difficulty, AnalyzedAt
           FROM lens_company_work FINAL WHERE Revision={revision:UInt64}) AS w
     RIGHT JOIN captures c ON w.raw=c.raw
 ), billed AS (
@@ -19,7 +19,7 @@
     SELECT b.l_user AS l_user, b.l_date AS l_date, b.l_model AS l_model, b.billed AS billed, b.l_calls AS l_calls, b.priced AS priced, b.spend AS spend,
            b.l_input AS l_input, b.l_output AS l_output, b.cached AS cached, b.failed_cost AS failed_cost,
            b.cache_candidate AS cache_candidate, b.page_candidate AS page_candidate,
-           t.raw AS raw, t.ref AS ref, t.team AS team, t.id AS id, t.title AS title, t.owners AS owners, t.started AS started, t.started_ms AS started_ms, t.tools AS tools, t.errors AS errors, t.trace_input AS trace_input, t.trace_output AS trace_output, t.trace_calls AS trace_calls, t.models AS models, t.category AS category, t.scores AS scores, t.routine AS routine, t.offline AS offline, t.analyzed AS analyzed
+           t.raw AS raw, t.ref AS ref, t.team AS team, t.id AS id, t.title AS title, t.owners AS owners, t.started AS started, t.started_ms AS started_ms, t.tools AS tools, t.errors AS errors, t.trace_input AS trace_input, t.trace_output AS trace_output, t.trace_calls AS trace_calls, t.models AS models, t.category AS category, t.scores AS scores, t.routine AS routine, t.offline AS offline, t.difficulty AS difficulty, t.analyzed AS analyzed
     FROM billed b RIGHT JOIN traces t ON b.raw=t.raw
     WHERE b.billed=1 OR (t.started >= toDateTime({start:String},'UTC') AND t.started < toDateTime({end:String},'UTC') + INTERVAL 1 DAY)
 ), prices AS (
@@ -35,7 +35,7 @@
            if(billed=1, l_input, trace_input) AS input, if(billed=1, l_output, trace_output) AS output, g.cached AS cached,
            g.failed_cost AS failed_cost, g.cache_candidate AS cache_candidate, g.page_candidate AS page_candidate,
            g.title AS title, g.id AS id, g.started_ms AS started_ms, g.trace_input AS trace_input, g.trace_output AS trace_output, g.tools AS tools, g.errors AS errors,
-           g.scores AS scores, g.routine AS routine, g.offline AS offline, g.analyzed AS analyzed,
+           g.scores AS scores, g.routine AS routine, g.offline AS offline, g.difficulty AS difficulty, g.analyzed AS analyzed,
            multiIf(notEmpty(g.category), g.category, {modeled:UInt8}=1 AND analyzed>0, 'Not classified', 'Awaiting analysis') AS work,
            p.unit AS unit, p.cache_read AS cache_read, p.alt AS alt,
            g.spend>0 AS eligible, eligible AND g.priced=calls AS exact,

@@ -24,60 +24,29 @@ describe("Deployment analysis setup", () => {
   beforeEach(() => testQueryClient.clear());
 
   it.each([{}, { surface: "embedded" }, { surface: "standalone" }] as const)(
-    "uses deployment analysis with host %j and no enrollment options",
+    "keeps tracing setup in Access with host %j",
     async (host) => {
       const user = userEvent.setup();
       const gateway = stubGateway();
       const onConnectProject = vi.fn();
       const list: LensList = { lenses: [], workers, tracing_enabled: true };
-      gateway.get.mockImplementation((path) => {
-        if (path === "/lens") return list;
-        if (path === "/lens/admin/model_group/info") return { data: [model] };
-        if (path === "/lens/admin/signals") return { model: "", threshold: 0.5, signals: [] };
-        if (path === "/lens/admin/signals/alerts")
-          return {
-            revision: 0,
-            enabled: false,
-            connected: false,
-            signal_ids: [],
-            last_delivery: null,
-          };
-        if (path === "/lens/admin/gateway")
-          return {
-            configured: false,
-            connected: false,
-            api_base: null,
-            analysis_models: 0,
-            evaluation_models: 0,
-            error: null,
-            last_refreshed: null,
-          };
-        throw new Error(`Unsupported Lens request: ${path}`);
-      });
       renderWithLens(
         <LensHostProvider host={host}>
           <LensSettings
-            list={list}
+            tracingEnabled={list.tracing_enabled}
+            canManageAccess
+            canDeleteTraces={false}
             onConnectProject={onConnectProject}
-            workerReadyAction={<button>New investigation</button>}
           />
         </LensHostProvider>,
       );
-      expect(await screen.findByRole("heading", { name: "Analysis", exact: true })).toBeVisible();
-      expect(await screen.findByRole("button", { name: "New investigation" })).toBeVisible();
-      expect(screen.getByText("1 analysis model available")).toBeVisible();
-      expect(screen.getByRole("button", { name: "Browse models" })).toBeVisible();
-      expect(screen.queryByRole("list", { name: "Analysis models" })).not.toBeInTheDocument();
-      expect(await screen.findByText("No model gateway configured")).toBeVisible();
-      expect(gateway.get.mock.calls.map(([path]) => path).sort()).toEqual([
-        "/lens",
-        "/lens/admin/gateway",
-        "/lens/admin/model_group/info",
-      ]);
-      expect(gateway.post).not.toHaveBeenCalled();
-      await user.click(screen.getByRole("tab", { name: "Tracing" }));
+      expect(await screen.findByRole("tab", { name: "General", selected: true })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "New investigation" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("tab", { name: "Access" }));
+      expect(await screen.findByText("Tracing enabled")).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Connect agent" }));
       expect(onConnectProject).toHaveBeenCalledOnce();
+      expect(gateway.post).not.toHaveBeenCalled();
     },
   );
 

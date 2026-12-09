@@ -182,6 +182,10 @@ pub struct TraceSpansRow {
     pub source_type: String,
     #[serde(default)]
     pub source_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub config_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub config_version: String,
     #[serde(default)]
     pub source_title: String,
     #[serde(default)]

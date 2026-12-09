@@ -172,6 +172,7 @@ pub(super) struct RawMessage {
     parts: Option<Vec<Part>>,
     tool_calls: Option<Vec<ToolCall>>,
     name: Option<Value>,
+    tool_call_id: Option<Value>,
     pub response_metadata: Option<ResponseMetadata>,
 }
 
@@ -179,6 +180,8 @@ pub(super) struct RawMessage {
 pub(super) struct Message {
     role: String,
     content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_calls: Option<Vec<ToolCall>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -232,6 +235,16 @@ impl RawMessage {
             .clone()
             .unwrap_or_else(|| parts.iter().filter_map(Part::tool_call).collect());
         Message {
+            tool_call_id: fields
+                .tool_call_id
+                .as_ref()
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    let [part] = parts else { return None };
+                    (part.kind.as_deref() == Some("tool_call_response"))
+                        .then_some(part.id.as_ref()?.as_str()?)
+                })
+                .map(str::to_owned),
             name: (role == "tool")
                 .then_some(fields.name.clone())
                 .flatten()
@@ -246,7 +259,7 @@ impl RawMessage {
 impl Part {
     fn text(&self) -> Option<String> {
         match self.kind.as_deref().unwrap_or("text") {
-            "text" => self
+            "text" | "input_text" | "output_text" => self
                 .text
                 .clone()
                 .or_else(|| self.content.as_ref().map(display_value)),
@@ -330,6 +343,7 @@ pub(super) fn flattened(
                 })
                 .collect();
             Message {
+                tool_call_id: None,
                 role: field("role"),
                 content,
                 tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
@@ -448,6 +462,27 @@ pub(super) fn input_preview(input: &str) -> String {
         Some(messages) => preview(&messages),
         None => input.chars().take(PREVIEW_CHARS).collect(),
     }
+}
+
+pub(super) fn gateway_input(raw: &str) -> String {
+    let Some(mut messages) = serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|value| parse(&value))
+    else {
+        return raw.to_owned();
+    };
+    for index in 1..messages.len() {
+        let previous = &messages[index - 1];
+        let content = previous.content.trim();
+        if messages[index].role == "user"
+            && previous.role == "user"
+            && content.starts_with("<environment_context>")
+            && content.ends_with("</environment_context>")
+        {
+            messages[index - 1].role = "system".to_owned();
+        }
+    }
+    encode(&messages)
 }
 
 /// `raw` in the common format when it holds a conversation, else unchanged.

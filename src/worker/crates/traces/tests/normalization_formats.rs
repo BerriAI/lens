@@ -483,6 +483,57 @@ fn genai_message_payloads_preserve_non_conversations(
 }
 
 #[rstest]
+fn gateway_background_title_keeps_its_step_without_becoming_the_trace_preview(span: Span) {
+    let input = r#"[{"role":"user","content":"<session>Read a file</session>"}]"#;
+    let decoded = decode(
+        span,
+        "litellm",
+        &[
+            ("gen_ai.operation.name", "anthropic_messages"),
+            ("lens.capture.source", "gateway"),
+            ("query_source_safe", "generate_session_title"),
+            ("gen_ai.input.messages", input),
+        ],
+        vec![],
+    )
+    .unwrap();
+    assert!(decoded.normalized.input_preview.is_empty());
+    assert!(decoded.normalized.input.contains("Read a file"));
+}
+
+#[rstest]
+fn gateway_preview_uses_the_question_and_preserves_parallel_result_ids(span: Span) {
+    let messages = json!([
+        {"role":"user","parts":[{"type":"input_text","text":"<environment_context>workspace</environment_context>"}]},
+        {"role":"user","parts":[{"type":"input_text","text":"Read both files"}]},
+        {"role":"tool","tool_call_id":"b","parts":[{"type":"text","content":"second file"}]},
+        {"role":"tool","parts":[{"type":"tool_call_response","id":"a","result":"first file"}]},
+    ]);
+    let decoded = decode(
+        span,
+        "litellm",
+        &[
+            ("gen_ai.operation.name", "aresponses"),
+            ("lens.capture.source", "gateway"),
+            ("gen_ai.input.messages", &messages.to_string()),
+        ],
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(decoded.normalized.input_preview, "Read both files");
+    let normalized: Value = serde_json::from_str(&decoded.normalized.input).unwrap();
+    assert_eq!(normalized[0]["role"], "system");
+    assert_eq!(
+        normalized[2],
+        json!({"role":"tool","content":"second file","tool_call_id":"b"})
+    );
+    assert_eq!(
+        normalized[3],
+        json!({"role":"tool","content":"first file","tool_call_id":"a"})
+    );
+}
+
+#[rstest]
 #[case::genai("custom", "gen_ai.input.messages", "chat")]
 #[case::pydantic("pydantic-ai", "pydantic_ai.all_messages", "invoke_agent")]
 fn genai_tool_responses_keep_standard_results_and_legacy_responses(

@@ -8,6 +8,9 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-bottom: 16px;
 }
+.eff-kpis-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .eff-kpis > div {
   padding: 15px 18px;
 }

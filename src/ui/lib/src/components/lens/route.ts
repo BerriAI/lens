@@ -12,6 +12,8 @@ import { useCallback } from "react";
 import { OPEN_TRACE_PARSERS, RUN_FILTER_PARSERS } from "./traces/routing";
 import { TIME_RANGE_PARSERS } from "../shared/timeRange/routing";
 import { isRangeHours } from "../shared/timeRange/timeRange";
+import { agentConfigLabel } from "./agents/agentConfig";
+import views from "./views.json";
 
 export const LENS_TABS = {
   overview: "Overview",
@@ -21,8 +23,9 @@ export const LENS_TABS = {
   signals: "Signals",
   home: "Connect agent",
   agents: "Agents",
+  prompts: agentConfigLabel,
   traces: "Traces",
-  alerts: "Alerts",
+  alerts: "Signals",
   profiles: "Profiles",
   reports: "Reports",
   findings: "Findings",
@@ -35,6 +38,16 @@ export const LENS_TABS = {
 } as const;
 export type LensTab = keyof typeof LENS_TABS;
 const lensTabs = Object.keys(LENS_TABS) as LensTab[];
+const validPlacements = new Set(["developer", "executive", "both", null]);
+
+if (lensTabs.some((tab) => !Object.hasOwn(views, tab) || !validPlacements.has(views[tab])) ||
+    Object.keys(views).some((tab) => !Object.hasOwn(LENS_TABS, tab))) {
+  throw new Error("Lens view placements must match the registered tabs");
+}
+
+export function tabsForView(view: "developer" | "executive"): LensTab[] {
+  return (Object.keys(views) as LensTab[]).filter((tab) => views[tab] === "both" || views[tab] === view);
+}
 
 const RESULT_TABS = ["findings", "checks", "runs", "activity"] as const;
 export type ResultTab = (typeof RESULT_TABS)[number];
@@ -87,8 +100,10 @@ const FINDINGS_VIEW_PARSERS = {
   findings_view: parseAsStringLiteral(["investigations"]),
 };
 const INVESTIGATION_HISTORY_PARSERS = { investigation_history: parseAsString };
+export const SETTINGS_SECTIONS = ["general", "analysis", "signals", "categories", "integrations", "access"] as const;
+export type SettingsSection = typeof SETTINGS_SECTIONS[number];
 const SETTINGS_PARSERS = {
-  settings_section: parseAsStringLiteral(["analysis", "tracing", "integrations"]).withDefault("analysis"),
+  settings_section: parseAsStringLiteral([...SETTINGS_SECTIONS, "tracing"]).withDefault("general"),
   slack_settings: parseAsStringLiteral(["connection", "findings"]),
 };
 
@@ -130,6 +145,18 @@ const CONNECTOR_PARSERS = {
   mcp_cursor: parseAsString,
   mcp_to: parseAsInteger,
 };
+
+const PROMPT_PARSERS = {
+  prompt: parseAsString,
+  prompt_version: parseAsInteger,
+  prompt_view: parseAsStringLiteral(["new", "edit"]),
+  prompt_tab: parseAsStringLiteral(["prompt", "config", "traces", "use"]).withDefault("prompt"),
+};
+
+export function usePromptRoute() {
+  const [state, set] = useQueryStates(PROMPT_PARSERS, { history: "push" });
+  return { ...state, set: (next: Partial<typeof state>) => void set(next) };
+}
 
 const LEGACY_PARSERS = { dataset_tab: parseAsString };
 const GITHUB_PARSERS = {
@@ -183,6 +210,7 @@ const PROFILE_ROUTE_PARSERS = {
 };
 
 const SESSION_PARSERS = {
+  agent_view: parseAsStringLiteral(["config"]),
   ...LENS_PARSERS,
   ...OPEN_TRACE_PARSERS,
   ...RUN_FILTER_PARSERS,
@@ -212,6 +240,7 @@ const nulls = <K extends string>(keys: readonly K[]) =>
 const CLEARED_SESSION = nulls(Object.keys(SESSION_PARSERS).filter((key) => key !== "tab"));
 const CLEARED_RESULTS = nulls(Object.keys(RESULT_PARSERS));
 const CLEARED_AGENT_VIEW = {
+  agent_view: null,
   ...nulls(Object.keys(OPEN_TRACE_PARSERS)),
   ...nulls(Object.keys(RESULT_PARSERS)),
   ...nulls(Object.keys(DATASET_PARSERS)),
@@ -233,6 +262,8 @@ const CLEARED_AGENT_VIEW = {
 } as const;
 
 export interface LensRoute {
+  readonly agentView: "config" | null;
+  setAgentView(view: "config" | null): void;
   readonly tab: LensTab | null;
   readonly defaultTab: LensTab;
   readonly lensId: string | null;
@@ -251,7 +282,7 @@ const preserveInvestigationTab = (tab: LensTab | null, lens: string | null) =>
 /** Lens navigation lives in the URL, sample session included, so any view is a shareable link. */
 export function useLensRoute(): LensRoute {
   const [
-    { tab, lens, demo, setup, issue, report, report_view, dataset, eval: evaluation, eval_run, findings_view },
+    { tab, lens, demo, setup, issue, report, report_view, dataset, eval: evaluation, eval_run, findings_view, agent_view },
     setParams,
   ] = useQueryStates(SESSION_PARSERS, { history: "push" });
   const defaultTab: LensTab = lens
@@ -265,7 +296,11 @@ export function useLensRoute(): LensRoute {
           : report || report_view
             ? "reports"
             : "traces";
-  const setTab = useCallback((next: LensTab) => void setParams({ tab: next, findings_view: null }), [setParams]);
+  const setTab = useCallback((next: LensTab) => void setParams({ tab: next, findings_view: null, agent_view: null }), [setParams]);
+  const setAgentView = useCallback(
+    (view: "config" | null) => void setParams({ ...nulls(Object.keys(OPEN_TRACE_PARSERS)), agent_view: view, tab: view ? "prompts" : "traces" }),
+    [setParams],
+  );
   const openAgent = useCallback(
     (agent: string, page: LensTab = "traces") => void setParams({ ...CLEARED_AGENT_VIEW, agent, tab: page }),
     [setParams],
@@ -286,6 +321,8 @@ export function useLensRoute(): LensRoute {
   );
   const setSetup = useCallback((next: boolean) => void setParams({ setup: next ? "lens" : null }), [setParams]);
   return {
+    agentView: agent_view,
+    setAgentView,
     tab: findings_view === "investigations" && (tab === "findings" || tab === null) ? "investigations" : tab,
     defaultTab,
     lensId: lens,
@@ -307,9 +344,9 @@ export function useAgentSearchRoute(): [string, (search: string) => void] {
 export function useSettingsRoute() {
   const [{ settings_section, slack_settings }, setParams] = useQueryStates(SETTINGS_PARSERS, { history: "push" });
   return {
-    section: settings_section,
+    section: settings_section === "tracing" ? "access" : settings_section,
     slack: slack_settings,
-    select: (section: "analysis" | "tracing" | "integrations") =>
+    select: (section: SettingsSection) =>
       void setParams({ settings_section: section, slack_settings: null }),
     configureSlack: (section: "connection" | "findings" | null) => void setParams({ slack_settings: section }),
   };

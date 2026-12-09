@@ -181,6 +181,8 @@ pub struct TraceSummary {
     pub agent_names: Vec<String>,
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
     pub frameworks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_configs: Vec<TracePromptConfig>,
     pub input_preview: String,
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
@@ -210,6 +212,13 @@ pub struct TraceSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
     pub source: Option<RunSource>,
+}
+
+#[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize)]
+pub struct TracePromptConfig {
+    pub id: String,
+    pub version: u32,
 }
 
 #[macro_rules_attribute::apply(crate::response_type)]

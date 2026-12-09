@@ -48,6 +48,12 @@ describe("runPredicates", () => {
 });
 
 describe("runQuerySql", () => {
+  it("collects config ID/version from the same span and matches both on one tuple", () => {
+    const sql = runQuerySql(query("config_id:del* config_version:2"));
+    expect(sql).toContain("groupUniqArrayIf(tuple(SpanAttributes['lens.config.id'], SpanAttributes['lens.config.version']), SpanAttributes['lens.config.id'] != '') AS configs");
+    expect(sql).toContain("arrayExists(x -> x.2 != '' AND x.1 ILIKE 'del%' AND x.2 ILIKE '2', any(labels.configs))");
+  });
+
   it("groups the rollup by trace, bounds the window the list shows and applies the filters", () => {
     const sql = runQuerySql(query("agent:researcher status:error"), RANGE);
     expect(sql).toBe(

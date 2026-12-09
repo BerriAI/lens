@@ -3,7 +3,7 @@ use litellm_traces_clickhouse::{
     Config, InsertTable, insert_rows,
     query::lens::{
         ExecutionSource, LensAccessParams, LensFindingSource, LensFindingSourceParams, LensSample,
-        LensSampleParams,
+        LensSampleParams, PromptPickup, PromptPickupParams,
     },
 };
 use rstest::{fixture, rstest};
@@ -15,6 +15,55 @@ mod fixtures;
 mod support;
 use fixtures::{DATABASE, SeededDatabase, migrated_database};
 use support::TestResult;
+
+#[rstest]
+#[tokio::test]
+async fn prompt_pickup_accepts_teamless_legacy_spans_but_excludes_other_teams(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+) -> TestResult<()> {
+    let fixture = migrated_database?;
+    let config = Config::new(DATABASE.into(), &fixture.database.url, 7)?;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let offset = i64::try_from(at.as_nanos())? - 1_790_000_000_000_000_000_i64;
+    let id = "agent-config/cGF5bWVudHMtdGVhbQ/Y2FyZC1kZWxpdmVyeQ";
+    let span = |version: &str, team: &str, config_id: &str| {
+        row(
+            version,
+            version,
+            "",
+            offset,
+            json!({}),
+            json!({"lens.config.id": config_id, "lens.config.version": version}),
+            (team, "key"),
+        )
+    };
+    insert_rows(
+        &fixture.database.client,
+        config.storage().writer(),
+        DATABASE,
+        InsertTable::OtelTraces,
+        vec![
+            span("1", "payments-team", id),
+            span("2", "", id),
+            span("3", "other-team", id),
+            span("4", "", "another-config"),
+        ],
+    )
+    .await?;
+    let observed = fetch::<PromptPickup>(
+        &fixture.database.client,
+        config.storage().reader(),
+        &PromptPickupParams {
+            config_id: id.into(),
+            team: "payments-team".into(),
+        },
+    )
+    .await?;
+    let mut versions: Vec<_> = observed.into_iter().map(|row| row.version).collect();
+    versions.sort_unstable();
+    assert_eq!(versions, [1, 2]);
+    Ok(())
+}
 
 fn row(
     trace: &str,
