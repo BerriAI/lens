@@ -40,7 +40,7 @@ export interface paths {
     };
     "/lens/workspace/experience": {
         get: { responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Experience } } } };
-        put: { requestBody: { content: { "application/json": {mode:import("../../components/lens/company/types").Mode;revision:number;backfill?:boolean} } }; responses: { 503: LensReadUnavailable; 204: { content?: never } } };
+        put: { requestBody: { content: { "application/json": {mode:"company";revision:number;backfill?:boolean} } }; responses: { 503: LensReadUnavailable; 204: { content?: never } } };
     };
     "/lens/company/config": {
         get: { responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Configuration } } } };

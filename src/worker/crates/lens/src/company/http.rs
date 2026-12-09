@@ -261,7 +261,7 @@ async fn select(
     Json(input): Json<Selection>,
 ) -> Result<StatusCode, Failure> {
     if identity(&app, &headers, Method::PUT).await?.user_role != Role::ProxyAdmin
-        || input.mode == Mode::Unconfigured
+        || input.mode != Mode::Company
     {
         return Err(forbidden());
     }
@@ -270,7 +270,7 @@ async fn select(
         return Err(conflict());
     }
     let old: Policy = serde_json::from_value(previous.value.clone()).map_err(crate::Error::from)?;
-    let updated = super::switched(&old, input.mode, input.backfill);
+    let updated = super::switched(&old, Mode::Company, input.backfill);
     app.auth
         .sessions
         .0
@@ -849,51 +849,12 @@ pub(crate) async fn analysis_policy(
         || data_path == "/v1/traces/query"
         || data_path == "/mcp"
         || data_path.starts_with("/mcp/");
-    let analysis_write = !request.method().is_safe()
-        && !matches!(
-            data_path,
-            "/admin/signals/tune/question" | "/admin/signals/tune/score"
-        )
-        && ((path.starts_with("/lens/admin/")
-            && ![
-                "gateway",
-                "tracing",
-                "feedback",
-                "traces/",
-                "ingestion",
-                "mcp",
-            ]
-            .iter()
-            .any(|prefix| {
-                data_path
-                    .strip_prefix("/admin/")
-                    .is_some_and(|name| name.starts_with(prefix))
-            }))
-            || data_path.starts_with("/profiles/")
-            || data_path.starts_with("/evals")
-            || data_path.starts_with("/optimizations/")
-            || data_path.starts_with("/agent-endpoints"));
-    if trace_read || analysis_write {
+    if trace_read {
         let policy = match super::policy(&auth.sessions.0).await {
             Ok(policy) => policy,
             Err(error) => return Failure::from(error).into_response(),
         };
-        if analysis_write && !policy.mode.developer() {
-            if let Err(error) =
-                lens_server::auth::identity(&auth, request.headers(), request.method()).await
-            {
-                return lens_server::SessionError::from(error).into_response();
-            }
-            return (
-                StatusCode::CONFLICT,
-                Json(json!({"detail":"Enable developer analysis in workspace Settings."})),
-            )
-                .into_response();
-        }
-        if trace_read
-            && policy.mode == Mode::Company
-            && !request.headers().contains_key("x-lens-company-scope")
-        {
+        if policy.mode == Mode::Company && !request.headers().contains_key("x-lens-company-scope") {
             request.headers_mut().insert(
                 "x-lens-company-scope",
                 axum::http::HeaderValue::from_static("workspace"),

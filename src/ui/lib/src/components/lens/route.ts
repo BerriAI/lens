@@ -88,8 +88,10 @@ const FINDINGS_VIEW_PARSERS = {
   findings_view: parseAsStringLiteral(["investigations"]),
 };
 const INVESTIGATION_HISTORY_PARSERS = { investigation_history: parseAsString };
+export const SETTINGS_SECTIONS = ["general", "analysis", "signals", "categories", "integrations", "access"] as const;
+export type SettingsSection = typeof SETTINGS_SECTIONS[number];
 const SETTINGS_PARSERS = {
-  settings_section: parseAsStringLiteral(["analysis", "tracing", "integrations"]).withDefault("analysis"),
+  settings_section: parseAsStringLiteral([...SETTINGS_SECTIONS, "tracing"]).withDefault("general"),
   slack_settings: parseAsStringLiteral(["connection", "findings"]),
 };
 
@@ -320,9 +322,9 @@ export function useAgentSearchRoute(): [string, (search: string) => void] {
 export function useSettingsRoute() {
   const [{ settings_section, slack_settings }, setParams] = useQueryStates(SETTINGS_PARSERS, { history: "push" });
   return {
-    section: settings_section,
+    section: settings_section === "tracing" ? "access" : settings_section,
     slack: slack_settings,
-    select: (section: "analysis" | "tracing" | "integrations") =>
+    select: (section: SettingsSection) =>
       void setParams({ settings_section: section, slack_settings: null }),
     configureSlack: (section: "connection" | "findings" | null) => void setParams({ slack_settings: section }),
   };

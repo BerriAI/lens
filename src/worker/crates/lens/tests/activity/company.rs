@@ -105,6 +105,45 @@ async fn populated_gateway_opens_first_use_before_an_experience_is_chosen(
 }
 
 #[rstest]
+#[case::developer("developer", 0)]
+#[case::both("both", 1234)]
+#[tokio::test]
+async fn startup_migrates_legacy_modes_to_executive_analysis(
+    #[future(awt)] database: Database,
+    #[case] mode: &str,
+    #[case] company_since_ms: i64,
+) {
+    use litellm_storage_clickhouse::state::Change;
+    use litellm_storage_clickhouse::workspace::POLICY;
+
+    database
+        .sessions
+        .commit(vec![Change {
+            previous: database.sessions.read(POLICY).await.unwrap(),
+            value: json!({"mode":mode,"company_since_ms":company_since_ms}),
+        }])
+        .await
+        .unwrap();
+    company::initialize(&database.sessions).await.unwrap();
+    let migrated = company::policy(&database.sessions).await.unwrap();
+    assert!(!company::developer(&database.sessions).await);
+    assert!(migrated.mode.company());
+    if mode == "both" {
+        assert_eq!(migrated.company_since_ms, company_since_ms);
+    } else {
+        assert!(migrated.company_since_ms > 0);
+    }
+    company::initialize(&database.sessions).await.unwrap();
+    assert_eq!(
+        company::policy(&database.sessions)
+            .await
+            .unwrap()
+            .company_since_ms,
+        migrated.company_since_ms
+    );
+}
+
+#[rstest]
 #[tokio::test]
 async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] database: Database) {
     company::initialize(&database.sessions).await.unwrap();
