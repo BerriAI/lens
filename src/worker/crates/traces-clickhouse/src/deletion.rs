@@ -31,28 +31,34 @@ pub enum Progress {
     ClearedAt(i64),
 }
 
-const TRACE_TABLES: &[&str] = &[
-    "otel_traces",
-    "agent_traces_by_key",
-    "lens_trace_summaries",
-    "lens_feedback",
-    "lens_task_profiles",
-    "lens_task_profile_assignments",
-    "lens_task_profile_assignments_monthly",
-    "lens_company_work",
+const TRACE_TABLES: &[(&str, &str)] = &[
+    ("otel_traces", "Deleting trace spans"),
+    ("agent_traces_by_key", "Deleting trace index"),
+    ("lens_trace_summaries", "Deleting trace summaries"),
+    ("lens_feedback", "Deleting feedback"),
+    ("lens_task_profiles", "Deleting task profiles"),
+    (
+        "lens_task_profile_assignments",
+        "Deleting task profile assignments",
+    ),
+    (
+        "lens_task_profile_assignments_monthly",
+        "Deleting monthly task profile assignments",
+    ),
+    ("lens_company_work", "Deleting company work"),
 ];
 
-const ACTIVITY_TABLES: &[&str] = &[
-    "spend_logs",
-    "lens_call_costs",
-    "otel_logs",
-    "lens_task_clusters",
-    "lens_company_usage_rows",
-    "lens_company_usage_stage",
-    "lens_company_usage",
+const ACTIVITY_TABLES: &[(&str, &str)] = &[
+    ("spend_logs", "Deleting usage records"),
+    ("lens_call_costs", "Deleting call costs"),
+    ("otel_logs", "Deleting logs"),
+    ("lens_task_clusters", "Deleting task clusters"),
+    ("lens_company_usage_rows", "Deleting usage rows"),
+    ("lens_company_usage_stage", "Deleting usage staging"),
+    ("lens_company_usage", "Deleting usage rollups"),
 ];
 
-fn tables(preview: &Preview) -> impl Iterator<Item = &'static str> {
+fn table_entries(preview: &Preview) -> impl Iterator<Item = (&'static str, &'static str)> {
     TRACE_TABLES
         .iter()
         .chain(if preview.activity.is_some() {
@@ -61,6 +67,28 @@ fn tables(preview: &Preview) -> impl Iterator<Item = &'static str> {
             &[]
         })
         .copied()
+}
+
+fn tables(preview: &Preview) -> impl Iterator<Item = &'static str> {
+    table_entries(preview).map(|(table, _)| table)
+}
+
+pub fn table_count(preview: &Preview) -> usize {
+    table_entries(preview).count()
+}
+
+pub fn total_steps(preview: &Preview) -> usize {
+    table_count(preview) + 2
+}
+
+pub fn step_label(preview: &Preview, step: usize) -> &'static str {
+    if step == 0 {
+        return "Preparing deletion";
+    }
+    table_entries(preview)
+        .nth(step - 1)
+        .map(|(_, label)| label)
+        .unwrap_or("Verifying deletion")
 }
 
 fn target_predicate(table: &str) -> &'static str {

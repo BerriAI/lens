@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../../../ui/dialog";
+import { deletionProgress } from "./deleteTracesProgress";
 
 type Preview = components["schemas"]["TraceDeletionPreview"];
 type Job = components["schemas"]["TraceDeletionJob"];
@@ -104,6 +105,7 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     });
   }, [completed, cache]);
   const deleting = submit.isPending || job.data?.status === "running";
+  const progress = deleting ? deletionProgress(job.data) : null;
   const failed = job.data?.status === "failed" ? job.data : undefined;
   const finished = !!completed && !!watch;
   const choosing =
@@ -143,12 +145,48 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
             </DialogDescription>
           </DialogHeader>
           {deleting && (
-            <p role="status" className="flex items-center gap-2">
-              <LoaderCircle aria-hidden className="size-4 animate-spin" />
-              {job.data?.activity || preview?.activity
-                ? "Deleting Lens activity…"
-                : "Deleting traces…"}
-            </p>
+            <div className="grid gap-2">
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <p role="status" className="flex items-center gap-2 font-medium">
+                  <LoaderCircle
+                    aria-hidden
+                    className="size-4 shrink-0 animate-spin"
+                  />
+                  {job.data?.activity || preview?.activity
+                    ? "Deleting Lens activity…"
+                    : "Deleting traces…"}
+                </p>
+                {progress && (
+                  <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                    {progress.percent}%
+                  </span>
+                )}
+              </div>
+              {progress && (
+                <>
+                  <div
+                    role="progressbar"
+                    aria-label="Deletion progress"
+                    aria-valuemin={0}
+                    aria-valuemax={progress.totalSteps}
+                    aria-valuenow={progress.completedSteps}
+                    className="h-1.5 overflow-hidden rounded-full bg-muted"
+                  >
+                    <div
+                      className="h-full rounded-full bg-primary transition-all duration-300"
+                      style={{ width: `${progress.percent}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      {progress.stepLabel} ({progress.currentStep} /{" "}
+                      {progress.totalSteps})
+                    </span>
+                    <span className="tabular-nums">{progress.etaText}</span>
+                  </div>
+                </>
+              )}
+            </div>
           )}
           {failed && !deleting && (
             <p role="alert">

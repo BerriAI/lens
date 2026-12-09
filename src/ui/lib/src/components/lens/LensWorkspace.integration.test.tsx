@@ -2143,10 +2143,28 @@ it.each(["developer", "company"])("only offers trace deletion in Settings in the
       selections.push(body);
       return Response.json(preview);
     }
-    if (method === "GET" && path === base + "/preview-one") return Response.json({ ...preview, status: done ? "completed" : "running" });
+    if (method === "GET" && path === base + "/preview-one")
+      return Response.json({
+        ...preview,
+        status: done ? "completed" : "running",
+        step: done ? (activity ? 16 : 9) : 3,
+        total_steps: activity ? 17 : 10,
+        step_label: done ? "Completed" : "Deleting trace summaries",
+        eta_ms: done ? undefined : 45_000,
+      });
     if (method === "POST" && path === base + "/preview-one") {
       confirmations.push(path);
-      return Response.json({ ...preview, status: "running" }, { status: 202 });
+      return Response.json(
+        {
+          ...preview,
+          status: "running",
+          step: 3,
+          total_steps: activity ? 17 : 10,
+          step_label: "Deleting trace summaries",
+          eta_ms: 45_000,
+        },
+        { status: 202 },
+      );
     }
     if (path === "/lens") return Response.json({ lenses: [], workers: [], tracing_enabled: true });
     if (path === "/v1/traces/agents") return Response.json({ agents: [] });
@@ -2171,6 +2189,9 @@ it.each(["developer", "company"])("only offers trace deletion in Settings in the
   expect(confirmations).toEqual([]);
   await user.click(confirm);
   expect(await dialog.findByText(activity ? "Deleting Lens activity…" : "Deleting traces…")).toBeVisible();
+  expect(dialog.getByRole("progressbar", { name: "Deletion progress" })).toHaveAttribute("aria-valuenow", "3");
+  expect(dialog.getByText(activity ? "Deleting trace summaries (4 / 17)" : "Deleting trace summaries (4 / 10)")).toBeVisible();
+  expect(dialog.getByText("~45s remaining")).toBeVisible();
   await user.keyboard("{Escape}");
   expect(dialog.queryByRole("button", { name: "Cancel" })).toBeNull();
   done = true;
