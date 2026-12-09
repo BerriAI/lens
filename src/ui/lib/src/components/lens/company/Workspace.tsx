@@ -374,7 +374,6 @@ export function CompanyWorkspace({
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <header className="lens-workspace-header lens-mobile-navigation">
                 <div className="flex min-w-0 items-center gap-3">
-                  <ViewSwitch />
                   <h1 className="truncate text-base font-semibold">{LENS_TABS[active]}</h1>
                 </div>
                 <div className="lens-company-controls">
@@ -383,6 +382,7 @@ export function CompanyWorkspace({
                     <DateRange period={period} today={today} apply={choosePeriod} />
                   )}
                   {toggle}
+                  <ViewSwitch />
                 </div>
               </header>
               <div className="lens-page-toolbar"><div ref={setPageActions} className="ml-auto" /></div>

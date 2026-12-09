@@ -181,17 +181,13 @@ function DeveloperContent({
   const startSetup = () => {
     setSetup(true);
   };
-  const exitSetup = (to: LensTab) => {
+  const exitSetup = () => {
     leaveSetup();
-    setTab(to);
+    setTab("traces");
   };
   const showSettings = () => {
     leaveSetup();
     setTab("settings");
-  };
-  const showFindings = () => {
-    leaveSetup();
-    setTab("traces");
   };
   const showSentTrace = (trace: TraceSummary) => {
     leaveSetup();
@@ -209,7 +205,7 @@ function DeveloperContent({
     canInvestigate: isAdmin,
     canMintTracingKey: isAdmin,
     connect: showSettings,
-    create: showFindings,
+    create: exitSetup,
     openTrace: showSentTrace,
   };
   const navigate = (tab: LensTab) => {
@@ -262,13 +258,13 @@ function DeveloperContent({
                 )}
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <ViewSwitch />
                   <h1 className="truncate text-base font-semibold">{LENS_TABS[activeTab]}</h1>
                   <LensPageHelp page={activeTab} />
                 </div>
                 <div className="lens-workspace-actions lens-company-controls">
                   {host.gatewayFrameNavigation && <AgentScopePicker agents={agents} />}
                   <DemoToggle demo={demo} onChange={toggleDemo} />
+                  <ViewSwitch />
                 </div>
               </header>
               <div className="lens-page-toolbar" data-scoped={agentScoped || undefined}>

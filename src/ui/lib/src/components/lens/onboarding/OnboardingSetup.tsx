@@ -14,9 +14,10 @@ export type OnboardingSetupProps = Omit<ComponentProps<"section">, "children"> &
   state: LensReadiness;
   action?: ReactNode;
   includeTracing?: boolean;
+  tracingOnly?: boolean;
 };
 
-export function OnboardingSetup({ state, action, includeTracing = true, className, ...props }: OnboardingSetupProps) {
+export function OnboardingSetup({ state, action, includeTracing = true, tracingOnly = false, className, ...props }: OnboardingSetupProps) {
   const { readOnly, canInvestigate } = useOnboarding();
   const titleId = useId();
   const connection = useLensService(useLensAccessToken());
@@ -39,7 +40,7 @@ export function OnboardingSetup({ state, action, includeTracing = true, classNam
         {action}
       </div>
       <SetupAgentPrompt connection={connection.data} />
-      <OnboardingSteps state={state} includeTracing={includeTracing} />
+      <OnboardingSteps state={state} includeTracing={includeTracing} tracingOnly={tracingOnly} />
       {state.error && connection.data?.configured !== false && (
         <div role="alert" className="mt-4 flex flex-wrap items-center gap-3 text-sm text-destructive">
           <p>Could not check setup. {state.error}</p>
@@ -48,7 +49,7 @@ export function OnboardingSetup({ state, action, includeTracing = true, classNam
           </Button>
         </div>
       )}
-      {(readOnly || !canInvestigate) && (
+      {!tracingOnly && (readOnly || !canInvestigate) && (
         <p className="mt-4 text-sm text-muted-foreground">
           An administrator can configure automatic analysis.
         </p>
