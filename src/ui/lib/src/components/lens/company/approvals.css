@@ -44,7 +44,7 @@
 
 .sm-search-wrap {
   position: relative;
-  width: 224px;
+  width: 248px;
 }
 
 .sm-search-icon {
@@ -155,9 +155,60 @@
   overflow-x: auto;
 }
 
+.sm-role-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+
+.sm-select {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.sm-select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.sm-empty {
+  padding: 40px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.sm-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.sm-empty-sub {
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.sm-pill.is-denied {
+  color: var(--lens-rose);
+  border-color: color-mix(in srgb, var(--lens-rose) 35%, var(--border));
+  background: color-mix(in srgb, var(--lens-rose) 10%, var(--background));
+}
+
 .sm-table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
 }
 
 .sm-table th {
@@ -470,7 +521,7 @@
 
 .sm-chart-box {
   margin-top: 16px;
-  height: 224px;
+  height: 268px;
   width: 100%;
 }
 

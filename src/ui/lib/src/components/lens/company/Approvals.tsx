@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -323,27 +323,53 @@ function SignalBars({ score }: { score: number }) {
 }
 
 export function Approvals({
-  initialSelectedId,
+  selectedId,
+  onSelectId,
+  onPendingCountChange,
   onInspectTraces,
-  onOpenAutorouter,
 }: {
-  initialSelectedId?: string | null;
-  onInspectTraces?: () => void;
-  onOpenAutorouter?: () => void;
+  selectedId?: string | null;
+  onSelectId?: (id: string | null) => void;
+  onPendingCountChange?: (count: number) => void;
+  onInspectTraces?: (req: ApprovalRequest) => void;
 }) {
   const [filter, setFilter] = useState<FilterMode>("all");
+  const [teamFilter, setTeamFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
-  const [openId, setOpenId] = useState<string | null>(
-    initialSelectedId && APPROVAL_REQUESTS.some((r) => r.id === initialSelectedId)
-      ? initialSelectedId
-      : null,
-  );
+  const [localOpenId, setLocalOpenId] = useState<string | null>(null);
   const [decisions, setDecisions] = useState<Record<string, DecisionState>>({});
   const [toast, setToast] = useState<string | null>(null);
 
+  const openId = selectedId !== undefined
+    ? (selectedId && APPROVAL_REQUESTS.some((r) => r.id === selectedId) ? selectedId : null)
+    : localOpenId;
+
+  function setOpenId(next: string | null) {
+    setToast(null);
+    if (onSelectId) {
+      onSelectId(next);
+    } else {
+      setLocalOpenId(next);
+    }
+  }
+
+  const pendingTotal = useMemo(
+    () => APPROVAL_REQUESTS.filter((r) => (decisions[r.id] ?? "pending") === "pending").length,
+    [decisions],
+  );
+
+  useEffect(() => {
+    onPendingCountChange?.(pendingTotal);
+  }, [onPendingCountChange, pendingTotal]);
+
+  const scopedRequests = useMemo(
+    () => APPROVAL_REQUESTS.filter((r) => teamFilter === "all" || r.team === teamFilter),
+    [teamFilter],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return APPROVAL_REQUESTS.filter((r) => {
+    return scopedRequests.filter((r) => {
       if (filter !== "all" && r.recommendation !== filter) return false;
       if (!q) return true;
       return (
@@ -352,7 +378,7 @@ export function Approvals({
         r.manager.toLowerCase().includes(q)
       );
     });
-  }, [filter, query]);
+  }, [filter, scopedRequests, query]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, { team: string; manager: string; items: ApprovalRequest[] }>();
@@ -372,12 +398,28 @@ export function Approvals({
     [openId],
   );
 
-  const optimizeCount = APPROVAL_REQUESTS.filter((r) => r.recommendation === "optimize").length;
-  const approveCount = APPROVAL_REQUESTS.filter((r) => r.recommendation === "approve").length;
+  const optimizeCount = scopedRequests.filter((r) => r.recommendation === "optimize").length;
+  const approveCount = scopedRequests.filter((r) => r.recommendation === "approve").length;
 
   function recordDecision(req: ApprovalRequest, next: DecisionState, message: string) {
     setDecisions((prev) => ({ ...prev, [req.id]: next }));
     setToast(message);
+  }
+
+  function undoDecision(req: ApprovalRequest) {
+    setDecisions((prev) => {
+      const copy = { ...prev };
+      delete copy[req.id];
+      return copy;
+    });
+    setToast(`Reopened approval request for ${req.name}.`);
+  }
+
+  function decisionLabel(req: ApprovalRequest, state: DecisionState): string {
+    if (state === "approved") return `Approved $${req.requestedCap}`;
+    if (state === "autorouter") return "Autorouter assigned";
+    if (state === "denied") return "Denied";
+    return req.recommendation === "approve" ? "Approve increase" : "Optimize first";
   }
 
   function handlePrimaryAction(req: ApprovalRequest) {
@@ -387,7 +429,6 @@ export function Approvals({
         "autorouter",
         `Assigned Autorouter policy to ${req.name} (routine tasks routed to Sonnet).`,
       );
-      onOpenAutorouter?.();
       return;
     }
     recordDecision(req, "approved", `Approved $${req.requestedCap}/mo budget cap for ${req.name}.`);
@@ -482,54 +523,78 @@ export function Approvals({
               </div>
 
               <div className="sm-report-actions">
-                {selected.recommendation === "optimize" ? (
-                  <button
-                    type="button"
-                    className="sm-btn"
-                    disabled={decision === "approved"}
-                    onClick={() =>
-                      recordDecision(
-                        selected,
-                        "approved",
-                        `Approved $${selected.requestedCap}/mo budget cap for ${selected.name}.`,
-                      )
-                    }
-                  >
-                    Approve ${selected.requestedCap} instead
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="sm-btn"
-                    disabled={decision === "autorouter"}
-                    onClick={() => {
-                      recordDecision(
-                        selected,
-                        "autorouter",
-                        `Assigned Autorouter policy to ${selected.name}.`,
-                      );
-                      onOpenAutorouter?.();
-                    }}
-                  >
-                    Assign Autorouter
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  className="sm-btn sm-btn-primary"
-                  disabled={decision === "approved" || decision === "autorouter"}
-                  onClick={() => handlePrimaryAction(selected)}
-                >
-                  {decision === "approved" || decision === "autorouter" ? (
-                    <>
+                {decision !== "pending" ? (
+                  <>
+                    <span
+                      className={`sm-pill ${
+                        decision === "denied" ? "is-denied" : "is-done"
+                      }`}
+                    >
                       <Check className="size-3.5" aria-hidden="true" />
-                      Applied
-                    </>
-                  ) : (
-                    selected.nextStepPrimary
-                  )}
-                </button>
+                      {decisionLabel(selected, decision)}
+                    </span>
+                    <button
+                      type="button"
+                      className="sm-btn"
+                      onClick={() => undoDecision(selected)}
+                    >
+                      Undo
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="sm-btn"
+                      onClick={() =>
+                        recordDecision(
+                          selected,
+                          "denied",
+                          `Denied budget increase request for ${selected.name}.`,
+                        )
+                      }
+                    >
+                      Deny
+                    </button>
+                    {selected.recommendation === "optimize" ? (
+                      <button
+                        type="button"
+                        className="sm-btn"
+                        onClick={() =>
+                          recordDecision(
+                            selected,
+                            "approved",
+                            `Approved $${selected.requestedCap}/mo budget cap for ${selected.name}.`,
+                          )
+                        }
+                      >
+                        Approve ${selected.requestedCap} instead
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="sm-btn"
+                        onClick={() =>
+                          recordDecision(
+                            selected,
+                            "autorouter",
+                            `Assigned Autorouter policy to ${selected.name}.`,
+                          )
+                        }
+                      >
+                        Assign Autorouter
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      className="sm-btn sm-btn-primary"
+                      onClick={() => handlePrimaryAction(selected)}
+                    >
+                      {selected.nextStepPrimary}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -628,6 +693,7 @@ export function Approvals({
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v) => `$${v}`}
+                    ticks={[0, 30, 60, 90, 120]}
                     domain={[0, 130]}
                   />
                   <Tooltip
@@ -645,7 +711,7 @@ export function Approvals({
                     strokeDasharray="4 4"
                     label={{
                       value: `Org median $${selected.orgMedianPerPr.toFixed(2)}`,
-                      position: "insideTopLeft",
+                      position: "top",
                       fill: "var(--lens-brand)",
                       fontSize: 11,
                     }}
@@ -657,7 +723,7 @@ export function Approvals({
                         ? selected.recommendation === "optimize"
                           ? "var(--lens-rose)"
                           : "var(--lens-brand)"
-                        : "var(--border)";
+                        : "color-mix(in srgb, var(--muted-foreground) 34%, transparent)";
                       return <Cell key={entry.id} fill={fill} />;
                     })}
                   </Bar>
@@ -742,7 +808,7 @@ export function Approvals({
             <div className="sm-card-head">
               <h2 className="sm-card-title">Highest-spend session</h2>
               {onInspectTraces && (
-                <button type="button" className="sm-btn" onClick={onInspectTraces}>
+                <button type="button" className="sm-btn" onClick={() => onInspectTraces(selected)}>
                   Inspect trace
                   <ArrowUpRight className="size-3.5" aria-hidden="true" />
                 </button>
@@ -793,32 +859,52 @@ export function Approvals({
       )}
 
       <div className="sm-queue-bar">
-        <div className="sm-queue-stats">
-          <span>
-            <span className="sm-stat-strong">{APPROVAL_REQUESTS.length}</span> pending requests
-          </span>
-          <span>
-            <span className="sm-stat-strong">{approveCount}</span> recommended to approve
-          </span>
-          <span>
-            <span className="sm-stat-strong">{optimizeCount}</span> recommended to optimize first
-          </span>
+        <div className="sm-role-bar">
+          <span className="sm-pill is-brand">Org Admin</span>
+          <span>Signed in as Paul Chen</span>
+          <select
+            className="sm-select"
+            aria-label="Filter by org team or key"
+            value={teamFilter}
+            onChange={(e) => setTeamFilter(e.target.value)}
+          >
+            <option value="all">All org teams &amp; keys</option>
+            <option value="Checkout & Payments">Team: Checkout &amp; Payments</option>
+            <option value="Core Platform">Team: Core Platform</option>
+          </select>
         </div>
 
         <div className="sm-queue-controls">
           <div className="sm-search-wrap">
             <Search className="sm-search-icon size-3.5" aria-hidden="true" />
             <input
+              id="approvals-search"
+              name="approvals-search"
               type="search"
               className="sm-search"
-              placeholder="Search teammate, team, manager"
+              placeholder="Search teammate or manager"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search approval requests"
             />
           </div>
 
-          <div className="sm-seg" role="tablist" aria-label="Filter approval requests">
+          <div
+            className="sm-seg"
+            role="tablist"
+            aria-label="Filter approval requests"
+            onKeyDown={(e) => {
+              const order: FilterMode[] = ["all", "optimize", "approve"];
+              const idx = order.indexOf(filter);
+              if (e.key === "ArrowRight") {
+                e.preventDefault();
+                setFilter(order[(idx + 1) % order.length]);
+              } else if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                setFilter(order[(idx - 1 + order.length) % order.length]);
+              }
+            }}
+          >
             <button
               type="button"
               role="tab"
@@ -826,7 +912,7 @@ export function Approvals({
               className={`sm-seg-btn ${filter === "all" ? "is-active" : ""}`}
               onClick={() => setFilter("all")}
             >
-              All ({APPROVAL_REQUESTS.length})
+              All ({scopedRequests.length})
             </button>
             <button
               type="button"
@@ -851,19 +937,52 @@ export function Approvals({
       </div>
 
       <div className="sm-groups">
-        {grouped.map((group) => (
-          <section key={group.team} className="sm-surface" aria-label={`${group.team} requests`}>
-            <div className="sm-group-head">
-              <div className="sm-group-title">
-                <Users className="size-4 text-muted-foreground" aria-hidden="true" />
-                <span>{group.team}</span>
-                <span className="sm-pill">{group.items.length} pending</span>
-              </div>
-              <span className="sm-group-meta">Manager: {group.manager}</span>
+        {grouped.length === 0 ? (
+          <section className="sm-surface sm-empty" aria-label="No matching approval requests">
+            <div className="sm-empty-title">No matching approval requests</div>
+            <div className="sm-empty-sub">
+              Try clearing your search query or switching the team or recommendation filter.
             </div>
+            <button
+              type="button"
+              className="sm-btn"
+              onClick={() => {
+                setQuery("");
+                setFilter("all");
+                setTeamFilter("all");
+              }}
+            >
+              Clear filters
+            </button>
+          </section>
+        ) : (
+          grouped.map((group) => {
+            const pendingInGroup = group.items.filter(
+              (item) => (decisions[item.id] ?? "pending") === "pending",
+            ).length;
+            return (
+              <section key={group.team} className="sm-surface" aria-label={`${group.team} requests`}>
+                <div className="sm-group-head">
+                  <div className="sm-group-title">
+                    <Users className="size-4 text-muted-foreground" aria-hidden="true" />
+                    <span>{group.team}</span>
+                    <span className="sm-pill">
+                      {pendingInGroup > 0 ? `${pendingInGroup} pending` : "All resolved"}
+                    </span>
+                  </div>
+                  <span className="sm-group-meta">Manager: {group.manager}</span>
+                </div>
 
             <div className="sm-table-wrap">
               <table className="sm-table">
+                <colgroup>
+                  <col style={{ width: "28%" }} />
+                  <col style={{ width: "17%" }} />
+                  <col style={{ width: "13%" }} />
+                  <col style={{ width: "13%" }} />
+                  <col style={{ width: "15%" }} />
+                  <col style={{ width: "14%" }} />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>Teammate</th>
@@ -914,18 +1033,16 @@ export function Approvals({
                         <td>
                           <span
                             className={`sm-pill ${
-                              state !== "pending"
-                                ? "is-done"
-                                : req.recommendation === "approve"
-                                  ? "is-approve"
-                                  : "is-optimize"
+                              state === "denied"
+                                ? "is-denied"
+                                : state !== "pending"
+                                  ? "is-done"
+                                  : req.recommendation === "approve"
+                                    ? "is-approve"
+                                    : "is-optimize"
                             }`}
                           >
-                            {state !== "pending"
-                              ? "Resolved"
-                              : req.recommendation === "approve"
-                                ? "Approve increase"
-                                : "Optimize first"}
+                            {decisionLabel(req, state)}
                           </span>
                         </td>
                         <td style={{ textAlign: "right" }}>
@@ -948,7 +1065,9 @@ export function Approvals({
               </table>
             </div>
           </section>
-        ))}
+            );
+          })
+        )}
       </div>
     </div>
   );
