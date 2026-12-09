@@ -1927,6 +1927,28 @@ it.each([
   expect(lookups).toEqual([gateway + ":", gateway + ":analyst"]);
 });
 
+it("names a selected team from the directory instead of its id", async () => {
+  setupIntersectionMocking(vi.fn);
+  network.mockImplementation(async (input, init) => {
+    const { path, query } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/models") return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
+      ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+    } });
+    if (path === "/lens/company/dashboard") return Response.json({ exact: { ready: false }, totals: null });
+    if (path === "/lens/admin/company/directory") return Response.json(query.get("search") === "team-7f3a"
+      ? [{ value: "team:team-7f3a", label: "Platform", caption: "Research Org" }]
+      : []);
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?company_scope=team%3Ateam-7f3a",
+  });
+  expect(await screen.findByRole("button", { name: "Filter users: Platform" })).toBeVisible();
+});
+
 it("can select a team from the loaded Overview when the directory is unavailable", async () => {
   setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();

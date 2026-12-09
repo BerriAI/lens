@@ -58,8 +58,8 @@ export function UserPicker({
       return rows;
     }) : skipToken,
   });
-  const selectedId = value.replace(/^user:/, "");
-  const selected = useQuery({ ...directory(selectedId, true), enabled: !!lookup && !fixed && value.startsWith("user:") });
+  const directoryScope = /^(user|team):/.test(value);
+  const selected = useQuery({ ...directory(value.replace(/^(user|team):/, ""), true), enabled: !!lookup && !fixed && directoryScope });
   const found = useQuery({ ...directory(search), enabled: searchable && !fixed });
   const current = selected.data?.find((o) => o.value === value) ?? options.find((o) => o.value === value);
   const labelText = current?.label ?? value.replace(/^(team|user|agent):/, "");
@@ -84,7 +84,7 @@ export function UserPicker({
       aria-current={o.value === value || undefined}
       className="org-option w-full text-left"
       onClick={() => {
-        if (lookup && o.value.startsWith("user:") && found.data?.includes(o)) {
+        if (lookup && /^(user|team):/.test(o.value) && found.data?.includes(o)) {
           cache.setQueryData(directory(o.value.slice(5), true).queryKey, [o]);
         }
         change(o.value);
