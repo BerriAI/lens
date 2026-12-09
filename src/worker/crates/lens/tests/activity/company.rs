@@ -689,21 +689,28 @@ async fn company_ranks_each_recorded_model_configuration_separately(
 
 #[rstest]
 #[case::gateway_and_traces("", json!([
-    {"value":"team:engineering","label":"engineering","caption":""},
-    {"value":"team:finance","label":"finance","caption":""},
-    {"value":"user:analyst","label":"analyst@example.com","caption":"finance"},
-    {"value":"user:owner","label":"owner@example.com","caption":"engineering"}
+    {"value":"team:finance","label":"Finance Ops","caption":"Research Org"},
+    {"value":"team:engineering","label":"Platform","caption":""},
+    {"value":"user:analyst","label":"analyst@example.com","caption":"Finance Ops"},
+    {"value":"user:owner","label":"owner@example.com","caption":"Platform"}
 ]))]
 #[case::traces_only("&gateway=false", json!([
-    {"value":"team:engineering","label":"engineering","caption":""},
-    {"value":"user:owner","label":"owner@example.com","caption":"engineering"}
+    {"value":"team:engineering","label":"Platform","caption":""},
+    {"value":"user:owner","label":"owner@example.com","caption":"Platform"}
 ]))]
-#[case::search_by_team("&search=FINAN", json!([
-    {"value":"team:finance","label":"finance","caption":""},
-    {"value":"user:analyst","label":"analyst@example.com","caption":"finance"}
+#[case::search_by_team_id("&search=FINAN", json!([
+    {"value":"team:finance","label":"Finance Ops","caption":"Research Org"},
+    {"value":"user:analyst","label":"analyst@example.com","caption":"Finance Ops"}
+]))]
+#[case::search_by_team_name("&search=platf", json!([
+    {"value":"team:engineering","label":"Platform","caption":""},
+    {"value":"user:owner","label":"owner@example.com","caption":"Platform"}
+]))]
+#[case::search_by_org_name("&search=research", json!([
+    {"value":"team:finance","label":"Finance Ops","caption":"Research Org"}
 ]))]
 #[case::search_by_email("&search=owner%40example", json!([
-    {"value":"user:owner","label":"owner@example.com","caption":"engineering"}
+    {"value":"user:owner","label":"owner@example.com","caption":"Platform"}
 ]))]
 #[tokio::test]
 async fn admins_find_scopes_in_the_period_without_usage_totals(
@@ -747,7 +754,10 @@ async fn admins_find_scopes_in_the_period_without_usage_totals(
         &database,
         "spend_logs",
         &[
-            json!({"request_id":"gateway","response_id":"gateway","team_id":"finance","api_key":"key","user":"analyst","metadata":r#"{"user_api_key_user_email":"analyst@example.com"}"#,"start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"renamed","response_id":"renamed","team_id":"finance","team_alias":"Finance","api_key":"key","user":"analyst","metadata":r#"{"user_api_key_org_alias":"Old Org"}"#,"start_time":format!("{day} 08:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"gateway","response_id":"gateway","team_id":"finance","team_alias":"Finance Ops","api_key":"key","user":"analyst","metadata":r#"{"user_api_key_user_email":"analyst@example.com","user_api_key_org_alias":"Research Org"}"#,"start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"unnamed","response_id":"unnamed","team_id":"finance","api_key":"key","user":"analyst","start_time":format!("{day} 10:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"platform","response_id":"platform","team_id":"engineering","team_alias":"Platform","api_key":"key","user":"","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
             json!({"request_id":"internal","response_id":"internal","team_id":"lens","api_key":"key","user":"judge","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5,"request_tags":["litellm-lens-analysis"]}),
             json!({"request_id":"old","response_id":"old","team_id":"retired","api_key":"key","user":"former","start_time":format!("{earlier} 09:00:00"),"model":"example","spend":0.5}),
         ],
