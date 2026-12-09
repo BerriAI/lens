@@ -11,8 +11,8 @@ use chrono::Utc;
 use lens_auth::{Authentication, SessionRepository};
 use lens_contract::{
     agent_config::{
-        History, Label, Promotion, PromptIdentity, PromptSummary, Revision, RevisionInfo,
-        SaveConfig,
+        DeploymentEvent, History, Label, Promotion, PromptIdentity, PromptSummary, Revision,
+        RevisionInfo, SaveConfig,
     },
     auth::{Identity, Role},
 };
@@ -366,7 +366,11 @@ async fn save<R: SessionRepository>(
         .map_err(Error::Invalid)?;
     }
     let (previous, mut history) = load_history(&app.store, &prefix).await?;
-    let version = history.versions.last().map_or(1, |info| info.version + 1);
+    let newest = history.versions.last().map_or(0, |info| info.version);
+    if request.base_version != newest {
+        return Err(Error::Conflict);
+    }
+    let version = newest + 1;
     if version > 1000 {
         return Err(Error::Invalid(
             "configuration has reached the version limit".into(),
@@ -424,6 +428,11 @@ async fn promote<R: SessionRepository>(
     let caller = identity(&app, &headers, &Method::PUT, true).await?;
     let prefix = prefix(&caller, selection.team.as_deref(), selection.name()?)?;
     let (previous, mut history) = load_history(&app.store, &prefix).await?;
+    if request.base_version.is_some_and(|expected| {
+        expected != history.labels.get(&request.label).copied().unwrap_or(0)
+    }) {
+        return Err(Error::DeploymentConflict);
+    }
     if !history
         .versions
         .iter()
@@ -431,7 +440,28 @@ async fn promote<R: SessionRepository>(
     {
         return Err(Error::NotFound);
     }
-    history.labels.insert(request.label, request.version);
+    let reason = request
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty());
+    if reason.is_some_and(|reason| reason.len() > 1024) {
+        return Err(Error::Invalid(
+            "Deployment reason must have at most 1024 bytes".into(),
+        ));
+    }
+    let previous_version = history.labels.insert(request.label, request.version);
+    if previous_version == Some(request.version) {
+        return Ok(Json(history));
+    }
+    history.deployments.push(DeploymentEvent {
+        label: request.label,
+        previous_version,
+        version: request.version,
+        author: caller.user_id.ok_or(Error::Forbidden)?,
+        created_at: Utc::now(),
+        reason: reason.map(str::to_owned),
+    });
     app.store
         .commit(vec![Change {
             previous,

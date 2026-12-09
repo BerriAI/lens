@@ -71,6 +71,9 @@ it("imports a detected prompt and applies chat tool changes without saving a ver
     } }),
   }));
   expect(apiClient.post).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Undo turn" }));
+  expect(screen.getByRole("textbox", { name: "Template" })).toHaveValue("Say hello {{name}}");
+  expect(screen.getByRole("spinbutton", { name: "Temperature" })).toHaveValue(0.2);
   expect(apiClient.put).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Save as v1" })).toBeVisible();
 });
@@ -180,8 +183,12 @@ it("promotes the latest saved version to the environment selected in the header"
   const promote = screen.getByRole("button", { name: "Promote latest" });
   await waitFor(() => expect(promote).toBeEnabled());
   await user.click(promote);
+  expect(await screen.findByRole("heading", { name: "Review staging: unset → v2" })).toBeVisible();
+  expect(screen.getByText("+ Say hello")).toBeVisible();
+  expect(apiClient.put).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Confirm deployment" }));
   expect(await screen.findByText("staging now resolves to v2.")).toBeVisible();
   expect(apiClient.put).toHaveBeenCalledWith("/lens/admin/agents/config/labels", expect.objectContaining({
-    body: { label: "staging", version: 2 },
+    body: { label: "staging", version: 2, base_version: 0 },
   }));
 });

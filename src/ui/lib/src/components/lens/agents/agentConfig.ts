@@ -47,8 +47,17 @@ export const promptListSchema = z.array(identity.extend({
   updated_at: z.string(),
   author: z.string(),
 }));
+export const labels = ["staging", "production"] as const;
 export const historySchema = z.object({
   versions: z.array(revisionInfo),
+  deployments: z.array(z.object({
+    label: z.enum(labels),
+    previous_version: z.number().nullable(),
+    version: z.number(),
+    author: z.string(),
+    created_at: z.string(),
+    reason: z.string().nullish(),
+  })).default([]),
   prompt: identity.optional(),
   labels: z.object({ production: z.number().optional(), staging: z.number().optional() }),
 });
@@ -81,7 +90,6 @@ export function parameterRestriction(model: GatewayModel | undefined, key: strin
 }
 export const teamsSchema = z.array(z.string()).min(1);
 
-export const labels = ["staging", "production"] as const;
 export type Label = (typeof labels)[number];
 export type Config = z.infer<typeof configSchema>;
 export type History = z.infer<typeof historySchema>;
@@ -91,8 +99,8 @@ export type ChatReply = z.infer<typeof chatReplySchema>;
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type ChatRequest = { config: Config; model: string; messages: ChatMessage[] };
 export type Detected = z.infer<typeof detectedSchema>;
-export type SaveConfig = { config: Config; message: string };
-export type Promotion = { label: Label; version: number };
+export type SaveConfig = { config: Config; message: string; base_version: number };
+export type Promotion = { label: Label; version: number; reason?: string; base_version?: number };
 
 export const formatConfig = (v: unknown) => JSON.stringify(v, null, 2);
 
@@ -111,10 +119,10 @@ function fields(value: unknown, path: string, output: Map<string, string>) {
   }
 }
 
-export function diffConfig(before: Config, after: Config): Diff[] {
+export function diffConfig(before: Config | undefined, after: Config): Diff[] {
   const left = new Map<string, string>();
   const right = new Map<string, string>();
-  fields(before, "", left);
+  if (before) fields(before, "", left);
   fields(after, "", right);
   return [...new Set([...left.keys(), ...right.keys()])].sort()
     .filter((field) => left.get(field) !== right.get(field))

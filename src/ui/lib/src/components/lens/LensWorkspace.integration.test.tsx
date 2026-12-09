@@ -2577,7 +2577,7 @@ it("opens traces before setup and unlocks analytics immediately after saving all
   );
   expect(await screen.findByRole("heading", { name: "Set up your models" })).toBeVisible();
   const nav = within(screen.getByRole("tablist", { name: "Lens" }));
-  expect(nav.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Traces", "Work", "Insights", "Potential Skills", "Signals", "Settings"]);
+  expect(nav.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Traces", "Prompt Management", "Work", "Insights", "Potential Skills", "Signals", "Settings"]);
   for (const name of ["Work", "Insights", "Potential Skills"]) {
     const locked = nav.getByRole("tab", { name });
     expect(locked).toHaveAttribute("aria-disabled", "true");

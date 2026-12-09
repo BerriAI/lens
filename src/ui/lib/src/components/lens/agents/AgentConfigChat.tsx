@@ -1,14 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MessagesSquare } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
+import { Markdown } from "../traces/detail/content/Markdown";
 import { ModelOptions, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
 import { formatConfig, type ChatMessage, type ChatReply } from "./agentConfig";
 import { PromptTable, promptCell, promptRow } from "./PromptTable";
 
-type Turn = { user: ChatMessage; reply: ChatReply };
+type Turn = { user: ChatMessage; reply: ChatReply; undo: () => void };
 type Change = { field: string; before?: unknown; after?: unknown };
 
 function changeValue(value: unknown, marker: string) {
@@ -52,13 +53,18 @@ export function AgentConfigChat({ models, busy, disabled, empty, linked, onSend 
   disabled: boolean;
   empty: boolean;
   linked: boolean;
-  onSend: (model: string, messages: ChatMessage[]) => Promise<ChatReply>;
+  onSend: (model: string, messages: ChatMessage[]) => Promise<Pick<Turn, "reply" | "undo">>;
 }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState("");
   const [chosenModel, setChosenModel] = useState("");
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
+  const conversation = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const log = conversation.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [turns, pending]);
   const model = chosenModel || models[0] || "";
   const starter = "Create a config from the prompt in my latest trace";
 
@@ -69,8 +75,8 @@ export function AgentConfigChat({ models, busy, disabled, empty, linked, onSend 
     setPending(user.content);
     try {
       const history = turns.slice(-10).flatMap((turn): ChatMessage[] => [turn.user, { role: "assistant", content: turn.reply.message }]);
-      const reply = await onSend(model, [...history, user]);
-      setTurns([...turns, { user, reply }]);
+      const result = await onSend(model, [...history, user]);
+      setTurns([...turns, { user, ...result }]);
       setText("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -91,19 +97,22 @@ export function AgentConfigChat({ models, busy, disabled, empty, linked, onSend 
         </select>
       </label>
     </div>
-    <div role="log" aria-label="Draft conversation" className="grid max-h-[33rem] min-h-28 min-w-0 flex-1 content-start gap-2 overflow-y-auto px-3 py-2 lg:max-h-none lg:min-h-0">
+    <div ref={conversation} role="log" aria-label="Draft conversation" className="grid max-h-[33rem] min-h-28 min-w-0 flex-1 content-start gap-2 overflow-y-auto px-3 py-2 lg:max-h-none lg:min-h-0">
       {!turns.length && !pending && <div className="space-y-2">
         <p className="text-sm text-muted-foreground">{empty && linked ? "Import a prompt from a recent trace, or tell the assistant what you want your agent to do." : "Ask to change a prompt, model, or setting."}{!empty && linked && " You can ask the assistant to check recent traces and findings first."}</p>
         {empty && linked && <Button type="button" variant="outline" size="sm" className={`max-w-full whitespace-normal ${actionClass}`} disabled={busy || disabled || !model} onClick={() => setText(starter)}>{starter}</Button>}
       </div>}
-      {turns.map(({ user, reply }, index) => <div key={index} className="grid min-w-0 gap-2">
+      {turns.map(({ user, reply, undo }, index) => <div key={index} className="grid min-w-0 gap-2">
         <p className="justify-self-end whitespace-pre-wrap break-words rounded-md bg-muted px-3 py-2 text-sm">{user.content}</p>
         {reply.steps.map((step, stepIndex) => <div key={stepIndex} className="grid min-w-0 gap-1.5 rounded-md border border-border bg-muted/20 p-2">
           <p className="text-xs font-medium text-muted-foreground">{toolLabels[step.tool] ?? "Unknown tool"}</p>
           {step.detail && <p className="break-words text-xs text-muted-foreground">{step.detail}</p>}
           {!!step.changes.length && <ConfigChanges changes={step.changes} />}
         </div>)}
-        <p className="whitespace-pre-wrap break-words text-sm">{reply.message}</p>
+        <Markdown className="break-words text-sm" text={reply.message} />
+        {reply.steps.some((step) => step.changes.length > 0) && <Button type="button" variant="outline" size="sm" className="justify-self-start" disabled={busy || disabled} onClick={() => { undo(); setTurns(turns.slice(0, index)); }}>
+          {index === turns.length - 1 ? "Undo turn" : "Undo from this turn"}
+        </Button>}
       </div>)}
       {pending && <div className="space-y-2">
         <p className="whitespace-pre-wrap break-words rounded-md bg-muted px-3 py-2 text-sm">{pending}</p>

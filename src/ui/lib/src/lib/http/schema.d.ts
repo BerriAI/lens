@@ -20,7 +20,7 @@ export interface paths {
     };
     "/lens/admin/agents/config": {
         get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<LensAgentHistory> } };
-        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").SaveConfig>; responses: { 201: LensJson<LensAgentRevision> } };
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").SaveConfig>; responses: { 201: LensJson<LensAgentRevision>; 409: LensJson<{ detail: string }> } };
     };
     "/lens/admin/agents/config/versions/{version}": {
         get: { parameters: LensAgentConfigQuery & { path: { version: number } }; responses: { 200: LensJson<LensAgentRevision> } };

@@ -10,6 +10,7 @@ import { useNow } from "../../../hooks/useNow";
 import { apiClient } from "../../../lib/http/requests";
 import { ApiError } from "../../../lib/http/client";
 import { LensSidebar } from "../LensSidebar";
+import { PromptManagement } from "../agents/PromptManagement";
 import { GatewayFrameNavigation } from "../GatewayFrameNavigation";
 import { LensPageActionsContext } from "../ui/LensPageHeader";
 import { useLensRoute, LENS_TABS, type LensTab } from "../route";
@@ -47,7 +48,7 @@ import {
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
 import { OnboardingProvider } from "../onboarding/OnboardingContext";
 
-const companyTabs = ["overview", "traces", "work", "insights", "opportunities", "signals", "settings"];
+const companyTabs = ["overview", "traces", "prompts", "work", "insights", "opportunities", "signals", "settings"];
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
 const demoSelection = { model: "Demo decision", embedding_model: "Demo embedding", efficient_model: "gpt-6-luna", smart_model: "gpt-6.2-astra" };
 const traceOnlyConfig: Config = { model: "", signals: [], categories: [] };
@@ -371,7 +372,7 @@ export function CompanyWorkspace({
               <header className="lens-workspace-header lens-mobile-navigation">
                 <h1 className="text-base font-semibold">{LENS_TABS[active]}</h1>
                 <div className="lens-company-controls">
-                  {active !== "settings" && (
+                  {active !== "settings" && active !== "prompts" && (
                     <>
                       {host.gatewayFrameNavigation && nav.company.picker}
                       {active !== "opportunities" && <DateRange period={period} today={today} apply={choosePeriod} />}
@@ -393,7 +394,9 @@ export function CompanyWorkspace({
                     <DecisionModelPause pause={settingsData.analysis_pause} />
                   </div>
                 )}
-                {failed ? (
+                {active === "prompts" ? (
+                  <PromptManagement accessToken={token} agents={[]} readOnly={route.demo || !experience.can_manage} demo={route.demo} />
+                ) : failed ? (
                   <div className="p-5">
                     <WorkspaceReadError
                       title={conf ? "Usage couldn’t load for this date range" : "Lens couldn’t load analysis settings"}

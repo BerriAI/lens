@@ -10,6 +10,10 @@ use serde_json::json;
 pub(super) enum Error {
     #[error("{0}")]
     Invalid(String),
+    #[error("A newer version was saved. Reload the draft or compare versions before saving.")]
+    Conflict,
+    #[error("The environment changed. Refresh and review the deployment diff again.")]
+    DeploymentConflict,
     #[error("You do not have access to this agent configuration")]
     Forbidden,
     #[error("Agent configuration version or label not found")]
@@ -34,6 +38,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match &self {
             Self::Invalid(_) => StatusCode::BAD_REQUEST,
+            Self::Conflict | Self::DeploymentConflict => StatusCode::CONFLICT,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::NoPrompt => StatusCode::NOT_FOUND,

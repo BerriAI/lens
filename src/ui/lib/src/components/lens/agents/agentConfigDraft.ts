@@ -45,11 +45,13 @@ export function toDraft(config: Config): Draft {
 }
 
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const promptIdentifier = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 export const templateToken = /(\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\})/g;
 const enumValues = (row: VariableDraft) => row.values.split(/\r?\n/);
 
 function nameWarnings(names: string[], kind: string, maxLength = Infinity): string[] {
-  const warnings = names.filter((name) => !identifier.test(name) || name.length > maxLength)
+  const format = kind === "prompt" ? promptIdentifier : identifier;
+  const warnings = names.filter((name) => !format.test(name) || name.length > maxLength)
     .map((name) => `Invalid ${kind} name: ${name || "(blank)"}`);
   if (new Set(names).size !== names.length) warnings.push(`Duplicate ${kind} names`);
   return warnings;

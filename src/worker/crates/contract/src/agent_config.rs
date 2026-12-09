@@ -70,6 +70,7 @@ pub struct Config {
 pub struct SaveConfig {
     pub config: Config,
     pub message: String,
+    pub base_version: u32,
 }
 
 #[derive(
@@ -107,6 +108,8 @@ pub struct Revision {
 pub struct History {
     pub labels: BTreeMap<Label, u32>,
     pub versions: Vec<RevisionInfo>,
+    #[serde(default)]
+    pub deployments: Vec<DeploymentEvent>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<PromptIdentity>,
 }
@@ -133,6 +136,18 @@ pub struct PromptSummary {
 pub struct Promotion {
     pub label: Label,
     pub version: u32,
+    pub reason: Option<String>,
+    pub base_version: Option<u32>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+pub struct DeploymentEvent {
+    pub label: Label,
+    pub previous_version: Option<u32>,
+    pub version: u32,
+    pub author: String,
+    pub created_at: DateTime<Utc>,
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -219,6 +234,22 @@ fn identifier(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+pub fn validate_prompt_name(name: &str) -> Result<(), String> {
+    let mut bytes = name.bytes();
+    if name.len() <= 64
+        && bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "Invalid prompt name: {name}. Use a letter or underscore first, then letters, digits, underscores, or hyphens (up to 64 characters)."
+        ))
+    }
+}
+
 impl Prompt {
     fn validate(&self) -> Result<(), String> {
         if self.template.trim().is_empty() {
@@ -278,9 +309,7 @@ impl Config {
             return Err("provide 1–32 named prompts".into());
         }
         for (name, prompt) in &self.prompts {
-            if name.len() > 64 || !identifier(name) {
-                return Err(format!("invalid prompt name: {name}"));
-            }
+            validate_prompt_name(name)?;
             prompt
                 .validate()
                 .map_err(|error| format!("{name}: {error}"))?;

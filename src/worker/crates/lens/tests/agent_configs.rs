@@ -30,7 +30,8 @@ fn gateway_key(team: &str) -> String {
 fn draft(model: &str, template: &str) -> Value {
     json!({
         "config": {"model":model,"prompts":{"system":{"template":template,"variables":{"name":{"type":"str"}}}}},
-        "message": "Update greeting"
+        "message": "Update greeting",
+        "base_version": 0
     })
 }
 
@@ -178,11 +179,40 @@ async fn versioning_is_immutable_and_runtime_is_team_scoped(#[future(awt)] datab
         .post(&admin)
         .query(&scoped)
         .bearer_auth(ADMIN)
-        .json(&draft("model-two", "Greetings {{name}}"))
+        .json(&{
+            let mut body = draft("model-two", "Greetings {{name}}");
+            body["base_version"] = json!(1);
+            body
+        })
         .send()
         .await
         .unwrap();
     assert_eq!(v2.status(), StatusCode::CREATED);
+    let stale = client
+        .post(&admin)
+        .query(&scoped)
+        .bearer_auth(ADMIN)
+        .json(&draft("model-two", "Stale {{name}}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let deployment = |version, reason| {
+        client
+            .put(&labels)
+            .query(&scoped)
+            .bearer_auth(ADMIN)
+            .json(&json!({"label":"production","version":version,"reason":reason}))
+            .send()
+    };
+    assert_eq!(
+        deployment(2, "Promote").await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        deployment(1, "Restore").await.unwrap().status(),
+        StatusCode::OK
+    );
     let production = client
         .get(&runtime)
         .bearer_auth(&alpha)
@@ -239,6 +269,11 @@ async fn versioning_is_immutable_and_runtime_is_team_scoped(#[future(awt)] datab
         .await
         .unwrap();
     assert_eq!(history.versions.len(), 2);
+    assert_eq!(history.deployments.len(), 3);
+    let rollback = &history.deployments[2];
+    assert_eq!((rollback.previous_version, rollback.version), (Some(2), 1));
+    assert_eq!(rollback.reason.as_deref(), Some("Restore"));
+    assert_eq!(rollback.author, v1.info.author);
 }
 
 #[rstest]
