@@ -1,8 +1,8 @@
-# Configure alerts and signals
+# Configure signals
 
-Alerts combines deterministic rules and model signals in one feed. Rules check run duration and model error status without inference. Model signals answer questions about captured traces using your configured judge and also appear in **Traces**. Both can send notifications through the same Slack connection
+A signal flags a condition in a trace. You configure it once for both Developer and Internal views. A rule compares a recorded value, such as duration or tool calls, with a condition. A model signal asks a question about trace content, such as whether a tool response contains a prompt injection. Model signals also appear in **Traces**
 
-Open **Alerts** to see matches from the last 24 hours. Select an alert type to filter the results, or open a trace to inspect its evidence. Model signal counts cover the latest 500 results for the current questions and judge, using the current match conditions. Failed or partial evaluations do not establish that a trace is clear. Admin viewers can read activity, and proxy administrators can change rules, model signals and Slack delivery
+Open **Signals** in either view to see each signal and its matches. In demo data, select the match beside **Prompt injection** and open the trace to see the tool response that triggered it. Lens evaluates enabled signals across eligible agents in the workspace. To inspect matches for one agent, open **Traces** in Developer view and select the agent. This filters the trace list. Evaluation and Slack delivery keep their workspace scope. Model signal counts cover the latest 500 results for the current questions and judge, using the current match conditions. Failed or partial evaluations do not establish that a trace is clear. Admin viewers can read activity, and proxy administrators can change rules, model signals and Slack delivery
 
 Signals and Slack work in standalone Lens. An optional Gateway can provide traces and judge models. A Signal about a provider error or fallback can only match if the relevant attempt is present in the captured trace. An uncaptured or still-running request is not ruled out by an empty dashboard
 
@@ -14,15 +14,17 @@ For optional help from your coding agent, copy the [provider setup prompt](setup
 
 ## Add a rule
 
-In **Alerts > Configure alerts**, enable **Run exceeds** and enter a whole number of minutes, or enable **A model call fails**. Choose **Save rules**. Rules use recorded timing and error status, require no evaluation model, and make no inference requests
+In **Signals > Configure signals > Rules**, choose **Add rule**, then **Run duration** or **Model error**. For a duration rule, enter a whole number of minutes. Choose **Save rules**. Rules use recorded timing and error status, require no evaluation model, and make no inference requests
 
-Rules apply to runs started after the rule was enabled, across all agents and teams. Duration means the elapsed time between the first span and the latest received span's end, not the sum of individual call durations. Lens raises an alert only when that duration is greater than the threshold. Model errors require an error status on a model span; tool errors do not trigger that rule
+Run duration and model error rules apply to runs started after the rule was enabled, across all agents and teams. Duration means the elapsed time between the first span and the latest received span's end, not the sum of individual call durations. Lens raises an alert only when that duration is greater than the threshold. Model errors require an error status on a model span; tool errors do not trigger that rule
 
 Lens checks received telemetry periodically. Streaming spans can reveal a long run before it finishes. If the integration sends spans only on completion, the alert arrives after that telemetry is received. A silent run with no new spans cannot establish that the duration threshold was exceeded
 
 Each rule raises one alert per run. The dashboard combines rule alerts with model signals. Open an alert to see its measured duration or error, then choose **Open trace** to inspect the relevant span. Disabling a rule stops new matches and keeps its alert history. Changing a duration threshold applies the new threshold to new runs
 
-Enabled rules also use your existing **Slack notifications** connection. You can configure Slack with rules alone; no model is required. Rule counts include the latest 500 rule alerts detected in the last 24 hours, separately from the latest 500 model evaluation results
+Enabled duration and model error rules also use your existing **Slack notifications** connection. You can configure Slack with rules alone; no model is required. Rule counts include the latest 500 rule alerts detected in the last 24 hours, separately from the latest 500 model evaluation results
+
+For a tool-call, step-error or token threshold, select **Multiple step errors** or **Tool-heavy run** under **Add rule**, choose a field and minimum, then **Save signal**. Its match count uses the selected users and date range. Select **View traces** to inspect those matches
 
 ## Connect a LiteLLM gateway
 
@@ -35,7 +37,7 @@ LENS_GATEWAY_API_KEY=<gateway-virtual-key>
 
 Lens fetches the models accessible to this key from the gateway's `/model_group/info` endpoint. Open **Settings**, check the gateway connection, and refresh its models whenever the gateway configuration changes. The key stays on the server
 
-In **Alerts > Configure alerts > Model signals**, choose a discovered model under **Evaluation model** and save your questions. Models reported with `mode: decisions` or the legacy `mode: evaluation` appear in this selector; Lens sends their requests through the gateway's `/v1/decisions` endpoint using the exact model alias. Ordinary chat models are available for analysis when the gateway supplies valid pricing and output-token limits
+In **Signals > Configure signals > Model signals**, choose a discovered model under **Evaluation model** and save your questions. Models reported with `mode: decisions` or the legacy `mode: evaluation` appear in this selector; Lens sends their requests through the gateway's `/v1/decisions` endpoint using the exact model alias. Ordinary chat models are available for analysis when the gateway supplies valid pricing and output-token limits
 
 Discovered analysis models start each call with an output allowance of 16,384 tokens (or their smaller supported limit) and raise it only after a cut-off response, while retaining their full context capacity for input checks and budget accounting
 
@@ -64,7 +66,7 @@ Replace `<your-provider-key>` with the key from your provider account. Keep the 
 docker compose -f deploy/lens/compose.yaml up -d --wait
 ```
 
-Open **Alerts > Configure alerts > Model signals**, choose `signals`, select the questions to evaluate and save. Run your agent and open its trace to check the resulting flags. Provider calls can incur charges and include captured trace content
+Open **Signals > Configure signals > Model signals**, choose `signals`, select the questions to evaluate and save. Run your agent and open its trace to check the resulting flags. Provider calls can incur charges and include captured trace content
 
 Expand a signal to set its evaluation model. Leave the model unset to use the one under **Defaults for signals**. For a custom signal, choose an answer type:
 
@@ -90,7 +92,7 @@ Signals inspect bounded excerpts, so a highlighted passage is a location to inve
 
 ## Tune a signal from your traces
 
-Open **Tune from traces** in **Alerts > Configure alerts > Model signals** or in the Company workspace’s **Signals** tab. Name the signal, set its answer type and select **Choose traces**. You can also tune an existing signal from its editor. Tuning uses a configured chat model to write the question and an evaluation or chat model to judge it
+Open **Tune from traces** in **Signals > Configure signals > Model signals**. Name the signal, set its answer type and select **Choose traces**. You can also tune an existing signal from its editor. Tuning uses a configured chat model to write the question and an evaluation or chat model to judge it
 
 For example, name a Yes/No signal *Customer requests a refund*. Label a request to reverse a charge **Yes** and a question about the refund policy **No**. Review one trace at a time or use **Select traces** to label a group together. For Choice and Score signals, each trace card shows every configured option or level in order. Pick one to advance, or choose **Undo** to change your last label
 
@@ -108,7 +110,7 @@ Choose **Save signal** to apply the tested question and match settings. To turn 
 
 Decisions models are fast and cheap, but their input window is small for long, tool-heavy runs. When a trace does not fit, Lens first drops evidence selection and then shortens steps, so the part that shows the failure can be cut. A long-context chat model reads the whole trace instead
 
-Any model available for analysis can be the judge. Configure it as described in [Configure analysis models](analysis.md), then choose it in **Alerts > Configure alerts > Model signals**. Chat models are listed after the System 1 models and are marked **Chat judge**. Chat judges support the same answer types and alert conditions
+Any model available for analysis can be the judge. Configure it as described in [Configure analysis models](analysis.md), then choose it in **Signals > Configure signals > Model signals**. Chat models are listed after the System 1 models and are marked **Chat judge**. Chat judges support the same answer types and alert conditions
 
 Lens sends the judge the same labeled trace content and questions in one request and asks for every score and supporting excerpt at once. It accepts only scores between 0 and 1 and excerpts that were part of the request. A trace that is still too long for the chat model is reduced the same way as for a Decisions model, and the result is marked partial. A reply Lens cannot use, such as one cut off at the output limit, fails that trace until the trace or the signal configuration changes, so a long trace is not sent again every half hour
 

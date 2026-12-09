@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Flag, Plus, Settings2 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { SetupAgentPrompt } from "../../onboarding/SetupAgentPrompt";
 import { useLensHost } from "../../../../host/LensHost";
 
@@ -27,9 +27,11 @@ const LIBRARY_QUESTIONS: ReadonlySet<string> = new Set(SIGNAL_LIBRARY.map((signa
 
 export function SignalSettings({
   section,
+  additionalSignals,
   onConfigureSignals,
 }: {
   section: "signals" | "slack";
+  additionalSignals?: ReactNode;
   onConfigureSignals?: () => void;
 }) {
   const api = useLensApi();
@@ -51,12 +53,12 @@ export function SignalSettings({
       </div>
     );
   return section === "signals" ? (
-    <SignalForm saved={config.data} />
+    <SignalForm saved={config.data} additionalSignals={additionalSignals} />
   ) : (
     <section aria-label="Slack delivery" className="space-y-4">
       <SignalAlertSettings signals={config.data} />
       {onConfigureSignals && <Button variant="link" size="sm" className="px-0" onClick={onConfigureSignals}>
-        Configure alerts
+        Configure signals
       </Button>}
     </section>
   );
@@ -93,7 +95,7 @@ function SetupCallout({ hasModels, gatewayConnected }: { hasModels: boolean; gat
   );
 }
 
-export function SignalForm({ saved }: { saved: SignalConfig }) {
+export function SignalForm({ saved, additionalSignals }: { saved: SignalConfig; additionalSignals?: ReactNode }) {
   const api = useLensApi();
   const standalone = useLensHost().surface === "standalone";
   const queryClient = useQueryClient();
@@ -103,9 +105,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   const [draftBase, setDraftBase] = useState<SignalConfig>(() => saved);
   const [previousSaved, setPreviousSaved] = useState(saved);
   const [savedElsewhere, setSavedElsewhere] = useState(false);
-  const [editingDefaults, setEditingDefaults] = useState(
-    () => !saved.model && !saved.signals?.some((signal) => signal.model),
-  );
+  const [editingDefaults, setEditingDefaults] = useState<boolean>();
   const [openRow, setOpenRow] = useState<string | null>(null);
   const [tuning, setTuning] = useState<SignalRow | null>(null);
   const savedKey = JSON.stringify(saved);
@@ -183,7 +183,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
   };
   const activeCount = configuredSignals(saved).length;
   const modelConfigured = Boolean(draftBase.model || draftBase.signals?.some((signal) => signal.model));
-  const showDefaults = editingDefaults;
+  const showDefaults = editingDefaults ?? (!modelConfigured && !additionalSignals);
   const choosingModel = showDefaults && !modelConfigured;
   const selectedRow = draft.rows.find((row) => row.key === openRow);
   const selectedSignal = draftBase.signals?.find((signal) => signal.id === selectedRow?.id);
@@ -413,9 +413,9 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-medium">
                 Your signals{" "}
-                <span className="ml-1 font-normal text-muted-foreground">
+                {!additionalSignals && <span className="ml-1 font-normal text-muted-foreground">
                   {draft.rows.filter((row) => row.enabled).length} on
-                </span>
+                </span>}
               </h3>
               <div className="flex flex-wrap gap-2">
                 {api.scope !== "demo" && (
@@ -433,7 +433,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
                 </Button>
               </div>
             </div>
-            {!draft.rows.length && (
+            {!draft.rows.length && !additionalSignals && (
               <p className="py-8 text-sm text-muted-foreground">
                 Choose a preset above or add a question of your own.
               </p>
@@ -455,6 +455,7 @@ export function SignalForm({ saved }: { saved: SignalConfig }) {
                 />
               ))}
             </ul>
+            {additionalSignals}
           </section>
         </>
       )}

@@ -6,7 +6,7 @@ Create a Slack app named Lens, set its icon using the repository's Lens artwork,
 
 ## Connect through Settings
 
-Open **Settings > Integrations > Connect Slack** and save the incoming webhook. Then choose **Configure findings** or **Configure alerts**. The connection alone does not enable delivery. Each notification type keeps its own enabled state, and changing one preserves the other
+Open **Settings > Integrations > Connect Slack** and save the incoming webhook. Then choose **Configure findings** or **Configure signal notifications**. The connection alone does not enable delivery. Each notification type keeps its own enabled state, and changing one preserves the other
 
 Findings configured in the UI cover all agents and teams. The switch explains that scope before saving. Only newly discovered open issues are eligible after activation; resuming delivery or replacing the webhook starts a new activation time. The public UI address configured for Lens is used in links, including an embedded dashboard path
 

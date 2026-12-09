@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
 import { Input } from "../../ui/input";
@@ -30,7 +30,9 @@ const validDuration = (rule: RuleDraft) =>
   rule.kind !== "run_duration" ||
   (/^\d+$/.test(rule.minutes) && Number(rule.minutes) >= 1 && Number(rule.minutes) <= 4_294_967_295);
 
-export function AlertRuleSettings() {
+type AdditionalConditions = { options?: ReactNode; hasSavedThresholds?: boolean };
+
+export function AlertRuleSettings({ options, hasSavedThresholds }: AdditionalConditions = {}) {
   const api = useLensApi();
   const query = useQuery({
     queryKey: ["alert-rules", api.scope],
@@ -47,7 +49,7 @@ export function AlertRuleSettings() {
           </Button>
         </div>
       ) : query.data ? (
-        <RuleForm key={query.data.revision} saved={query.data} />
+        <RuleForm key={query.data.revision} saved={query.data} options={options} hasSavedThresholds={hasSavedThresholds} />
       ) : (
         <Skeleton aria-label="Loading rules" className="h-32" />
       )}
@@ -55,7 +57,7 @@ export function AlertRuleSettings() {
   );
 }
 
-function RuleForm({ saved }: { saved: AlertRuleConfig }) {
+function RuleForm({ saved, options, hasSavedThresholds }: { saved: AlertRuleConfig } & AdditionalConditions) {
   const api = useLensApi();
   const queryClient = useQueryClient();
   const [rules, setRules] = useState<RuleDraft[]>(() =>
@@ -89,20 +91,21 @@ function RuleForm({ saved }: { saved: AlertRuleConfig }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">Check timing and errors. No model needed.</p>
+        <p className="text-xs text-muted-foreground">Match recorded trace values without a model.</p>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<Button variant="outline" size="sm" disabled={save.isPending || rules.length >= 100} />}
+            render={<Button variant="outline" size="sm" disabled={save.isPending || (!options && rules.length >= 100)} />}
           >
             <Plus aria-hidden="true" /> Add rule
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48" aria-label="Choose a condition">
-            <DropdownMenuItem onClick={() => add("run_duration")}>Run duration</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => add("model_error")}>Model error</DropdownMenuItem>
+            <DropdownMenuItem disabled={rules.length >= 100} onClick={() => add("run_duration")}>Run duration</DropdownMenuItem>
+            <DropdownMenuItem disabled={rules.length >= 100} onClick={() => add("model_error")}>Model error</DropdownMenuItem>
+            {options}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {rules.length === 0 ? (
+      {rules.length === 0 && !hasSavedThresholds ? (
         <p className="rounded-md border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
           No rules yet. Add a condition to start checking new runs.
         </p>

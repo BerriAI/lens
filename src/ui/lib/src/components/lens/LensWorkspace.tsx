@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExperienceBoundary } from "./company/Experience";
 import { CompanyWorkspace } from "./company/Workspace";
-import type { Experience } from "./company/types";
+import type { WorkspaceExperience } from "./company/types";
 import { Tabs } from "@base-ui/react/tabs";
 import { Github, Loader2 } from "lucide-react";
 import { useLensHost } from "../../host/LensHost";
@@ -42,7 +42,7 @@ import { LensHome } from "./onboarding/LensHome";
 import { AgentGitHubDialog } from "./agents/AgentGitHubDialog";
 import { LensPageActionsContext, LensPageHelp } from "./ui/LensPageHeader";
 import { ConnectorsView } from "./connectors/ConnectorsView";
-import { AlertsView } from "./alerts/AlertsView";
+import { SignalsPage } from "./signals/SignalsPage";
 
 type WorkspaceProps = {
   accessToken: string;
@@ -106,7 +106,7 @@ function LensContent(props: Omit<WorkspaceProps, "accessToken">) {
   return (
     <ExperienceBoundary
       admin={isProxyAdminRole(props.userRole) && !props.readOnly}
-      readOnly={props.readOnly}
+      canReadAdminSignals={isProxyAdminTierRole(props.userRole)}
       renderToggle={(onChange) => (
         <DemoToggle demo={route.demo} onChange={onChange} />
       )}
@@ -126,7 +126,7 @@ function DeveloperContent({
   experience,
   onDemo,
 }: Omit<WorkspaceProps, "accessToken"> & {
-  experience: Experience | null;
+  experience: WorkspaceExperience | null;
   onDemo: (next: boolean) => void;
 }) {
   const host = useLensHost();
@@ -144,10 +144,10 @@ function DeveloperContent({
   } = useLensRoute();
   const github = useGitHubRoute();
   const settingsRoute = useSettingsRoute();
-  const { openTrace, openSignal } = useOpenTraceRouting();
+  const { openTrace } = useOpenTraceRouting();
   const agents = useLensAgents(accessToken);
   const canViewInvestigations = isProxyAdminTierRole(userRole);
-  const canViewAlerts = canViewInvestigations;
+  const canViewSignals = canViewInvestigations || !!experience;
   const isAdmin = isProxyAdminRole(userRole);
   const canConfigure = canViewInvestigations && !readOnly;
   const canManage = isAdmin && !readOnly && (experience?.can_manage ?? true);
@@ -161,7 +161,7 @@ function DeveloperContent({
   const cut = (value: LensTab) => !developerTabs.includes(value) || (value === "prompts" && !canViewInvestigations);
   const defaultTab = cut(entryTab) || (embedded && entryTab === "home") ? "traces" : entryTab;
   const requestedTab =
-    (tab === "settings" && !canConfigure) || (tab === "alerts" && !canViewAlerts)
+    (tab === "settings" && !canConfigure) || (tab === "signals" && !canViewSignals)
       ? defaultTab
       : (tab ?? defaultTab);
   const activeTab = cut(requestedTab) ? defaultTab : requestedTab;
@@ -238,17 +238,17 @@ function DeveloperContent({
                 activeTab={activeTab}
                 activity={activity}
                 workers={null}
-                canViewAlerts={canViewAlerts}
+                canViewSignals={canViewSignals}
                 canViewInvestigations={canViewInvestigations}
                 onNavigate={navigate}
               />
             ) : (
               <LensSidebar
                 showSettings={canConfigure}
-                agents={agents}
+                agents={activeTab === "signals" ? undefined : agents}
                 activity={activity}
                 workers={null}
-                canViewAlerts={canViewAlerts}
+                canViewSignals={canViewSignals}
                 canViewInvestigations={canViewInvestigations}
                 onNavigate={navigate}
               />
@@ -266,7 +266,7 @@ function DeveloperContent({
                   <LensPageHelp page={activeTab} />
                 </div>
                 <div className="lens-workspace-actions lens-company-controls">
-                  {host.gatewayFrameNavigation && <AgentScopePicker agents={agents} />}
+                  {host.gatewayFrameNavigation && activeTab !== "signals" && <AgentScopePicker agents={agents} />}
                   <DemoToggle demo={demo} onChange={toggleDemo} />
                   <ViewSwitch />
                 </div>
@@ -326,7 +326,7 @@ function DeveloperContent({
                         canMintTracingKey={isAdmin}
                         canViewFindings={canViewInvestigations}
                         onSetUpSignals={
-                          canConfigure && isAdmin && canViewAlerts
+                          canConfigure && isAdmin && canViewSignals
                             ? () => {
                                 settingsRoute.select("signals");
                                 navigate("settings");
@@ -336,20 +336,18 @@ function DeveloperContent({
                         onConnectAgent={connectProject}
                       />
                     </TabsContent>
-                    {canViewAlerts && activeTab === "alerts" && (
-                      <TabsContent value="alerts" className={PANEL}>
-                        <AlertsView
-                          accessToken={accessToken}
-                          canConfigure={canConfigure && isAdmin}
-                          onOpenTrace={(ref, spanId) => {
-                            navigate("traces");
-                            openTrace(ref, spanId);
-                          }}
-                          onOpenSignal={(ref, signal) => {
-                            navigate("traces");
-                            openSignal(ref, signal);
-                          }}
-                        />
+                    {canViewSignals && activeTab === "signals" && (
+                      <TabsContent value="signals" className={PANEL}>
+                        {experience ? (
+                          <CompanyWorkspace
+                            experience={experience}
+                            panel={{ tab: "signals" }}
+                            toggle={null}
+                            onExitDemo={() => onDemo(false)}
+                          />
+                        ) : (
+                          <SignalsPage showActivity canConfigure={canManage} />
+                        )}
                       </TabsContent>
                     )}
                     {canViewInvestigations && (
@@ -378,12 +376,15 @@ function DeveloperContent({
                 {canConfigure && activeTab === "settings" && (
                   <TabsContent value="settings" className={PANEL}>
                     {experience ? (
-                      <CompanyWorkspace experience={{ ...experience, can_manage: canManage }}
+                      <CompanyWorkspace experience={experience}
                         toggle={null} onExitDemo={() => onDemo(false)}
-                        settingsOnly={{
-                          tracingEnabled: list?.tracing_enabled,
-                          onConnectProject: connectProject,
-                          onSetup: startSetup,
+                        panel={{
+                          tab: "settings",
+                          options: {
+                            tracingEnabled: list?.tracing_enabled,
+                            onConnectProject: connectProject,
+                            onSetup: startSetup,
+                          },
                         }}
                       />
                     ) : (

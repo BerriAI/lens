@@ -45,6 +45,7 @@ describe("Lens navigation", () => {
             truncated: false,
             matches: [],
           });
+        if (path === "/lens/company/config") return Response.json({ revision: 1, config: { model: "", categories: [], signals: [] } });
         if (path === "/lens/admin/alerts/rules") return Response.json({ revision: 0, rules: [] });
         if (path === "/lens/admin/reports") return Response.json({ configured: true, reports: [] });
         if (path === "/v1/traces") return Response.json({ data: [{}] });
@@ -114,7 +115,7 @@ describe("Lens navigation", () => {
       expect(navigation.tabs.map(({ value, label }: { value: string; label: string }) => [value, label])).toEqual([
         ["traces", "Traces"],
         ["agents", "Agents"],
-        ["alerts", "Signals"],
+        ["signals", "Signals"],
         ["prompts", "Prompt Management"],
         ["datasets", "Datasets"],
         ["evals", "Evals"],
@@ -238,7 +239,7 @@ describe("Lens navigation", () => {
       await screen.findByText("Model signal counts cover only the latest 500 results in this window."),
     ).toBeVisible();
     const topActions = within(screen.getByRole("group", { name: "Page actions" }));
-    expect(topActions.getByRole("button", { name: "Configure alerts" })).toBeVisible();
+    expect(topActions.getByRole("button", { name: "Configure signals" })).toBeVisible();
     expect(
       topActions.getByRole("button", {
         name: "Slack notifications",
@@ -248,19 +249,19 @@ describe("Lens navigation", () => {
     const summary = within(screen.getByRole("region", { name: "Last 24 hours" }));
     expect(summary.getByText("3")).toBeVisible();
     expect(summary.getByText("Provider timeout")).toBeVisible();
-    expect(summary.getByText("2 of 3 alerts")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Filter Provider timeout, 2 alerts" }));
+    expect(summary.getByText("2 of 3 matches")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Filter Provider timeout, 2 matches" }));
     expect(
       screen.queryByRole("button", {
         name: "Open Wrong refusal in trace refused-trace",
       }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    const chart = within(screen.getByRole("region", { name: "Alerts over time" }));
-    await user.click(chart.getAllByRole("button", { name: /: 0 alerts$/ })[0]);
+    const chart = within(screen.getByRole("region", { name: "Matches over time" }));
+    await user.click(chart.getAllByRole("button", { name: /: 0 matches$/ })[0]);
     expect(await screen.findByText("No matches for these filters")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    await user.click(screen.getByRole("button", { name: "Configure alerts" }));
+    await user.click(screen.getByRole("button", { name: "Configure signals" }));
     const modelSettings = within(screen.getByRole("tabpanel", { name: "Model signals" }));
     await user.click(await modelSettings.findByRole("button", { name: "Model settings" }));
     expect(await modelSettings.findByRole("spinbutton", { name: "Match threshold" })).toHaveValue(70);
@@ -290,7 +291,7 @@ describe("Lens navigation", () => {
         name: "Open Wrong refusal in trace refused-trace",
       }),
     ).toBeVisible();
-    await user.click(screen.getByRole("combobox", { name: "Filter by alert" }));
+    await user.click(screen.getByRole("combobox", { name: "Filter by signal" }));
     await user.click(
       await screen.findByRole("option", {
         name: "Provider timeout",
@@ -312,7 +313,7 @@ describe("Lens navigation", () => {
         name: "Open Provider timeout in trace timed-out-trace",
       }),
     );
-    const evidence = within(await screen.findByRole("dialog", { name: "Alert evidence" }));
+    const evidence = within(await screen.findByRole("dialog", { name: "Signal evidence" }));
     expect(evidence.getByText("timed-out-trace")).toBeVisible();
     expect(await evidence.findByText("The request timed out without a retry")).toBeVisible();
     await user.click(evidence.getByRole("button", { name: "Open trace", exact: true }));
@@ -382,12 +383,13 @@ describe("Lens navigation", () => {
       searchParams: "?tab=alerts&signal=old-signal&view=thread&steps_q=old-filter&errors=true",
       onUrlUpdate,
     });
+    expect(await screen.findByText("Previously recorded")).toBeVisible();
     await user.click(
       await screen.findByRole("button", {
         name: `Open ${name} in trace rule-trace`,
       }),
     );
-    const evidence = within(await screen.findByRole("dialog", { name: "Alert evidence" }));
+    const evidence = within(await screen.findByRole("dialog", { name: "Signal evidence" }));
     expect(evidence.getByText("Rule matched")).toBeVisible();
     await user.click(evidence.getByRole("button", { name: "Open trace", exact: true }));
     await waitFor(() =>
@@ -411,7 +413,7 @@ describe("Lens navigation", () => {
         name: "Open Unresolved lookup in trace 00000000000000000000000000000001",
       }),
     ).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Configure alerts" }));
+    await user.click(screen.getByRole("button", { name: "Configure signals" }));
     await user.click(await screen.findByRole("button", { name: "Model settings" }));
     expect(await screen.findByRole("spinbutton", { name: "Match threshold" })).toHaveValue(
       DEFAULT_SIGNAL_THRESHOLD * 100,
@@ -447,12 +449,16 @@ describe("Lens navigation", () => {
       </LensHostProvider>,
       { searchParams: "?tab=alerts" },
     );
-    expect(await screen.findByText("No alerts in this window")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Configure alerts" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("dialog", { name: "Configure alerts" })).not.toBeInTheDocument();
+    expect(await screen.findByText("No signals configured.")).toBeVisible();
+    expect(screen.queryByText("Model-evaluated traces")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Configure signals" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Configure signals" })).not.toBeInTheDocument();
   });
 
-  it("does not request deployment-wide alerts when a team user follows an Alerts link", async () => {
+  it("keeps deployment-wide signals private on older servers without workspace scoping", async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => requestPath(input) === "/lens/workspace/experience"
+      ? Promise.resolve(new Response(null, { status: 404 })) : original(input, init));
     renderWithProviders(<LensWorkspace {...admin} userRole="Internal User" />, {
       searchParams: "?tab=alerts",
     });
@@ -464,14 +470,15 @@ describe("Lens navigation", () => {
   });
 
   it.each(["Internal User", "Internal Viewer", "Org Admin"])(
-    "keeps traces and hides Signals for %s",
+    "offers scoped Signals and keeps admin configuration private for %s",
     async (userRole) => {
       renderWithProviders(<LensWorkspace {...admin} userRole={userRole} />, {
         searchParams: "?tab=traces",
       });
       expect(await screen.findByText("Trace polling active")).toBeVisible();
       expect(screen.getByRole("tab", { name: "Agents" })).toBeVisible();
-      expect(screen.queryByRole("tab", { name: "Signals" })).not.toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Signals" })).toBeVisible();
+      expect(screen.queryByRole("tab", { name: "Prompt Management" })).not.toBeInTheDocument();
     },
   );
 });

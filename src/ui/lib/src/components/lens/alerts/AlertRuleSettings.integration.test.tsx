@@ -98,8 +98,10 @@ it("changes the condition while preserving the saved rule identity", async () =>
   gateway.put.mockImplementation((_path, { body }) => ({ ...(body as object), revision: 2 }));
   const user = userEvent.setup();
   renderWithLens(<AlertRuleSettings />);
-  await user.click(await screen.findByRole("combobox", { name: "Condition" }));
-  await user.click(screen.getByRole("option", { name: "Model error" }));
+  const condition = await screen.findByRole("combobox", { name: "Condition" });
+  condition.focus();
+  await user.keyboard("{ArrowDown}");
+  await user.click(await screen.findByRole("option", { name: "Model error" }));
   expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Save rules" }));
   await waitFor(() =>

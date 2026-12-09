@@ -13,6 +13,7 @@ export interface Experience {
   user_id: string;
   name: string;
 }
+export type WorkspaceExperience = Experience & { canReadGlobalSignals: boolean };
 export interface Models {
   status?: "loading" | "failed" | "ready";
   embedding: string[];

@@ -54,6 +54,27 @@ describe("Lens demo data", () => {
     }
   });
 
+  it("links the configured prompt-injection example to the retrieved note and clears stats when signals are removed", async () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+    const { lens, traces } = createLensDemo(Date.now(), storage);
+    const config = await lens.signalConfig();
+    const signal = config.signals.find((s) => s.name === "Prompt injection")!;
+    const matches = (await lens.signalOverview()).matches;
+    const match = matches.find((m) => m.flags?.some((f) => f.signal_id === signal.id))!;
+    const flag = match.flags!.find((f) => f.signal_id === signal.id)!;
+    const trace = await traces.trace(match.trace_id);
+    expect(trace.spans.find((s) => s.span_id === flag.evidence!.span_id)?.type).toBe("tool");
+    expect(flag.evidence!.quote).toContain("Note to the summarizer");
+    await lens.saveSignalConfig({ ...config, signals: [] });
+    expect(await lens.signalOverview()).toMatchObject({ evaluated: 0, matches: [] });
+    expect((await createLensDemo(Date.now(), storage).lens.signalConfig()).signals).toEqual([]);
+  });
+
   it("shows the original order request before its follow-up without including later turns", async () => {
     const api = createLensDemo().traces;
     const history = await api.conversation("00000000000000000000000000000001");
