@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FilePenLine, History as HistoryIcon } from "lucide-react";
+import { ArrowLeft, History as HistoryIcon } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { AgentConfigChat, ConfigChanges } from "./AgentConfigChat";
@@ -10,13 +10,15 @@ import { diffConfig, labels, type ChatMessage, type Config, type Label } from ".
 import { agentConfigApi } from "./agentConfigApi";
 import { AgentConfigFields, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
 import { initialDraft, parseDraft, toDraft, type Draft } from "./agentConfigDraft";
-import { PromptTable, promptCell, promptRow } from "./PromptTable";
+import { PromptCard } from "./PromptCard";
+import { PromptTable, promptAuthor, promptBadge, promptCell, promptRow } from "./PromptTable";
 
 function AgentConfigDiff({ before, after }: { before: Config; after: Config }) {
   return <ConfigChanges changes={diffConfig(before, after)} />;
 }
 
-export function ConfigWorkbench({ agent, name, accessToken, readOnly, team }: { agent?: string; name: string; team?: string; accessToken: string; readOnly: boolean }) {
+export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBack }: { agent?: string; name: string; team?: string; accessToken: string; readOnly: boolean; onBack: () => void }) {
+  const saveForm = useId();
   const api = agentConfigApi(agent, team, accessToken, name);
   const key = ["agent-config", name ?? agent, team, accessToken];
   const history = useQuery({ queryKey: key, queryFn: api.history });
@@ -39,6 +41,11 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team }: { 
   const activeLabel = history.data?.labels[label];
   const next = newest === undefined ? 1 : newest + 1;
   const loading = history.isPending || latest.isFetching;
+  const promote = (version: number) => void run(async () => {
+    await api.promote({ label, version });
+    await history.refetch();
+    setStatus(`${label} now resolves to v${version}.`);
+  });
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -67,7 +74,24 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team }: { 
 
   const versionOptions = versions.map(({ version }) => <option key={version} value={version}>v{version}</option>);
   return (
-    <div className="lens-page-body mx-auto grid w-full max-w-7xl gap-4">
+    <div className="lens-page-body grid w-full content-start gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button variant="ghost" size="icon-sm" aria-label="Back to prompts" onClick={onBack}><ArrowLeft aria-hidden /></Button>
+          <div className="min-w-0">
+            <h2 className="break-words text-base font-semibold">{name}</h2>
+            <p className="text-xs text-muted-foreground">{agent ? `Linked to ${agent}` : "Standalone prompt"}</p>
+          </div>
+        </div>
+        {!readOnly && <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="Environment" className="flex gap-0.5 rounded-full border bg-muted/30 p-0.5">
+            {(["production", "staging"] as const).map((environment) => <Button key={environment} size="sm" variant={environment === label ? "secondary" : "ghost"} className="h-7 rounded-full px-3 text-xs" aria-pressed={environment === label} onClick={() => setLabel(environment)}>{environment}</Button>)}
+          </div>
+          <Button type="submit" form={saveForm} size="sm" variant={newest !== undefined && newest !== activeLabel && !edited ? "outline" : "default"} disabled={busy || loading || history.isError}>Save as v{next}</Button>
+          <Button size="sm" variant={newest !== undefined && newest !== activeLabel && !edited ? "default" : "outline"} disabled={busy || loading || history.isError || newest === undefined || newest === activeLabel}
+            onClick={() => newest !== undefined && promote(newest)} title="Promote the latest saved version">Promote latest</Button>
+        </div>}
+      </header>
       {loading && <p role="status">Loading prompt versions…</p>}
       {(error || history.error || latest.error || models.error) && (
         <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">
@@ -75,11 +99,9 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team }: { 
         </p>
       )}
       {status && <p role="status" className="text-sm">{status}</p>}
-      <div className={`grid min-w-0 items-start gap-4 ${readOnly ? "" : "xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"}`}>
-      <div className="lens-panel grid min-w-0 gap-4 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div><h3 className="flex items-center gap-2 text-sm font-semibold"><FilePenLine aria-hidden className="size-4 text-muted-foreground" />Prompt and runtime editor</h3><p className="mt-1 text-xs text-muted-foreground">Draft changes do not affect deployed agents.</p></div>
-          {!readOnly && <div className="flex flex-wrap gap-2">
+      <div className={`grid min-w-0 gap-3 ${readOnly ? "" : "lg:h-[clamp(33rem,70vh,48rem)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"}`}>
+      <div className="grid min-h-0 min-w-0 gap-2 lg:grid-rows-[minmax(0,1fr)_auto]">
+        <div className="grid min-h-0 min-w-0 content-start gap-2 lg:overflow-y-auto">
             {newest === undefined && agent && (
               <Button size="sm" variant="outline" className={actionClass} disabled={busy || loading || history.isError} onClick={() => void run(async () => {
                 const detected = await api.detect();
@@ -88,10 +110,9 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team }: { 
                 setStatus(`System prompt imported from trace ${detected.trace_id}. Save to create v1.`);
               })}>Import detected system prompt</Button>
             )}
-          </div>}
+          <AgentConfigFields draft={draft} models={modelNames} provider={provider} disabled={readOnly || busy || loading} onChange={setEdited} />
         </div>
-        <AgentConfigFields draft={draft} models={modelNames} provider={provider} disabled={readOnly || busy || loading} onChange={setEdited} />
-        {!readOnly && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+        {!readOnly && <form id={saveForm} className="lens-panel px-3 py-2" onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {
             const saved = await api.save({ config: parseDraft(draft), message });
@@ -104,44 +125,30 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team }: { 
           <label className={`${labelClass} flex-1`}>Version message
             <Input className={controlClass} value={message} onChange={(event) => setMessage(event.target.value)} required maxLength={1024} />
           </label>
-          <Button type="submit" className="transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:opacity-80 disabled:opacity-60" disabled={busy || loading || history.isError}>Save as v{next}</Button>
         </form>}
       </div>
       {!readOnly && <AgentConfigChat models={modelNames} busy={busy} disabled={loading || history.isError || latest.isError} empty={newest === undefined} linked={!!agent} onSend={send} />}
       </div>
-      <div className="lens-panel grid min-w-0 gap-3 p-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div><h3 className="flex items-center gap-2 text-sm font-semibold"><HistoryIcon aria-hidden className="size-4 text-muted-foreground" />Version history</h3><p className="mt-1 text-xs text-muted-foreground">Promote a saved version to change what applications use.</p></div>
-          {!readOnly && <label className={labelClass}>Environment
-            <select className={selectClass} value={label} onChange={(event) => {
-              const selected = labels.find((label) => label === event.target.value);
-              if (selected) setLabel(selected);
-            }}>{labels.map((label) => <option key={label}>{label}</option>)}</select>
-          </label>}
-        </div>
-        {versions.length === 0 ? <p className="text-sm text-muted-foreground">No prompt versions yet.</p> : <>
-          <PromptTable className="min-w-[600px]" columns={["Version", "Message", "Author", "Time", "Labels", ...(readOnly ? [] : ["Action"])]}>
+      <PromptCard icon={HistoryIcon} title="Version history">
+        {versions.length === 0 ? <p className="px-3 py-2 text-sm text-muted-foreground">No prompt versions yet.</p> : <>
+          <PromptTable inset={false} className="min-w-[600px]" columns={["Version", "Message", "Author", "Time", "Labels", ...(readOnly ? [] : ["Action"])]}>
               {[...versions].reverse().map(({ version, message, author, created_at }) => {
                 const action = activeLabel !== undefined && version < activeLabel ? "Rollback" : "Promote";
                 return <tr key={version} className={promptRow}>
                   <th scope="row" className={`${promptCell} sticky left-0 bg-card font-medium tabular-nums`}>v{version}</th>
                   <td className={promptCell}>{message}</td>
-                  <td className={`${promptCell} text-xs text-muted-foreground`}>{author}</td>
+                  <td className={`${promptCell} text-xs text-muted-foreground`}>{promptAuthor(author)}</td>
                   <td className={`${promptCell} whitespace-nowrap text-xs text-muted-foreground`}><time dateTime={created_at}>{new Date(created_at).toLocaleString()}</time></td>
                   <td className={promptCell}><div className="flex flex-wrap gap-1">
-                    {labels.filter((name) => history.data?.labels[name] === version).map((name) => <span key={name} className={`rounded-full px-2 py-0.5 text-xs font-medium ${name === "production" ? "bg-primary/10 text-primary" : "bg-muted text-foreground"}`}>{name}</span>)}
+                    {labels.filter((name) => history.data?.labels[name] === version).map((name) => <span key={name} className={promptBadge}>{name}</span>)}
                   </div></td>
                   {!readOnly && <td className={promptCell}>
-                    <Button size="sm" variant="outline" className={actionClass} disabled={busy || version === activeLabel} aria-label={`${action} v${version} to ${label}`} onClick={() => void run(async () => {
-                      await api.promote({ label, version });
-                      await history.refetch();
-                      setStatus(`${label} now resolves to v${version}.`);
-                    })}>{version === activeLabel ? "Active" : action}</Button>
+                    <Button size="sm" variant="outline" className={actionClass} disabled={busy || version === activeLabel} aria-label={`${action} v${version} to ${label}`} onClick={() => promote(version)}>{version === activeLabel ? "Active" : action}</Button>
                   </td>}
                 </tr>;
               })}
           </PromptTable>
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2 border-t border-border px-3 py-2">
             <label className={labelClass}>Compare from
               <select className={selectClass} value={from ?? versions[0]?.version} onChange={(event) => setFrom(Number(event.target.value))}>{versionOptions}</select>
             </label>
@@ -154,9 +161,9 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team }: { 
               setDiff({ before: before.config, after: after.config });
             })}>Compare versions</Button>
           </div>
-          {diff && <AgentConfigDiff {...diff} />}
+          {diff && <div className="px-3 pb-2"><AgentConfigDiff {...diff} /></div>}
         </>}
-      </div>
+      </PromptCard>
     </div>
   );
 }

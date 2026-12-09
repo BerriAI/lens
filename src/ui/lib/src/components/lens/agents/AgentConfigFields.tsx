@@ -1,7 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { Braces, FilePenLine, SlidersHorizontal, TableProperties } from "lucide-react";
 import { PromptModel } from "./PromptModel";
+import { PromptCard } from "./PromptCard";
 import { PromptTable, promptCell, promptRow } from "./PromptTable";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
@@ -24,7 +26,7 @@ export function ModelOptions({ model, models }: { model: string; models: readonl
 
 function TemplateEditor({ prompt, disabled, onChange }: { prompt: PromptDraft; disabled: boolean; onChange: (value: string) => void }) {
   const mirror = useRef<HTMLPreElement>(null);
-  const layout = "font-mono text-sm leading-6 [overflow-wrap:anywhere] whitespace-pre-wrap p-3";
+  const layout = "font-mono text-sm leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap p-2";
   return <label className={labelClass}>Template
     <span className="relative block rounded-md bg-muted/20">
       <pre ref={mirror} aria-hidden className={`pointer-events-none absolute inset-0 overflow-hidden rounded-md border border-transparent ${layout}`}>
@@ -32,7 +34,7 @@ function TemplateEditor({ prompt, disabled, onChange }: { prompt: PromptDraft; d
           index % 2 ? <mark className="rounded bg-primary/10 text-primary" key={index}>{part}</mark> : part)}
         {"\n"}
       </pre>
-      <textarea className={`relative block min-h-32 w-full resize-y rounded-md border bg-transparent text-transparent caret-foreground selection:bg-primary/25 ${controlClass} ${layout}`}
+      <textarea className={`relative block min-h-24 w-full resize-y rounded-md border bg-transparent text-transparent caret-foreground selection:bg-primary/25 ${controlClass} ${layout}`}
         value={prompt.template} onChange={(event) => onChange(event.target.value)} readOnly={disabled}
         spellCheck={false} placeholder="Write instructions with {{variables}}" onScroll={(event) => {
           if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop;
@@ -41,16 +43,12 @@ function TemplateEditor({ prompt, disabled, onChange }: { prompt: PromptDraft; d
   </label>;
 }
 
-function VariableTable({ prompt, disabled, onChange }: { prompt: PromptDraft; disabled: boolean; onChange: (rows: VariableDraft[]) => void }) {
+function VariableTable({ prompt, disabled, onChange, children }: { prompt: PromptDraft; disabled: boolean; onChange: (rows: VariableDraft[]) => void; children?: ReactNode }) {
   const rows = prompt.variables;
   const update = (index: number, patch: Partial<VariableDraft>) =>
     onChange(rows.map((row, current) => current === index ? { ...row, ...patch } : row));
-  return <div className="space-y-2">
-    <div className="flex items-center justify-between gap-2">
-      <h4 className="text-sm font-medium">Variables</h4>
-      {!disabled && <Button type="button" size="sm" variant="outline" className={actionClass} onClick={() => onChange([...rows, { name: "", type: "str", values: "" }])}>Add variable</Button>}
-    </div>
-    {rows.length ? <PromptTable className="min-w-[440px]" columns={["Name", "Type", "Enum values", "Required", ""]}>
+  return <PromptCard icon={TableProperties} title="Variables" actions={!disabled && <Button type="button" size="sm" variant="outline" className={actionClass} onClick={() => onChange([...rows, { name: "", type: "str", values: "" }])}>Add variable</Button>}>
+    {rows.length ? <PromptTable inset={false} className="min-w-[440px]" columns={["Name", "Type", "Enum values", "Required", ""]}>
         {rows.map((row, index) => <tr className={promptRow} key={index}>
           <td className={promptCell}><Input aria-label={`Variable ${index + 1} name`} value={row.name} placeholder="name" onChange={(event) => update(index, { name: event.target.value })} readOnly={disabled} className={`font-mono ${controlClass}`} /></td>
           <td className={promptCell}><select aria-label={`Variable ${index + 1} type`} className={selectClass} value={row.type} disabled={disabled}
@@ -61,8 +59,9 @@ function VariableTable({ prompt, disabled, onChange }: { prompt: PromptDraft; di
           <td className={promptCell}><input type="checkbox" className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60" aria-label={`Variable ${index + 1} required`} checked={row.required !== false} disabled={disabled} onChange={(event) => update(index, { required: event.target.checked })} /></td>
           <td className={`${promptCell} text-right`}>{!disabled && <Button type="button" size="sm" variant="ghost" className={actionClass} aria-label={`Remove variable ${index + 1}`} onClick={() => onChange(rows.filter((_, current) => current !== index))}>Remove</Button>}</td>
         </tr>)}
-    </PromptTable> : <p className={caption}>Declare variables to supply typed values at runtime.</p>}
-  </div>;
+    </PromptTable> : <p className={`px-3 py-2 ${caption}`}>Declare variables to supply typed values at runtime.</p>}
+    {children}
+  </PromptCard>;
 }
 
 export function AgentConfigFields({ draft, disabled, models, provider, onChange }: { draft: Draft; disabled: boolean; models: readonly string[]; provider?: string; onChange: (draft: Draft) => void }) {
@@ -73,9 +72,10 @@ export function AgentConfigFields({ draft, disabled, models, provider, onChange 
     ...draft, prompts: draft.prompts.map((value, current) => current === index ? { ...value, ...patch } : value),
   });
   const warnings = prompt ? promptWarnings(prompt) : [];
-  return <div className="grid gap-6">
-    <div className="grid gap-3 sm:grid-cols-3">
-      <label className={`${labelClass} sm:col-span-3`}>Model
+  return <div className="grid min-w-0 gap-2">
+    <PromptCard icon={SlidersHorizontal} title="Model & parameters">
+    <div className="grid gap-2 px-3 py-2 sm:grid-cols-3 xl:grid-cols-[minmax(0,2.4fr)_repeat(3,minmax(0,1fr))]">
+      <label className={`${labelClass} sm:col-span-3 xl:col-span-1`}>Model
         <span className="flex items-center gap-2">
         {draft.model && <PromptModel model={draft.model} provider={provider} logoOnly />}
         <select className={`${selectClass} min-w-0 flex-1`} value={draft.model} disabled={disabled} onChange={(event) => onChange({ ...draft, model: event.target.value })}>
@@ -85,10 +85,10 @@ export function AgentConfigFields({ draft, disabled, models, provider, onChange 
       </label>
       {numericParams.map(({ key, label, min, max, step }) =>
         <label className={labelClass} key={key}>{label}
-          <Input type="number" className={controlClass} placeholder="Gateway default" min={min} max={max} step={step} value={draft.params[key]} readOnly={disabled}
+          <Input type="number" className={controlClass} placeholder="Default" min={min} max={max} step={step} value={draft.params[key]} readOnly={disabled}
             onChange={(event) => onChange({ ...draft, params: { ...draft.params, [key]: event.target.value } })} />
         </label>)}
-      <details className="sm:col-span-3 lg:col-span-4">
+      <details className="col-span-full">
         <summary className={`w-fit cursor-pointer rounded-sm text-xs font-medium text-muted-foreground ${actionClass}`}>Advanced JSON</summary>
         <label className={`${labelClass} mt-2`}>Additional parameters
           <Textarea className={`font-mono text-xs ${controlClass}`} value={draft.advanced} readOnly={disabled} spellCheck={false}
@@ -96,18 +96,16 @@ export function AgentConfigFields({ draft, disabled, models, provider, onChange 
         </label>
       </details>
     </div>
-    <div className="grid gap-3 border-t pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">Prompts</h3>
-        {!disabled && <Button size="sm" variant="outline" type="button" className={actionClass} onClick={() => {
+    </PromptCard>
+    <PromptCard icon={FilePenLine} title="Prompts" actions={!disabled && <Button size="sm" variant="outline" type="button" className={actionClass} onClick={() => {
           onChange({ ...draft, prompts: [...draft.prompts, emptyPrompt()] });
           setSelected(draft.prompts.length);
-        }}>Add prompt</Button>}
+        }}>Add prompt</Button>}>
+      <div className="grid gap-2 px-3 py-2">
+      <div className="flex w-fit flex-wrap gap-0.5 rounded-full border bg-muted/40 p-0.5 [&_button]:rounded-full">
+        {draft.prompts.map(({ name }, current) => <Button key={current} type="button" size="sm" className={`h-6 ${actionClass}`} variant={current === index ? "secondary" : "ghost"} aria-pressed={current === index} onClick={() => setSelected(current)}>{name || "New prompt"}</Button>)}
       </div>
-      <div className="flex w-fit flex-wrap gap-1 rounded-full border bg-muted/40 p-1 [&_button]:rounded-full">
-        {draft.prompts.map(({ name }, current) => <Button key={current} type="button" size="sm" className={actionClass} variant={current === index ? "secondary" : "ghost"} aria-pressed={current === index} onClick={() => setSelected(current)}>{name || "New prompt"}</Button>)}
-      </div>
-      {prompt && <div className="grid gap-3 border-t pt-3">
+      {prompt && <div className="grid gap-2">
         <div className="flex items-end justify-between gap-2">
           <label className={labelClass}>Prompt name
             <Input value={prompt.name} onChange={(event) => changePrompt({ name: event.target.value })} readOnly={disabled} className={`font-mono ${controlClass}`} />
@@ -115,17 +113,23 @@ export function AgentConfigFields({ draft, disabled, models, provider, onChange 
           {!disabled && draft.prompts.length > 1 && <Button variant="ghost" size="sm" type="button" className={actionClass} onClick={() => onChange({ ...draft, prompts: draft.prompts.filter((_, current) => current !== index) })}>Remove prompt</Button>}
         </div>
         <TemplateEditor prompt={prompt} disabled={disabled} onChange={(template) => changePrompt({ template })} />
-        <VariableTable prompt={prompt} disabled={disabled} onChange={(variables) => changePrompt({ variables })} />
-        {!!warnings.length && <ul className="rounded-md bg-destructive/10 p-2 text-xs text-foreground" aria-live="polite">
+      </div>}
+      </div>
+    </PromptCard>
+    {prompt && <>
+        <VariableTable prompt={prompt} disabled={disabled} onChange={(variables) => changePrompt({ variables })}>
+        {!!warnings.length && <ul className="border-t border-border px-3 py-2 text-xs text-destructive" aria-live="polite">
           {warnings.map((warning, index) => <li key={index}>{warning}</li>)}
         </ul>}
-        <details>
-          <summary className={`w-fit cursor-pointer rounded-sm text-xs font-medium text-muted-foreground ${actionClass}`}>Output schema</summary>
-          <label className={`${labelClass} mt-2`}>Output JSON schema
+        </VariableTable>
+        <details className="lens-panel">
+          <summary className={`cursor-pointer rounded-md px-3 py-2 text-sm font-semibold ${actionClass}`}>
+            <Braces aria-hidden className="mr-2 inline size-4 text-muted-foreground" />Output schema
+          </summary>
+          <label className={`${labelClass} border-t border-border px-3 py-2`}>Output JSON schema
             <Textarea className={`font-mono text-xs ${controlClass}`} value={prompt.schema} onChange={(event) => changePrompt({ schema: event.target.value })} readOnly={disabled} spellCheck={false} />
           </label>
         </details>
-      </div>}
-    </div>
+    </>}
   </div>;
 }

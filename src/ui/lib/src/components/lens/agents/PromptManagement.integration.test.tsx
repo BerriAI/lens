@@ -1,12 +1,18 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
-import { renderWithProviders } from "../../../../tests/test-utils";
+import { renderWithProviders, testQueryClient } from "../../../../tests/test-utils";
 import { PromptManagement } from "./PromptManagement";
 import { apiClient } from "../../../lib/http/requests";
 
 vi.mock("../../../lib/http/requests", () => ({ apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn() }, modelProviders: vi.fn(async () => ({})) }));
+
+afterEach(() => {
+  cleanup();
+  testQueryClient.clear();
+  vi.resetAllMocks();
+});
 
 it("imports a detected prompt and applies chat tool changes without saving a version", async () => {
   const user = userEvent.setup();
@@ -100,5 +106,51 @@ it("creates a standalone prompt in the empty registry without a traced agent", a
   expect(await screen.findByText("Saved v1. Labels are unchanged.")).toBeVisible();
   expect(apiClient.post).toHaveBeenCalledWith("/lens/admin/agents/config", expect.objectContaining({
     query: { agent: undefined, name: "orders", team: "" },
+  }));
+});
+
+it("searches and filters prompts and displays a readable admin author", async () => {
+  const user = userEvent.setup();
+  const common = { team: "payments", production: 1, model: "gateway-model", updated_at: "2026-01-01T00:00:00Z" };
+  vi.mocked(apiClient.get).mockImplementation(async (path) => {
+    if (path.endsWith("/list")) return [
+      { ...common, name: "Refunds", agent: "support", author: "editor@example.com" },
+      { ...common, name: "Orders", agent: null, author: "default_user_id" },
+    ];
+    return { data: [] };
+  });
+  renderWithProviders(<PromptManagement agents={[]} accessToken="" readOnly />);
+  expect(await screen.findByRole("cell", { name: "Admin" })).toBeVisible();
+  expect(screen.getByRole("cell", { name: "editor@example.com" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Sort by Prompt" }));
+  expect(screen.getAllByRole("rowheader")[0]).toHaveTextContent("Orders");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Filter by agent link" }), "standalone");
+  expect(screen.queryByRole("rowheader", { name: /Refunds/ })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search prompts" }), { target: { value: "refund" } });
+  expect(screen.getByText("No prompts match your search or filter.")).toBeVisible();
+});
+
+it("promotes the latest saved version to the environment selected in the header", async () => {
+  const user = userEvent.setup();
+  const revision = {
+    id: "orders-id", agent: "Orders", version: 2, author: "editor", message: "Updated", created_at: "2026-01-01T00:00:00Z",
+    config: { model: "gateway-model", params: {}, prompts: { system: { template: "Say hello" } } },
+  };
+  vi.mocked(apiClient.get).mockImplementation(async (path) => {
+    if (path.endsWith("/list")) return [{ name: "Orders", agent: null, team: "payments", model: "gateway-model", updated_at: revision.created_at, author: revision.author, production: 1 }];
+    if (path.endsWith("/models")) return { data: [{ model_group: "gateway-model" }] };
+    if (path.endsWith("/config")) return { versions: [revision], labels: { production: 1 } };
+    return revision;
+  });
+  vi.mocked(apiClient.put).mockResolvedValueOnce({ versions: [revision], labels: { production: 1, staging: 2 } });
+  renderWithProviders(<PromptManagement agents={[]} accessToken="" readOnly={false} />);
+  await user.click(await screen.findByRole("button", { name: "Orders" }));
+  await user.click(screen.getByRole("button", { name: "staging" }));
+  const promote = screen.getByRole("button", { name: "Promote latest" });
+  await waitFor(() => expect(promote).toBeEnabled());
+  await user.click(promote);
+  expect(await screen.findByText("staging now resolves to v2.")).toBeVisible();
+  expect(apiClient.put).toHaveBeenCalledWith("/lens/admin/agents/config/labels", expect.objectContaining({
+    body: { label: "staging", version: 2 },
   }));
 });

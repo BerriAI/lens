@@ -27,8 +27,8 @@ function ChangeRows({ field, before, after }: Change) {
   return <>
     <tr className={promptRow}><th scope="row" colSpan={2} className={`${promptCell} break-all text-left font-mono text-xs`}>{field}</th></tr>
     <tr className={promptRow}>
-      <td className={`${promptCell} align-top ${before == null ? "" : "bg-destructive/10"}`}><pre className="whitespace-pre-wrap break-words text-xs">{changeValue(before, "−")}</pre></td>
-      <td className={`${promptCell} align-top ${after == null ? "" : "bg-success/10"}`}><pre className="whitespace-pre-wrap break-words text-xs">{changeValue(after, "+")}</pre></td>
+      <td className={`${promptCell} align-top ${before == null ? "" : "bg-destructive/10"}`}><pre className="whitespace-pre-wrap break-words font-mono text-xs">{changeValue(before, "−")}</pre></td>
+      <td className={`${promptCell} align-top ${after == null ? "" : "bg-success/10"}`}><pre className="whitespace-pre-wrap break-words font-mono text-xs">{changeValue(after, "+")}</pre></td>
     </tr>
   </>;
 }
@@ -79,8 +79,8 @@ export function AgentConfigChat({ models, busy, disabled, empty, linked, onSend 
     }
   }
 
-  return <section className="lens-panel grid min-w-0 content-start gap-3 p-4 sm:p-5" aria-label="Draft assistant">
-    <div className="flex flex-wrap items-end justify-between gap-2">
+  return <section className="lens-panel flex min-h-0 min-w-0 flex-col" aria-label="Draft assistant">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
       <div>
         <h3 className="flex items-center gap-2 text-sm font-semibold"><MessagesSquare aria-hidden className="size-4 text-muted-foreground" />Draft assistant</h3>
         <p className="text-xs text-muted-foreground">Chat to edit the draft. Save and promote changes separately.</p>
@@ -91,15 +91,15 @@ export function AgentConfigChat({ models, busy, disabled, empty, linked, onSend 
         </select>
       </label>
     </div>
-    <div role="log" aria-label="Draft conversation" className="grid max-h-[33rem] min-w-0 content-start gap-3 overflow-y-auto border-y py-3">
+    <div role="log" aria-label="Draft conversation" className="grid max-h-[33rem] min-h-28 min-w-0 flex-1 content-start gap-2 overflow-y-auto px-3 py-2 lg:max-h-none lg:min-h-0">
       {!turns.length && !pending && <div className="space-y-2">
         <p className="text-sm text-muted-foreground">{empty && linked ? "Import a prompt from a recent trace, or tell the assistant what you want your agent to do." : "Ask to change a prompt, model, or setting."}{!empty && linked && " You can ask the assistant to check recent traces and findings first."}</p>
         {empty && linked && <Button type="button" variant="outline" size="sm" className={`max-w-full whitespace-normal ${actionClass}`} disabled={busy || disabled || !model} onClick={() => setText(starter)}>{starter}</Button>}
       </div>}
       {turns.map(({ user, reply }, index) => <div key={index} className="grid min-w-0 gap-2">
         <p className="justify-self-end whitespace-pre-wrap break-words rounded-md bg-muted px-3 py-2 text-sm">{user.content}</p>
-        {reply.steps.map((step, stepIndex) => <div key={stepIndex} className="grid min-w-0 gap-1 border-l-2 border-border pl-3">
-          <p className="text-sm font-medium">{toolLabels[step.tool] ?? "Unknown tool"}</p>
+        {reply.steps.map((step, stepIndex) => <div key={stepIndex} className="grid min-w-0 gap-1.5 rounded-md border border-border bg-muted/20 p-2">
+          <p className="text-xs font-medium text-muted-foreground">{toolLabels[step.tool] ?? "Unknown tool"}</p>
           {step.detail && <p className="break-words text-xs text-muted-foreground">{step.detail}</p>}
           {!!step.changes.length && <ConfigChanges changes={step.changes} />}
         </div>)}
@@ -110,12 +110,12 @@ export function AgentConfigChat({ models, busy, disabled, empty, linked, onSend 
         <p role="status" className="text-sm text-muted-foreground">Working on the draft…</p>
       </div>}
     </div>
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    <form className="grid gap-2" onSubmit={(event) => { event.preventDefault(); void send(text); }}>
+    {error && <p role="alert" className="px-3 text-sm text-destructive">{error}</p>}
+    <form className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 border-t border-border px-3 py-2" onSubmit={(event) => { event.preventDefault(); void send(text); }}>
       <label className={labelClass}>Message
         <Textarea className={controlClass} value={text} maxLength={1024} placeholder="What would you like to change?" readOnly={busy} onChange={(event) => setText(event.target.value)} />
       </label>
-      <Button type="submit" size="sm" className={`justify-self-end ${actionClass}`} disabled={busy || disabled || !model || !text.trim()}>Send</Button>
+      <Button type="submit" size="sm" variant="secondary" className={actionClass} disabled={busy || disabled || !model || !text.trim()}>Send</Button>
     </form>
   </section>;
 }
