@@ -27,7 +27,9 @@ it("imports a detected prompt and applies chat tool changes without saving a ver
     ],
   });
   renderWithProviders(<AgentConfigView agent="support" accessToken="" readOnly={false} />);
-  await screen.findByText("No versions yet.");
+  expect(screen.getByRole("heading", { name: "Prompt Management for support" })).toBeVisible();
+  await screen.findByText("No prompt versions yet.");
+  expect(screen.getByText("Import a prompt from a recent trace, or tell the assistant what you want your agent to do.")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Import detected system prompt" }));
   await screen.findByText(/System prompt imported from trace trace-1/);

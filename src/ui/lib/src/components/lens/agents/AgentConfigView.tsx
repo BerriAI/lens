@@ -23,10 +23,10 @@ export function AgentConfigView(props: ViewProps) {
   const choices = teams.data ?? [];
   const team = selectedTeam !== undefined && choices.includes(selectedTeam) ? selectedTeam : choices[0];
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" aria-label={`${props.agent} configuration`}>
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" aria-label={`${agentConfigLabel} for ${props.agent}`}>
       <LensPageHeader
         title={`${agentConfigLabel} for ${props.agent}`}
-        description="Iterate on your agent’s model, parameters, and prompts. Save an immutable version, then promote it when ready."
+        description="Edit your agent’s prompts, model, and runtime settings. Save a version, then promote it when ready."
         actions={choices.length > 1 ? <label className={labelClass}>Team
           <select className={selectClass} value={team} onChange={(event) => setSelectedTeam(event.target.value)}>
             {choices.map((choice) => <option key={choice} value={choice}>{choice || "No team"}</option>)}
@@ -91,7 +91,7 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
   const versionOptions = versions.map(({ version }) => <option key={version} value={version}>v{version}</option>);
   return (
     <div className="lens-page-body mx-auto grid w-full max-w-7xl gap-4">
-      {loading && <p role="status">Loading configuration…</p>}
+      {loading && <p role="status">Loading prompt versions…</p>}
       {(error || history.error || latest.error || models.error) && (
         <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">
           {error || history.error?.message || latest.error?.message || models.error?.message}
@@ -102,7 +102,7 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
       {!readOnly && <AgentConfigChat models={modelNames} busy={busy} disabled={loading || history.isError || latest.isError} empty={newest === undefined} onSend={send} />}
       <div className="lens-panel grid min-w-0 gap-5 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div><h3 className="text-sm font-semibold">Configuration editor</h3><p className="text-xs text-muted-foreground">Draft changes do not affect deployed agents.</p></div>
+          <div><h3 className="text-sm font-semibold">Prompt and runtime editor</h3><p className="text-xs text-muted-foreground">Draft changes do not affect deployed agents.</p></div>
           {!readOnly && <div className="flex flex-wrap gap-2">
             {newest === undefined && (
               <Button size="sm" variant="outline" className={actionClass} disabled={busy || loading || history.isError} onClick={() => void run(async () => {
@@ -142,7 +142,7 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
             }}>{labels.map((label) => <option key={label}>{label}</option>)}</select>
           </label>}
         </div>
-        {versions.length === 0 ? <p className="text-sm text-muted-foreground">No versions yet.</p> : <>
+        {versions.length === 0 ? <p className="text-sm text-muted-foreground">No prompt versions yet.</p> : <>
           <div className="overflow-x-auto rounded-md border">
             <table className="w-full min-w-[600px] text-left text-sm">
               <thead className="bg-muted/50 text-xs text-muted-foreground"><tr>

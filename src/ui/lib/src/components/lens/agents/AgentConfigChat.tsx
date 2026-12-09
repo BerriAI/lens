@@ -14,7 +14,7 @@ function changeValue(value: unknown, marker: string) {
 }
 
 export function ConfigChanges({ changes }: { changes: readonly Change[] }) {
-  return changes.length ? <div className="grid min-w-0 gap-2" aria-label="Configuration diff">
+  return changes.length ? <div className="grid min-w-0 gap-2" aria-label="Before and after changes">
     <div className="grid grid-cols-2 gap-2 px-2 text-xs font-medium text-muted-foreground"><span>Before</span><span>After</span></div>
     {changes.map(({ field, before, after }) => <div key={field} className="min-w-0 space-y-1 border-t p-2">
       <div className="break-all font-mono text-xs">{field}</div>
@@ -83,9 +83,9 @@ export function AgentConfigChat({ models, busy, disabled, empty, onSend }: {
         </select>
       </label>
     </div>
-    <div role="log" aria-label="Configuration conversation" className="grid max-h-[33rem] min-w-0 content-start gap-3 overflow-y-auto border-y py-3">
+    <div role="log" aria-label="Draft conversation" className="grid max-h-[33rem] min-w-0 content-start gap-3 overflow-y-auto border-y py-3">
       {!turns.length && !pending && <div className="space-y-2">
-        <p className="text-sm text-muted-foreground">{empty ? "Start with prompt management: import a prompt from a trace or describe the prompts and settings you need." : "Ask to change a prompt, model, or setting. You can ask the assistant to check recent traces and findings first."}</p>
+        <p className="text-sm text-muted-foreground">{empty ? "Import a prompt from a recent trace, or tell the assistant what you want your agent to do." : "Ask to change a prompt, model, or setting. You can ask the assistant to check recent traces and findings first."}</p>
         {empty && <Button type="button" variant="outline" size="sm" className={`max-w-full whitespace-normal ${actionClass}`} disabled={busy || disabled || !model} onClick={() => setText(starter)}>{starter}</Button>}
       </div>}
       {turns.map(({ user, reply }, index) => <div key={index} className="grid min-w-0 gap-2">

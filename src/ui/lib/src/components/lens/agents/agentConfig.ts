@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const agentConfigLabel = "Config";
+export const agentConfigLabel = "Prompt Management";
 
 const variable = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("str"), required: z.boolean().optional() }),
