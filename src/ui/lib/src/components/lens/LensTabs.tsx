@@ -7,16 +7,13 @@ import {
   BriefcaseBusiness,
   Lightbulb,
   Flag,
-  Bell,
   Bot,
   ChartNoAxesColumn,
   Database,
   FileText,
-  FileCode2,
   FlaskConical,
   Plug,
   Settings,
-  Sparkles,
   type LucideIcon,
 } from "lucide-react";
 import { requiresModels, setupHint } from "./company/modelSetup";
@@ -26,8 +23,7 @@ import { TabsList, TabsTrigger } from "../ui/tabs";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
-import type { LensTab } from "./route";
-import { agentConfigLabel } from "./agents/agentConfig";
+import { LENS_TABS, tabsForView, type LensTab } from "./route";
 
 interface LensTabsProps {
   readonly company?: boolean;
@@ -43,52 +39,28 @@ interface LensTabsProps {
   readonly canViewInvestigations: boolean;
 }
 
-export const NAVIGATION_ITEMS = [
-  { value: "traces", label: "Traces", icon: Activity, group: "" },
-  { value: "agents", label: "Agents", icon: Bot, group: "" },
-  { value: "prompts", label: agentConfigLabel, icon: FileCode2, group: "" },
-  { value: "findings", label: "Findings", icon: Sparkles, group: "Monitor" },
-  { value: "alerts", label: "Alerts", icon: Bell, group: "Monitor" },
-  {
-    value: "profiles",
-    label: "Profiles",
-    icon: ChartNoAxesColumn,
-    group: "Monitor",
-  },
-  { value: "reports", label: "Reports", icon: FileText, group: "Monitor" },
-  { value: "datasets", label: "Datasets", icon: Database, group: "Improve" },
-  { value: "evals", label: "Evals", icon: FlaskConical, group: "Improve" },
-  {
-    value: "optimizations",
-    label: "Model optimizations",
-    icon: ChartNoAxesColumn,
-    group: "Improve",
-  },
-  { value: "connectors", label: "Connectors", icon: Plug, group: "Workspace" },
-] as const;
+const icons: Partial<Record<LensTab, LucideIcon>> = {
+  overview: LayoutDashboard,
+  traces: Activity,
+  agents: Bot,
+  alerts: Flag,
+  prompts: FileText,
+  datasets: Database,
+  evals: FlaskConical,
+  optimizations: ChartNoAxesColumn,
+  work: BriefcaseBusiness,
+  insights: ChartNoAxesColumn,
+  opportunities: Lightbulb,
+  signals: Flag,
+  connectors: Plug,
+};
 
-export const COMPANY_ITEMS = [
-  { value: "overview", label: "Overview", icon: LayoutDashboard, group: "" },
-  { value: "traces", label: "Traces", icon: Activity, group: "" },
-  { value: "prompts", label: agentConfigLabel, icon: FileCode2, group: "" },
-  { value: "work", label: "Work", icon: BriefcaseBusiness, group: "" },
-  { value: "insights", label: "Insights", icon: ChartNoAxesColumn, group: "" },
-  {
-    value: "opportunities",
-    label: "Potential Skills",
-    icon: Lightbulb,
-    group: "",
-  },
-  { value: "signals", label: "Signals", icon: Flag, group: "" },
-] as const;
-export function visibleNavigationItems(
-  canViewAlerts: boolean,
-  company = false,
-) {
-  if (company) return COMPANY_ITEMS;
-  return NAVIGATION_ITEMS.filter(
-    ({ value }) => (value !== "alerts" && value !== "reports" && value !== "prompts") || canViewAlerts,
-  );
+export function visibleNavigationItems(canViewAlerts: boolean, company = false) {
+  return tabsForView(company ? "executive" : "developer").flatMap((value) => {
+    const icon = icons[value];
+    if (!icon || ((value === "alerts" || value === "prompts") && !canViewAlerts)) return [];
+    return [{ value, label: LENS_TABS[value], icon, group: "" }];
+  });
 }
 
 export function LensTabs({

@@ -36,7 +36,6 @@ function StorageStep({ state, goTo, storageReady }: StepProps) {
           checking={state.checking}
           readOnly={readOnly}
         />
-        <ActivityContinuation state={state} />
       </>
     );
   return (
@@ -47,26 +46,6 @@ function StorageStep({ state, goTo, storageReady }: StepProps) {
       <Button onClick={() => goTo(1)}>
         Continue to your agent <ArrowRight aria-hidden="true" className="size-4" />
       </Button>
-      <ActivityContinuation state={state} />
-    </div>
-  );
-}
-
-function ActivityContinuation({ state }: { state: LensReadiness }) {
-  const { connect, create } = useOnboarding();
-  const locked = useLocked();
-  if (!state.activityReady) return null;
-  return (
-    <div className="mt-4">
-      <Button onClick={state.connected ? create : connect} disabled={locked}>
-        {state.connected ? "View automatic analysis" : "Configure analysis"}
-        <ArrowRight aria-hidden="true" className="size-4" />
-      </Button>
-      {state.requestsReady && !state.tracesReady && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Request logs are already available. Connect agent traces to receive automatic findings.
-        </p>
-      )}
     </div>
   );
 }
@@ -92,10 +71,9 @@ function AgentStep({ state }: StepProps) {
       </div>
       {state.tracesReady && (
         <p role="status" className="text-sm text-success">
-          Your first trace is ready. Continue setup so Lens can analyze your agent’s behavior.
+          Your first trace is ready.
         </p>
       )}
-      <ActivityContinuation state={state} />
     </>
   );
 }
@@ -185,10 +163,12 @@ export function OnboardingSteps({
   state,
   className,
   includeTracing,
+  tracingOnly = false,
 }: {
   state: LensReadiness;
   className?: string;
   includeTracing: boolean;
+  tracingOnly?: boolean;
 }) {
   const id = useId();
   const listRef = useRef<HTMLOListElement>(null);
@@ -196,7 +176,10 @@ export function OnboardingSteps({
   const accessToken = useLensAccessToken();
   const service = useLensService(accessToken);
   const storageReady = Boolean(service.data?.connected && service.data.status.storage_ready && service.data.url);
-  const [step, setStep] = useState(() => Math.max(offset, initialSetupStep(state)));
+  const steps = tracingOnly ? STEPS.slice(0, 2) : STEPS.slice(offset);
+  const [step, setStep] = useState(() =>
+    tracingOnly ? Math.min(1, initialSetupStep(state)) : Math.max(offset, initialSetupStep(state)),
+  );
   const visibleStep = !storageReady && step === 1 ? 0 : step;
   const goTo = (index: number) => {
     setStep(index);
@@ -208,7 +191,7 @@ export function OnboardingSteps({
       data-slot="onboarding-steps"
       className={cn("divide-y overflow-hidden rounded-xl border bg-card", className)}
     >
-      {STEPS.slice(offset).map(({ title, description, complete, Content }, index) => {
+      {steps.map(({ title, description, complete, Content }, index) => {
         const stepIndex = index + offset;
         const open = Math.max(offset, visibleStep) === stepIndex;
         return (

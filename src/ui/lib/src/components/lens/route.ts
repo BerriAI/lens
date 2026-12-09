@@ -13,6 +13,7 @@ import { OPEN_TRACE_PARSERS, RUN_FILTER_PARSERS } from "./traces/routing";
 import { TIME_RANGE_PARSERS } from "../shared/timeRange/routing";
 import { isRangeHours } from "../shared/timeRange/timeRange";
 import { agentConfigLabel } from "./agents/agentConfig";
+import views from "./views.json";
 
 export const LENS_TABS = {
   overview: "Overview",
@@ -24,7 +25,7 @@ export const LENS_TABS = {
   agents: "Agents",
   prompts: agentConfigLabel,
   traces: "Traces",
-  alerts: "Alerts",
+  alerts: "Signals",
   profiles: "Profiles",
   reports: "Reports",
   findings: "Findings",
@@ -37,6 +38,16 @@ export const LENS_TABS = {
 } as const;
 export type LensTab = keyof typeof LENS_TABS;
 const lensTabs = Object.keys(LENS_TABS) as LensTab[];
+const validPlacements = new Set(["developer", "executive", "both", null]);
+
+if (lensTabs.some((tab) => !Object.hasOwn(views, tab) || !validPlacements.has(views[tab])) ||
+    Object.keys(views).some((tab) => !Object.hasOwn(LENS_TABS, tab))) {
+  throw new Error("Lens view placements must match the registered tabs");
+}
+
+export function tabsForView(view: "developer" | "executive"): LensTab[] {
+  return (Object.keys(views) as LensTab[]).filter((tab) => views[tab] === "both" || views[tab] === view);
+}
 
 const RESULT_TABS = ["findings", "checks", "runs", "activity"] as const;
 export type ResultTab = (typeof RESULT_TABS)[number];
@@ -132,6 +143,18 @@ const CONNECTOR_PARSERS = {
   mcp_cursor: parseAsString,
   mcp_to: parseAsInteger,
 };
+
+const PROMPT_PARSERS = {
+  prompt: parseAsString,
+  prompt_version: parseAsInteger,
+  prompt_view: parseAsStringLiteral(["new", "edit"]),
+  prompt_tab: parseAsStringLiteral(["prompt", "config", "traces", "use"]).withDefault("prompt"),
+};
+
+export function usePromptRoute() {
+  const [state, set] = useQueryStates(PROMPT_PARSERS, { history: "push" });
+  return { ...state, set: (next: Partial<typeof state>) => void set(next) };
+}
 
 const LEGACY_PARSERS = { dataset_tab: parseAsString };
 const GITHUB_PARSERS = {

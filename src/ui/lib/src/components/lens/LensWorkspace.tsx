@@ -4,7 +4,7 @@ import { useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExperienceBoundary } from "./company/Experience";
 import { Tabs } from "@base-ui/react/tabs";
-import { ArrowLeft, Github, Loader2, X } from "lucide-react";
+import { Github, Loader2 } from "lucide-react";
 import { useLensHost } from "../../host/LensHost";
 import AgentTracesPage from "./traces/list/AgentTracesPage";
 import { Button } from "../ui/button";
@@ -23,29 +23,24 @@ import { ModelOptimizations } from "./optimizations/ModelOptimizations";
 import { lensQueries } from "./data/queries";
 import { LensSidebar } from "./LensSidebar";
 import { GatewayFrameNavigation } from "./GatewayFrameNavigation";
-import { FindingsView } from "./investigations/FindingsView";
-import { InvestigationsView } from "./investigations/InvestigationsView";
 import { investigationActivity, listPollInterval } from "./model/status";
 import { cn } from "../../lib/cva.config";
-import { LENS_TABS, useAlertsRoute, useDialogRoute, useGitHubRoute, useLensRoute, type LensTab } from "./route";
+import { LENS_TABS, tabsForView, useAlertsRoute, useGitHubRoute, useLensRoute, type LensTab } from "./route";
 import { LensGettingStarted } from "./onboarding/LensGettingStarted";
 import { useLensReadiness } from "./hooks/useLensReadiness";
 import { OnboardingProvider, type Onboarding } from "./onboarding/OnboardingContext";
-import { ALL_AGENTS, traceRefOf, useOpenTraceRouting } from "./traces/routing";
+import { traceRefOf, useOpenTraceRouting } from "./traces/routing";
 import { useLensAgents } from "./agents/AgentScoped";
-import { AgentPicker } from "./agents/AgentPicker";
-import { PromptManagement } from "./agents/PromptManagement";
-import { agentConfigLabel } from "./agents/agentConfig";
 import { AgentsView } from "./agents/AgentsView";
-import { ProfilesView } from "./profiles/ProfilesView";
-import { ReportsView } from "./reports/ReportsView";
+import { AgentScopePicker } from "./agents/AgentScopePicker";
+import { ViewSwitch } from "./company/ViewSwitch";
+import { PromptsView } from "./prompts/PromptsView";
+import { PromptManagement } from "./agents/PromptManagement";
 import { LensHome } from "./onboarding/LensHome";
 import { AgentGitHubDialog } from "./agents/AgentGitHubDialog";
 import { LensPageActionsContext, LensPageHelp } from "./ui/LensPageHeader";
 import { ConnectorsView } from "./connectors/ConnectorsView";
 import { AlertsView } from "./alerts/AlertsView";
-import { inboxRows } from "./model/inbox";
-import { isFindingUnread, useFindingReadState } from "./model/readFindings";
 
 type WorkspaceProps = {
   accessToken: string;
@@ -134,16 +129,12 @@ function DeveloperContent({
 }) {
   const host = useLensHost();
   const embedded = host.surface === "embedded";
-  const [returnToReport, setReturnToReport] = useState(false);
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null);
   const accessToken = useLensAccessToken();
   const {
     tab,
     defaultTab: entryTab,
     agentView,
-    setAgentView,
-    lensId,
-    setLensId,
     demo,
     settingUp,
     setTab,
@@ -151,7 +142,6 @@ function DeveloperContent({
   } = useLensRoute();
   const github = useGitHubRoute();
   const alerts = useAlertsRoute();
-  const { dialog } = useDialogRoute();
   const { openTrace, openSignal } = useOpenTraceRouting();
   const agents = useLensAgents(accessToken);
   const canViewInvestigations = isProxyAdminTierRole(userRole);
@@ -164,23 +154,15 @@ function DeveloperContent({
           github.open(name);
         }
       : undefined;
-  const allowedEntry = (entryTab === "investigations" || entryTab === "prompts") && !canViewInvestigations ? "findings" : entryTab;
-  const defaultTab = embedded && allowedEntry === "home" ? "traces" : allowedEntry;
+  const developerTabs = tabsForView("developer");
+  const cut = (value: LensTab) => !developerTabs.includes(value) || (value === "prompts" && !canViewInvestigations);
+  const defaultTab = cut(entryTab) || (embedded && entryTab === "home") ? "traces" : entryTab;
   const requestedTab =
-    (tab === "settings" && !canConfigure && !experienceSettings) ||
-    ((tab === "alerts" || tab === "reports" || tab === "prompts") && !canViewAlerts)
+    (tab === "settings" && !canConfigure && !experienceSettings) || (tab === "alerts" && !canViewAlerts)
       ? defaultTab
       : (tab ?? defaultTab);
-  const activeTab =
-    requestedTab === "traces" && agentView === "config" && agents.agent && canViewInvestigations && !demo
-      ? "prompts"
-      : requestedTab === "investigations"
-      ? "findings"
-      : ["overview", "work", "insights", "opportunities", "signals"].includes(requestedTab)
-        ? defaultTab
-        : requestedTab;
-  const agentScoped =
-    ["traces", "profiles", "findings"].includes(activeTab) && !lensId && tab !== "investigations" && !settingUp;
+  const activeTab = cut(requestedTab) ? defaultTab : requestedTab;
+  const agentScoped = activeTab === "traces" && !settingUp;
   const setupState = useLensReadiness(canViewInvestigations);
   const showSetup = !demo && settingUp;
   const connectProject = !demo
@@ -193,12 +175,6 @@ function DeveloperContent({
     canViewInvestigations,
     (canConfigure && activeTab === "settings") || settingUp,
   );
-  const [readFindings] = useFindingReadState();
-  const counts = {
-    findings: inboxRows(list?.lenses ?? []).filter(
-      (row) => (!agents.agent || row.agents.includes(agents.agent)) && isFindingUnread(row, readFindings),
-    ).length,
-  };
   const workers = canConfigure && list ? list.workers : null;
   const leaveSetup = () => {
     setSetup(false);
@@ -206,17 +182,13 @@ function DeveloperContent({
   const startSetup = () => {
     setSetup(true);
   };
-  const exitSetup = (to: LensTab) => {
+  const exitSetup = () => {
     leaveSetup();
-    setTab(to);
+    setTab("traces");
   };
   const showSettings = () => {
     leaveSetup();
     setTab("settings");
-  };
-  const showFindings = () => {
-    leaveSetup();
-    setTab("findings");
   };
   const showSentTrace = (trace: TraceSummary) => {
     leaveSetup();
@@ -234,12 +206,11 @@ function DeveloperContent({
     canInvestigate: isAdmin,
     canMintTracingKey: isAdmin,
     connect: showSettings,
-    create: showFindings,
+    create: exitSetup,
     openTrace: showSentTrace,
   };
   const navigate = (tab: LensTab) => {
     leaveSetup();
-    if (tab === "findings") setLensId(null);
     setTab(tab);
     host.navigation?.onNavigate();
   };
@@ -261,9 +232,7 @@ function DeveloperContent({
             {host.gatewayFrameNavigation ? (
               <GatewayFrameNavigation
                 showSettings={!!experienceSettings}
-                counts={counts}
                 activeTab={activeTab}
-                agents={agents}
                 activity={activity}
                 workers={workers}
                 canViewAlerts={canViewAlerts}
@@ -273,7 +242,6 @@ function DeveloperContent({
             ) : (
               <LensSidebar
                 showSettings={!!experienceSettings}
-                counts={counts}
                 agents={agents}
                 activity={activity}
                 workers={workers}
@@ -290,56 +258,22 @@ function DeveloperContent({
                   !host.navigation && !host.gatewayFrameNavigation && "lens-mobile-navigation",
                 )}
               >
-                <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 items-center gap-3">
                   <h1 className="truncate text-base font-semibold">{LENS_TABS[activeTab]}</h1>
                   <LensPageHelp page={activeTab} />
                 </div>
-                <div className="lens-workspace-actions">
+                <div className="lens-workspace-actions lens-company-controls">
+                  {host.gatewayFrameNavigation && <AgentScopePicker agents={agents} />}
                   <DemoToggle demo={demo} onChange={toggleDemo} />
+                  <ViewSwitch />
                 </div>
               </header>
               <div className="lens-page-toolbar" data-scoped={agentScoped || undefined}>
-                {agentScoped ? (
-                  <div
-                    role="group"
-                    aria-label="Page agent filter"
-                    className="flex min-w-0 flex-wrap items-center gap-2"
-                  >
-                    <span className="text-xs text-muted-foreground">Showing</span>
-                    <AgentPicker
-                      label="Filter page by agent"
-                      agent={agents.agent ?? ALL_AGENTS}
-                      agents={agents.list.agents}
-                      onSelect={(next) => agents.select(next, activeTab)}
-                    />
-                    {agents.agent && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="Show all agents"
-                        title="Show all agents"
-                        onClick={() => agents.select(ALL_AGENTS, activeTab)}
-                      >
-                        <X aria-hidden className="size-4" />
-                      </Button>
-                    )}
-                    {!demo && canViewInvestigations && agents.agent && activeTab === "traces" && (
-                      <div role="group" aria-label="Agent view" className="flex gap-1">
-                        <Button size="sm" variant={agentView === "config" ? "ghost" : "secondary"} onClick={() => setAgentView(null)}>
-                          Traces
-                        </Button>
-                        <Button size="sm" variant={agentView === "config" ? "secondary" : "ghost"} onClick={() => setAgentView("config")}>
-                          {agentConfigLabel}
-                        </Button>
-                      </div>
-                    )}
-                    {connectGitHub && agents.agent && (
-                      <Button variant="outline" size="sm" onClick={() => connectGitHub(agents.agent!)}>
-                        <Github aria-hidden className="size-4" />
-                        Connect GitHub
-                      </Button>
-                    )}
-                  </div>
+                {agentScoped && connectGitHub && agents.agent ? (
+                  <Button variant="outline" size="sm" onClick={() => connectGitHub(agents.agent!)}>
+                    <Github aria-hidden className="size-4" />
+                    Connect GitHub
+                  </Button>
                 ) : null}
                 <div
                   ref={setPageActions}
@@ -381,9 +315,6 @@ function DeveloperContent({
                         onConnectGitHub={connectGitHub}
                       />
                     </TabsContent>
-                    <TabsContent value="prompts" className={PANEL}>
-                      {canViewInvestigations && <PromptManagement key={agentView === "config" ? agents.agent : null} agent={agentView === "config" ? agents.agent ?? undefined : undefined} accessToken={accessToken} readOnly={demo || !isAdmin || readOnly} agents={agents.list.agents} demo={demo} />}
-                    </TabsContent>
                     <TabsContent value="traces" keepMounted className={PANEL}>
                       <AgentTracesPage
                         accessToken={accessToken}
@@ -419,57 +350,9 @@ function DeveloperContent({
                         />
                       </TabsContent>
                     )}
-                    <TabsContent value="profiles" className={PANEL}>
-                      <ProfilesView
-                        agents={agents}
-                        canInvestigate={canConfigure && isAdmin}
-                        canViewSignals={canViewAlerts}
-                      />
-                    </TabsContent>
-                    <TabsContent value="findings" className={PANEL}>
-                      {canViewInvestigations ? (
-                        lensId || tab === "investigations" || (dialog === "new" && canConfigure && isAdmin) ? (
-                          <>
-                            <div className="shrink-0 border-b px-3 py-1.5">
-                              <Button variant="ghost" size="sm" onClick={() => navigate("findings")}>
-                                <ArrowLeft aria-hidden="true" /> Findings
-                              </Button>
-                            </div>
-                            <InvestigationsView
-                              readOnly={readOnly || !isAdmin}
-                              detailOnly={!!lensId && tab !== "investigations"}
-                            />
-                          </>
-                        ) : (
-                          <FindingsView
-                            pageAgentFilter
-                            agent={agents.agent ?? undefined}
-                            readOnly={readOnly || !isAdmin}
-                          />
-                        )
-                      ) : (
-                        <p className="py-6 text-sm text-muted-foreground">
-                          Findings require proxy administrator access.
-                        </p>
-                      )}
-                    </TabsContent>
                     {canViewInvestigations && (
-                      <TabsContent value="reports" keepMounted className={PANEL}>
-                        <ReportsView
-                          agents={agents.list.agents.map(({ name }) => name)}
-                          initialAgent={agents.agent ?? undefined}
-                          active={activeTab === "reports"}
-                          demo={demo}
-                          readOnly={readOnly || !isAdmin}
-                          onConfigure={() => {
-                            setReturnToReport(true);
-                            showSettings();
-                          }}
-                          onOpenTrace={(ref) => {
-                            navigate("traces");
-                            openTrace(ref);
-                          }}
-                        />
+                      <TabsContent value="prompts" className={PANEL}>
+                        {demo ? <PromptsView /> : <PromptManagement key={agentView === "config" ? agents.agent : null} agent={agentView === "config" ? agents.agent ?? undefined : undefined} accessToken={accessToken} readOnly={!isAdmin || readOnly} agents={agents.list.agents} />}
                       </TabsContent>
                     )}
                     <TabsContent value="datasets" className={PANEL}>
@@ -492,21 +375,6 @@ function DeveloperContent({
                 )}
                 {(experienceSettings || (workers && list)) && (
                   <TabsContent value="settings" keepMounted className={PANEL}>
-                    {returnToReport && (
-                      <div className="px-[var(--lens-page-gutter)] pt-3">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setTab("reports");
-                            setReturnToReport(false);
-                          }}
-                        >
-                          <ArrowLeft aria-hidden />
-                          Back to report
-                        </Button>
-                      </div>
-                    )}
                     {experienceSettings && (
                       <div className="px-[var(--lens-page-gutter)] pt-5">
                         {experienceSettings}
@@ -515,13 +383,6 @@ function DeveloperContent({
                     {canConfigure && workers && list && (
                       <LensSettings
                         list={list}
-                        workerReadyAction={
-                          list.lenses.length === 0 ? (
-                            <Button className="w-full" onClick={showFindings}>
-                              View automatic analysis
-                            </Button>
-                          ) : undefined
-                        }
                         onConnectProject={connectProject}
                         onOpenAlerts={
                           canViewAlerts
