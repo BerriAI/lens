@@ -860,6 +860,93 @@ fn steps(request: &wiremock::Request) -> Vec<String> {
 
 #[rstest]
 #[tokio::test]
+async fn company_background_analysis_can_be_paused_and_resumed(#[future(awt)] database: Database) {
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    let called = Arc::new(Notify::new());
+    let observed = called.clone();
+    let (_provider, models) = judge(move |_| {
+        observed.notify_one();
+        debugging()
+    })
+    .await;
+    judged_workspace(&database).await;
+    let server = database
+        .serve_with_gateway(false, vec![], models.clone())
+        .await;
+    let (_, initial) = read(&server, ADMIN, "/lens/company/config").await;
+    assert_eq!(initial["config"]["background_analysis"], true);
+    let save = |revision: Value, config: Value| {
+        server
+            .client
+            .put(server.url.join("/lens/company/config").unwrap())
+            .bearer_auth(ADMIN)
+            .json(&json!({"revision":revision,"config":config,"return_config":true}))
+            .send()
+    };
+    let mut off = initial["config"].clone();
+    off["background_analysis"] = json!(false);
+    let paused = save(initial["revision"].clone(), off.clone())
+        .await
+        .unwrap();
+    assert_eq!(paused.status(), 200);
+    assert_eq!(paused.json::<Value>().await.unwrap()["config"], off);
+
+    let (_, stored) = read(&server, ADMIN, "/lens/company/config").await;
+    assert_eq!(stored["config"]["background_analysis"], false);
+    let mut legacy_config = initial["config"].clone();
+    legacy_config
+        .as_object_mut()
+        .unwrap()
+        .remove("background_analysis");
+    let legacy = save(stored["revision"].clone(), legacy_config)
+        .await
+        .unwrap();
+    assert_eq!(legacy.status(), 200);
+    let paused: Value = legacy.json().await.unwrap();
+    assert_eq!(paused["config"]["background_analysis"], false);
+
+    let at = (chrono::Utc::now() - chrono::Duration::hours(1))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    insert(
+        &database,
+        "otel_traces",
+        &[span(
+            OWNED,
+            "owner",
+            &at,
+            0,
+            json!({"Input":"Find the bug"}),
+        )],
+    )
+    .await;
+    let worker = company::CompanyWorker {
+        wake: Default::default(),
+        models,
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+    };
+    let task = tokio::spawn(worker.clone().serve());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), called.notified())
+            .await
+            .is_err()
+    );
+    let resumed = save(paused["revision"].clone(), initial["config"].clone())
+        .await
+        .unwrap();
+    assert_eq!(resumed.status(), 200);
+    worker.wake.notify();
+    tokio::time::timeout(Duration::from_secs(15), called.notified())
+        .await
+        .unwrap();
+    task.abort();
+}
+
+#[rstest]
+#[tokio::test]
 async fn a_session_is_judged_from_its_own_sampled_steps_read_in_one_pass(
     #[future(awt)] database: Database,
 ) {

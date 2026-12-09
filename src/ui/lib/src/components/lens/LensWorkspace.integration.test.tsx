@@ -1476,6 +1476,49 @@ it("publishes company tabs to the gateway while keeping the user picker in the w
   }
 });
 
+it("saves the live background analysis switch and restores it when reopening Settings", async () => {
+  const user = userEvent.setup();
+  const settings = { ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat" };
+  let stored = { revision: 1, config: { ...settings, background_analysis: true } };
+  const writes: unknown[] = [];
+  network.mockImplementation(async (input, init) => {
+    const { path, method, body } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/config" && method === "PUT") {
+      writes.push(body);
+      const submitted = body as { revision: number; config: typeof stored.config };
+      stored = { revision: submitted.revision + 1, config: submitted.config };
+    }
+    if (path === "/lens/company/config") return Response.json(stored);
+    if (path === "/lens/company/models")
+      return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    return defaultResponse(path, true);
+  });
+  const openSettings = () => renderWithProviders(
+    <LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />,
+    { searchParams: "?tab=settings&experience=company" },
+  );
+  const { unmount } = openSettings();
+  const background = () => screen.getByRole("switch", { name: "Background analysis" });
+  await waitFor(() => expect(background()).toBeChecked());
+  await user.click(background());
+  expect(await screen.findByText(/New Work classification and Potential Skills discovery are paused/)).toBeVisible();
+  expect(writes).toEqual([
+    { revision: 1, config: { ...settings, background_analysis: false }, return_config: true },
+  ]);
+  unmount();
+  testQueryClient.clear();
+  openSettings();
+  expect(await screen.findByText(/New Work classification and Potential Skills discovery are paused/)).toBeVisible();
+  expect(background()).not.toBeChecked();
+  await user.click(background());
+  await waitFor(() => expect(background()).toBeChecked());
+  expect(writes[1]).toEqual(
+    { revision: 2, config: { ...settings, background_analysis: true }, return_config: true },
+  );
+});
+
 it("activates only the Company preset an admin saves", async () => {
   const user = userEvent.setup();
   const writes: unknown[] = [];

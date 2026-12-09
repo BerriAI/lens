@@ -248,7 +248,7 @@ function ModeSettings({
   const [backfill, setBackfill] = useState(false);
   return (
     <section className="rounded-lg border bg-card p-5 text-sm">
-      <h2 className="mb-3 font-semibold">Background analysis</h2>
+      <h2 className="mb-3 font-semibold">Workspace analysis mode</h2>
       {data.can_manage ? (
         <>
           <label className="flex flex-wrap items-center gap-3">

@@ -530,6 +530,9 @@ impl CompanyWorker {
             return Ok(idle);
         }
         let (_, config) = configuration(&self.store).await?;
+        if !config.background_analysis {
+            return Ok(idle);
+        }
         let revision = config.analysis_revision();
         if !config.model.is_empty() && !config.ready(&self.models) {
             return Ok(idle);
@@ -700,7 +703,8 @@ impl CompanyWorker {
 
     async fn check_current(&self, revision: u64, lease: &Snapshot) -> Result<(), Error> {
         let (_, config) = configuration(&self.store).await?;
-        if !policy(&self.store).await?.mode.company()
+        if !config.background_analysis
+            || !policy(&self.store).await?.mode.company()
             || config.analysis_revision() != revision
             || (!config.model.is_empty() && !config.ready(&self.models))
             || self.store.read(&lease.head.key).await?.head != lease.head

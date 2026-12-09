@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { parseAsString, parseAsStringLiteral, useQueryState, useQueryStates, parseAsInteger } from "nuqs";
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs } from "@base-ui/react/tabs";
 import { isEqual } from "es-toolkit";
 import { Button } from "../../ui/button";
@@ -58,6 +58,7 @@ const daysParser = parseAsInteger.withDefault(7);
 const demoState = parseAsStringLiteral(["on", "off"] as const);
 function configPollInterval(config?: Configuration): number | false {
   if (!config) return false;
+  if (config.config?.background_analysis === false) return 60_000;
   if (config.analysis_pause) return Math.min(60_000, Math.max(5000, Date.parse(config.analysis_pause.retry_at) - Date.now()));
   const progress = config.recent_sample;
   return progress && progress.processed < progress.size ? 5000 : 60_000;
@@ -93,7 +94,7 @@ export function CompanyWorkspace({
     group_by: parseAsStringLiteral(["work", "models"] as const),
   });
   const [modelDialog, setModelDialog] = useState(false);
-  const [background, setBackground] = useState(() => readDemoState(browserDemoStorage(), "company-background") !== false);
+  const [demoBackground, setDemoBackground] = useState(() => readDemoState(browserDemoStorage(), "company-background") !== false);
   const [categories, setCategories] = useState(false);
   const [autorouter, setAutorouter] = useState(false);
   const now = useNow(60_000);
@@ -151,6 +152,7 @@ export function CompanyWorkspace({
       ? { ...sampleConfig, model: "", embedding_model: "", efficient_model: "", smart_model: "" }
       : sampleConfig
     : settingsData?.config;
+  const background = route.demo ? demoBackground : savedConfig?.background_analysis !== false;
   const catalog = route.demo ? demoModels : models.data;
   const missing = missingModels(savedConfig ?? traceOnlyConfig, catalog);
   const modeled = !!savedConfig && !missing.length;
@@ -237,6 +239,10 @@ export function CompanyWorkspace({
       void cache.invalidateQueries({ queryKey: ["company-dashboard", token] });
     }
   };
+  const saveBackground = useMutation({
+    mutationFn: (next: Config) => save(next),
+    onSuccess: () => { void cache.invalidateQueries({ queryKey: ["company-skills", token] }); },
+  });
   const options = useMemo(() => {
     if (!experience.can_scope) return [{ value: "self", label: experience.name ?? "My usage" }];
     const org = scope === "all" ? data : undefined;
@@ -537,20 +543,39 @@ export function CompanyWorkspace({
                               )}
                             </section>
                             )}
-                            {route.demo && (
-                              <section className="flex items-start justify-between gap-6 rounded-lg border p-5">
-                                <div className="space-y-1">
-                                  <h2 id="background-analysis" className="font-semibold">Background analysis</h2>
-                                  <p className="max-w-2xl text-sm text-muted-foreground">
-                                    {!modeled
-                                      ? "Off until analysis models are configured. The developer view never makes model calls in the background."
-                                      : background
-                                        ? "Lens classifies new traces into Work and finds Potential Skills with your analysis models. Turn this off to stop all background model calls. Traces, Signals rules, and existing results stay available."
-                                        : "Paused. Lens makes no background model calls. Work and Potential Skills show results up to the time you paused."}
-                                  </p>
+                            {(experience.can_manage || route.demo) && (
+                              <section className="space-y-2 rounded-lg border p-5">
+                                <div className="flex items-start justify-between gap-6">
+                                  <div className="space-y-1">
+                                    <h2 id="background-analysis" className="font-semibold">Background analysis</h2>
+                                    <p id="background-analysis-description" className="max-w-2xl text-sm text-muted-foreground">
+                                      {!modeled
+                                        ? "Not configured. Set up all four analysis models to use background analysis."
+                                        : background
+                                          ? "Lens uses your analysis models to classify Work and discover Potential Skills. Turning this off pauses new analysis without removing existing results."
+                                          : "Paused. New Work classification and Potential Skills discovery are paused. Existing results stay available."}
+                                    </p>
+                                  </div>
+                                  <Switch
+                                    aria-labelledby="background-analysis"
+                                    aria-describedby="background-analysis-description"
+                                    disabled={!modeled || saveBackground.isPending}
+                                    checked={modeled && background}
+                                    onCheckedChange={(next) => {
+                                      if (route.demo) {
+                                        setDemoBackground(next);
+                                        writeDemoState(browserDemoStorage(), "company-background", next);
+                                      } else {
+                                        saveBackground.mutate({ ...conf, background_analysis: next });
+                                      }
+                                    }}
+                                  />
                                 </div>
-                                <Switch aria-labelledby="background-analysis" disabled={!modeled} checked={modeled && background}
-                                  onCheckedChange={(next) => { setBackground(next); writeDemoState(browserDemoStorage(), "company-background", next); }} />
+                                {saveBackground.isError && (
+                                  <p role="alert" className="text-sm text-destructive">
+                                    Could not save background analysis. Try again.
+                                  </p>
+                                )}
                               </section>
                             )}
                           </>
@@ -578,7 +603,7 @@ export function CompanyWorkspace({
                         config={conf}
                         models={catalog ?? noModels}
                         catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
-                        sampleLimit={!recentSample?.size ? settingsData?.sample_limit : undefined}
+                        sampleLimit={background && !recentSample?.size ? settingsData?.sample_limit : undefined}
                         save={async (next, analyzeRecent) => {
                           await save(next, analyzeRecent);
                           if (route.demo) await setDemoStatus("on");
