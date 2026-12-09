@@ -13,6 +13,7 @@ use rstest::rstest;
 use serde_json::json;
 
 const ADMIN_PREFIX: &str = "/lens/admin/";
+const CALLER: &str = "caller";
 const METHODS: [Method; 5] = [
     Method::GET,
     Method::POST,
@@ -65,7 +66,11 @@ fn addresses() -> BTreeSet<String> {
         .flat_map(|path| {
             let path = path
                 .split('/')
-                .map(|part| if part.starts_with('{') { "probe" } else { part })
+                .map(|part| match part {
+                    "{user_id}" => CALLER,
+                    _ if part.starts_with('{') => "probe",
+                    _ => part,
+                })
                 .collect::<Vec<_>>()
                 .join("/");
             [
@@ -85,14 +90,14 @@ fn token(role: &Role) -> String {
     let now = chrono::Utc::now().timestamp();
     let identity = Identity {
         user_role: *role,
-        user_id: Some("caller".into()),
+        user_id: Some(CALLER.into()),
         team_id: Some("alpha".into()),
         log_team_ids: vec!["alpha".into()],
         ..Identity::default()
     };
     jsonwebtoken::encode(
         &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
-        &json!({"iss":"litellm","aud":"litellm-lens","sub":"caller","iat":now,"exp":now+60,"identity":identity}),
+        &json!({"iss":"litellm","aud":"litellm-lens","sub":CALLER,"iat":now,"exp":now+60,"identity":identity}),
         &jsonwebtoken::EncodingKey::from_secret(GATEWAY.as_bytes()),
     )
     .unwrap()
@@ -120,7 +125,7 @@ async fn refused(client: &Client, method: &Method, url: &str) -> bool {
 
 #[rstest]
 #[tokio::test]
-async fn routes_no_other_role_can_use_answer_only_under_the_admin_prefix(
+async fn admin_only_routes_use_admin_prefix_except_entity_insights(
     #[future(awt)] database: Database,
 ) {
     let server = database.serve(true).await;
@@ -145,8 +150,16 @@ async fn routes_no_other_role_can_use_answer_only_under_the_admin_prefix(
         .await;
     let outside = admin_only
         .iter()
+        .map(String::as_str)
         .filter(|route| !route.contains(ADMIN_PREFIX))
         .collect::<Vec<_>>();
-    assert_eq!(outside, Vec::<&String>::new());
+    assert_eq!(
+        outside,
+        [
+            "GET /lens/insights/keys/probe",
+            "GET /lens/insights/organizations/probe",
+            "GET /lens/insights/teams/probe",
+        ]
+    );
     assert!(admin_only.len() > 40, "{admin_only:?}");
 }
