@@ -5,6 +5,7 @@ mod http;
 mod pace;
 mod rollup;
 pub mod skills;
+pub mod spend_insights;
 
 pub use analysis::CompanyWorker;
 pub(crate) use http::analysis_policy;

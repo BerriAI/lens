@@ -110,6 +110,7 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
         .route("/lens/company/dashboard", get(usage))
         .route("/lens/company/breakdown", get(breakdown))
         .route("/lens/company/work-models", get(work_models))
+        .route("/lens/company/spend-insights", get(spend_insights))
         .route("/lens/admin/company/skills/audiences", get(skill_audiences))
         .route("/lens/admin/company/directory", get(directory))
         .route("/lens/company/matches", get(matched))
@@ -568,6 +569,7 @@ const MAX_REFS: usize = 100;
 #[derive(Clone, Copy)]
 enum View {
     Dashboard(DashboardPart),
+    SpendInsights,
     Matches,
     Flags,
 }
@@ -680,6 +682,21 @@ async fn view(
                     (axum::http::header::CACHE_CONTROL, "private, no-store"),
                 ],
                 body,
+            )
+                .into_response());
+        }
+        View::SpendInsights => {
+            let body =
+                usage_dashboard(app, &window, &config, revision, DashboardPart::Full).await?;
+            let snapshot: Value = serde_json::from_slice(&body).map_err(crate::Error::from)?;
+            let label = if query.scope.is_empty() {
+                "all"
+            } else {
+                &query.scope
+            };
+            return Ok((
+                [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+                Json(super::spend_insights::analyze(label, &snapshot)),
             )
                 .into_response());
         }
@@ -813,6 +830,13 @@ async fn work_models(
         View::Dashboard(DashboardPart::WorkModels),
     )
     .await
+}
+async fn spend_insights(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Response, Failure> {
+    view(&app, &headers, &query, View::SpendInsights).await
 }
 async fn matched(
     State(app): State<Arc<App>>,

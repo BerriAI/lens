@@ -523,78 +523,14 @@ export function Approvals({
               </div>
 
               <div className="sm-report-actions">
-                {decision !== "pending" ? (
-                  <>
-                    <span
-                      className={`sm-pill ${
-                        decision === "denied" ? "is-denied" : "is-done"
-                      }`}
-                    >
-                      <Check className="size-3.5" aria-hidden="true" />
-                      {decisionLabel(selected, decision)}
-                    </span>
-                    <button
-                      type="button"
-                      className="sm-btn"
-                      onClick={() => undoDecision(selected)}
-                    >
-                      Undo
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="sm-btn"
-                      onClick={() =>
-                        recordDecision(
-                          selected,
-                          "denied",
-                          `Denied budget increase request for ${selected.name}.`,
-                        )
-                      }
-                    >
-                      Deny
-                    </button>
-                    {selected.recommendation === "optimize" ? (
-                      <button
-                        type="button"
-                        className="sm-btn"
-                        onClick={() =>
-                          recordDecision(
-                            selected,
-                            "approved",
-                            `Approved $${selected.requestedCap}/mo budget cap for ${selected.name}.`,
-                          )
-                        }
-                      >
-                        Approve ${selected.requestedCap} instead
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="sm-btn"
-                        onClick={() =>
-                          recordDecision(
-                            selected,
-                            "autorouter",
-                            `Assigned Autorouter policy to ${selected.name}.`,
-                          )
-                        }
-                      >
-                        Assign Autorouter
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      className="sm-btn sm-btn-primary"
-                      onClick={() => handlePrimaryAction(selected)}
-                    >
-                      {selected.nextStepPrimary}
-                    </button>
-                  </>
-                )}
+                <span className="sm-pill">Read-only Lens Spend Insights</span>
+                <a
+                  href={`/budget-approvals?view=review&id=${encodeURIComponent(selected.id)}`}
+                  className="sm-btn sm-btn-primary"
+                >
+                  Act in AI Gateway
+                  <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                </a>
               </div>
             </div>
 
