@@ -61,7 +61,7 @@ export function GatewayFrameNavigation({
             value: "settings" as const,
             label: LENS_TABS.settings,
             group: "Workspace",
-            status: company || connected ? undefined : "Configure analysis",
+            status: !company && workers && !connected ? "Configure analysis" : undefined,
           },
         ]
       : tabs;

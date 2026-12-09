@@ -45,9 +45,7 @@ impl Optimizations {
     pub fn configure(&self, models: &crate::gateway::Models) -> Result<(), Error> {
         let gateway = models
             .optimization_config()
-            .map(|(config, identity)| {
-                gateway::Gateway::new(config, identity).map(|g| g.scoped(self.0.store.0.clone()))
-            })
+            .map(|(config, identity)| gateway::Gateway::new(config, identity))
             .transpose()?;
         *self
             .0

@@ -151,9 +151,10 @@ export function LensTabs({
           )}
         />
       )}
-      {value === "settings" && !company && !connected && (
+      {value === "settings" && status === "Configure analysis" && (
         <span
-          aria-hidden="true"
+          role="img"
+          aria-label="Analysis disconnected"
           className={cn(
             "size-1.5 shrink-0 rounded-full bg-warning",
             collapsed ? "absolute top-1.5 right-1.5" : "ml-auto",

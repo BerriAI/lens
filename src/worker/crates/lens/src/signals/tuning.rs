@@ -141,15 +141,13 @@ impl App {
                 "Only administrators can tune signals.",
             ));
         }
-        let mode = crate::company::policy(&self.auth.sessions.0)
-            .await
-            .map_err(|_| unavailable())?
-            .mode;
-        let enabled = match definition.surface {
-            Surface::Alerts => mode.developer(),
-            Surface::Company | Surface::CompanyDemo => mode.company(),
-        };
-        if !enabled {
+        if matches!(definition.surface, Surface::Company | Surface::CompanyDemo)
+            && !crate::company::policy(&self.auth.sessions.0)
+                .await
+                .map_err(|_| unavailable())?
+                .mode
+                .company()
+        {
             return Err(Failure(
                 StatusCode::CONFLICT,
                 "Enable analysis for this workspace before tuning.",
