@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MessagesSquare } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
 import { Markdown } from "../traces/detail/content/Markdown";
-import { ModelOptions, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
+import { ModelOptions, actionClass, labelClass, selectClass } from "./AgentConfigFields";
 import { formatConfig, type ChatMessage, type ChatReply } from "./agentConfig";
 import { PromptTable, promptCell, promptRow } from "./PromptTable";
 
@@ -85,19 +84,8 @@ export function AgentConfigChat({ models, busy, disabled, empty, linked, onSend 
     }
   }
 
-  return <section className="lens-panel flex min-h-0 min-w-0 flex-col" aria-label="Draft assistant">
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-      <div>
-        <h3 className="flex items-center gap-2 text-sm font-semibold"><MessagesSquare aria-hidden className="size-4 text-muted-foreground" />Draft assistant</h3>
-        <p className="text-xs text-muted-foreground">Chat to edit the draft. Save and promote changes separately.</p>
-      </div>
-      <label className={labelClass}>Assistant model
-        <select className={`${selectClass} focus-visible:outline-2 disabled:opacity-60 active:bg-muted`} value={model} disabled={busy || disabled} onChange={(event) => setChosenModel(event.target.value)}>
-          <ModelOptions model={model} models={models} />
-        </select>
-      </label>
-    </div>
-    <div ref={conversation} role="log" aria-label="Draft conversation" className="grid max-h-[33rem] min-h-28 min-w-0 flex-1 content-start gap-2 overflow-y-auto px-3 py-2 lg:max-h-none lg:min-h-0">
+  return <section className="grid min-w-0 gap-2" aria-label="Draft assistant">
+    <div ref={conversation} role="log" aria-label="Draft conversation" className="grid max-h-96 min-w-0 content-start gap-2 overflow-y-auto">
       {!turns.length && !pending && <div className="space-y-2">
         <p className="text-sm text-muted-foreground">{empty && linked ? "Import a prompt from a recent trace, or tell the assistant what you want your agent to do." : "Ask to change a prompt, model, or setting."}{!empty && linked && " You can ask the assistant to check recent traces and findings first."}</p>
         {empty && linked && <Button type="button" variant="outline" size="sm" className={`max-w-full whitespace-normal ${actionClass}`} disabled={busy || disabled || !model} onClick={() => setText(starter)}>{starter}</Button>}
@@ -120,9 +108,14 @@ export function AgentConfigChat({ models, busy, disabled, empty, linked, onSend 
       </div>}
     </div>
     {error && <p role="alert" className="px-3 text-sm text-destructive">{error}</p>}
-    <form className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 border-t border-border px-3 py-2" onSubmit={(event) => { event.preventDefault(); void send(text); }}>
-      <label className={labelClass}>Message
-        <Textarea className={controlClass} value={text} maxLength={1024} placeholder="What would you like to change?" readOnly={busy} onChange={(event) => setText(event.target.value)} />
+    <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void send(text); }}>
+      <label className={`${labelClass} min-w-44 flex-1`}><span className="sr-only">Message</span>
+        <Textarea className="min-h-9 resize-y text-[13px]" rows={1} value={text} maxLength={1024} placeholder="What would you like to change?" readOnly={busy} onChange={(event) => setText(event.target.value)} />
+      </label>
+      <label className={labelClass}><span className="sr-only">Assistant model</span>
+        <select className={`${selectClass} max-w-44 text-[13px]`} value={model} disabled={busy || disabled} onChange={(event) => setChosenModel(event.target.value)}>
+          <ModelOptions model={model} models={models} />
+        </select>
       </label>
       <Button type="submit" size="sm" variant="secondary" className={actionClass} disabled={busy || disabled || !model || !text.trim()}>Send</Button>
     </form>

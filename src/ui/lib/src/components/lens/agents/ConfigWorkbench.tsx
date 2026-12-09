@@ -2,20 +2,50 @@
 
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, History as HistoryIcon } from "lucide-react";
+import { ArrowLeft, FlaskConical, Plus } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
+import { Textarea } from "../../ui/textarea";
+import { Dialog, DialogContent, DialogTitle } from "../../ui/dialog";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../../ui/sheet";
 import { ApiError } from "../../../lib/http/client";
 import { AgentConfigChat, ConfigChanges } from "./AgentConfigChat";
 import { diffConfig, labels, parameterRestriction, type ChatMessage, type Config, type Label } from "./agentConfig";
 import { agentConfigApi } from "./agentConfigApi";
 import { AgentConfigFields, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
-import { initialDraft, numericParams, parseDraft, toDraft, type Draft } from "./agentConfigDraft";
-import { PromptCard } from "./PromptCard";
+import { initialDraft, numericParams, parseDraft, toDraft, type Draft, type VariableDraft } from "./agentConfigDraft";
 import { PromptTable, promptAuthor, promptBadge, promptCell, promptRow } from "./PromptTable";
 
 function AgentConfigDiff({ before, after }: { before?: Config; after: Config }) {
   return <ConfigChanges changes={diffConfig(before, after)} />;
+}
+
+function caseValue({ name, type, required }: VariableDraft, raw: string | undefined) {
+  if (raw === undefined || raw === "") {
+    if (required === false) return undefined;
+    if (type === "str" && raw === "") return raw;
+    throw new Error(`Enter a value for ${name}.`);
+  }
+  if (type === "bool") return raw === "true";
+  if (type === "int" || type === "float") {
+    const value = Number(raw);
+    if (type === "int" ? !Number.isSafeInteger(value) : !Number.isFinite(value)) throw new Error(`Enter a valid ${type === "int" ? "integer" : "number"} for ${name}.`);
+    return value;
+  }
+  return raw;
+}
+
+function CaseField({ variable, value, onChange }: { variable: VariableDraft; value?: string; onChange: (value: string) => void }) {
+  const { name, type, values, required } = variable;
+  return <label className={labelClass}>
+    <span>{name} <code className="ml-1 text-xs text-muted-foreground">{type}{required === false && " · optional"}</code></span>
+    {type === "enum" || type === "bool"
+      ? <select className={selectClass} value={value ?? ""} onChange={(event) => onChange(event.target.value)}>
+          <option value="">{required === false ? "Not set" : "Select a value"}</option>
+          {(type === "bool" ? ["true", "false"] : values.split(/\r?\n/).filter(Boolean)).map((option, index) => <option key={index}>{option}</option>)}
+        </select>
+      : <Input type={type === "str" ? "text" : "number"} step={type === "int" ? 1 : type === "float" ? "any" : undefined} value={value ?? ""} onChange={(event) => onChange(event.target.value)} />}
+  </label>;
 }
 
 export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBack }: { agent?: string; name: string; team?: string; accessToken: string; readOnly: boolean; onBack: () => void }) {
@@ -29,9 +59,11 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
   const [reason, setReason] = useState("");
   const [deployment, setDeployment] = useState<{ version: number; previous?: number; before?: Config; after: Config; draft?: boolean; checked?: boolean }>();
   const [caseInput, setCaseInput] = useState("");
-  const [caseVariables, setCaseVariables] = useState("{}");
-  const [trial, setTrial] = useState<{ config: Config; input: string; variables: string; production?: number; result: Awaited<ReturnType<typeof api.trial>> }>();
-  const [showLatest, setShowLatest] = useState(false);
+  const [caseVariables, setCaseVariables] = useState<Record<string, string>>({});
+  const [trial, setTrial] = useState<{ config: Config; input: string; variables: Record<string, string>; production?: number; result: Awaited<ReturnType<typeof api.trial>> }>();
+  const [selectedVersion, setSelectedVersion] = useState<number>();
+  const [editing, setEditing] = useState(false);
+  const [trying, setTrying] = useState(false);
   const activeLabel = history.data?.labels[label];
   const pending = history.data?.pending_release;
   const pickup = useQuery({ queryKey: [...key, "pickup"], queryFn: api.pickup, enabled: Object.keys(history.data?.labels ?? {}).length > 0, refetchInterval: 10_000 });
@@ -45,10 +77,12 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
       ? `Stale · last seen v${latestPickup.version}` : uptime === undefined ? "No traffic in 24h" : `Last seen ${uptime < 60 ? `${uptime}s` : `${Math.floor(uptime / 60)}m`} ago`;
     return `${environment} v${version} · ${state}`;
   }
-  const displayedVersion = showLatest ? newest : activeLabel ?? newest;
+  const displayedVersion = selectedVersion ?? activeLabel ?? newest;
   const revision = useQuery({ queryKey: [...key, displayedVersion], queryFn: () => api.revision(displayedVersion!), enabled: displayedVersion !== undefined });
   const [edited, setEdited] = useState<{ draft: Draft; base: number }>();
   const draft = edited?.draft ?? (revision.data ? toDraft(revision.data.config) : initialDraft);
+  const viewing = readOnly || (!editing && newest !== undefined);
+  const caseFields = draft.prompts.find((prompt) => prompt.name === "system")?.variables.filter(({ name }) => name.trim()) ?? [];
   const base = edited?.base ?? revision.data?.version ?? 0;
   const changeDraft = (draft: Draft) => setEdited({ draft, base });
   const [message, setMessage] = useState("");
@@ -70,9 +104,9 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
   });
   const promote = (version: number, approve = false) => void run(async () => {
     if (!approve && deployment?.draft) {
-      const saved = await api.save({ config: deployment.after, message: reason.trim(), base_version: base });
+      const saved = await api.save({ config: deployment.after, message: message.trim() || reason.trim(), base_version: base });
       version = saved.version;
-      setShowLatest(true);
+      setSelectedVersion(version);
       setEdited(undefined);
       setDeployment({ ...deployment, draft: false, version });
       await history.refetch();
@@ -81,8 +115,10 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
     const result = await api.promote({ label: target, version, base_version: approve ? pending?.base_version : deployment?.previous ?? 0, ...(reason.trim() ? { reason: reason.trim() } : {}), ...(approve ? { approve } : {}) });
     setReason("");
     setDeployment(undefined);
-    setShowLatest(false);
+    setSelectedVersion(undefined);
     setEdited(undefined);
+    setEditing(false);
+    setMessage("");
     await history.refetch();
     setStatus(result.pending_release ? `Approval requested for ${target} v${version}.` : `${target} now resolves to v${version}.`);
   });
@@ -93,9 +129,11 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
   });
   const runCase = () => void run(async () => {
     const config = parseDraft(draft);
-    const variables: unknown = JSON.parse(caseVariables);
-    if (!variables || typeof variables !== "object" || Array.isArray(variables)) throw new Error("Case variables must be a JSON object.");
-    setTrial({ config, input: caseInput, variables: caseVariables, production: history.data?.labels.production, result: await api.trial({ config, case: { input: caseInput, variables: variables as Record<string, unknown> } }) });
+    const variables = Object.fromEntries(caseFields.flatMap((field) => {
+      const value = caseValue(field, Object.hasOwn(caseVariables, field.name) ? caseVariables[field.name] : undefined);
+      return value === undefined ? [] : [[field.name, value]];
+    }));
+    setTrial({ config, input: caseInput, variables: caseVariables, production: history.data?.labels.production, result: await api.trial({ config, case: { input: caseInput, variables } }) });
   });
   const result = trial && trial.input === caseInput && trial.variables === caseVariables && trial.production === history.data?.labels.production && (() => {
     try { return JSON.stringify(trial.config) === JSON.stringify(parseDraft(draft)) ? trial.result : undefined; }
@@ -138,8 +176,8 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
 
   const versionOptions = versions.map(({ version }) => <option key={version} value={version}>v{version}</option>);
   return (
-    <div className="lens-page-body grid w-full content-start gap-3">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+    <div className="grid w-full content-start text-sm">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
         <div className="flex min-w-0 items-center gap-2">
           <Button variant="ghost" size="icon-sm" aria-label="Back to prompts" onClick={onBack}><ArrowLeft aria-hidden /></Button>
           <div className="min-w-0">
@@ -149,14 +187,33 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="Environment" className="flex flex-wrap gap-0.5">
-            {(["production", "staging"] as const).map((environment) => <Button key={environment} size="sm" variant={environment === label ? "secondary" : "ghost"} className="h-7 px-2 text-xs" aria-label={environment} aria-pressed={environment === label} disabled={busy} onClick={() => { if (environment === label) return; setLabel(environment); setShowLatest(false); setDeployment(undefined); setEdited(undefined); }}>{pickupLabel(environment)}</Button>)}
+            {labels.map((environment) => <Button key={environment} size="sm" variant={environment === label ? "secondary" : "ghost"} className="h-7 rounded-full px-2 text-xs" aria-label={environment} aria-pressed={environment === label} disabled={busy} onClick={() => { if (environment === label) return; setLabel(environment); if (viewing) setSelectedVersion(undefined); }}>{pickupLabel(environment)}</Button>)}
           </div>
-          {!readOnly && <Button size="sm" disabled={busy || loading || history.isError || revision.isError || restricted || (newest ?? 0) !== base || !!pending} onClick={reviewDraft}>Review draft</Button>}
-          {!readOnly && newest !== undefined && newest !== activeLabel && !edited && <Button size="sm" variant="ghost" disabled={busy || loading || !!pending} onClick={() => previewDeployment(newest)}>Promote latest</Button>}
+          {!readOnly && <Button size="sm" variant="outline" disabled={busy || loading} onClick={() => { setError(""); setTrying(true); }}><FlaskConical aria-hidden />Try it</Button>}
+          {!readOnly && viewing && <Button size="sm" disabled={busy || loading || revision.isError} onClick={() => { setSelectedVersion(displayedVersion); setEdited({ draft, base: newest ?? 0 }); setEditing(true); setError(""); }}><Plus aria-hidden />New version</Button>}
+          {!viewing && <Button size="sm" disabled={busy || loading || history.isError || revision.isError || restricted || base !== (newest ?? 0) || !!pending} onClick={reviewDraft}>Review draft</Button>}
         </div>
       </header>
+      <div className="grid min-w-0 md:min-h-[calc(100vh-8rem)] md:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[248px_minmax(0,1fr)]">
+      <aside aria-label="Versions" className="border-b px-3 py-4 md:border-r md:border-b-0">
+        <h3 className="px-2 pb-2 text-[13px] font-semibold">Versions</h3>
+        {!versions.length && !loading && <p className="px-2 text-xs text-muted-foreground">No prompt versions yet.</p>}
+        <ol className="grid gap-1">
+          {[...versions].reverse().map(({ version, message, author, created_at }) => <li key={version}>
+            <button type="button" aria-label={`v${version} ${message}`} aria-current={version === displayedVersion ? "true" : undefined} disabled={!viewing || busy} className={`grid w-full gap-0.5 rounded-md px-2 py-2 text-left hover:bg-muted aria-current:bg-muted disabled:cursor-default ${actionClass}`} onClick={() => { setSelectedVersion(version); setError(""); }}>
+              <span className="flex flex-wrap items-center gap-1">
+                <span className="rounded bg-background px-1.5 font-mono text-xs">v{version}</span>
+                {labels.filter((name) => history.data?.labels[name] === version).map((name) => <span key={name} className={promptBadge}>{name}</span>)}
+              </span>
+              <span className="truncate text-[13px]" title={message}>{message}</span>
+              <span className="text-xs text-muted-foreground">{promptAuthor(author)} · <time dateTime={created_at}>{new Date(created_at).toLocaleString()}</time></span>
+            </button>
+          </li>)}
+        </ol>
+      </aside>
+      <div className="grid min-w-0 content-start gap-4 px-4 py-4 sm:px-6">
       {loading && <p role="status">Loading prompt versions…</p>}
-      {(error || history.error || revision.error || models.error) && (
+      {((error && !trying && !deployment) || history.error || revision.error || models.error) && (
         <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">
           {error || history.error?.message || revision.error?.message || models.error?.message}
         </p>
@@ -167,11 +224,13 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
         {!readOnly && <><Button size="sm" disabled={busy} onClick={() => promote(pending.version, true)}>Approve release</Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(async () => { await api.approval(true, true); await history.refetch(); })}>Cancel request</Button></>}
       </p>}
-      {deployment && <PromptCard icon={HistoryIcon} title={`Review ${label}: ${activeLabel === undefined ? "unset" : `v${activeLabel}`} → v${deployment.version}`}>
-        <div className="grid gap-2 p-3">
+      {deployment && <Dialog open onOpenChange={(open) => { if (!open && !busy) setDeployment(undefined); }}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogTitle>{`Review ${label}: ${activeLabel === undefined ? "unset" : `v${activeLabel}`} → v${deployment.version}`}</DialogTitle>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <AgentConfigDiff before={deployment.before} after={deployment.after} />
           {deployment.checked && <p className="text-sm">Typed contract and model capability checks passed.</p>}
-          <p className="text-sm text-muted-foreground">{result ? "Draft and production case results are shown below." : "No case run for this draft."}</p>
+          {deployment.draft && <p className="text-sm text-muted-foreground">{result ? "Test case results" : "No case run for this draft."}</p>}
           {deployment.draft && result && <div className="grid gap-2 sm:grid-cols-2">
             <pre className="whitespace-pre-wrap break-words text-xs">{result.production ?? "No production release"}</pre>
             <pre className="whitespace-pre-wrap break-words text-xs">{result.draft}</pre>
@@ -183,16 +242,25 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
             <Button size="sm" disabled={busy || deployment.previous !== activeLabel || !reason.trim() || !!pending} onClick={() => promote(deployment.version)}>{history.data?.require_approval ? "Request approval" : deployment.draft ? "Publish" : "Confirm deployment"}</Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => setDeployment(undefined)}>Cancel</Button>
           </div>
+        </DialogContent>
+      </Dialog>}
+      {!loading && <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {(displayedVersion !== undefined || !viewing) && <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{viewing ? `v${displayedVersion}` : `Draft v${next}`}</span>}
+          {viewing && <h3 className="break-words text-[14px] font-medium">{revision.data?.message}</h3>}
         </div>
-      </PromptCard>}
-      {!loading && newest !== undefined && base !== newest && <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <span>{edited ? "Draft based on" : "Viewing"} v{base}. Compare versions below or load latest to edit v{newest}.</span>
-        <Button variant="outline" size="sm" disabled={busy} onClick={() => { setEdited(undefined); setError(""); setShowLatest(true); }}>Load latest</Button>
+        {viewing && !readOnly && newest !== undefined && newest !== activeLabel && <Button size="sm" variant="ghost" disabled={busy || !!pending} onClick={() => previewDeployment(newest)}>Promote latest</Button>}
+        {viewing && !readOnly && displayedVersion !== undefined && displayedVersion !== activeLabel && displayedVersion !== newest && <Button size="sm" variant="ghost" disabled={busy || !!pending} onClick={() => previewDeployment(displayedVersion)}>{activeLabel !== undefined && displayedVersion < activeLabel ? "Roll back to" : "Promote"} v{displayedVersion}</Button>}
+        {!viewing && newest !== undefined && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setEdited(undefined); setMessage(""); setError(""); }}>Discard draft</Button>}
+      </div>}
+      {!viewing && base !== (newest ?? 0) && <div className="flex items-center gap-2 text-muted-foreground">
+        A newer version is available.
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setEdited(undefined); setEditing(false); setSelectedVersion(newest); setError(""); }}>Load latest</Button>
       </div>}
       <div className="grid min-w-0 gap-3">
       <div className="grid min-w-0 gap-2">
         <div className="grid min-w-0 content-start gap-2">
-            {newest === undefined && agent && (
+            {!viewing && newest === undefined && agent && (
               <Button size="sm" variant="outline" className={actionClass} disabled={busy || loading || history.isError} onClick={() => void run(async () => {
                 const detected = await api.detect();
                 changeDraft(toDraft(detected.config));
@@ -200,62 +268,52 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
                 setStatus(`System prompt imported from trace ${detected.trace_id}. Save to create v1.`);
               })}>Import detected system prompt</Button>
             )}
-          <AgentConfigFields draft={draft} models={modelNames} gatewayModel={gatewayModel} disabled={readOnly || busy || loading || revision.isError || !!deployment} onChange={changeDraft} />
+          {!loading && <AgentConfigFields key={displayedVersion ?? 0} draft={draft} models={modelNames} gatewayModel={gatewayModel} viewing={viewing} disabled={viewing || busy || revision.isError || !!deployment} onChange={changeDraft} />}
         </div>
-        {!readOnly && <details className="lens-panel px-3 py-2"><summary className="cursor-pointer text-sm">Save without publishing</summary><form id={saveForm} className="flex flex-wrap items-end gap-2 pt-2" onSubmit={(event) => {
+        {!viewing && <form id={saveForm} className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
           event.preventDefault();
-          if (restricted || (newest ?? 0) !== base) return;
+          if (restricted || base !== (newest ?? 0)) return;
           void run(async () => {
             const saved = await api.save({ config: parseDraft(draft), message, base_version: base });
-            setShowLatest(true);
+            setSelectedVersion(saved.version);
             setEdited(undefined);
+            setEditing(false);
             setMessage("");
             await history.refetch();
             setStatus(`Saved v${saved.version}. Labels are unchanged.`);
           });
         }}>
           <label className={`${labelClass} flex-1`}>Version message (required)
-            <Input className={controlClass} value={message} onChange={(event) => setMessage(event.target.value)} required maxLength={1024} />
+            <Input placeholder="Describe what changed" value={message} onChange={(event) => setMessage(event.target.value)} required maxLength={1024} />
           </label>
-          <Button type="submit" size="sm" variant="outline" disabled={busy || loading || history.isError || revision.isError || restricted || (newest ?? 0) !== base}>Save as v{next}</Button>
-        </form></details>}
+          <Button type="submit" size="sm" variant="ghost" disabled={busy || loading || history.isError || revision.isError || restricted || base !== (newest ?? 0)}>Save as v{next}</Button>
+        </form>}
       </div>
-      {!readOnly && <details className="lens-panel px-3 py-2"><summary className="cursor-pointer text-sm">Prompt assistant</summary>
+      {!viewing && <section className="border-t pt-3">
+        <h3 className="mb-2 text-[13px] font-medium">Prompt assistant</h3>
         <AgentConfigChat key={displayedVersion ?? 0} models={modelNames} busy={busy} disabled={loading || history.isError || revision.isError || !!deployment} empty={newest === undefined} linked={!!agent} onSend={send} />
-      </details>}
+      </section>}
       </div>
-      {!readOnly && <div className="lens-panel grid gap-2 px-3 py-2">
-        <h3 className="text-sm font-medium">Try a test case</h3>
-        <label className={labelClass}>User message<textarea className={controlClass} value={caseInput} onChange={(event) => setCaseInput(event.target.value)} /></label>
-        <label className={labelClass}>Variables (JSON)<Input className={controlClass} value={caseVariables} onChange={(event) => setCaseVariables(event.target.value)} /></label>
+      {!readOnly && <Sheet open={trying} onOpenChange={(open) => { if (!busy) setTrying(open); }}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+          <SheetHeader><SheetTitle>Try a test case</SheetTitle><SheetDescription>Compare {viewing ? "this version" : "your draft"} with production.</SheetDescription></SheetHeader>
+          <div className="grid gap-3 px-4 pb-4">
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <label className={labelClass}>User message<Textarea value={caseInput} onChange={(event) => setCaseInput(event.target.value)} /></label>
+        {caseFields.map((variable, index) => <CaseField key={index} variable={variable} value={Object.hasOwn(caseVariables, variable.name) ? caseVariables[variable.name] : undefined} onChange={(value) => setCaseVariables((previous) => ({ ...previous, [variable.name]: value }))} />)}
         <Button size="sm" variant="outline" className="justify-self-start" disabled={busy || loading || !caseInput.trim()} onClick={runCase}>Run case</Button>
         {result && <>
           <div className="grid min-w-0 gap-2 sm:grid-cols-2">
             <div className="min-w-0"><h4 className="text-xs font-medium">Production</h4><pre className="whitespace-pre-wrap break-words text-xs">{result.production ?? "No production release"}</pre></div>
-            <div className="min-w-0"><h4 className="text-xs font-medium">Draft</h4><pre className="whitespace-pre-wrap break-words text-xs">{result.draft}</pre></div>
+            <div className="min-w-0"><h4 className="text-xs font-medium">{viewing ? `v${displayedVersion}` : "Draft"}</h4><pre className="whitespace-pre-wrap break-words text-xs">{result.draft}</pre></div>
           </div>
           {result.production !== null && (result.production === result.draft ? <p className="text-xs">No output changes.</p> : <ConfigChanges changes={[{ field: "Output", before: result.production, after: result.draft }]} />)}
         </>}
-      </div>}
-      <PromptCard icon={HistoryIcon} title="Version history">
-        {versions.length === 0 ? <p className="px-3 py-2 text-sm text-muted-foreground">No prompt versions yet.</p> : <>
-          <PromptTable inset={false} className="min-w-[600px]" columns={["Version", "Message", "Author", "Time", "Labels", ...(readOnly ? [] : ["Action"])]}>
-              {[...versions].reverse().map(({ version, message, author, created_at }) => {
-                const action = activeLabel !== undefined && version < activeLabel ? "Rollback" : "Promote";
-                return <tr key={version} className={promptRow}>
-                  <th scope="row" className={`${promptCell} sticky left-0 bg-card font-medium tabular-nums`}>v{version}</th>
-                  <td className={promptCell}>{message}</td>
-                  <td className={`${promptCell} text-xs text-muted-foreground`}>{promptAuthor(author)}</td>
-                  <td className={`${promptCell} whitespace-nowrap text-xs text-muted-foreground`}><time dateTime={created_at}>{new Date(created_at).toLocaleString()}</time></td>
-                  <td className={promptCell}><div className="flex flex-wrap gap-1">
-                    {labels.filter((name) => history.data?.labels[name] === version).map((name) => <span key={name} className={promptBadge}>{name}</span>)}
-                  </div></td>
-                  {!readOnly && <td className={`${promptCell} sticky right-0 bg-card`}>
-                    <Button size="sm" variant="outline" className={actionClass} disabled={busy || version === activeLabel} aria-label={`${action} v${version} to ${label}`} onClick={() => previewDeployment(version)}>{version === activeLabel ? "Active" : action}</Button>
-                  </td>}
-                </tr>;
-              })}
-          </PromptTable>
+          </div>
+        </SheetContent>
+      </Sheet>}
+      {viewing && versions.length > 0 && <details className="border-t pt-3">
+        <summary className="w-fit cursor-pointer text-[13px] text-muted-foreground">Deployment history &amp; compare</summary>
           <div className="flex flex-wrap items-end gap-2 border-t border-border px-3 py-2">
             <label className={labelClass}>Compare from
               <select className={selectClass} value={from ?? versions[0]?.version} onChange={(event) => setFrom(Number(event.target.value))}>{versionOptions}</select>
@@ -282,14 +340,15 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
               </tr>)}
             </PromptTable>
           </>}
-        </>}
-      </PromptCard>
-      {!readOnly && newest !== undefined && <label className="flex items-center gap-2 text-xs text-muted-foreground">
+      {!readOnly && <label className="flex items-center gap-2 pt-3 text-xs text-muted-foreground">
         <input type="checkbox" checked={history.data?.require_approval ?? false} disabled={busy || !!pending} onChange={(event) => {
           const enabled = event.target.checked;
           void run(async () => { await api.approval(enabled); await history.refetch(); });
         }} /> Require a second user to approve releases
       </label>}
+      </details>}
+      </div>
+      </div>
     </div>
   );
 }
