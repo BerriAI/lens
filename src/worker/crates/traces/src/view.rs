@@ -112,9 +112,24 @@ pub enum TraceOutcome {
         url: String,
         number: u32,
         repo: String,
+        #[serde(default)]
+        relation: PullRequestRelation,
         #[serde(skip_serializing_if = "Option::is_none")]
         state: Option<PullRequestState>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        merged_at: Option<String>,
     },
+}
+
+#[macro_rules_attribute::apply(crate::wire_type)]
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestRelation {
+    #[default]
+    Referenced,
+    Reviewed,
+    Pushed,
+    Created,
 }
 
 #[macro_rules_attribute::apply(crate::wire_type)]

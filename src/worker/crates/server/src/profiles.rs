@@ -21,6 +21,7 @@ use crate::{auth, routing::PublicRoutes};
 
 pub mod aggregate;
 mod layout;
+mod spend;
 pub mod taxonomy;
 
 use aggregate::{Column, Run, RunCalls, View, display_name, source};
@@ -49,6 +50,24 @@ pub struct ConfiguredModel {
 }
 
 pub trait ProfileStore: Send + Sync {
+    fn spend_agents(
+        &self,
+        _scope: ReadAccessParams,
+        _start_ms: i64,
+        _end_ms: i64,
+        _limit: u32,
+    ) -> impl Future<Output = Result<Vec<String>, ProfileStoreError>> + Send {
+        std::future::ready(Ok(Vec::new()))
+    }
+    fn spend_summaries(
+        &self,
+        _scope: ReadAccessParams,
+        _ids: Vec<String>,
+        _refs: Vec<String>,
+    ) -> impl Future<Output = Result<Vec<litellm_traces::TraceSummary>, ProfileStoreError>> + Send
+    {
+        std::future::ready(Ok(Vec::new()))
+    }
     fn runs(
         &self,
         scope: ReadAccessParams,
@@ -97,6 +116,8 @@ pub fn router<
         .public_route("/lens/profiles/overview", get(overview::<R, S>))
         .public_route("/lens/profiles/matrix", get(matrix::<R, S>))
         .public_route("/lens/profiles/flow", get(flow::<R, S>))
+        .public_route("/lens/profiles/spend", get(spend::read::<R, S>))
+        .public_route("/lens/profiles/spend/traces", get(spend::traces::<R, S>))
         .public_route("/lens/profiles/detail", get(detail::<R, S>))
         .public_route("/lens/profiles/taxonomy", get(taxonomy_view::<R, S>))
         .merge(taxonomy::router::<R, S>())

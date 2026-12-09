@@ -1,4 +1,4 @@
-import { parseAsBoolean, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
+import { parseAsBoolean, parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { useCallback, useState } from "react";
 
 import { TIME_RANGE_PARSERS } from "../../shared/timeRange/routing";
@@ -75,12 +75,30 @@ export const OPEN_TRACE_PARSERS = {
 
 export const ALL_AGENTS = "*";
 
+export const SPEND_GROUPS = ["work", "tool", "model", "team"] as const;
+export const SPEND_TRACE_PARSERS = {
+  spend_group: parseAsStringLiteral(SPEND_GROUPS),
+  spend_label: parseAsString,
+  spend_start: parseAsInteger,
+  spend_end: parseAsInteger,
+  spend_previous: parseAsBoolean,
+};
+
+export type SpendTraceFilter = {
+  group: (typeof SPEND_GROUPS)[number];
+  label: string;
+  start_ms: number;
+  end_ms: number;
+  previous: boolean;
+};
+
 export const RUN_FILTER_PARSERS = {
   q: parseAsString.withDefault(""),
   agent: parseAsString.withDefault(""),
   status: parseAsStringLiteral(["all", "ok", "error"]).withDefault("all"),
   internal: parseAsBoolean,
   match: parseAsString,
+  ...SPEND_TRACE_PARSERS,
   sort: parseAsStringLiteral(["start", "last_activity"]).withDefault("start"),
   ...TIME_RANGE_PARSERS,
 };
@@ -239,13 +257,17 @@ export function useLocalRunSelection(initialSpanId: string | null): RunSelection
 }
 
 export function useRunFilterRouting() {
-  const [{ q, agent, status, internal, match, sort }, setParams] = useQueryStates(RUN_FILTER_PARSERS);
+  const [{ q, agent, status, internal, match, sort, spend_group, spend_label, spend_start, spend_end, spend_previous }, setParams] = useQueryStates(RUN_FILTER_PARSERS);
   return {
     query: q,
     agent: agent === ALL_AGENTS ? "" : agent,
     status,
     includeInternal: internal ?? Boolean(match),
     sort,
+    spend: spend_group && spend_label !== null && spend_start !== null && spend_end !== null
+      ? { group: spend_group, label: spend_label, start_ms: spend_start, end_ms: spend_end, previous: spend_previous ?? false }
+      : null,
+    clearSpend: () => void setParams({ spend_group: null, spend_label: null, spend_start: null, spend_end: null, spend_previous: null }),
     setQuery: (query: string) => void setParams({ q: query }),
     setAgent: (agent: string) => void setParams({ agent }),
     setStatus: (status: "all" | "ok" | "error") => void setParams({ status }),

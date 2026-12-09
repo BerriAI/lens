@@ -252,10 +252,10 @@ fn codex_message(mut record: LogRecord, timestamp: u64) -> (Span, LogContext) {
     } else {
         (identity[..8].to_vec(), root_id)
     };
-    let failed = match value(&record.attributes, "success") {
-        Some(Value::BoolValue(success)) => !success,
-        Some(Value::StringValue(success)) => success == "false",
-        _ => false,
+    let success = match value(&record.attributes, "success") {
+        Some(Value::BoolValue(success)) => Some(*success),
+        Some(Value::StringValue(success)) => success.parse::<bool>().ok(),
+        _ => None,
     };
     let start_ns = timestamp.saturating_sub(duration_ns(&record.attributes));
     (
@@ -267,9 +267,13 @@ fn codex_message(mut record: LogRecord, timestamp: u64) -> (Span, LogContext) {
             kind: 1,
             start_time_unix_nano: start_ns,
             end_time_unix_nano: timestamp,
-            status: failed.then(|| Status {
-                code: 2,
-                message: text(&record.attributes, "error").to_owned(),
+            status: success.map(|success| Status {
+                code: if success { 1 } else { 2 },
+                message: if success {
+                    String::new()
+                } else {
+                    text(&record.attributes, "error").to_owned()
+                },
             }),
             attributes: record.attributes,
             ..Span::default()

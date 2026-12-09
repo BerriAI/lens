@@ -3240,6 +3240,30 @@ fn codex_turn_wrappers_never_parent_themselves() {
 }
 
 #[rstest]
+#[case::native_success(serde_json::json!({"boolValue":true}), "STATUS_CODE_OK")]
+#[case::string_success(serde_json::json!({"stringValue":"true"}), "STATUS_CODE_OK")]
+#[case::failure(serde_json::json!({"boolValue":false}), "STATUS_CODE_ERROR")]
+#[case::unknown(serde_json::json!({"stringValue":"unknown"}), "STATUS_CODE_UNSET")]
+fn codex_tool_result_preserves_explicit_status(
+    #[case] success: serde_json::Value,
+    #[case] status: &str,
+) {
+    let logs = serde_json::json!({"resourceLogs":[{"scopeLogs":[{
+        "scope":{"name":"codex_otel.log_only"},"logRecords":[{
+            "traceId":"a1".repeat(16),"spanId":"b1".repeat(8),"timeUnixNano":"1700000000000000010",
+            "attributes":[{"key":"event.name","value":{"stringValue":"codex.tool_result"}},
+                          {"key":"success","value":success}]
+        }]
+    }]}]});
+    let decoded = litellm_traces::decode_otlp_log_batch(
+        &serde_json::to_vec(&logs).unwrap(),
+        Some("application/json"),
+    )
+    .unwrap();
+    assert_eq!(decoded.claude_spans[0].status_code, status);
+}
+
+#[rstest]
 #[case::title_request("Generate a concise, single-line task title for this work")]
 #[case::title_system(
     "You are a helpful assistant. You will be presented with a user prompt, and your job is to provide a short title"

@@ -86,7 +86,7 @@ impl Application {
         service_url: Option<url::Url>,
         service_enabled: bool,
     ) -> Result<Self, Error> {
-        self.router = self.router.merge(lens_server::github::router(
+        let (github_router, outcomes) = lens_server::github::router_with_outcomes(
             self.authentication.clone(),
             litellm_storage_clickhouse::github::GitHubStore(self.authentication.sessions.0.clone()),
             lens_server::github::GitHubSettings::new(
@@ -96,7 +96,11 @@ impl Application {
                 service_url,
                 service_enabled,
             )?,
-        ));
+        );
+        self.router = self
+            .router
+            .layer(axum::Extension(outcomes))
+            .merge(github_router);
         Ok(self)
     }
 

@@ -28,6 +28,7 @@ import { ProfileBreakdown } from "./ProfileBreakdown";
 import { ProfileMap } from "./ProfileMap";
 import { TokenFlow } from "./TokenFlow";
 import { UsageExport } from "./UsageExport";
+import { ProfileSpend } from "./ProfileSpend";
 import { formatCount, formatUsd, profileColors, selectedProfileId } from "./profilesData";
 import type { ProfilesOverview } from "./schemas";
 
@@ -199,6 +200,7 @@ export function ProfilesView({
         }
       />
       <div className="lens-page-body flex flex-col gap-4">
+        {live && <ProfileSpend window={window} />}
         {showSignalFilter && (
           <ProfileSignalFilter
             signals={signals}

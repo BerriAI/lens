@@ -2,7 +2,7 @@ use crate::routing::PublicRoutes;
 use std::{future::Future, sync::Arc};
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, RawQuery, State},
     http::{HeaderMap, Method},
     routing::{get, post},
@@ -21,7 +21,7 @@ use litellm_traces::{
 use serde::Serialize;
 
 pub use crate::error::TraceReadError;
-use crate::{auth, error::TraceHttpError};
+use crate::{auth, error::TraceHttpError, github::OutcomeSync};
 mod mcp;
 pub use crate::error::McpAnalysisError;
 pub use mcp::{AdminRead, AdminReads, AdminTools};
@@ -283,8 +283,9 @@ fn read_error(source: TraceReadError, config: TraceConfig) -> TraceHttpError {
     }
 }
 
-async fn list<R: SessionRepository, B: TraceReader>(
+async fn list<R: SessionRepository + 'static, B: TraceReader>(
     State(app): State<Arc<App<R, B>>>,
+    outcomes: Option<Extension<OutcomeSync<R>>>,
     headers: HeaderMap,
     method: Method,
     RawQuery(query): RawQuery,
@@ -292,7 +293,7 @@ async fn list<R: SessionRepository, B: TraceReader>(
     let identity = auth::slack_identity(&app.authentication, &headers, &method).await?;
     let request = validation::list(query.as_deref(), app.config)?;
     let now = Utc::now().timestamp_millis();
-    let page = app
+    let mut page = app
         .reader
         .list(
             selected_scope(&identity, &headers)?,
@@ -306,6 +307,9 @@ async fn list<R: SessionRepository, B: TraceReader>(
         )
         .await
         .map_err(|error| read_error(error, app.config))?;
+    if let Some(Extension(outcomes)) = outcomes {
+        outcomes.enrich(&identity, &mut page.data).await;
+    }
     Ok(Json(page))
 }
 
@@ -364,8 +368,9 @@ async fn agents<R: SessionRepository, B: TraceReader>(
     Ok(Json(TraceAgentList { agents }))
 }
 
-async fn trace<R: SessionRepository, B: TraceReader>(
+async fn trace<R: SessionRepository + 'static, B: TraceReader>(
     State(app): State<Arc<App<R, B>>>,
+    outcomes: Option<Extension<OutcomeSync<R>>>,
     Path(id): Path<String>,
     headers: HeaderMap,
     method: Method,
@@ -373,12 +378,17 @@ async fn trace<R: SessionRepository, B: TraceReader>(
 ) -> Result<Json<Trace>, TraceHttpError> {
     let identity = auth::slack_identity(&app.authentication, &headers, &method).await?;
     let request = validation::detail(query.as_deref())?;
-    let trace = app
+    let mut trace = app
         .reader
         .trace(selected_scope(&identity, &headers)?, id.clone(), request)
         .await
         .map_err(|error| read_error(error, app.config))?
         .ok_or(TraceHttpError::MissingTrace(id))?;
+    if let Some(Extension(outcomes)) = outcomes {
+        outcomes
+            .enrich(&identity, std::slice::from_mut(&mut trace.summary))
+            .await;
+    }
     Ok(Json(trace))
 }
 

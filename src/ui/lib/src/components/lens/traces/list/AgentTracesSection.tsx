@@ -176,7 +176,7 @@ export function AgentTracesSection({
     fullScreen,
     setFullScreen,
   } = useOpenTraceRouting();
-  const { query, setQuery, agent, status, includeInternal, sort, setSort } =
+  const { query, setQuery, agent, status, includeInternal, sort, setSort, spend, clearSpend } =
     useRunFilterRouting();
   const [showSetup, setShowSetup] = useState(false);
   const [showActivity, setShowActivity] = useState(true);
@@ -192,11 +192,12 @@ export function AgentTracesSection({
     agent,
     includeInternal,
     sort,
+    spend,
   };
   const traces = useAgentTraces(traceQuery);
   const activityVisible = showActivity && traces.window !== null;
   const setup = useTracingSetup(traces, isActive, rangeChanged);
-  const checkHistory = setup.isEmpty && !rangeChanged;
+  const checkHistory = setup.isEmpty && !rangeChanged && !spend;
   const history = useTraceAvailability(
     accessToken,
     isActive && checkHistory && setup.disabledDetail == null,
@@ -215,10 +216,10 @@ export function AgentTracesSection({
   );
   // While the previous range's rows stay on screen, describe them with their own window.
   const window =
-    traces.isPlaceholder && traces.window ? traces.window : pickedWindow;
+    (spend || traces.isPlaceholder) && traces.window ? traces.window : pickedWindow;
   const filtered = useMemo(
-    () => filterRuns(traces.traces, query, { agent, status }),
-    [traces.traces, query, agent, status],
+    () => filterRuns(traces.traces, query, { agent: spend ? "" : agent, status }),
+    [traces.traces, query, agent, status, spend],
   );
   const runs = useMemo(
     () => (zoom ? filterByWindow(filtered, zoom) : filtered),
@@ -365,7 +366,7 @@ export function AgentTracesSection({
           >
             <RefreshCw className="size-3.5" />
           </Button>
-          {timeControls && (
+          {timeControls && !spend && (
             <TimeRangeControls
               range={range}
               zoom={zoom}
@@ -379,6 +380,12 @@ export function AgentTracesSection({
         </RunsToolbar>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 border-b px-3 py-1">
           {traces.window && <TraceCounts runs={filtered} />}
+          {spend && (
+            <Button variant="outline" size="sm" onClick={clearSpend}>
+              {spend.label} · {spend.previous ? "Previous period" : "Current period"} <X className="size-3" />
+              <span className="sr-only">Clear spend filter</span>
+            </Button>
+          )}
           {traces.isLoading && <span aria-hidden="true" className="text-xs text-muted-foreground">Loading traces…</span>}
           <div className="ml-auto flex items-center gap-2">
             {!showActivity && zoom && (

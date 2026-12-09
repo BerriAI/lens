@@ -197,6 +197,31 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
+    pub(super) fn spend_requests(
+        &self,
+    ) -> impl Iterator<Item = (Run, Option<f64>, String, String)> {
+        self.requests().into_iter().filter_map(|request| {
+            if request
+                .calls
+                .iter()
+                .any(|(run, _)| run_key(run) != run_key(request.run))
+            {
+                return None;
+            }
+            let model = match request.column() {
+                Column::Deployment { model_group, .. }
+                | Column::UnknownDeployment { model_group } => model_group,
+                Column::Unmatched { model } => model,
+            };
+            Some((
+                request.run.clone(),
+                request.spend(),
+                request.harness().unwrap_or("").to_owned(),
+                model,
+            ))
+        })
+    }
+
     fn requests(&self) -> Vec<Request<'a>> {
         let mut groups: Vec<Option<Request<'a>>> = Vec::new();
         let mut by_charge: HashMap<&'a LedgerRequest, usize> = HashMap::new();

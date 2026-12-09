@@ -36,7 +36,7 @@ impl Default for Admission {
 }
 
 impl Admission {
-    fn admit(&self, now: Instant) -> Result<(), GitHubError> {
+    pub(super) fn admit(&self, now: Instant) -> Result<(), GitHubError> {
         let mut window = self.0.lock().expect("admission lock");
         if now.duration_since(window.0) >= Duration::from_secs(60) {
             *window = (now, 0);
@@ -87,7 +87,7 @@ pub(super) struct ServiceStatus {
     pub availability_error: String,
 }
 
-fn enabled<R>(app: &App<R>) -> Result<&GitHubApp, GitHubError> {
+pub(super) fn enabled<R>(app: &App<R>) -> Result<&GitHubApp, GitHubError> {
     if !app.settings.service_enabled {
         return Err(GitHubError::NotConfigured);
     }
@@ -491,7 +491,7 @@ pub(super) async fn redeem<R: SessionRepository>(
     Ok(Json(response))
 }
 
-async fn authenticated<R>(
+pub(super) async fn authenticated<R>(
     app: &App<R>,
     headers: &HeaderMap,
     id: &str,

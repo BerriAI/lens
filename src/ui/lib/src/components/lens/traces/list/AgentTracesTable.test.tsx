@@ -197,8 +197,8 @@ describe("AgentTracesTable outcomes and task types", () => {
             frameworks: ["claude-code"],
             models: ["claude-sonnet"],
             outcomes: [
-              { kind: "pr", url: first, repo: "example/widgets", number: 42 },
-              { kind: "pr", url: second, repo: "example/widgets", number: 43 },
+              { kind: "pr", url: first, repo: "example/widgets", number: 42, relation: "created", state: "merged", merged_at: "2026-12-08T10:00:00Z" },
+              { kind: "pr", url: second, repo: "example/widgets", number: 43, relation: "reviewed" },
             ],
             task_types: [
               { kind: "implementation", count: 7 },
@@ -221,10 +221,13 @@ describe("AgentTracesTable outcomes and task types", () => {
     const pr = screen.getByRole("link", { name: "#42" });
     expect(pr).toHaveAttribute("href", first);
     expect(pr).toHaveAttribute("target", "_blank");
+    expect(screen.getByText("Created", { exact: false })).toBeVisible();
+    expect(screen.getByText("Merged")).toHaveAttribute("datetime", "2026-12-08T10:00:00Z");
     fireEvent.click(pr);
     expect(onSelectedChange).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Show 1 more outcome" }));
     expect(await screen.findByRole("link", { name: "#43" })).toHaveAttribute("href", second);
+    expect(screen.getByText("Reviewed")).toBeVisible();
     await user.keyboard("{Escape}");
     expect(onSelectedChange).not.toHaveBeenCalled();
 
@@ -779,7 +782,7 @@ describe("AgentTracesTable signals", () => {
       classified_at: null,
     },
   });
-  const renderTable = (showSignals: boolean, onSetUpSignals?: () => void, cleanStatus: "classified" | "failed" = "classified") =>
+  const renderTable = (showSignals: boolean, onSetUpSignals?: () => void, cleanStatus: "classified" | "failed" | "error" = "classified") =>
     renderWithProviders(
       inList(
         <AgentTracesTable
@@ -802,7 +805,7 @@ describe("AgentTracesTable signals", () => {
                   },
                 ]),
               ],
-              [key(cleanRun), result(cleanRun, cleanStatus)],
+              [key(cleanRun), cleanStatus === "error" ? { status: "error" as const } : result(cleanRun, cleanStatus)],
               [key(queuedRun), result(queuedRun, "unclassified")],
             ])
           }
@@ -840,6 +843,14 @@ describe("AgentTracesTable signals", () => {
     const reason = row.getByTitle("The System 1 model could not check this run");
     expect(within(reason).getByText("-")).toBeVisible();
     expect(within(reason).getByRole("img", { name: "Not checked" })).toBeInTheDocument();
+  });
+
+  it("shows a quiet dash and keeps the explanation when signals cannot be loaded", () => {
+    renderTable(true, undefined, "error");
+    const row = within(screen.getAllByTestId("agent-trace-row")[1]);
+    const reason = row.getByTitle("Could not load signals");
+    expect(reason).toHaveTextContent(/^-$/);
+    expect(within(reason).getByRole("img", { name: "Could not load signals" })).toBeInTheDocument();
   });
 
   it("shows no signal state for a run made by Lens itself, which is never checked", () => {

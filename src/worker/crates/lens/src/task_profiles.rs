@@ -219,6 +219,47 @@ pub(crate) async fn save_state(
 }
 
 impl ProfileStore for ProfilesApi {
+    async fn spend_summaries(
+        &self,
+        scope: ReadAccessParams,
+        ids: Vec<String>,
+        refs: Vec<String>,
+    ) -> Result<Vec<litellm_traces::TraceSummary>, ProfileStoreError> {
+        let _permit = self.permit().await?;
+        self.state
+            .storage
+            .matched_summaries(&scope, &ids, &refs)
+            .await
+            .map_err(|_| ProfileStoreError::Unavailable)
+    }
+
+    async fn spend_agents(
+        &self,
+        scope: ReadAccessParams,
+        start_ms: i64,
+        end_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<String>, ProfileStoreError> {
+        use litellm_traces_clickhouse::query::lens::{TraceAgents, TraceAgentsParams};
+
+        let _permit = self.permit().await?;
+        let rows = litellm_storage_clickhouse::fetch::<TraceAgents>(
+            &self.state.storage.client,
+            self.state.storage.config.storage().reader(),
+            &TraceAgentsParams {
+                all_teams: scope.all_teams,
+                user_id: scope.user_id,
+                team_ids: scope.team_ids,
+                start_ms,
+                end_ms,
+                limit,
+            },
+        )
+        .await
+        .map_err(|_| ProfileStoreError::Unavailable)?;
+        Ok(rows.into_iter().map(|row| row.agent_name).collect())
+    }
+
     async fn runs(
         &self,
         scope: ReadAccessParams,
