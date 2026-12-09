@@ -862,7 +862,13 @@ pub(crate) async fn analysis_policy(
             Ok(policy) => policy,
             Err(error) => return Failure::from(error).into_response(),
         };
-        if policy.mode == Mode::Company && !request.headers().contains_key("x-lens-company-scope") {
+        let has_query_scope = request.uri().query().is_some_and(|query| {
+            url::form_urlencoded::parse(query.as_bytes()).any(|(key, _)| key == "company_scope")
+        });
+        if policy.mode == Mode::Company
+            && !request.headers().contains_key("x-lens-company-scope")
+            && !has_query_scope
+        {
             request.headers_mut().insert(
                 "x-lens-company-scope",
                 axum::http::HeaderValue::from_static("workspace"),

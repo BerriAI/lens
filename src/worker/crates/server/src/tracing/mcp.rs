@@ -698,7 +698,7 @@ async fn handle_request<R: SessionRepository + McpRepository, B: TraceReader>(
     let admin = admin
         .as_ref()
         .filter(|_| admin_tools_allowed(&identity, connection.as_ref()));
-    let scope = match selected_scope(&identity, &headers) {
+    let scope = match selected_scope(&identity, &headers, None) {
         Ok(scope) => scope,
         Err(error) => {
             let mut record = metadata(

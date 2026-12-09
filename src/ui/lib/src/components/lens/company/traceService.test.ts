@@ -221,3 +221,20 @@ it("opens a busy company trace with unique steps and lists its recorded reply an
   expect(summary.output_preview).toBe(JSON.parse(reply.output)[0].content);
   expect(Date.parse(summary.last_activity_time!)).toBe(Date.parse(summary.start_time) + summary.duration_ms);
 });
+
+it("forwards company_scope as a query parameter on trace requests", async () => {
+  network.mockImplementation(async () => reply({ data: [], next_cursor: null, turns: [], spans: [], agents: [] }));
+  const api = companyTraces(base, "token", { ...period, scope: "user:owner-1", match: null }, null, defaultConfig);
+
+  await api.list(window, { sort: "start" });
+  await api.trace("trace-1", "ref-1");
+  await api.span("trace-1", "span-1", "ref-1");
+  await api.conversation("trace-1", "ref-1");
+
+  expect(requested().map((url) => [url.pathname, url.searchParams.get("company_scope")])).toEqual([
+    ["/v1/traces", "user:owner-1"],
+    ["/v1/traces/trace-1", "user:owner-1"],
+    ["/v1/traces/trace-1/spans/span-1", "user:owner-1"],
+    ["/lens/traces/trace-1/conversation", "user:owner-1"],
+  ]);
+});

@@ -1229,3 +1229,49 @@ async fn mcp_answers_protocol_messages_without_reading(
     );
     assert!(reader.calls.lock().unwrap().is_empty());
 }
+
+#[rstest]
+#[case::user_scope(
+    "user%3Aowner-1",
+    ReadAccessParams { all_teams: false, user_id: "owner-1".into(), team_ids: Vec::new() }
+)]
+#[case::team_scope(
+    "team%3Aplatform",
+    ReadAccessParams { all_teams: false, user_id: String::new(), team_ids: vec!["platform".into()] }
+)]
+#[tokio::test]
+async fn trace_list_applies_company_scope_query_param_without_header(
+    #[future(awt)] database: Database,
+    #[case] query_scope: &str,
+    #[case] expected: ReadAccessParams,
+) {
+    let reader = Reader::default();
+    let server = serve(&database, reader.clone()).await;
+    let response = server
+        .client
+        .get(
+            server
+                .url
+                .join(&format!("/v1/traces?company_scope={query_scope}"))
+                .unwrap(),
+        )
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let calls = reader.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        (
+            calls[0].scope.all_teams,
+            calls[0].scope.user_id.as_str(),
+            calls[0].scope.team_ids.as_slice(),
+        ),
+        (
+            expected.all_teams,
+            expected.user_id.as_str(),
+            expected.team_ids.as_slice(),
+        )
+    );
+}

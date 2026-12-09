@@ -216,19 +216,35 @@ fn scope(identity: &lens_contract::auth::Identity) -> Result<ReadAccessParams, T
     }
 }
 
+fn requested_scope(
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Option<String>, TraceHttpError> {
+    let bad = || TraceHttpError::Forbidden("This company trace scope is unavailable");
+    if let Some(value) = headers.get("x-lens-company-scope") {
+        let value = percent_encoding::percent_decode_str(value.to_str().map_err(|_| bad())?)
+            .decode_utf8()
+            .map_err(|_| bad())?;
+        return Ok(Some(value.into_owned()));
+    }
+    let Some(query) = query else {
+        return Ok(None);
+    };
+    Ok(url::form_urlencoded::parse(query.as_bytes())
+        .find_map(|(key, value)| (key == "company_scope").then(|| value.into_owned())))
+}
+
 fn selected_scope(
     identity: &lens_contract::auth::Identity,
     headers: &HeaderMap,
+    query: Option<&str>,
 ) -> Result<ReadAccessParams, TraceHttpError> {
     let authorized = scope(identity)?;
-    let Some(value) = headers.get("x-lens-company-scope") else {
+    let Some(value) = requested_scope(headers, query)? else {
         return Ok(authorized);
     };
     let bad = || TraceHttpError::Forbidden("This company trace scope is unavailable");
-    let value = percent_encoding::percent_decode_str(value.to_str().map_err(|_| bad())?)
-        .decode_utf8()
-        .map_err(|_| bad())?;
-    let requested = value.as_ref();
+    let requested = value.as_str();
     if authorized.all_teams && matches!(requested, "all" | "workspace") {
         return Ok(authorized);
     }
@@ -261,11 +277,12 @@ fn selected_scope(
 fn query_scope(
     identity: &lens_contract::auth::Identity,
     headers: &HeaderMap,
+    query: Option<&str>,
 ) -> Result<QueryScope, TraceHttpError> {
     if trace_read_scope(identity).is_none() {
         return Err(TraceHttpError::Forbidden("Not allowed to view logs"));
     }
-    let scope = selected_scope(identity, headers)?;
+    let scope = selected_scope(identity, headers, query)?;
     Ok(if scope.all_teams {
         QueryScope::All
     } else {
@@ -295,7 +312,7 @@ async fn list<R: SessionRepository, B: TraceReader>(
     let page = app
         .reader
         .list(
-            selected_scope(&identity, &headers)?,
+            selected_scope(&identity, &headers, query.as_deref())?,
             request.agent.unwrap_or_default(),
             request.include_internal.unwrap_or(false),
             request.sort == Some(TraceSort::LastActivity),
@@ -319,7 +336,7 @@ async fn logs<R: SessionRepository, B: TraceReader>(
     let request = validation::logs(query.as_deref(), app.config)?;
     let page = app
         .reader
-        .logs(query_scope(&identity, &headers)?, request)
+        .logs(query_scope(&identity, &headers, query.as_deref())?, request)
         .await
         .map_err(|error| read_error(error, app.config))?;
     Ok(Json(page))
@@ -330,11 +347,15 @@ async fn log<R: SessionRepository, B: TraceReader>(
     Path(record_id): Path<String>,
     headers: HeaderMap,
     method: Method,
+    RawQuery(query): RawQuery,
 ) -> Result<Json<OtelLogRecord>, TraceHttpError> {
     let identity = auth::identity(&app.authentication, &headers, &method).await?;
     let value = app
         .reader
-        .log(query_scope(&identity, &headers)?, record_id.clone())
+        .log(
+            query_scope(&identity, &headers, query.as_deref())?,
+            record_id.clone(),
+        )
         .await
         .map_err(|error| read_error(error, app.config))?
         .ok_or(TraceHttpError::MissingLog(record_id))?;
@@ -354,7 +375,7 @@ async fn agents<R: SessionRepository, B: TraceReader>(
     let agents = app
         .reader
         .agents(
-            selected_scope(&identity, &headers)?,
+            selected_scope(&identity, &headers, query.as_deref())?,
             start_ms.unwrap_or(start),
             end_ms.unwrap_or(now),
             app.config.agent_limit,
@@ -375,7 +396,11 @@ async fn trace<R: SessionRepository, B: TraceReader>(
     let request = validation::detail(query.as_deref())?;
     let trace = app
         .reader
-        .trace(selected_scope(&identity, &headers)?, id.clone(), request)
+        .trace(
+            selected_scope(&identity, &headers, query.as_deref())?,
+            id.clone(),
+            request,
+        )
         .await
         .map_err(|error| read_error(error, app.config))?
         .ok_or(TraceHttpError::MissingTrace(id))?;
@@ -394,7 +419,7 @@ async fn span<R: SessionRepository, B: TraceReader>(
     let value = app
         .reader
         .span(
-            selected_scope(&identity, &headers)?,
+            selected_scope(&identity, &headers, query.as_deref())?,
             id,
             span.clone(),
             request,
@@ -416,7 +441,11 @@ async fn conversation<R: SessionRepository, B: TraceReader>(
     let request = validation::conversation(query.as_deref())?;
     let value = app
         .reader
-        .conversation(selected_scope(&identity, &headers)?, id.clone(), request)
+        .conversation(
+            selected_scope(&identity, &headers, query.as_deref())?,
+            id.clone(),
+            request,
+        )
         .await
         .map_err(|error| read_error(error, app.config))?
         .ok_or(TraceHttpError::MissingTrace(id))?;
@@ -434,7 +463,12 @@ async fn span_error<R: SessionRepository, B: TraceReader>(
     let request = validation::error_page(query.as_deref())?;
     let value = app
         .reader
-        .span_error(selected_scope(&identity, &headers)?, id, span, request)
+        .span_error(
+            selected_scope(&identity, &headers, query.as_deref())?,
+            id,
+            span,
+            request,
+        )
         .await
         .map_err(|error| read_error(error, app.config))?
         .ok_or(TraceHttpError::MissingDiagnostic)?;
@@ -445,12 +479,13 @@ async fn query<R: SessionRepository, B: TraceReader>(
     State(app): State<Arc<App<R, B>>>,
     headers: HeaderMap,
     method: Method,
+    RawQuery(query): RawQuery,
     body: axum::body::Bytes,
 ) -> Result<Json<serde_json::Value>, TraceHttpError> {
     use crate::datasets::validation::{Model, parse_body, request};
     let parsed = parse_body(&body, &headers)?;
     let identity = auth::identity(&app.authentication, &headers, &method).await?;
-    let scope = query_scope(&identity, &headers)?;
+    let scope = query_scope(&identity, &headers, query.as_deref())?;
     let request: litellm_traces::request::TraceQueryRequest = request(parsed, Model::Query)?;
     Ok(Json(
         app.reader
@@ -464,11 +499,12 @@ async fn help<R: SessionRepository, B: TraceReader>(
     State(app): State<Arc<App<R, B>>>,
     headers: HeaderMap,
     method: Method,
+    RawQuery(query): RawQuery,
 ) -> Result<Json<B::Help>, TraceHttpError> {
     let identity = auth::identity(&app.authentication, &headers, &method).await?;
     Ok(Json(
         app.reader
-            .help(query_scope(&identity, &headers)?)
+            .help(query_scope(&identity, &headers, query.as_deref())?)
             .await
             .map_err(|_| TraceHttpError::Help)?,
     ))

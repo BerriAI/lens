@@ -779,6 +779,62 @@ async fn admins_find_scopes_in_the_period_without_usage_totals(
 
 #[rstest]
 #[tokio::test]
+async fn dashboard_resolves_user_emails_team_names_and_org_names(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    insert(
+        &database,
+        "otel_traces",
+        &[span(
+            OWNED,
+            "owner",
+            &format!("{day} 12:00:00"),
+            0,
+            json!({"UserEmail":"owner@example.com"}),
+        )],
+    )
+    .await;
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            json!({"request_id":"renamed","response_id":"renamed","team_id":"finance","team_alias":"Finance","api_key":"key","user":"analyst","metadata":r#"{"user_api_key_org_alias":"Old Org"}"#,"start_time":format!("{day} 08:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"gateway","response_id":"gateway","team_id":"finance","team_alias":"Finance Ops","api_key":"key","user":"analyst","metadata":r#"{"user_api_key_user_email":"analyst@example.com","user_api_key_org_alias":"Research Org"}"#,"start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"platform","response_id":"platform","team_id":"engineering","team_alias":"Platform","api_key":"key","user":"","metadata":r#"{"user_api_key_org_alias":"Core Org"}"#,"start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
+        ],
+    )
+    .await;
+
+    let (status, usage) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/company/dashboard?start={day}&end={day}&work_models=false"),
+    )
+    .await;
+
+    assert_eq!(status, 200);
+    assert_eq!(
+        usage["user_emails"],
+        json!({"analyst":"analyst@example.com","owner":"owner@example.com"})
+    );
+    assert_eq!(
+        usage["team_names"],
+        json!({"engineering":"Platform","finance":"Finance Ops"})
+    );
+    assert_eq!(
+        usage["team_orgs"],
+        json!({"engineering":"Core Org","finance":"Research Org"})
+    );
+    assert_eq!(
+        usage["user_orgs"],
+        json!({"analyst":["Old Org","Research Org"],"owner":["Core Org"]})
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn a_directory_page_is_capped_per_kind(#[future(awt)] database: Database) {
     let server = database.serve(false).await;
     let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
