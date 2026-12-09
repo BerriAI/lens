@@ -115,7 +115,8 @@ async def main():
 asyncio.run(main())` },
     { name: "curl", code: `curl --fail-with-body "${"$" + "{LITELLM_PROXY_API_BASE%/}"}/v1/chat/completions" \\
   -H "Authorization: Bearer $LITELLM_PROXY_API_KEY" \\
-  --json ${quote(JSON.stringify({ model: config.model, messages: [message], metadata }, null, 2))}` },
+  -H "Content-Type: application/json" \\
+  --data-raw ${quote(JSON.stringify({ model: config.model, messages: [message], metadata }, null, 2))}` },
   ];
   return snippets;
 }

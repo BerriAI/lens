@@ -42,6 +42,9 @@ it("shows production adoption examples with typed variables and environment-base
     expect(panel).toHaveTextContent("LITELLM_PROXY_API_KEY");
     expect(panel).toHaveTextContent("gold");
   }
+  const curl = within(dialog).getByRole("tabpanel", { name: "curl" });
+  expect(curl).toHaveTextContent('-H "Content-Type: application/json"');
+  expect(curl).toHaveTextContent("--data-raw");
 });
 
 it("imports a detected prompt and applies chat tool changes without saving a version", async () => {
