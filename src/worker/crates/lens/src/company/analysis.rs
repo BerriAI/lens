@@ -232,7 +232,7 @@ pub(super) async fn lead(
     key: &str,
     owner: &str,
     held: Option<Snapshot>,
-) -> Result<Option<Snapshot>, Error> {
+) -> Result<Option<Snapshot>, litellm_storage_clickhouse::Error> {
     let previous = store.read(key).await?;
     let now = Utc::now().timestamp_millis();
     if let Some(lease) = held {

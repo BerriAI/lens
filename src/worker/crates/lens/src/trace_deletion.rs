@@ -50,6 +50,7 @@ struct App {
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 enum Selection {
     All {},
+    Activity {},
     Service { service: String },
 }
 
@@ -73,6 +74,13 @@ pub(crate) fn router(auth: Arc<Authentication<Sessions>>, state: Arc<crate::Stat
             get(status).post(confirm),
         )
         .with_state(app)
+}
+
+pub(crate) async fn clearing_activity(
+    store: &ClickHouseState,
+) -> Result<bool, litellm_storage_clickhouse::Error> {
+    let job = store.read(CURRENT).await?.value;
+    Ok(job["status"] == "running" && job["activity"].is_object())
 }
 
 impl App {
@@ -100,17 +108,38 @@ impl App {
         Ok((snapshot, job))
     }
 
-    async fn save(&self, previous: Snapshot, job: &Job) -> Result<(), Error> {
+    async fn save(
+        &self,
+        previous: Snapshot,
+        job: &Job,
+        mut changes: Vec<Change>,
+    ) -> Result<(), Error> {
         let value = serde_json::to_value(job)?;
-        let mut changes = vec![Change {
+        changes.push(Change {
             previous,
             value: value.clone(),
-        }];
+        });
         if job.status == Status::Completed {
             let previous = self.store().read(&receipt_key(&job.preview.id)).await?;
             changes.push(Change { previous, value });
         }
         Ok(self.store().commit(changes).await?)
+    }
+
+    async fn prune_sample(&self, id: &str) -> Result<Option<Change>, Error> {
+        let previous = self.store().read(crate::company::RECENT_SAMPLE).await?;
+        let Some(mut sample) =
+            serde_json::from_value::<Option<Vec<String>>>(previous.value.clone())?
+        else {
+            return Ok(None);
+        };
+        let deleted = self.traces.selected_sample(id, &sample).await?;
+        if deleted.is_empty() {
+            return Ok(None);
+        }
+        sample.retain(|reference| !deleted.contains(reference));
+        let value = serde_json::to_value((!sample.is_empty()).then_some(sample))?;
+        Ok(Some(Change { previous, value }))
     }
 
     fn resume(self: &Arc<Self>) {
@@ -151,11 +180,22 @@ impl App {
             )));
         }
         job.lease_until_ms = now + 180_000;
-        self.save(previous, &job).await?;
+        self.save(previous, &job, vec![]).await?;
         let claimed = self.store().read(CURRENT).await?;
         if claimed.value != serde_json::to_value(&job)? {
             return Ok(Some(Duration::ZERO));
         }
+        let rollup = if job.preview.activity.is_some() {
+            let Some(lease) = crate::company::deletion_lease(self.store(), &job.preview.id).await?
+            else {
+                job.lease_until_ms = 0;
+                self.save(claimed, &job, vec![]).await?;
+                return Ok(Some(Duration::from_secs(2)));
+            };
+            Some(lease)
+        } else {
+            None
+        };
         match self.traces.advance(&job.preview, job.step).await {
             Ok(Progress::NextStep(step)) => job.step = step,
             Ok(Progress::ClearedAt(at)) => {
@@ -169,7 +209,22 @@ impl App {
             }
         }
         job.lease_until_ms = 0;
-        self.save(claimed, &job).await?;
+        let mut changes = Vec::new();
+        if let Some(lease) = rollup
+            && job.status != Status::Running
+        {
+            if job.status == Status::Completed {
+                changes = crate::company::reset_usage_state(self.store()).await?;
+            }
+            changes.push(Change {
+                previous: lease,
+                value: serde_json::Value::Null,
+            });
+        }
+        if job.preview.activity.is_none() && job.status == Status::Completed {
+            changes.extend(self.prune_sample(&job.preview.id).await?);
+        }
+        self.save(claimed, &job, changes).await?;
         Ok(Some(Duration::ZERO))
     }
 }
@@ -188,8 +243,9 @@ async fn preview(
     Json(selection): Json<Selection>,
 ) -> Result<Json<Preview>, Error> {
     app.admin(&headers, Method::POST).await?;
+    let activity = matches!(selection, Selection::Activity {});
     let service = match selection {
-        Selection::All {} => String::new(),
+        Selection::All {} | Selection::Activity {} => String::new(),
         Selection::Service { service } if !service.trim().is_empty() && service.len() <= 512 => {
             service
         }
@@ -201,6 +257,7 @@ async fn preview(
                 Uuid::new_v4().to_string(),
                 service,
                 Utc::now().timestamp_millis(),
+                activity,
             )
             .await?,
     ))
@@ -235,7 +292,7 @@ async fn confirm(
         previous_job => {
             let preview = app
                 .traces
-                .lookup(&id, false)
+                .preview_by_id(&id)
                 .await?
                 .filter(|p| Utc::now().timestamp_millis() - p.cutoff_ms < 3_600_000)
                 .ok_or(Error::Expired)?;
@@ -251,7 +308,7 @@ async fn confirm(
             }
         }
     };
-    app.save(previous, &job).await?;
+    app.save(previous, &job, vec![]).await?;
     app.resume();
     Ok((StatusCode::ACCEPTED, Json(job)))
 }

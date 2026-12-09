@@ -16,6 +16,14 @@ pub struct Preview {
     pub service: String,
     pub cutoff_ms: i64,
     pub count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<Activity>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+pub struct Activity {
+    pub usage_records: u64,
+    pub log_records: u64,
 }
 
 pub enum Progress {
@@ -34,11 +42,38 @@ const TRACE_TABLES: &[&str] = &[
     "lens_company_work",
 ];
 
+const ACTIVITY_TABLES: &[&str] = &[
+    "spend_logs",
+    "lens_call_costs",
+    "otel_logs",
+    "lens_task_clusters",
+    "lens_company_usage_rows",
+    "lens_company_usage_stage",
+    "lens_company_usage",
+];
+
+fn tables(preview: &Preview) -> impl Iterator<Item = &'static str> {
+    TRACE_TABLES
+        .iter()
+        .chain(if preview.activity.is_some() {
+            ACTIVITY_TABLES
+        } else {
+            &[]
+        })
+        .copied()
+}
+
 fn target_predicate(table: &str) -> &'static str {
-    if table == "lens_company_work" {
-        "TraceRef IN (SELECT hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) FROM lens_trace_deletion_targets WHERE JobId={job:UUID})"
-    } else {
-        "(TeamId, ApiKeyHash, TraceId) IN (SELECT TeamId, ApiKeyHash, TraceId FROM lens_trace_deletion_targets WHERE JobId={job:UUID})"
+    match table {
+        "spend_logs" | "lens_call_costs" | "otel_logs" => "EngineReceivedMs <= {cutoff:Int64}",
+        "lens_task_clusters" => "UpdatedAt <= fromUnixTimestamp64Milli({cutoff:Int64})",
+        "lens_company_usage" | "lens_company_usage_rows" | "lens_company_usage_stage" => "1",
+        "lens_company_work" => {
+            "TraceRef IN (SELECT hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) FROM lens_trace_deletion_targets WHERE JobId={job:UUID})"
+        }
+        _ => {
+            "(TeamId, ApiKeyHash, TraceId) IN (SELECT TeamId, ApiKeyHash, TraceId FROM lens_trace_deletion_targets WHERE JobId={job:UUID})"
+        }
     }
 }
 
@@ -79,6 +114,7 @@ impl Deletions {
         id: String,
         service: String,
         cutoff_ms: i64,
+        activity: bool,
     ) -> Result<Preview, Error> {
         self.write(
             include_str!("../query/trace_deletion_preview.sql"),
@@ -89,15 +125,70 @@ impl Deletions {
             ],
         )
         .await?;
-        Ok(self.lookup(&id, false).await?.unwrap_or(Preview {
+        if activity {
+            self.write(
+                "INSERT INTO lens_activity_deletion_previews SELECT {job:UUID}, {cutoff:Int64},
+                 (SELECT count() FROM lens_trace_deletion_previews WHERE JobId={job:UUID}),
+                 (SELECT count() FROM spend_logs WHERE EngineReceivedMs <= {cutoff:Int64}),
+                 (SELECT count() FROM otel_logs WHERE EngineReceivedMs <= {cutoff:Int64})",
+                &[
+                    ("job", Parameter::Text(id.clone())),
+                    ("cutoff", Parameter::Integer(cutoff_ms)),
+                ],
+            )
+            .await?;
+        }
+        Ok(self.preview_by_id(&id).await?.unwrap_or(Preview {
             id,
             service,
             cutoff_ms,
             count: 0,
+            activity: None,
         }))
     }
 
-    pub async fn lookup(&self, id: &str, active: bool) -> Result<Option<Preview>, Error> {
+    pub async fn preview_by_id(&self, id: &str) -> Result<Option<Preview>, Error> {
+        #[derive(Deserialize)]
+        struct Row {
+            cutoff_ms: i64,
+            count: u64,
+            usage_records: u64,
+            log_records: u64,
+        }
+        #[derive(Deserialize)]
+        struct Rows {
+            data: Vec<Row>,
+        }
+        let sql = "SELECT CutoffMs AS cutoff_ms, Traces AS count, SpendRows AS usage_records, LogRows AS log_records
+                   FROM lens_activity_deletion_previews WHERE JobId={job:UUID} SETTINGS output_format_json_quote_64bit_integers=0";
+        let json = execute_read(
+            &self.client,
+            &self.connection,
+            sql,
+            &BTreeMap::from([("job".into(), Parameter::Text(id.into()))]),
+        )
+        .await?;
+        if let Some(row) = serde_json::from_str::<Rows>(&json)
+            .map_err(|_| Error::InvalidResponse)?
+            .data
+            .into_iter()
+            .next()
+        {
+            return Ok(Some(Preview {
+                id: id.into(),
+                service: String::new(),
+                cutoff_ms: row.cutoff_ms,
+                count: row.count,
+                activity: Some(Activity {
+                    usage_records: row.usage_records,
+                    log_records: row.log_records,
+                }),
+            }));
+        }
+        self.lookup(id, false).await
+    }
+
+    async fn lookup(&self, id: &str, active: bool) -> Result<Option<Preview>, Error> {
         #[derive(Deserialize)]
         struct Rows {
             data: Vec<Preview>,
@@ -121,11 +212,18 @@ impl Deletions {
     }
 
     async fn preserve(&self, preview: &Preview) -> Result<(), Error> {
-        if self.lookup(&preview.id, true).await?.as_ref() != Some(preview) {
+        if preview.count == 0 {
+            return Ok(());
+        }
+        let traces = Preview {
+            activity: None,
+            ..preview.clone()
+        };
+        if self.lookup(&preview.id, true).await?.as_ref() != Some(&traces) {
             self.write("ALTER TABLE lens_trace_deletion_previews MOVE PARTITION {job:UUID} TO TABLE lens_trace_deletion_targets",
                 &[("job", Parameter::Text(preview.id.clone()))]).await?;
         }
-        if self.lookup(&preview.id, true).await?.as_ref() != Some(preview) {
+        if self.lookup(&preview.id, true).await?.as_ref() != Some(&traces) {
             return Err(Error::InvalidResponse);
         }
         Ok(())
@@ -136,16 +234,30 @@ impl Deletions {
             self.preserve(preview).await?;
             return Ok(Progress::NextStep(1));
         }
-        let Some(table) = TRACE_TABLES.get(step - 1) else {
-            return self.verify(&preview.id).await;
+        let Some(table) = tables(preview).nth(step - 1) else {
+            return self.verify(preview).await;
         };
         let predicate = target_predicate(table);
-        self.write(&format!("ALTER TABLE {{table:Identifier}} DELETE WHERE {predicate} SETTINGS mutations_sync=2"),
-            &[("job", Parameter::Text(preview.id.clone())), ("table", Parameter::Text((*table).into()))]).await?;
+        let sql = if predicate == "1" {
+            "TRUNCATE TABLE {table:Identifier} SYNC".to_owned()
+        } else {
+            format!(
+                "ALTER TABLE {{table:Identifier}} DELETE WHERE {predicate} SETTINGS mutations_sync=2"
+            )
+        };
+        self.write(
+            &sql,
+            &[
+                ("job", Parameter::Text(preview.id.clone())),
+                ("cutoff", Parameter::Integer(preview.cutoff_ms)),
+                ("table", Parameter::Text(table.into())),
+            ],
+        )
+        .await?;
         Ok(Progress::NextStep(step + 1))
     }
 
-    async fn verify(&self, id: &str) -> Result<Progress, Error> {
+    async fn verify(&self, preview: &Preview) -> Result<Progress, Error> {
         #[derive(Deserialize)]
         struct Check {
             next_step: Option<usize>,
@@ -155,8 +267,7 @@ impl Deletions {
         struct Rows {
             data: [Check; 1],
         }
-        let checks = TRACE_TABLES
-            .iter()
+        let checks = tables(preview)
             .enumerate()
             .map(|(index, table)| {
                 let step = index + 1;
@@ -169,7 +280,10 @@ impl Deletions {
             "SELECT minOrNull(step) AS next_step, toUnixTimestamp64Milli(now64(3)) AS checked_at_ms
              FROM ({checks}) SETTINGS output_format_json_quote_64bit_integers=0"
         );
-        let params = BTreeMap::from([("job".into(), Parameter::Text(id.into()))]);
+        let params = BTreeMap::from([
+            ("job".into(), Parameter::Text(preview.id.clone())),
+            ("cutoff".into(), Parameter::Integer(preview.cutoff_ms)),
+        ]);
         let json = execute_read(&self.client, &self.connection, &sql, &params).await?;
         let [check] = serde_json::from_str::<Rows>(&json)
             .map_err(|_| Error::InvalidResponse)?
@@ -178,6 +292,30 @@ impl Deletions {
             Some(step) => Progress::NextStep(step),
             None => Progress::ClearedAt(check.checked_at_ms),
         })
+    }
+
+    pub async fn selected_sample(&self, id: &str, sample: &[String]) -> Result<Vec<String>, Error> {
+        #[derive(Deserialize)]
+        struct Row {
+            reference: String,
+        }
+        #[derive(Deserialize)]
+        struct Rows {
+            data: Vec<Row>,
+        }
+        let params = BTreeMap::from([
+            ("job".into(), Parameter::Text(id.into())),
+            ("sample".into(), Parameter::Strings(sample.to_vec())),
+        ]);
+        let sql = "SELECT hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) AS reference
+                   FROM lens_trace_deletion_targets WHERE JobId={job:UUID} AND reference IN {sample:Array(String)}";
+        let json = execute_read(&self.client, &self.connection, sql, &params).await?;
+        Ok(serde_json::from_str::<Rows>(&json)
+            .map_err(|_| Error::InvalidResponse)?
+            .data
+            .into_iter()
+            .map(|row| row.reference)
+            .collect())
     }
 
     pub async fn release(&self, id: &str) -> Result<(), Error> {

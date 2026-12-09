@@ -1912,7 +1912,7 @@ it.each([
     if (path === "/lens/admin/company/directory") {
       lookups.push(query.get("gateway") + ":" + query.get("search"));
       return Response.json(query.get("search") === "analyst" ? [
-        { value: "user:analyst", label: "analyst", caption: "finance" },
+        { value: "user:analyst", label: "analyst@example.com", caption: "finance" },
       ] : [{ value: "team:engineering", label: "engineering", caption: "" }]);
     }
     return defaultResponse(path, true);
@@ -1922,7 +1922,7 @@ it.each([
   expect(await screen.findByRole("button", { name: "engineering" })).toBeVisible();
   await user.type(screen.getByRole("textbox", { name: "Find a user or team" }), "analyst");
   await user.click(await screen.findByRole("button", { name: /^analyst/ }));
-  expect(await screen.findByRole("button", { name: "Filter users: analyst" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Filter users: analyst@example.com" })).toBeVisible();
   expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("company_scope")).toBe("user:analyst");
   expect(lookups).toEqual([gateway + ":", gateway + ":analyst"]);
 });
@@ -2025,7 +2025,9 @@ it("opens traces before setup and unlocks analytics immediately after saving all
 it.each(["developer", "company"])("only offers trace deletion in Settings in the %s view", async (view) => {
   const user = userEvent.setup();
   const base = "/lens/admin/trace-deletions";
-  const preview = { id: "preview-one", service: "example-worker", cutoff_ms: Date.now(), count: 18 };
+  const activity = view === "company";
+  let done = false;
+  const preview = { ...(activity && { activity: { usage_records: 32, log_records: 2 } }), id: "preview-one", service: "example-worker", cutoff_ms: Date.now(), count: activity ? 0 : 18 };
   const selections: unknown[] = [];
   const confirmations: string[] = [];
   network.mockImplementation(async (input, init) => {
@@ -2036,6 +2038,7 @@ it.each(["developer", "company"])("only offers trace deletion in Settings in the
       selections.push(body);
       return Response.json(preview);
     }
+    if (method === "GET" && path === base + "/preview-one") return Response.json({ ...preview, status: done ? "completed" : "running" });
     if (method === "POST" && path === base + "/preview-one") {
       confirmations.push(path);
       return Response.json({ ...preview, status: "running" }, { status: 202 });
@@ -2046,18 +2049,29 @@ it.each(["developer", "company"])("only offers trace deletion in Settings in the
   });
   renderWithProviders(<LensWorkspace accessToken="fixture" userRole="Admin" readOnly={false} />, { searchParams: `?tab=traces&experience=${view}` });
   expect(await screen.findByRole("tab", { name: "Traces", selected: true })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Delete traces" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Delete Lens data" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Settings" }));
   expect(await screen.findByRole("tab", { name: "General", selected: true })).toBeVisible();
-  await user.click(await screen.findByRole("button", { name: "Delete traces" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "Delete traces" }));
-  await user.type(dialog.getByRole("combobox", { name: "Service name" }), preview.service);
+  await user.click(await screen.findByRole("button", { name: "Delete Lens data" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Delete Lens data" }));
+  if (activity) {
+    await user.click(dialog.getByRole("radio", { name: /^All Lens activity/ }));
+  } else {
+    await user.selectOptions(dialog.getByRole("combobox", { name: "Services" }), "service");
+    await user.type(dialog.getByRole("combobox", { name: "Service name" }), preview.service);
+  }
   await user.click(dialog.getByRole("button", { name: "Preview deletion" }));
-  const confirm = await dialog.findByRole("button", { name: "Delete 18 traces" });
-  expect(selections).toEqual([{ scope: "service", service: preview.service }]);
+  const confirm = await dialog.findByRole("button", { name: activity ? "Delete all Lens activity" : "Delete 18 traces" });
+  expect(selections).toEqual([activity ? { scope: "activity" } : { scope: "service", service: preview.service }]);
   expect(confirmations).toEqual([]);
   await user.click(confirm);
-  expect(await dialog.findByText(/Deleting 18 traces/)).toBeVisible();
+  expect(await dialog.findByText(activity ? "Deleting Lens activity…" : "Deleting traces…")).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(dialog.queryByRole("button", { name: "Cancel" })).toBeNull();
+  done = true;
+  expect(await dialog.findByText(/Deletion complete\./, {}, { timeout: 4000 })).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Done" }));
+  expect(screen.queryByRole("dialog", { name: "Delete Lens data" })).toBeNull();
   expect(confirmations).toEqual([base + "/preview-one"]);
 });
 
@@ -2079,7 +2093,7 @@ it.each([
   const tabs = within(panel.getByRole("tablist", { name: "Settings sections" }));
   expect(tabs.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["General", "Connectors"]);
   expect(tabs.getByRole("tab", { name: "General", selected: true })).toBeVisible();
-  expect(panel.queryByRole("button", { name: "Delete traces" })).not.toBeInTheDocument();
+  expect(panel.queryByRole("button", { name: "Delete Lens data" })).not.toBeInTheDocument();
   expect(panel.queryByRole("button", { name: "Manage tracing keys" })).not.toBeInTheDocument();
   expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/lens/admin/trace-deletions");
 });

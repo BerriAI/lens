@@ -172,13 +172,8 @@ pub(super) async fn audiences(
     date: NaiveDate,
     search: &str,
 ) -> Result<Vec<Value>, Error> {
-    let params = [
-        ("start".into(), Parameter::Text(window(date).0.to_string())),
-        ("end".into(), Parameter::Text(date.to_string())),
-        ("search".into(), Parameter::Text(search.into())),
-    ]
-    .into();
-    analysis::rows(state, include_str!("skills/audiences.sql"), &params).await
+    let (start, end) = window(date);
+    super::dashboard::directory(state, start, end, search, false, true).await
 }
 
 enum Claim {

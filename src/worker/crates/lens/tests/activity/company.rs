@@ -691,16 +691,19 @@ async fn company_ranks_each_recorded_model_configuration_separately(
 #[case::gateway_and_traces("", json!([
     {"value":"team:engineering","label":"engineering","caption":""},
     {"value":"team:finance","label":"finance","caption":""},
-    {"value":"user:analyst","label":"analyst","caption":"finance"},
-    {"value":"user:owner","label":"owner","caption":"engineering"}
+    {"value":"user:analyst","label":"analyst@example.com","caption":"finance"},
+    {"value":"user:owner","label":"owner@example.com","caption":"engineering"}
 ]))]
 #[case::traces_only("&gateway=false", json!([
     {"value":"team:engineering","label":"engineering","caption":""},
-    {"value":"user:owner","label":"owner","caption":"engineering"}
+    {"value":"user:owner","label":"owner@example.com","caption":"engineering"}
 ]))]
 #[case::search_by_team("&search=FINAN", json!([
     {"value":"team:finance","label":"finance","caption":""},
-    {"value":"user:analyst","label":"analyst","caption":"finance"}
+    {"value":"user:analyst","label":"analyst@example.com","caption":"finance"}
+]))]
+#[case::search_by_email("&search=owner%40example", json!([
+    {"value":"user:owner","label":"owner@example.com","caption":"engineering"}
 ]))]
 #[tokio::test]
 async fn admins_find_scopes_in_the_period_without_usage_totals(
@@ -715,7 +718,13 @@ async fn admins_find_scopes_in_the_period_without_usage_totals(
         &database,
         "otel_traces",
         &[
-            span(OWNED, "owner", &format!("{day} 12:00:00"), 0, json!({})),
+            span(
+                OWNED,
+                "owner",
+                &format!("{day} 12:00:00"),
+                0,
+                json!({"UserEmail":"owner@example.com"}),
+            ),
             span(UNBILLED, "owner", &format!("{day} 12:00:00"), 0, json!({})),
             span(
                 UNBILLED,
@@ -738,7 +747,7 @@ async fn admins_find_scopes_in_the_period_without_usage_totals(
         &database,
         "spend_logs",
         &[
-            json!({"request_id":"gateway","response_id":"gateway","team_id":"finance","api_key":"key","user":"analyst","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
+            json!({"request_id":"gateway","response_id":"gateway","team_id":"finance","api_key":"key","user":"analyst","metadata":r#"{"user_api_key_user_email":"analyst@example.com"}"#,"start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5}),
             json!({"request_id":"internal","response_id":"internal","team_id":"lens","api_key":"key","user":"judge","start_time":format!("{day} 09:00:00"),"model":"example","spend":0.5,"request_tags":["litellm-lens-analysis"]}),
             json!({"request_id":"old","response_id":"old","team_id":"retired","api_key":"key","user":"former","start_time":format!("{earlier} 09:00:00"),"model":"example","spend":0.5}),
         ],

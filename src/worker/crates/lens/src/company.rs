@@ -10,6 +10,7 @@ pub use analysis::CompanyWorker;
 pub(crate) use http::analysis_policy;
 pub use http::{models_router, router};
 pub use rollup::UsageWorker;
+pub(crate) use rollup::{deletion_lease, reset_usage_state};
 
 use chrono::Utc;
 use lens_contract::signals::SignalAnswer;
@@ -205,7 +206,7 @@ impl Default for Config {
     }
 }
 const CONFIG: &str = "company/config";
-const RECENT_SAMPLE: &str = "company/recent-sample";
+pub(crate) const RECENT_SAMPLE: &str = "company/recent-sample";
 const SAMPLE_SIZE: usize = 12;
 async fn configuration(store: &ClickHouseState) -> Result<(u64, Config), crate::Error> {
     let snapshot = store.read(CONFIG).await?;

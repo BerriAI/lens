@@ -760,7 +760,15 @@ async fn directory(
     let (start, end) = period(&query, chrono::Utc::now().date_naive())?;
     let gateway = query.gateway.unwrap_or(true);
     Ok(Json(
-        dashboard::directory(&app.worker, start, end, search(&query.search)?, gateway).await?,
+        dashboard::directory(
+            &app.worker,
+            start,
+            end,
+            search(&query.search)?,
+            gateway,
+            false,
+        )
+        .await?,
     ))
 }
 

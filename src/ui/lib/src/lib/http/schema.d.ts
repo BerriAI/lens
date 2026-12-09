@@ -24,7 +24,7 @@ export interface paths {
     };
     "/lens/admin/trace-deletions/preview": {
         post: {
-            requestBody: {content: {"application/json": {scope: "all"} | {scope: "service"; service: string}}};
+            requestBody: {content: {"application/json": {scope: "all" | "activity"} | {scope: "service"; service: string}}};
             responses: {200: {content: {"application/json": components["schemas"]["TraceDeletionPreview"]}}};
         };
     };
@@ -25483,7 +25483,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        TraceDeletionPreview: {id: string; service: string; cutoff_ms: number; count: number};
+        TraceDeletionPreview: {id: string; service: string; cutoff_ms: number; count: number; activity?: {usage_records: number; log_records: number}};
         TraceDeletionJob: components["schemas"]["TraceDeletionPreview"] & {status: "running" | "completed" | "failed"; step: number; lease_until_ms: number; cleared_at_ms?: number};
         /**
          * APIKeySecurityScheme
