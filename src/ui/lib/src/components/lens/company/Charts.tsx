@@ -7,7 +7,7 @@ import { Tabs, TabsList, TabsTrigger } from "../../ui/tabs";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { averageDifficulty, difficultyText } from "./autorouter";
-import { hasModelBreakdown, isWorkCategory } from "./types";
+import { hasModelBreakdown, isWorkCategory, teamDisplayName, userContext, userDisplayName } from "./types";
 import type { Breakdown, Configuration, Dashboard, Dimension, Metrics, TopSession } from "./types";
 export const usd = (n: number) =>
   n.toLocaleString("en-US", {
@@ -375,7 +375,27 @@ export function UsageCharts({
     const expanded = full || current !== undefined;
     const search = current?.search ?? "";
     const term = search.trim().toLowerCase();
-    const filtered = term ? rows.filter(([name]) => name.toLowerCase().includes(term)) : rows;
+    const displayName = (id: string) =>
+      id === "Unattributed"
+        ? id
+        : dim === "users"
+          ? userDisplayName(data, id)
+          : dim === "teams"
+            ? teamDisplayName(data, id)
+            : id;
+    const contextText = (id: string) =>
+      id === "Unattributed"
+        ? ""
+        : dim === "users"
+          ? userContext(data, id)
+          : dim === "teams"
+            ? (data.team_orgs?.[id] ?? "")
+            : "";
+    const filtered = term
+      ? rows.filter(([id]) =>
+          [id, displayName(id), contextText(id)].some((field) => field.toLowerCase().includes(term)),
+        )
+      : rows;
     const size = expanded ? 50 : 5;
     const last = Math.max(0, Math.floor((filtered.length - 1) / size) * size);
     const offset = Math.min(current?.offset ?? 0, last);
@@ -410,22 +430,25 @@ export function UsageCharts({
             </tr>
           </thead>
           <tbody>
-            {filtered.slice(offset, offset + size).map(([name, r], i) => (
+            {filtered.slice(offset, offset + size).map(([name, r], i) => {
+              const title = displayName(name);
+              const detail =
+                dim === "users" && name !== "Unattributed"
+                  ? userContext(data, name)
+                  : dim === "teams" && name !== "Unattributed"
+                    ? [data.team_orgs?.[name], counted(teamSizes.get(name) ?? 0, "user")].filter(Boolean).join(" · ")
+                    : "";
+              return (
               <tr key={name}>
                 <td>
                   {name === "Unattributed" || (dim === "work" && name === "Gateway only") || (dim === "models" && r.traces === 0) ? (
-                    dim === "work" && name === "Gateway only" ? "Trace not available" : name
+                    dim === "work" && name === "Gateway only" ? "Trace not available" : title
                   ) : (
                     <button className="text-left font-medium hover:underline" onClick={() => select(name)}>
-                      {name}
+                      {title}
                     </button>
                   )}
-                  {dim === "users" && <small>{data.user_teams?.[name]?.join(", ")}</small>}
-                  {dim === "teams" && name !== "Unattributed" && (
-                    <small>
-                      {counted(teamSizes.get(name) ?? 0, "user")}
-                    </small>
-                  )}
+                  {detail && <small>{detail}</small>}
                 </td>
                 {showTopModel && <td>{data.work_top_models?.[name] ?? "—"}</td>}
                 {showDifficulty && <td>{difficultyText(averageDifficulty(r))}</td>}
@@ -447,7 +470,8 @@ export function UsageCharts({
                 <td>{r.priced ? dollars(r.spend) : "—"}</td>
                 {full && <td>{percent(r.cached, r.input)}</td>}
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
         {rows.length === 0 && <p className="eff-muted p-4">No usage in this period.</p>}

@@ -26,7 +26,14 @@ export function companyTraces(
     path: string,
     query: Record<string, string | number | boolean | undefined>,
     signal?: AbortSignal,
-  ) => apiClient.get<T>(path, { accessToken: token, headers, query, signal, timeoutMs: 30_000 });
+  ) =>
+    apiClient.get<T>(path, {
+      accessToken: token,
+      headers,
+      query: path.startsWith("/lens/company/") ? query : { ...query, company_scope: scope },
+      signal,
+      timeoutMs: 30_000,
+    });
   const scoped = rows?.filter((e) => includesOwner(e, scope));
   const byId = new Map(scoped?.map((e) => [e.id, e]));
   const lookup = (id: string) => {

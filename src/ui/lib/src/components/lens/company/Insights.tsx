@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { Button } from "../../ui/button";
 import { usd } from "./Charts";
-import type { Dashboard } from "./types";
+import { teamDisplayName, type Dashboard } from "./types";
 
 const findings: Record<string, { title: string; detail: string }> = {
   failures: {
@@ -56,7 +56,7 @@ export function Insights({ data, openTraces }: { data: Dashboard; openTraces: (k
             <p>{findings[key]?.detail ?? "Lens classified these traces as routine. The estimate reprices the recorded tokens on this model. Replay a sample to check quality before changing your route."}</p>
             <ul aria-label="Estimated savings by team" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
               {Object.entries(finding.teams).sort(([, a], [, b]) => b - a).map(([team, amount]) => (
-                <li key={team}>{team || "Unattributed"} · {savings(amount)}</li>
+                <li key={team}>{team ? teamDisplayName(data, team) : "Unattributed"} · {savings(amount)}</li>
               ))}
             </ul>
             <Button size="sm" variant="outline" onClick={() => openTraces(key)}>View supporting traces</Button>
