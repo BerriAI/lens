@@ -60,11 +60,11 @@ function VariableTable({ prompt, disabled, onChange }: { prompt: PromptDraft; di
             {variableTypes.map((type) => <option key={type}>{type}</option>)}
           </select></td>
           <td className="p-2">{row.type === "enum" ? <Textarea aria-label={`Variable ${index + 1} enum values`} value={row.values} placeholder="One value per line" className={`min-h-12 font-mono text-xs ${controlClass}`} readOnly={disabled} onChange={(event) => update(index, { values: event.target.value })} /> : <span className={caption}>None</span>}</td>
-          <td className="p-2 pt-3 text-xs text-muted-foreground">Yes</td>
+          <td className="p-2 pt-3"><input type="checkbox" className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60" aria-label={`Variable ${index + 1} required`} checked={row.required !== false} disabled={disabled} onChange={(event) => update(index, { required: event.target.checked })} /></td>
           <td className="p-2 text-right">{!disabled && <Button type="button" size="sm" variant="ghost" className={actionClass} aria-label={`Remove variable ${index + 1}`} onClick={() => onChange(rows.filter((_, current) => current !== index))}>Remove</Button>}</td>
         </tr>)}</tbody>
       </table>
-    </div> : <p className={caption}>Declare variables to supply typed values at runtime. All declared variables are required.</p>}
+    </div> : <p className={caption}>Declare variables to supply typed values at runtime.</p>}
   </div>;
 }
 

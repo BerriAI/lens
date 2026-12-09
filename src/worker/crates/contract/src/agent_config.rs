@@ -8,11 +8,34 @@ use serde_json::{Map, Value};
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Variable {
-    Str,
-    Int,
-    Float,
-    Bool,
-    Enum { values: Vec<String> },
+    Str {
+        #[serde(default = "required", skip_serializing_if = "is_required")]
+        required: bool,
+    },
+    Int {
+        #[serde(default = "required", skip_serializing_if = "is_required")]
+        required: bool,
+    },
+    Float {
+        #[serde(default = "required", skip_serializing_if = "is_required")]
+        required: bool,
+    },
+    Bool {
+        #[serde(default = "required", skip_serializing_if = "is_required")]
+        required: bool,
+    },
+    Enum {
+        values: Vec<String>,
+        #[serde(default = "required", skip_serializing_if = "is_required")]
+        required: bool,
+    },
+}
+
+fn required() -> bool {
+    true
+}
+fn is_required(required: &bool) -> bool {
+    *required
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -91,31 +114,72 @@ pub struct Promotion {
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ImproveConfig {
+pub struct ChatRequest {
     pub config: Config,
     pub model: String,
-    pub instruction: String,
+    pub messages: Vec<ChatMessage>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Proposal {
-    pub config: Config,
-    pub rationale: String,
-}
-
-impl Proposal {
-    pub fn schema() -> serde_json::Result<String> {
-        serde_json::to_string(&schemars::schema_for!(Self))
-    }
+#[serde(tag = "role", content = "content", rename_all = "snake_case")]
+pub enum ChatMessage {
+    User(String),
+    Assistant(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ProposalWithEvidence {
-    #[serde(flatten)]
-    pub proposal: Proposal,
-    pub recent_traces: usize,
-    pub recent_findings: usize,
+pub struct DraftChange {
+    pub field: String,
+    pub before: Option<Value>,
+    pub after: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ChatStep {
+    pub tool: String,
+    pub changes: Vec<DraftChange>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ChatReply {
+    pub config: Config,
+    pub message: String,
+    pub steps: Vec<ChatStep>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DraftEdit {
+    /// Select the runtime model from the gateway catalog.
+    SetModel { model: String },
+    /// Set or clear runtime parameters. Omitted keys are kept; null clears a key.
+    SetParameters { parameters: Map<String, Value> },
+    /// Add a named prompt or update its template without changing its other fields.
+    SetPrompt { name: String, template: String },
+    /// Rename a prompt and keep its contents.
+    RenamePrompt { name: String, new_name: String },
+    /// Delete a named prompt.
+    RemovePrompt { name: String },
+    /// Add or replace a variable's type, enum values, and required flag.
+    SetVariable {
+        prompt: String,
+        name: String,
+        variable: Variable,
+    },
+    /// Delete a variable declaration.
+    RemoveVariable { prompt: String, name: String },
+    /// Set a prompt's output JSON schema, or clear it with null.
+    SetOutputSchema {
+        prompt: String,
+        schema: Option<Map<String, Value>>,
+    },
+}
+
+impl DraftEdit {
+    pub fn tool_schema() -> Value {
+        schemars::schema_for!(Self).to_value()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -161,7 +225,7 @@ impl Prompt {
             if !used.contains(name.as_str()) {
                 return Err(format!("unused variable: {name}"));
             }
-            if let Variable::Enum { values } = variable
+            if let Variable::Enum { values, .. } = variable
                 && (values.is_empty()
                     || values.iter().any(|value| value.is_empty())
                     || values.iter().collect::<BTreeSet<_>>().len() != values.len())

@@ -4,31 +4,17 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import { Textarea } from "../../ui/textarea";
 import { LensPageHeader } from "../ui/LensPageHeader";
-import { agentConfigLabel, diffConfig, labels, type Config, type Label, type Proposal } from "./agentConfig";
+import { AgentConfigChat, ConfigChanges } from "./AgentConfigChat";
+import { agentConfigLabel, diffConfig, labels, type ChatMessage, type Config, type Label } from "./agentConfig";
 import { agentConfigApi } from "./agentConfigApi";
-import { AgentConfigFields, ModelOptions, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
+import { AgentConfigFields, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
 import { initialDraft, parseDraft, toDraft, type Draft } from "./agentConfigDraft";
 
 type ViewProps = { agent: string; accessToken: string; readOnly: boolean };
 
 export function AgentConfigDiff({ before, after }: { before: Config; after: Config }) {
-  const changes = diffConfig(before, after);
-  return changes.length ? (
-    <div className="grid gap-2" aria-label="Configuration diff">
-      <div className="grid grid-cols-2 gap-2 px-2 text-xs font-medium text-muted-foreground"><span>Before</span><span>After</span></div>
-      {changes.map(({ field, before, after }) => (
-        <div key={field} className="min-w-0 space-y-1 border-t p-2">
-          <h4 className="break-all font-mono text-xs">{field}</h4>
-          <div className="grid grid-cols-2 gap-2">
-            <pre className="min-w-0 whitespace-pre-wrap break-words rounded bg-destructive/10 p-2 text-xs">{before === undefined ? "Not set" : `− ${before}`}</pre>
-            <pre className="min-w-0 whitespace-pre-wrap break-words rounded bg-primary/10 p-2 text-xs">{after === undefined ? "Not set" : `+ ${after}`}</pre>
-          </div>
-        </div>
-      ))}
-    </div>
-  ) : <p className="text-sm text-muted-foreground">No changes.</p>;
+  return <ConfigChanges changes={diffConfig(before, after)} />;
 }
 
 export function AgentConfigView(props: ViewProps) {
@@ -68,10 +54,6 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
   const [from, setFrom] = useState<number>();
   const [to, setTo] = useState<number>();
   const [diff, setDiff] = useState<{ before: Config; after: Config }>();
-  const [aiOpen, setAiOpen] = useState(false);
-  const [aiModel, setAiModel] = useState("");
-  const [instruction, setInstruction] = useState("");
-  const [proposal, setProposal] = useState<{ base: Config; result: Proposal }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -94,6 +76,18 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
     }
   }
 
+  async function send(model: string, messages: ChatMessage[]) {
+    setBusy(true);
+    setStatus("");
+    try {
+      const result = await api.chat({ model, messages, config: parseDraft(draft, true) });
+      if (result.steps.some((step) => step.changes.length)) setEdited(toDraft(result.config));
+      return result;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const versionOptions = versions.map(({ version }) => <option key={version} value={version}>v{version}</option>);
   return (
     <div className="lens-page-body mx-auto grid w-full max-w-7xl gap-4">
@@ -104,6 +98,8 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
         </p>
       )}
       {status && <p role="status" className="text-sm">{status}</p>}
+      <div className={`grid min-w-0 items-start gap-4 ${readOnly ? "" : "lg:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]"}`}>
+      {!readOnly && <AgentConfigChat models={modelNames} busy={busy} disabled={loading || history.isError || latest.isError} empty={newest === undefined} onSend={send} />}
       <div className="lens-panel grid min-w-0 gap-5 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div><h3 className="text-sm font-semibold">Configuration editor</h3><p className="text-xs text-muted-foreground">Draft changes do not affect deployed agents.</p></div>
@@ -116,7 +112,6 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
                 setStatus(`System prompt imported from trace ${detected.trace_id}. Save to create v1.`);
               })}>Import detected system prompt</Button>
             )}
-            <Button size="sm" variant="outline" className={actionClass} aria-expanded={aiOpen} disabled={busy} onClick={() => setAiOpen(!aiOpen)}>Improve with AI</Button>
           </div>}
         </div>
         <AgentConfigFields draft={draft} models={modelNames} disabled={readOnly || busy || loading} onChange={setEdited} />
@@ -136,41 +131,7 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
           <Button type="submit" className="transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:opacity-80 disabled:opacity-60" disabled={busy || loading || history.isError}>Save as v{next}</Button>
         </form>}
       </div>
-      {aiOpen && !readOnly && <form className="lens-panel grid gap-2 p-4" onSubmit={(event) => {
-        event.preventDefault();
-        void run(async () => {
-          const base = parseDraft(draft);
-          setProposal({ base, result: await api.improve({ config: base, model: aiModel, instruction }) });
-        });
-      }}>
-        <h3 className="text-sm font-semibold">Improve with AI</h3>
-        <label className={labelClass}>Gateway model
-          <select className={selectClass} value={aiModel} onChange={(event) => setAiModel(event.target.value)} required>
-            <ModelOptions model={aiModel} models={modelNames} />
-          </select>
-        </label>
-        <label className={labelClass}>Instruction
-          <Textarea className={controlClass} value={instruction} onChange={(event) => setInstruction(event.target.value)} required maxLength={4096} />
-        </label>
-        <Button size="sm" className={`justify-self-start ${actionClass}`} disabled={busy || models.isPending} type="submit">Generate proposal</Button>
-        {proposal && <>
-          <h4 className="text-sm font-semibold">Proposed changes</h4>
-          <div className="rounded-lg border bg-muted/30 p-3">
-            <p className="text-xs font-medium text-muted-foreground">Based on {proposal.result.recent_traces} recent {proposal.result.recent_traces === 1 ? "trace" : "traces"}, {proposal.result.recent_findings} {proposal.result.recent_findings === 1 ? "finding" : "findings"}</p>
-            <p className="mt-1 text-sm">{proposal.result.rationale}</p>
-          </div>
-          <AgentConfigDiff before={proposal.base} after={proposal.result.config} />
-          <div className="flex gap-2">
-            <Button size="sm" type="button" className={actionClass} disabled={busy} onClick={() => {
-              setEdited(toDraft(proposal.result.config));
-              setProposal(undefined);
-              setAiOpen(false);
-              setStatus("Proposal applied to the editor. Save a version to keep it.");
-            }}>Accept into editor</Button>
-            <Button variant="outline" size="sm" type="button" className={actionClass} onClick={() => setProposal(undefined)}>Discard</Button>
-          </div>
-        </>}
-      </form>}
+      </div>
       <div className="lens-panel grid min-w-0 gap-3 p-4 sm:p-5">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div><h3 className="text-sm font-semibold">Version history</h3><p className="text-xs text-muted-foreground">Promote a saved version to change what agents use.</p></div>

@@ -11,7 +11,7 @@ use axum::{
 use chrono::Utc;
 use lens_auth::SessionRepository;
 use lens_contract::{
-    agent_config::{Config, DetectedPrompt, ImproveConfig, Params, Prompt, ProposalWithEvidence},
+    agent_config::{Config, DetectedPrompt, Params, Prompt},
     execution::ExecutionId,
     investigations::Scope,
     worker::{ExecutionSource, Finding},
@@ -103,7 +103,15 @@ pub(super) async fn detect<R: SessionRepository>(
     let caller = identity(&app, &headers, &Method::GET, true).await?;
     let team = namespace(&caller, selection.team.as_deref())?;
     prefix(&caller, Some(&team), &selection.agent)?;
-    let (scope, traces) = recent(&app, selection.agent, team, 5).await?;
+    detected(&app, selection.agent, team).await.map(Json)
+}
+
+pub(super) async fn detected<R: SessionRepository>(
+    app: &App<R>,
+    agent: String,
+    team: String,
+) -> Result<DetectedPrompt, Error> {
+    let (scope, traces) = recent(app, agent, team, 5).await?;
     for trace in traces {
         let Some(model) = trace.models.first() else {
             continue;
@@ -151,7 +159,7 @@ pub(super) async fn detect<R: SessionRepository>(
                     .collect::<Vec<_>>()
                     .join("\n\n");
                 if !template.trim().is_empty() && template.len() <= 32 * 1024 {
-                    return Ok(Json(DetectedPrompt {
+                    return Ok(DetectedPrompt {
                         trace_id: trace.trace_id,
                         config: Config {
                             model: span.model.unwrap_or_else(|| model.clone()),
@@ -165,7 +173,7 @@ pub(super) async fn detect<R: SessionRepository>(
                                 },
                             )]),
                         },
-                    }));
+                    });
                 }
             }
         }
@@ -230,21 +238,13 @@ async fn recent_findings<R>(
     ))
 }
 
-pub(super) async fn improve<R: SessionRepository>(
-    State(app): State<Arc<App<R>>>,
-    headers: HeaderMap,
-    Query(selection): Query<Selection>,
-    Json(request): Json<ImproveConfig>,
-) -> Result<Json<ProposalWithEvidence>, Error> {
-    let caller = identity(&app, &headers, &Method::POST, true).await?;
-    let team = namespace(&caller, selection.team.as_deref())?;
-    prefix(&caller, Some(&team), &selection.agent)?;
-    request.config.validate().map_err(Error::Invalid)?;
-    if request.instruction.trim().is_empty() || request.instruction.len() > 4096 {
-        return Err(Error::Invalid("instruction must have 1–4096 bytes".into()));
-    }
-    let (_, traces) = recent(&app, selection.agent, team.clone(), 10).await?;
-    let findings = recent_findings(&app, team, &traces).await?;
+pub(super) async fn context<R: SessionRepository>(
+    app: &App<R>,
+    agent: String,
+    team: String,
+) -> Result<(Vec<Value>, Vec<Value>), Error> {
+    let (_, traces) = recent(app, agent, team.clone(), 10).await?;
+    let findings = recent_findings(app, team, &traces).await?;
     let summaries = traces
         .into_iter()
         .map(|trace| {
@@ -261,17 +261,7 @@ pub(super) async fn improve<R: SessionRepository>(
             })
         })
         .collect::<Vec<_>>();
-    let payload = json!({"instruction": request.instruction, "config": request.config, "recent_traces": summaries, "recent_findings": findings});
-    let proposal = app
-        .optimizations
-        .propose_config(&request.model, &payload)
-        .await
-        .map_err(Error::Gateway)?;
-    Ok(Json(ProposalWithEvidence {
-        proposal,
-        recent_traces: summaries.len(),
-        recent_findings: findings.len(),
-    }))
+    Ok((summaries, findings))
 }
 
 #[cfg(test)]

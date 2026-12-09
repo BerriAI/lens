@@ -1,4 +1,4 @@
-import { configSchema, formatConfig, type Config } from "./agentConfig";
+import { configSchema, draftConfigSchema, formatConfig, type Config } from "./agentConfig";
 
 export const numericParams = [
   { key: "temperature", label: "Temperature", min: 0, max: 2, step: "any" },
@@ -7,7 +7,7 @@ export const numericParams = [
 ] as const;
 
 export const variableTypes = ["str", "int", "float", "bool", "enum"] as const;
-export type VariableDraft = { name: string; type: typeof variableTypes[number]; values: string };
+export type VariableDraft = { name: string; type: typeof variableTypes[number]; values: string; required?: boolean };
 export type PromptDraft = { name: string; template: string; variables: VariableDraft[]; schema: string };
 export type Draft = {
   model: string;
@@ -37,6 +37,7 @@ export function toDraft(config: Config): Draft {
         name,
         type: variable.type,
         values: variable.type === "enum" ? variable.values.join("\n") : "",
+        ...(variable.required === false ? { required: false } : {}),
       })),
       schema: prompt.output_schema == null ? "" : formatConfig(prompt.output_schema),
     })),
@@ -73,7 +74,7 @@ export function promptWarnings(prompt: PromptDraft): string[] {
   return warnings;
 }
 
-export function parseDraft(draft: Draft): Config {
+export function parseDraft(draft: Draft, forChat = false): Config {
   const names = nameWarnings(draft.prompts.map(({ name }) => name), "prompt", 64);
   if (names.length) throw new Error(names[0]);
   const advanced: unknown = JSON.parse(draft.advanced);
@@ -83,13 +84,16 @@ export function parseDraft(draft: Draft): Config {
     draft.params[key] === "" ? [] : [[key, Number(draft.params[key])]],
   ));
   const prompts = Object.fromEntries(draft.prompts.map((prompt) => {
-    const [warning] = promptWarnings(prompt);
-    if (warning) throw new Error(`${prompt.name}: ${warning}`);
-    if (!prompt.template.trim()) throw new Error(`${prompt.name}: template is empty`);
+    if (!forChat) {
+      const [warning] = promptWarnings(prompt);
+      if (warning) throw new Error(`${prompt.name}: ${warning}`);
+      if (!prompt.template.trim()) throw new Error(`${prompt.name}: template is empty`);
+    }
     const variables = Object.fromEntries(prompt.variables.map((row) =>
-      [row.name, row.type === "enum" ? { type: row.type, values: enumValues(row) } : { type: row.type }],
+      [row.name, { type: row.type, ...(row.type === "enum" ? { values: enumValues(row) } : {}), ...(row.required === false ? { required: false } : {}) }],
     ));
     return [prompt.name, { template: prompt.template, variables, output_schema: prompt.schema ? JSON.parse(prompt.schema) : undefined }];
   }));
-  return configSchema.parse({ model: draft.model, params: { ...advanced, ...params }, prompts });
+  const config = { model: draft.model, params: { ...advanced, ...params }, prompts };
+  return (forChat ? draftConfigSchema : configSchema).parse(config);
 }

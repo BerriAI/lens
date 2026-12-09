@@ -34,8 +34,8 @@ export interface paths {
     "/lens/admin/agents/config/teams": {
         get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<string[]> } };
     };
-    "/lens/admin/agents/config/improve": {
-        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").ImproveConfig>; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").Proposal> } };
+    "/lens/admin/agents/config/chat": {
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").ChatRequest>; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").ChatReply> } };
     };
     "/auth/session": { get: LensSessionRead };
     "/lens/auth/session": { get: LensSessionRead };

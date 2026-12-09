@@ -1,7 +1,7 @@
 import { apiClient } from "../../../lib/http/requests";
 import {
-  detectedSchema, historySchema, modelsSchema, proposalSchema, revisionSchema, teamsSchema,
-  type ImproveConfig, type Promotion, type SaveConfig,
+  chatReplySchema, detectedSchema, historySchema, modelsSchema, revisionSchema, teamsSchema,
+  type ChatRequest, type Promotion, type SaveConfig,
 } from "./agentConfig";
 
 export function agentConfigApi(agent: string, team: string, accessToken: string) {
@@ -15,7 +15,7 @@ export function agentConfigApi(agent: string, team: string, accessToken: string)
     save: async (body: SaveConfig) => revisionSchema.parse(await apiClient.post<unknown>(path, { ...options, body })),
     promote: async (body: Promotion) => historySchema.parse(await apiClient.put<unknown>(`${path}/labels`, { ...options, body })),
     models: async () => modelsSchema.parse(await apiClient.get<unknown>("/lens/admin/optimizations/models", { accessToken })).data,
-    improve: async (body: ImproveConfig) =>
-      proposalSchema.parse(await apiClient.post<unknown>(`${path}/improve`, { ...options, body, timeoutMs: 180_000 })),
+    chat: async (body: ChatRequest) =>
+      chatReplySchema.parse(await apiClient.post<unknown>(`${path}/chat`, { ...options, body, timeoutMs: 180_000 })),
   };
 }

@@ -18,6 +18,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{optimizations::Optimizations, storage::TraceApi};
 
+mod chat;
 mod error;
 mod evidence;
 use error::Error;
@@ -62,10 +63,7 @@ pub(crate) fn router<R: SessionRepository + 'static>(
             get(evidence::detect::<R>),
         )
         .route("/lens/admin/agents/config/teams", get(evidence::teams::<R>))
-        .route(
-            "/lens/admin/agents/config/improve",
-            post(evidence::improve::<R>),
-        )
+        .route("/lens/admin/agents/config/chat", post(chat::chat::<R>))
         .layer(DefaultBodyLimit::max(128 * 1024))
         .with_state(Arc::new(App {
             authentication,

@@ -70,23 +70,11 @@ impl Optimizations {
         self.gateway()?.models().await
     }
 
-    pub(crate) async fn propose_config(
+    pub(crate) async fn config_chat_turn(
         &self,
-        model: &str,
         payload: &serde_json::Value,
-    ) -> Result<lens_contract::agent_config::Proposal, Error> {
-        let gateway = self.gateway()?;
-        if !gateway
-            .models()
-            .await?
-            .iter()
-            .any(|entry| entry.model_group == model)
-        {
-            return Err(Error::Invalid(
-                "The selected model is not available through the configured gateway",
-            ));
-        }
-        gateway.propose_config(model, payload).await
+    ) -> Result<serde_json::Value, Error> {
+        self.gateway()?.config_chat_turn(payload).await
     }
 
     async fn create(&self, config: OptimizationConfig) -> Result<OptimizationRun, Error> {

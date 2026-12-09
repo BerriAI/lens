@@ -3,11 +3,11 @@ import { z } from "zod";
 export const agentConfigLabel = "Config";
 
 const variable = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("str") }),
-  z.strictObject({ type: z.literal("int") }),
-  z.strictObject({ type: z.literal("float") }),
-  z.strictObject({ type: z.literal("bool") }),
-  z.strictObject({ type: z.literal("enum"), values: z.array(z.string()).min(1) }),
+  z.strictObject({ type: z.literal("str"), required: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("int"), required: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("float"), required: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("bool"), required: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("enum"), values: z.array(z.string()), required: z.boolean().optional() }),
 ]);
 
 const object = z.record(z.string(), z.unknown());
@@ -23,9 +23,13 @@ const prompt = z.strictObject({
   output_schema: object.nullish(),
 });
 
-export const configSchema = z.strictObject({
-  model: z.string().trim().min(1),
+export const draftConfigSchema = z.strictObject({
+  model: z.string(),
   params: params.default({}),
+  prompts: z.record(z.string(), prompt.extend({ template: z.string() })),
+});
+export const configSchema = draftConfigSchema.extend({
+  model: z.string().trim().min(1),
   prompts: z.record(z.string(), prompt),
 });
 const revisionInfo = z.object({
@@ -40,11 +44,14 @@ export const historySchema = z.object({
   labels: z.object({ production: z.number().optional(), staging: z.number().optional() }),
 });
 export const detectedSchema = z.object({ trace_id: z.string(), config: configSchema });
-export const proposalSchema = z.object({
-  config: configSchema,
-  rationale: z.string(),
-  recent_traces: z.number().int().nonnegative(),
-  recent_findings: z.number().int().nonnegative(),
+export const chatReplySchema = z.object({
+  config: draftConfigSchema,
+  message: z.string(),
+  steps: z.array(z.object({
+    tool: z.string(),
+    detail: z.string().nullish(),
+    changes: z.array(z.object({ field: z.string(), before: z.unknown(), after: z.unknown() })),
+  })),
 });
 export const modelsSchema = z.object({ data: z.array(z.object({ model_group: z.string() })) });
 export const teamsSchema = z.array(z.string()).min(1);
@@ -54,10 +61,11 @@ export type Label = (typeof labels)[number];
 export type Config = z.infer<typeof configSchema>;
 export type History = z.infer<typeof historySchema>;
 export type Revision = z.infer<typeof revisionSchema>;
-export type Proposal = z.infer<typeof proposalSchema>;
+export type ChatReply = z.infer<typeof chatReplySchema>;
+export type ChatMessage = { role: "user" | "assistant"; content: string };
+export type ChatRequest = { config: Config; model: string; messages: ChatMessage[] };
 export type Detected = z.infer<typeof detectedSchema>;
 export type SaveConfig = { config: Config; message: string };
-export type ImproveConfig = { config: Config; model: string; instruction: string };
 export type Promotion = { label: Label; version: number };
 
 export const formatConfig = (v: unknown) => JSON.stringify(v, null, 2);
