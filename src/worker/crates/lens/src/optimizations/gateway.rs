@@ -15,6 +15,8 @@ pub(super) struct Gateway {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Model {
     pub model_group: String,
+    #[serde(default)]
+    pub providers: Vec<String>,
     pub mode: Option<String>,
     pub input_cost_per_token: Option<f64>,
     pub output_cost_per_token: Option<f64>,
@@ -138,6 +140,15 @@ impl Gateway {
             .into_iter()
             .filter(|model| model.mode.as_deref() == Some("chat"))
             .collect())
+    }
+
+    pub(super) async fn team_ids(&self) -> Result<Vec<String>, Error> {
+        #[derive(Deserialize)]
+        struct Team {
+            team_id: String,
+        }
+        let (teams, _) = self.request::<Vec<Team>>("team/list", None).await?;
+        Ok(teams.into_iter().map(|team| team.team_id).collect())
     }
 
     pub(super) async fn config_chat_turn(&self, body: &Value) -> Result<Value, Error> {

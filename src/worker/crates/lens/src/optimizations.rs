@@ -70,6 +70,10 @@ impl Optimizations {
         self.gateway()?.models().await
     }
 
+    pub(crate) async fn team_ids(&self) -> Result<Vec<String>, Error> {
+        self.gateway()?.team_ids().await
+    }
+
     pub(crate) async fn config_chat_turn(
         &self,
         payload: &serde_json::Value,

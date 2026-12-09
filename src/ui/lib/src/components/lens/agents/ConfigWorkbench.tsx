@@ -2,47 +2,23 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { FilePenLine, History as HistoryIcon } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import { LensPageHeader } from "../ui/LensPageHeader";
 import { AgentConfigChat, ConfigChanges } from "./AgentConfigChat";
-import { agentConfigLabel, diffConfig, labels, type ChatMessage, type Config, type Label } from "./agentConfig";
+import { diffConfig, labels, type ChatMessage, type Config, type Label } from "./agentConfig";
 import { agentConfigApi } from "./agentConfigApi";
 import { AgentConfigFields, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
 import { initialDraft, parseDraft, toDraft, type Draft } from "./agentConfigDraft";
+import { PromptTable, promptCell, promptRow } from "./PromptTable";
 
-type ViewProps = { agent: string; accessToken: string; readOnly: boolean };
-
-export function AgentConfigDiff({ before, after }: { before: Config; after: Config }) {
+function AgentConfigDiff({ before, after }: { before: Config; after: Config }) {
   return <ConfigChanges changes={diffConfig(before, after)} />;
 }
 
-export function AgentConfigView(props: ViewProps) {
-  const [selectedTeam, setSelectedTeam] = useState<string>();
-  const teams = useQuery({ queryKey: ["agent-config-teams", props.agent, props.accessToken], queryFn: agentConfigApi(props.agent, "", props.accessToken).teams });
-  const choices = teams.data ?? [];
-  const team = selectedTeam !== undefined && choices.includes(selectedTeam) ? selectedTeam : choices[0];
-  return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" aria-label={`${agentConfigLabel} for ${props.agent}`}>
-      <LensPageHeader
-        title={`${agentConfigLabel} for ${props.agent}`}
-        description="Edit your agent’s prompts, model, and runtime settings. Save a version, then promote it when ready."
-        actions={choices.length > 1 ? <label className={labelClass}>Team
-          <select className={selectClass} value={team} onChange={(event) => setSelectedTeam(event.target.value)}>
-            {choices.map((choice) => <option key={choice} value={choice}>{choice || "No team"}</option>)}
-          </select>
-        </label> : team ? <span className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">{team}</span> : undefined}
-      />
-      {teams.isPending && <p role="status" className="lens-page-body text-sm text-muted-foreground">Finding agent team…</p>}
-      {teams.error && <p role="alert" className="lens-page-body text-sm text-destructive">{teams.error.message}</p>}
-      {team !== undefined && <ConfigWorkbench key={team} {...props} team={team} />}
-    </section>
-  );
-}
-
-function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { team: string }) {
-  const api = agentConfigApi(agent, team, accessToken);
-  const key = ["agent-config", agent, team, accessToken];
+export function ConfigWorkbench({ agent, name, accessToken, readOnly, team }: { agent?: string; name: string; team?: string; accessToken: string; readOnly: boolean }) {
+  const api = agentConfigApi(agent, team, accessToken, name);
+  const key = ["agent-config", name ?? agent, team, accessToken];
   const history = useQuery({ queryKey: key, queryFn: api.history });
   const versions = history.data?.versions ?? [];
   const newest = versions.at(-1)?.version;
@@ -59,6 +35,7 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
   const [status, setStatus] = useState("");
   const models = useQuery({ queryKey: ["agent-config-models", accessToken], queryFn: api.models, enabled: !readOnly });
   const modelNames = [...new Set(models.data?.map(({ model_group }) => model_group))];
+  const provider = models.data?.find(({ model_group }) => model_group === draft.model)?.providers?.[0];
   const activeLabel = history.data?.labels[label];
   const next = newest === undefined ? 1 : newest + 1;
   const loading = history.isPending || latest.isFetching;
@@ -98,13 +75,12 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
         </p>
       )}
       {status && <p role="status" className="text-sm">{status}</p>}
-      <div className={`grid min-w-0 items-start gap-4 ${readOnly ? "" : "lg:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]"}`}>
-      {!readOnly && <AgentConfigChat models={modelNames} busy={busy} disabled={loading || history.isError || latest.isError} empty={newest === undefined} onSend={send} />}
-      <div className="lens-panel grid min-w-0 gap-5 p-4 sm:p-5">
+      <div className={`grid min-w-0 items-start gap-4 ${readOnly ? "" : "xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"}`}>
+      <div className="lens-panel grid min-w-0 gap-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div><h3 className="text-sm font-semibold">Prompt and runtime editor</h3><p className="text-xs text-muted-foreground">Draft changes do not affect deployed agents.</p></div>
+          <div><h3 className="flex items-center gap-2 text-sm font-semibold"><FilePenLine aria-hidden className="size-4 text-muted-foreground" />Prompt and runtime editor</h3><p className="mt-1 text-xs text-muted-foreground">Draft changes do not affect deployed agents.</p></div>
           {!readOnly && <div className="flex flex-wrap gap-2">
-            {newest === undefined && (
+            {newest === undefined && agent && (
               <Button size="sm" variant="outline" className={actionClass} disabled={busy || loading || history.isError} onClick={() => void run(async () => {
                 const detected = await api.detect();
                 setEdited(toDraft(detected.config));
@@ -114,7 +90,7 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
             )}
           </div>}
         </div>
-        <AgentConfigFields draft={draft} models={modelNames} disabled={readOnly || busy || loading} onChange={setEdited} />
+        <AgentConfigFields draft={draft} models={modelNames} provider={provider} disabled={readOnly || busy || loading} onChange={setEdited} />
         {!readOnly && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {
@@ -131,10 +107,11 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
           <Button type="submit" className="transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:opacity-80 disabled:opacity-60" disabled={busy || loading || history.isError}>Save as v{next}</Button>
         </form>}
       </div>
+      {!readOnly && <AgentConfigChat models={modelNames} busy={busy} disabled={loading || history.isError || latest.isError} empty={newest === undefined} linked={!!agent} onSend={send} />}
       </div>
-      <div className="lens-panel grid min-w-0 gap-3 p-4 sm:p-5">
+      <div className="lens-panel grid min-w-0 gap-3 p-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <div><h3 className="text-sm font-semibold">Version history</h3><p className="text-xs text-muted-foreground">Promote a saved version to change what agents use.</p></div>
+          <div><h3 className="flex items-center gap-2 text-sm font-semibold"><HistoryIcon aria-hidden className="size-4 text-muted-foreground" />Version history</h3><p className="mt-1 text-xs text-muted-foreground">Promote a saved version to change what applications use.</p></div>
           {!readOnly && <label className={labelClass}>Environment
             <select className={selectClass} value={label} onChange={(event) => {
               const selected = labels.find((label) => label === event.target.value);
@@ -143,22 +120,18 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
           </label>}
         </div>
         {versions.length === 0 ? <p className="text-sm text-muted-foreground">No prompt versions yet.</p> : <>
-          <div className="overflow-x-auto rounded-md border">
-            <table className="w-full min-w-[600px] text-left text-sm">
-              <thead className="bg-muted/50 text-xs text-muted-foreground"><tr>
-                {["Version", "Message", "Author", "Time", "Labels", ...(readOnly ? [] : ["Action"])].map((column) => <th key={column} className="px-3 py-2 font-medium">{column}</th>)}
-              </tr></thead>
-              <tbody>{[...versions].reverse().map(({ version, message, author, created_at }) => {
+          <PromptTable className="min-w-[600px]" columns={["Version", "Message", "Author", "Time", "Labels", ...(readOnly ? [] : ["Action"])]}>
+              {[...versions].reverse().map(({ version, message, author, created_at }) => {
                 const action = activeLabel !== undefined && version < activeLabel ? "Rollback" : "Promote";
-                return <tr key={version} className="border-t">
-                  <th scope="row" className="sticky left-0 bg-card px-3 py-2 font-medium tabular-nums">v{version}</th>
-                  <td className="px-3 py-2">{message}</td>
-                  <td className="px-3 py-2 text-xs text-muted-foreground">{author}</td>
-                  <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground"><time dateTime={created_at}>{new Date(created_at).toLocaleString()}</time></td>
-                  <td className="px-3 py-2"><div className="flex flex-wrap gap-1">
+                return <tr key={version} className={promptRow}>
+                  <th scope="row" className={`${promptCell} sticky left-0 bg-card font-medium tabular-nums`}>v{version}</th>
+                  <td className={promptCell}>{message}</td>
+                  <td className={`${promptCell} text-xs text-muted-foreground`}>{author}</td>
+                  <td className={`${promptCell} whitespace-nowrap text-xs text-muted-foreground`}><time dateTime={created_at}>{new Date(created_at).toLocaleString()}</time></td>
+                  <td className={promptCell}><div className="flex flex-wrap gap-1">
                     {labels.filter((name) => history.data?.labels[name] === version).map((name) => <span key={name} className={`rounded-full px-2 py-0.5 text-xs font-medium ${name === "production" ? "bg-primary/10 text-primary" : "bg-muted text-foreground"}`}>{name}</span>)}
                   </div></td>
-                  {!readOnly && <td className="px-3 py-2">
+                  {!readOnly && <td className={promptCell}>
                     <Button size="sm" variant="outline" className={actionClass} disabled={busy || version === activeLabel} aria-label={`${action} v${version} to ${label}`} onClick={() => void run(async () => {
                       await api.promote({ label, version });
                       await history.refetch();
@@ -166,9 +139,8 @@ function ConfigWorkbench({ agent, accessToken, readOnly, team }: ViewProps & { t
                     })}>{version === activeLabel ? "Active" : action}</Button>
                   </td>}
                 </tr>;
-              })}</tbody>
-            </table>
-          </div>
+              })}
+          </PromptTable>
           <div className="flex flex-wrap items-end gap-2">
             <label className={labelClass}>Compare from
               <select className={selectClass} value={from ?? versions[0]?.version} onChange={(event) => setFrom(Number(event.target.value))}>{versionOptions}</select>

@@ -1316,6 +1316,8 @@ describe("Lens agent selector", () => {
     expect(agents).toHaveFocus();
     expect(agents).toHaveAttribute("aria-selected", "false");
     await user.keyboard("{ArrowDown}");
+    expect(within(tabs).getByRole("tab", { name: "Prompt Management" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
     expect(findings).toHaveFocus();
     expect(traces).toHaveAttribute("aria-selected", "true");
     expect(findings).toHaveAttribute("aria-selected", "false");
@@ -1540,6 +1542,8 @@ it("uses the vertical sidebar when embedded and restores the selected view from 
   await user.keyboard("{ArrowDown}");
   expect(agents).toHaveFocus();
   await user.keyboard("{ArrowDown}");
+  expect(within(tabs).getByRole("tab", { name: "Prompt Management" })).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
   expect(findings).toHaveFocus();
   expect(traces).toHaveAttribute("aria-selected", "true");
   await user.keyboard("{Enter}");
@@ -1610,6 +1614,8 @@ it("renders navigation in the gateway sidebar and follows its collapsed state", 
   onNavigate.mockClear();
   await user.keyboard("{ArrowDown}");
   expect(within(tabs).getByRole("tab", { name: "Agents" })).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(within(tabs).getByRole("tab", { name: "Prompt Management" })).toHaveFocus();
   await user.keyboard("{ArrowDown}");
   expect(within(tabs).getByRole("tab", { name: "Findings" })).toHaveFocus();
   await user.keyboard("{Enter}");

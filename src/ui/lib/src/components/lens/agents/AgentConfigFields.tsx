@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { PromptModel } from "./PromptModel";
+import { PromptTable, promptCell, promptRow } from "./PromptTable";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Textarea } from "../../ui/textarea";
@@ -48,27 +50,22 @@ function VariableTable({ prompt, disabled, onChange }: { prompt: PromptDraft; di
       <h4 className="text-sm font-medium">Variables</h4>
       {!disabled && <Button type="button" size="sm" variant="outline" className={actionClass} onClick={() => onChange([...rows, { name: "", type: "str", values: "" }])}>Add variable</Button>}
     </div>
-    {rows.length ? <div className="overflow-x-auto rounded-md border">
-      <table className="w-full min-w-[440px] text-left text-sm">
-        <thead className="bg-muted/50 text-xs text-muted-foreground">
-          <tr>{["Name", "Type", "Enum values", "Required", ""].map((col) => <th key={col} className="px-3 py-2 font-medium">{col}</th>)}</tr>
-        </thead>
-        <tbody>{rows.map((row, index) => <tr className="border-t align-top" key={index}>
-          <td className="p-2"><Input aria-label={`Variable ${index + 1} name`} value={row.name} placeholder="name" onChange={(event) => update(index, { name: event.target.value })} readOnly={disabled} className={`font-mono ${controlClass}`} /></td>
-          <td className="p-2"><select aria-label={`Variable ${index + 1} type`} className={selectClass} value={row.type} disabled={disabled}
+    {rows.length ? <PromptTable className="min-w-[440px]" columns={["Name", "Type", "Enum values", "Required", ""]}>
+        {rows.map((row, index) => <tr className={promptRow} key={index}>
+          <td className={promptCell}><Input aria-label={`Variable ${index + 1} name`} value={row.name} placeholder="name" onChange={(event) => update(index, { name: event.target.value })} readOnly={disabled} className={`font-mono ${controlClass}`} /></td>
+          <td className={promptCell}><select aria-label={`Variable ${index + 1} type`} className={selectClass} value={row.type} disabled={disabled}
             onChange={(event) => { const type = variableTypes.find((item) => item === event.target.value); if (type) update(index, { type }); }}>
             {variableTypes.map((type) => <option key={type}>{type}</option>)}
           </select></td>
-          <td className="p-2">{row.type === "enum" ? <Textarea aria-label={`Variable ${index + 1} enum values`} value={row.values} placeholder="One value per line" className={`min-h-12 font-mono text-xs ${controlClass}`} readOnly={disabled} onChange={(event) => update(index, { values: event.target.value })} /> : <span className={caption}>None</span>}</td>
-          <td className="p-2 pt-3"><input type="checkbox" className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60" aria-label={`Variable ${index + 1} required`} checked={row.required !== false} disabled={disabled} onChange={(event) => update(index, { required: event.target.checked })} /></td>
-          <td className="p-2 text-right">{!disabled && <Button type="button" size="sm" variant="ghost" className={actionClass} aria-label={`Remove variable ${index + 1}`} onClick={() => onChange(rows.filter((_, current) => current !== index))}>Remove</Button>}</td>
-        </tr>)}</tbody>
-      </table>
-    </div> : <p className={caption}>Declare variables to supply typed values at runtime.</p>}
+          <td className={promptCell}>{row.type === "enum" ? <Textarea aria-label={`Variable ${index + 1} enum values`} value={row.values} placeholder="One value per line" className={`min-h-12 font-mono text-xs ${controlClass}`} readOnly={disabled} onChange={(event) => update(index, { values: event.target.value })} /> : <span className={caption}>None</span>}</td>
+          <td className={promptCell}><input type="checkbox" className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60" aria-label={`Variable ${index + 1} required`} checked={row.required !== false} disabled={disabled} onChange={(event) => update(index, { required: event.target.checked })} /></td>
+          <td className={`${promptCell} text-right`}>{!disabled && <Button type="button" size="sm" variant="ghost" className={actionClass} aria-label={`Remove variable ${index + 1}`} onClick={() => onChange(rows.filter((_, current) => current !== index))}>Remove</Button>}</td>
+        </tr>)}
+    </PromptTable> : <p className={caption}>Declare variables to supply typed values at runtime.</p>}
   </div>;
 }
 
-export function AgentConfigFields({ draft, disabled, models, onChange }: { draft: Draft; disabled: boolean; models: readonly string[]; onChange: (draft: Draft) => void }) {
+export function AgentConfigFields({ draft, disabled, models, provider, onChange }: { draft: Draft; disabled: boolean; models: readonly string[]; provider?: string; onChange: (draft: Draft) => void }) {
   const [selected, setSelected] = useState(0);
   const index = Math.min(selected, draft.prompts.length - 1);
   const prompt = draft.prompts[index];
@@ -77,11 +74,14 @@ export function AgentConfigFields({ draft, disabled, models, onChange }: { draft
   });
   const warnings = prompt ? promptWarnings(prompt) : [];
   return <div className="grid gap-6">
-    <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-[2fr_1fr_1fr_1fr]">
-      <label className={`${labelClass} sm:col-span-3 lg:col-span-1`}>Model
-        <select className={selectClass} value={draft.model} disabled={disabled} onChange={(event) => onChange({ ...draft, model: event.target.value })}>
+    <div className="grid gap-3 sm:grid-cols-3">
+      <label className={`${labelClass} sm:col-span-3`}>Model
+        <span className="flex items-center gap-2">
+        {draft.model && <PromptModel model={draft.model} provider={provider} logoOnly />}
+        <select className={`${selectClass} min-w-0 flex-1`} value={draft.model} disabled={disabled} onChange={(event) => onChange({ ...draft, model: event.target.value })}>
           <ModelOptions model={draft.model} models={models} />
         </select>
+        </span>
       </label>
       {numericParams.map(({ key, label, min, max, step }) =>
         <label className={labelClass} key={key}>{label}
@@ -104,7 +104,7 @@ export function AgentConfigFields({ draft, disabled, models, onChange }: { draft
           setSelected(draft.prompts.length);
         }}>Add prompt</Button>}
       </div>
-      <div className="flex flex-wrap gap-1">
+      <div className="flex w-fit flex-wrap gap-1 rounded-full border bg-muted/40 p-1 [&_button]:rounded-full">
         {draft.prompts.map(({ name }, current) => <Button key={current} type="button" size="sm" className={actionClass} variant={current === index ? "secondary" : "ghost"} aria-pressed={current === index} onClick={() => setSelected(current)}>{name || "New prompt"}</Button>)}
       </div>
       {prompt && <div className="grid gap-3 border-t pt-3">

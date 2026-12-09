@@ -94,6 +94,10 @@ pub struct RevisionInfo {
 pub struct Revision {
     pub id: String,
     pub agent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_agent: Option<String>,
     #[serde(flatten)]
     pub info: RevisionInfo,
     pub config: Config,
@@ -103,6 +107,25 @@ pub struct Revision {
 pub struct History {
     pub labels: BTreeMap<Label, u32>,
     pub versions: Vec<RevisionInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<PromptIdentity>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+pub struct PromptIdentity {
+    pub name: String,
+    pub agent: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+pub struct PromptSummary {
+    #[serde(flatten)]
+    pub prompt: PromptIdentity,
+    pub team: String,
+    pub production: Option<u32>,
+    pub model: String,
+    pub updated_at: DateTime<Utc>,
+    pub author: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]

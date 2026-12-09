@@ -12,6 +12,7 @@ import {
   ChartNoAxesColumn,
   Database,
   FileText,
+  FileCode2,
   FlaskConical,
   Plug,
   Settings,
@@ -26,6 +27,7 @@ import { useWorkerConnected } from "./hooks/useWorkerConnected";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
 import type { LensTab } from "./route";
+import { agentConfigLabel } from "./agents/agentConfig";
 
 interface LensTabsProps {
   readonly company?: boolean;
@@ -44,6 +46,7 @@ interface LensTabsProps {
 export const NAVIGATION_ITEMS = [
   { value: "traces", label: "Traces", icon: Activity, group: "" },
   { value: "agents", label: "Agents", icon: Bot, group: "" },
+  { value: "prompts", label: agentConfigLabel, icon: FileCode2, group: "" },
   { value: "findings", label: "Findings", icon: Sparkles, group: "Monitor" },
   { value: "alerts", label: "Alerts", icon: Bell, group: "Monitor" },
   {
@@ -83,7 +86,7 @@ export function visibleNavigationItems(
 ) {
   if (company) return COMPANY_ITEMS;
   return NAVIGATION_ITEMS.filter(
-    ({ value }) => (value !== "alerts" && value !== "reports") || canViewAlerts,
+    ({ value }) => (value !== "alerts" && value !== "reports" && value !== "prompts") || canViewAlerts,
   );
 }
 

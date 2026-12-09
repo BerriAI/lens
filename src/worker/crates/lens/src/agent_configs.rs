@@ -10,7 +10,10 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use lens_auth::{Authentication, SessionRepository};
 use lens_contract::{
-    agent_config::{History, Label, Promotion, Revision, RevisionInfo, SaveConfig},
+    agent_config::{
+        History, Label, Promotion, PromptIdentity, PromptSummary, Revision, RevisionInfo,
+        SaveConfig,
+    },
     auth::{Identity, Role},
 };
 use litellm_storage_clickhouse::state::{Change, ClickHouseState, Snapshot};
@@ -32,10 +35,28 @@ struct App<R> {
 
 #[derive(Deserialize)]
 struct Selection {
-    agent: String,
+    agent: Option<String>,
+    name: Option<String>,
     team: Option<String>,
     label: Option<Label>,
     version: Option<u32>,
+}
+
+impl Selection {
+    fn name(&self) -> Result<&str, Error> {
+        self.name
+            .as_deref()
+            .or(self.agent.as_deref())
+            .filter(|name| !name.trim().is_empty() && name.len() <= 256)
+            .ok_or_else(|| Error::Invalid("Prompt name must have 1–256 bytes".into()))
+    }
+
+    fn agent(&self) -> Result<&str, Error> {
+        self.agent
+            .as_deref()
+            .filter(|agent| !agent.trim().is_empty() && agent.len() <= 256)
+            .ok_or_else(|| Error::Invalid("Link a traced agent to use trace context.".into()))
+    }
 }
 
 pub(crate) fn router<R: SessionRepository + 'static>(
@@ -64,6 +85,7 @@ pub(crate) fn router<R: SessionRepository + 'static>(
         )
         .route("/lens/admin/agents/config/teams", get(evidence::teams::<R>))
         .route("/lens/admin/agents/config/chat", post(chat::chat::<R>))
+        .route("/lens/admin/agents/config/list", get(list::<R>))
         .layer(DefaultBodyLimit::max(128 * 1024))
         .with_state(Arc::new(App {
             authentication,
@@ -146,13 +168,97 @@ async fn load_revision(
     typed(store.read(&format!("{prefix}/v{version}")).await?)
 }
 
+#[derive(Deserialize)]
+struct ListQuery {
+    team: Option<String>,
+    agent: Option<String>,
+}
+
+fn key_part(value: &str) -> Option<String> {
+    String::from_utf8(URL_SAFE_NO_PAD.decode(value).ok()?).ok()
+}
+
+async fn list<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<Vec<PromptSummary>>, Error> {
+    identity(&app, &headers, &Method::GET, true).await?;
+    let range = query.team.as_ref().map_or_else(
+        || "agent-config/".to_owned(),
+        |team| format!("agent-config/{}/", URL_SAFE_NO_PAD.encode(team)),
+    );
+    let mut cursor = String::new();
+    let mut rows = Vec::new();
+    loop {
+        let keys = app.store.keys(&range, &cursor, 128).await?;
+        let Some(last) = keys.last() else {
+            break;
+        };
+        cursor.clone_from(last);
+        let histories: Vec<_> = keys
+            .iter()
+            .filter(|key| key.ends_with("/history"))
+            .map(String::as_str)
+            .collect();
+        for snapshot in app.store.read_many(&histories).await? {
+            let Some((team, name)) = snapshot
+                .head
+                .key
+                .strip_prefix("agent-config/")
+                .and_then(|key| key.strip_suffix("/history"))
+                .and_then(|key| key.split_once('/'))
+            else {
+                continue;
+            };
+            let (Some(team), Some(name)) = (key_part(team), key_part(name)) else {
+                continue;
+            };
+            if snapshot.value.is_null() {
+                continue;
+            }
+            let history: History = serde_json::from_value(snapshot.value)?;
+            let prompt = history.prompt.unwrap_or_else(|| PromptIdentity {
+                agent: Some(name.clone()),
+                name,
+            });
+            if query
+                .agent
+                .as_ref()
+                .is_some_and(|filter| prompt.agent.as_ref() != Some(filter))
+            {
+                continue;
+            }
+            let Some(latest) = history.versions.last() else {
+                continue;
+            };
+            let production = history.labels.get(&Label::Production).copied();
+            let prefix = snapshot.head.key.trim_end_matches("/history");
+            let revision =
+                load_revision(&app.store, prefix, production.unwrap_or(latest.version)).await?;
+            rows.push(PromptSummary {
+                prompt,
+                team,
+                production,
+                model: revision.config.model,
+                updated_at: latest.created_at,
+                author: latest.author.clone(),
+            });
+        }
+        if keys.len() < 128 {
+            break;
+        }
+    }
+    Ok(Json(rows))
+}
+
 async fn resolve<R: SessionRepository>(
     State(app): State<Arc<App<R>>>,
     headers: HeaderMap,
     Query(selection): Query<Selection>,
 ) -> Result<([(axum::http::HeaderName, &'static str); 1], Json<Revision>), Error> {
     let caller = identity(&app, &headers, &Method::GET, false).await?;
-    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    let prefix = prefix(&caller, selection.team.as_deref(), selection.name()?)?;
     let version = match selection.version {
         Some(version) => version,
         None => {
@@ -175,7 +281,7 @@ async fn history<R: SessionRepository>(
     Query(selection): Query<Selection>,
 ) -> Result<Json<History>, Error> {
     let caller = identity(&app, &headers, &Method::GET, true).await?;
-    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    let prefix = prefix(&caller, selection.team.as_deref(), selection.name()?)?;
     Ok(Json(load_history(&app.store, &prefix).await?.1))
 }
 
@@ -186,7 +292,7 @@ async fn revision<R: SessionRepository>(
     Query(selection): Query<Selection>,
 ) -> Result<Json<Revision>, Error> {
     let caller = identity(&app, &headers, &Method::GET, true).await?;
-    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    let prefix = prefix(&caller, selection.team.as_deref(), selection.name()?)?;
     Ok(Json(load_revision(&app.store, &prefix, version).await?))
 }
 
@@ -197,7 +303,8 @@ async fn save<R: SessionRepository>(
     Json(request): Json<SaveConfig>,
 ) -> Result<(StatusCode, Json<Revision>), Error> {
     let caller = identity(&app, &headers, &Method::POST, true).await?;
-    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    let name = selection.name()?.to_owned();
+    let prefix = prefix(&caller, selection.team.as_deref(), &name)?;
     request.config.validate().map_err(Error::Invalid)?;
     if request.message.trim().is_empty() || request.message.len() > 1024 {
         return Err(Error::Invalid(
@@ -218,9 +325,23 @@ async fn save<R: SessionRepository>(
         message: request.message,
     };
     history.versions.push(info.clone());
+    if selection.name.is_some() {
+        if selection.agent.is_some() {
+            selection.agent()?;
+        }
+        history.prompt = Some(PromptIdentity {
+            name: name.clone(),
+            agent: selection.agent.clone(),
+        });
+    }
     let revision = Revision {
         id: prefix.clone(),
-        agent: selection.agent,
+        agent: name.clone(),
+        name: history.prompt.as_ref().map(|_| name),
+        linked_agent: history
+            .prompt
+            .as_ref()
+            .and_then(|prompt| prompt.agent.clone()),
         info,
         config: request.config,
     };
@@ -247,7 +368,7 @@ async fn promote<R: SessionRepository>(
     Json(request): Json<Promotion>,
 ) -> Result<Json<History>, Error> {
     let caller = identity(&app, &headers, &Method::PUT, true).await?;
-    let prefix = prefix(&caller, selection.team.as_deref(), &selection.agent)?;
+    let prefix = prefix(&caller, selection.team.as_deref(), selection.name()?)?;
     let (previous, mut history) = load_history(&app.store, &prefix).await?;
     if !history
         .versions

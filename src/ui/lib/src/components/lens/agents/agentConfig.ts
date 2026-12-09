@@ -38,9 +38,18 @@ const revisionInfo = z.object({
   created_at: z.string(),
   message: z.string(),
 });
-export const revisionSchema = revisionInfo.extend({ id: z.string(), agent: z.string(), config: configSchema });
+export const revisionSchema = revisionInfo.extend({ id: z.string(), agent: z.string(), name: z.string().optional(), linked_agent: z.string().nullish(), config: configSchema });
+const identity = z.object({ name: z.string(), agent: z.string().nullable() });
+export const promptListSchema = z.array(identity.extend({
+  team: z.string(),
+  production: z.number().nullable(),
+  model: z.string(),
+  updated_at: z.string(),
+  author: z.string(),
+}));
 export const historySchema = z.object({
   versions: z.array(revisionInfo),
+  prompt: identity.optional(),
   labels: z.object({ production: z.number().optional(), staging: z.number().optional() }),
 });
 export const detectedSchema = z.object({ trace_id: z.string(), config: configSchema });
@@ -53,7 +62,7 @@ export const chatReplySchema = z.object({
     changes: z.array(z.object({ field: z.string(), before: z.unknown(), after: z.unknown() })),
   })),
 });
-export const modelsSchema = z.object({ data: z.array(z.object({ model_group: z.string() })) });
+export const modelsSchema = z.object({ data: z.array(z.object({ model_group: z.string(), providers: z.array(z.string()).optional() })) });
 export const teamsSchema = z.array(z.string()).min(1);
 
 export const labels = ["staging", "production"] as const;
@@ -61,6 +70,7 @@ export type Label = (typeof labels)[number];
 export type Config = z.infer<typeof configSchema>;
 export type History = z.infer<typeof historySchema>;
 export type Revision = z.infer<typeof revisionSchema>;
+export type PromptSummary = z.infer<typeof promptListSchema>[number];
 export type ChatReply = z.infer<typeof chatReplySchema>;
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type ChatRequest = { config: Config; model: string; messages: ChatMessage[] };

@@ -32,6 +32,64 @@ fn draft(model: &str, template: &str) -> Value {
 
 #[rstest]
 #[tokio::test]
+async fn standalone_prompt_is_listed_and_resolves_by_name(#[future(awt)] database: Database) {
+    let server = database.serve(false).await;
+    let client = Client::new();
+    let admin = format!("{}/lens/admin/agents/config", server.url);
+    let selection = [("team", "alpha"), ("name", "Order status")];
+    let saved = client
+        .post(&admin)
+        .query(&selection)
+        .bearer_auth(ADMIN)
+        .json(&draft("model-one", "Hello {{name}}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::CREATED);
+    let promoted = client
+        .put(format!("{admin}/labels"))
+        .query(&selection)
+        .bearer_auth(ADMIN)
+        .json(&json!({"label":"production","version":1}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(promoted.status(), StatusCode::OK);
+    let listed: Vec<Value> = client
+        .get(format!("{admin}/list"))
+        .bearer_auth(ADMIN)
+        .query(&[("team", "alpha")])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["name"], "Order status");
+    assert!(listed[0]["agent"].is_null());
+    assert_eq!(listed[0]["production"], 1);
+    assert_eq!(listed[0]["model"], "model-one");
+    let resolved: Revision = client
+        .get(format!("{}/lens/agents/config", server.url))
+        .query(&[("name", "Order status")])
+        .bearer_auth(gateway_key("alpha"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resolved.name.as_deref(), Some("Order status"));
+    assert_eq!(resolved.config.model, "model-one");
+}
+
+#[rstest]
+#[tokio::test]
 async fn versioning_is_immutable_and_runtime_is_team_scoped(#[future(awt)] database: Database) {
     let server = database.serve(false).await;
     let client = Client::new();

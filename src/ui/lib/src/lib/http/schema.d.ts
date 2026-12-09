@@ -4,7 +4,7 @@
  */
 
 type LensReadUnavailable = { content: { "application/json": { detail: string; code?: "storage_memory_limit" } } };
-type LensAgentConfigQuery = { query: { agent: string; team?: string } };
+type LensAgentConfigQuery = { query: { agent?: string; name?: string; team?: string } };
 type LensJson<T> = { content: { "application/json": T } };
 type LensAgentHistory = import("../../components/lens/agents/agentConfig").History;
 type LensAgentRevision = import("../../components/lens/agents/agentConfig").Revision;
@@ -33,6 +33,9 @@ export interface paths {
     };
     "/lens/admin/agents/config/teams": {
         get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<string[]> } };
+    };
+    "/lens/admin/agents/config/list": {
+        get: { parameters: { query: { agent?: string; team?: string } }; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").PromptSummary[]> } };
     };
     "/lens/admin/agents/config/chat": {
         post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").ChatRequest>; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").ChatReply> } };

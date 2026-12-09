@@ -34,7 +34,7 @@ import { OnboardingProvider, type Onboarding } from "./onboarding/OnboardingCont
 import { ALL_AGENTS, traceRefOf, useOpenTraceRouting } from "./traces/routing";
 import { useLensAgents } from "./agents/AgentScoped";
 import { AgentPicker } from "./agents/AgentPicker";
-import { AgentConfigView } from "./agents/AgentConfigView";
+import { PromptManagement } from "./agents/PromptManagement";
 import { agentConfigLabel } from "./agents/agentConfig";
 import { AgentsView } from "./agents/AgentsView";
 import { ProfilesView } from "./profiles/ProfilesView";
@@ -164,15 +164,17 @@ function DeveloperContent({
           github.open(name);
         }
       : undefined;
-  const allowedEntry = entryTab === "investigations" && !canViewInvestigations ? "findings" : entryTab;
+  const allowedEntry = (entryTab === "investigations" || entryTab === "prompts") && !canViewInvestigations ? "findings" : entryTab;
   const defaultTab = embedded && allowedEntry === "home" ? "traces" : allowedEntry;
   const requestedTab =
     (tab === "settings" && !canConfigure && !experienceSettings) ||
-    ((tab === "alerts" || tab === "reports") && !canViewAlerts)
+    ((tab === "alerts" || tab === "reports" || tab === "prompts") && !canViewAlerts)
       ? defaultTab
       : (tab ?? defaultTab);
   const activeTab =
-    requestedTab === "investigations"
+    requestedTab === "traces" && agentView === "config" && agents.agent && canViewInvestigations && !demo
+      ? "prompts"
+      : requestedTab === "investigations"
       ? "findings"
       : ["overview", "work", "insights", "opportunities", "signals"].includes(requestedTab)
         ? defaultTab
@@ -379,10 +381,11 @@ function DeveloperContent({
                         onConnectGitHub={connectGitHub}
                       />
                     </TabsContent>
+                    <TabsContent value="prompts" className={PANEL}>
+                      {canViewInvestigations && <PromptManagement key={agentView === "config" ? agents.agent : null} agent={agentView === "config" ? agents.agent ?? undefined : undefined} accessToken={accessToken} readOnly={demo || !isAdmin || readOnly} agents={agents.list.agents} demo={demo} />}
+                    </TabsContent>
                     <TabsContent value="traces" keepMounted className={PANEL}>
-                      {!demo && canViewInvestigations && agents.agent && agentView === "config" ? (
-                        <AgentConfigView key={agents.agent} agent={agents.agent} accessToken={accessToken} readOnly={!isAdmin || readOnly} />
-                      ) : <AgentTracesPage
+                      <AgentTracesPage
                         accessToken={accessToken}
                         isActive={activeTab === "traces"}
                         readOnly={readOnly}
@@ -398,7 +401,7 @@ function DeveloperContent({
                             : undefined
                         }
                         onConnectAgent={connectProject}
-                      />}
+                      />
                     </TabsContent>
                     {canViewAlerts && activeTab === "alerts" && (
                       <TabsContent value="alerts" className={PANEL}>

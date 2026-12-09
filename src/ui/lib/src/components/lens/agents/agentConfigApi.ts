@@ -1,12 +1,17 @@
 import { apiClient } from "../../../lib/http/requests";
 import {
-  chatReplySchema, detectedSchema, historySchema, modelsSchema, revisionSchema, teamsSchema,
+  chatReplySchema, detectedSchema, historySchema, modelsSchema, promptListSchema, revisionSchema, teamsSchema,
   type ChatRequest, type Promotion, type SaveConfig,
 } from "./agentConfig";
 
-export function agentConfigApi(agent: string, team: string, accessToken: string) {
-  const path = "/lens/admin/agents/config";
-  const options = { accessToken, query: { agent, team } };
+const path = "/lens/admin/agents/config";
+
+export async function listPrompts(accessToken: string, agent?: string) {
+  return promptListSchema.parse(await apiClient.get<unknown>(`${path}/list`, { accessToken, query: { agent } }));
+}
+
+export function agentConfigApi(agent: string | undefined, team: string | undefined, accessToken: string, name?: string) {
+  const options = { accessToken, query: { agent, team, name } };
   return {
     teams: async () => teamsSchema.parse(await apiClient.get<unknown>(`${path}/teams`, options)),
     history: async () => historySchema.parse(await apiClient.get<unknown>(path, options)),

@@ -72,13 +72,25 @@ pub(super) async fn teams<R: SessionRepository>(
     Query(selection): Query<Selection>,
 ) -> Result<Json<Vec<String>>, Error> {
     let caller = identity(&app, &headers, &Method::GET, true).await?;
-    prefix(&caller, None, &selection.agent)?;
+    if selection.agent.is_none() {
+        let preferred = namespace(&caller, None)?;
+        let mut teams = app.optimizations.team_ids().await.unwrap_or_default();
+        teams.retain(|team| !team.is_empty() && *team != preferred);
+        teams.sort_unstable();
+        teams.dedup();
+        if !preferred.is_empty() || teams.is_empty() {
+            teams.insert(0, preferred);
+        }
+        return Ok(Json(teams));
+    }
+    let agent = selection.agent()?.to_owned();
+    prefix(&caller, None, &agent)?;
     let scope = ReadAccessParams {
         all_teams: true,
         user_id: String::new(),
         team_ids: Vec::new(),
     };
-    let mut teams: BTreeSet<_> = recent_with_scope(&app, selection.agent, scope, 100)
+    let mut teams: BTreeSet<_> = recent_with_scope(&app, agent, scope, 100)
         .await?
         .into_iter()
         .map(|trace| trace.owner.map_or_else(String::new, |owner| owner.team_id))
@@ -102,8 +114,9 @@ pub(super) async fn detect<R: SessionRepository>(
 ) -> Result<Json<DetectedPrompt>, Error> {
     let caller = identity(&app, &headers, &Method::GET, true).await?;
     let team = namespace(&caller, selection.team.as_deref())?;
-    prefix(&caller, Some(&team), &selection.agent)?;
-    detected(&app, selection.agent, team).await.map(Json)
+    let agent = selection.agent()?.to_owned();
+    prefix(&caller, Some(&team), &agent)?;
+    detected(&app, agent, team).await.map(Json)
 }
 
 pub(super) async fn detected<R: SessionRepository>(

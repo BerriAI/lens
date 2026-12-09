@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { MessagesSquare } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
 import { ModelOptions, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
 import { formatConfig, type ChatMessage, type ChatReply } from "./agentConfig";
+import { PromptTable, promptCell, promptRow } from "./PromptTable";
 
 type Turn = { user: ChatMessage; reply: ChatReply };
 type Change = { field: string; before?: unknown; after?: unknown };
@@ -14,16 +16,21 @@ function changeValue(value: unknown, marker: string) {
 }
 
 export function ConfigChanges({ changes }: { changes: readonly Change[] }) {
-  return changes.length ? <div className="grid min-w-0 gap-2" aria-label="Before and after changes">
-    <div className="grid grid-cols-2 gap-2 px-2 text-xs font-medium text-muted-foreground"><span>Before</span><span>After</span></div>
-    {changes.map(({ field, before, after }) => <div key={field} className="min-w-0 space-y-1 border-t p-2">
-      <div className="break-all font-mono text-xs">{field}</div>
-      <div className="grid grid-cols-2 gap-2">
-        <pre className="min-w-0 whitespace-pre-wrap break-words rounded bg-destructive/10 p-2 text-xs">{changeValue(before, "−")}</pre>
-        <pre className="min-w-0 whitespace-pre-wrap break-words rounded bg-success/10 p-2 text-xs">{changeValue(after, "+")}</pre>
-      </div>
-    </div>)}
+  return changes.length ? <div className="min-w-0" aria-label="Before and after changes">
+    <PromptTable columns={["Before", "After"]} className="table-fixed">
+      {changes.map(({ field, before, after }) => <ChangeRows key={field} field={field} before={before} after={after} />)}
+    </PromptTable>
   </div> : <p className="text-sm text-muted-foreground">No changes.</p>;
+}
+
+function ChangeRows({ field, before, after }: Change) {
+  return <>
+    <tr className={promptRow}><th scope="row" colSpan={2} className={`${promptCell} break-all text-left font-mono text-xs`}>{field}</th></tr>
+    <tr className={promptRow}>
+      <td className={`${promptCell} align-top ${before == null ? "" : "bg-destructive/10"}`}><pre className="whitespace-pre-wrap break-words text-xs">{changeValue(before, "−")}</pre></td>
+      <td className={`${promptCell} align-top ${after == null ? "" : "bg-success/10"}`}><pre className="whitespace-pre-wrap break-words text-xs">{changeValue(after, "+")}</pre></td>
+    </tr>
+  </>;
 }
 
 const toolLabels: Record<string, string> = {
@@ -39,11 +46,12 @@ const toolLabels: Record<string, string> = {
   import_trace_prompt: "Import trace prompt",
 };
 
-export function AgentConfigChat({ models, busy, disabled, empty, onSend }: {
+export function AgentConfigChat({ models, busy, disabled, empty, linked, onSend }: {
   models: readonly string[];
   busy: boolean;
   disabled: boolean;
   empty: boolean;
+  linked: boolean;
   onSend: (model: string, messages: ChatMessage[]) => Promise<ChatReply>;
 }) {
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -74,7 +82,7 @@ export function AgentConfigChat({ models, busy, disabled, empty, onSend }: {
   return <section className="lens-panel grid min-w-0 content-start gap-3 p-4 sm:p-5" aria-label="Draft assistant">
     <div className="flex flex-wrap items-end justify-between gap-2">
       <div>
-        <h3 className="text-sm font-semibold">Draft assistant</h3>
+        <h3 className="flex items-center gap-2 text-sm font-semibold"><MessagesSquare aria-hidden className="size-4 text-muted-foreground" />Draft assistant</h3>
         <p className="text-xs text-muted-foreground">Chat to edit the draft. Save and promote changes separately.</p>
       </div>
       <label className={labelClass}>Assistant model
@@ -85,8 +93,8 @@ export function AgentConfigChat({ models, busy, disabled, empty, onSend }: {
     </div>
     <div role="log" aria-label="Draft conversation" className="grid max-h-[33rem] min-w-0 content-start gap-3 overflow-y-auto border-y py-3">
       {!turns.length && !pending && <div className="space-y-2">
-        <p className="text-sm text-muted-foreground">{empty ? "Import a prompt from a recent trace, or tell the assistant what you want your agent to do." : "Ask to change a prompt, model, or setting. You can ask the assistant to check recent traces and findings first."}</p>
-        {empty && <Button type="button" variant="outline" size="sm" className={`max-w-full whitespace-normal ${actionClass}`} disabled={busy || disabled || !model} onClick={() => setText(starter)}>{starter}</Button>}
+        <p className="text-sm text-muted-foreground">{empty && linked ? "Import a prompt from a recent trace, or tell the assistant what you want your agent to do." : "Ask to change a prompt, model, or setting."}{!empty && linked && " You can ask the assistant to check recent traces and findings first."}</p>
+        {empty && linked && <Button type="button" variant="outline" size="sm" className={`max-w-full whitespace-normal ${actionClass}`} disabled={busy || disabled || !model} onClick={() => setText(starter)}>{starter}</Button>}
       </div>}
       {turns.map(({ user, reply }, index) => <div key={index} className="grid min-w-0 gap-2">
         <p className="justify-self-end whitespace-pre-wrap break-words rounded-md bg-muted px-3 py-2 text-sm">{user.content}</p>

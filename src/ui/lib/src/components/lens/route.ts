@@ -12,6 +12,7 @@ import { useCallback } from "react";
 import { OPEN_TRACE_PARSERS, RUN_FILTER_PARSERS } from "./traces/routing";
 import { TIME_RANGE_PARSERS } from "../shared/timeRange/routing";
 import { isRangeHours } from "../shared/timeRange/timeRange";
+import { agentConfigLabel } from "./agents/agentConfig";
 
 export const LENS_TABS = {
   overview: "Overview",
@@ -21,6 +22,7 @@ export const LENS_TABS = {
   signals: "Signals",
   home: "Connect agent",
   agents: "Agents",
+  prompts: agentConfigLabel,
   traces: "Traces",
   alerts: "Alerts",
   profiles: "Profiles",
@@ -271,7 +273,7 @@ export function useLensRoute(): LensRoute {
             : "traces";
   const setTab = useCallback((next: LensTab) => void setParams({ tab: next, findings_view: null, agent_view: null }), [setParams]);
   const setAgentView = useCallback(
-    (view: "config" | null) => void setParams({ ...nulls(Object.keys(OPEN_TRACE_PARSERS)), agent_view: view, tab: "traces" }),
+    (view: "config" | null) => void setParams({ ...nulls(Object.keys(OPEN_TRACE_PARSERS)), agent_view: view, tab: view ? "prompts" : "traces" }),
     [setParams],
   );
   const openAgent = useCallback(
