@@ -94,6 +94,8 @@ enum Field {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[serde(default = "background_analysis_default")]
+    background_analysis: bool,
     categories: Vec<String>,
     #[serde(default)]
     disabled_categories: Vec<String>,
@@ -107,6 +109,11 @@ struct Config {
     #[serde(default)]
     smart_model: String,
 }
+
+fn background_analysis_default() -> bool {
+    true
+}
+
 impl Config {
     fn ready(&self, models: &crate::gateway::Models) -> bool {
         let chat = models.analysis().models();
@@ -147,6 +154,7 @@ impl Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            background_analysis: background_analysis_default(),
             categories: [
                 "Implementation",
                 "Debugging",

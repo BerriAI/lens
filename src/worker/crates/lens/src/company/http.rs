@@ -354,7 +354,12 @@ async fn save(
         return Err(conflict());
     }
     let mut fields = input.config;
-    for key in ["embedding_model", "efficient_model", "smart_model"] {
+    for key in [
+        "embedding_model",
+        "efficient_model",
+        "smart_model",
+        "background_analysis",
+    ] {
         if let Some(saved) = previous.value.get(key) {
             fields.entry(key).or_insert_with(|| saved.clone());
         }
@@ -463,7 +468,7 @@ async fn save(
         }
     }
     let mut confirmed = json!({"revision": input.revision + 1, "config": config});
-    if input.analyze_recent && ready {
+    if input.analyze_recent && ready && config.background_analysis {
         let previous = auth.sessions.0.read(RECENT_SAMPLE).await?;
         if previous.value.as_array().is_none_or(Vec::is_empty) {
             #[derive(Deserialize)]

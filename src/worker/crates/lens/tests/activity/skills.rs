@@ -593,6 +593,54 @@ async fn drafting_waits_for_all_four_models(
 
 #[rstest]
 #[tokio::test]
+async fn paused_skill_discovery_leaves_existing_results_readable(
+    #[future(awt)] database: Database,
+) {
+    let server = workspace(&database, configured()).await;
+    let models = Models::default();
+    let workspace = Entity::default();
+    let today = chrono::Utc::now().date_naive();
+    sessions(&database, today.pred_opt().unwrap()).await;
+    assert_eq!(
+        attempt(&database, &models, &workspace, "worker").await,
+        Attempt::Ready
+    );
+    let (_, before) = read(&server, ADMIN, "/lens/company/skills").await;
+    assert_eq!(before["status"], "ready");
+    assert!(before["skill"].is_object());
+
+    let previous = database.sessions.read("company/config").await.unwrap();
+    let mut value = previous.value.clone();
+    value["background_analysis"] = json!(false);
+    database
+        .sessions
+        .commit(vec![Change { previous, value }])
+        .await
+        .unwrap();
+    let team = Entity {
+        team: "engineering".into(),
+        ..Entity::default()
+    };
+    let paused_models = Models::default();
+
+    assert_eq!(
+        attempt(&database, &paused_models, &team, "worker").await,
+        Attempt::Unconfigured
+    );
+    assert_eq!(paused_models.efficient.load(Ordering::SeqCst), 0);
+    let (_, paused) = read(
+        &server,
+        ADMIN,
+        "/lens/company/skills?scope=team:engineering",
+    )
+    .await;
+    assert_eq!(paused["status"], "paused");
+    let (_, after) = read(&server, ADMIN, "/lens/company/skills").await;
+    assert_eq!(after, before);
+}
+
+#[rstest]
+#[tokio::test]
 async fn a_future_date_is_rejected(#[future(awt)] database: Database) {
     let server = workspace(&database, configured()).await;
     let tomorrow = chrono::Utc::now().date_naive().succ_opt().unwrap();
