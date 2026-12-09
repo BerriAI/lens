@@ -15,6 +15,7 @@ import { isRangeHours } from "../shared/timeRange/timeRange";
 
 export const LENS_TABS = {
   overview: "Overview",
+  approvals: "Approval Requests",
   work: "Work",
   insights: "Insights",
   opportunities: "Potential Skills",

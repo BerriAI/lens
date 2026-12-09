@@ -15,6 +15,7 @@ import {
   FlaskConical,
   Plug,
   Settings,
+  ShieldCheck,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
@@ -65,17 +66,19 @@ export const NAVIGATION_ITEMS = [
 ] as const;
 
 export const COMPANY_ITEMS = [
-  { value: "overview", label: "Overview", icon: LayoutDashboard, group: "" },
-  { value: "traces", label: "Traces", icon: Activity, group: "" },
-  { value: "work", label: "Work", icon: BriefcaseBusiness, group: "" },
-  { value: "insights", label: "Insights", icon: ChartNoAxesColumn, group: "" },
+  { value: "overview", label: "Overview", icon: LayoutDashboard, group: "", sub: false },
+  { value: "approvals", label: "Approval Requests", icon: ShieldCheck, group: "Spend Management", sub: true },
+  { value: "work", label: "Work", icon: BriefcaseBusiness, group: "Spend Management", sub: true },
+  { value: "traces", label: "Traces", icon: Activity, group: "Observability", sub: false },
+  { value: "insights", label: "Insights", icon: ChartNoAxesColumn, group: "Observability", sub: false },
   {
     value: "opportunities",
     label: "Potential Skills",
     icon: Lightbulb,
-    group: "",
+    group: "Observability",
+    sub: false,
   },
-  { value: "signals", label: "Signals", icon: Flag, group: "" },
+  { value: "signals", label: "Signals", icon: Flag, group: "Observability", sub: false },
 ] as const;
 export function visibleNavigationItems(
   canViewAlerts: boolean,
@@ -107,6 +110,7 @@ export function LensTabs({
     label: string,
     Icon: LucideIcon,
     status?: string,
+    sub = false,
   ) => {
     const locked = modelsLocked && requiresModels(value);
     const trigger = <TabsTrigger
@@ -130,6 +134,7 @@ export function LensTabs({
         vertical
           ? "lens-nav-tab h-9 w-full justify-start rounded-md px-2.5 after:hidden data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground hover:bg-sidebar-accent/60"
           : "h-9 rounded-none px-2 after:inset-x-0 after:bottom-0 after:h-0.5",
+        vertical && sub && !collapsed && "pl-5 text-[12.5px]",
         collapsed && "justify-center px-0",
         locked && "aria-disabled:pointer-events-auto cursor-default hover:bg-transparent",
         value === "settings" && vertical && "mt-auto",
@@ -186,21 +191,25 @@ export function LensTabs({
           : "h-9 w-max justify-start gap-1",
       )}
     >
-      {items.map(({ value, label, icon, group }, index) => (
-        <Fragment key={value}>
-          {vertical && group && group !== items[index - 1]?.group && (
-            <span
-              className={cn(
-                "px-2.5 pb-1 pt-3 text-xs font-medium text-muted-foreground first:pt-0",
-                collapsed && "mx-2 my-2 border-t border-sidebar-border p-0",
-              )}
-            >
-              <span className={cn(collapsed && "sr-only")}>{group}</span>
-            </span>
-          )}
-          {item(value, label, icon)}
-        </Fragment>
-      ))}
+      {items.map((nav, index) => {
+        const { value, label, icon, group } = nav;
+        const sub = "sub" in nav ? nav.sub : false;
+        return (
+          <Fragment key={value}>
+            {vertical && group && group !== items[index - 1]?.group && (
+              <span
+                className={cn(
+                  "px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground/80 first:pt-0",
+                  collapsed && "mx-2 my-2 border-t border-sidebar-border p-0",
+                )}
+              >
+                <span className={cn(collapsed && "sr-only")}>{group}</span>
+              </span>
+            )}
+            {item(value, label, icon, undefined, sub)}
+          </Fragment>
+        );
+      })}
       {(workers || showSettings || company) &&
         item(
           "settings",

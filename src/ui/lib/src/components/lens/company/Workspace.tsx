@@ -21,6 +21,7 @@ import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./Work
 import { SetupOverview } from "./SetupOverview";
 import { missingModels, noModels, requiresModels } from "./modelSetup";
 import { PotentialSkills } from "./PotentialSkills";
+import { Approvals } from "./Approvals";
 import { Insights, insightTitle } from "./Insights";
 import { DecisionModelPause, FirstBreakdown, UsageCharts } from "./Charts";
 import { Categories, ModelSetup, Signals } from "./ConfigPanels";
@@ -47,7 +48,7 @@ import {
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
 import { OnboardingProvider } from "../onboarding/OnboardingContext";
 
-const companyTabs = ["overview", "traces", "work", "insights", "opportunities", "signals", "settings"];
+const companyTabs = ["overview", "approvals", "traces", "work", "insights", "opportunities", "signals", "settings"];
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
 const demoSelection = { model: "Demo decision", embedding_model: "Demo embedding", efficient_model: "gpt-6-luna", smart_model: "gpt-6.2-astra" };
 const traceOnlyConfig: Config = { model: "", signals: [], categories: [] };
@@ -76,6 +77,7 @@ export function CompanyWorkspace({
   const trace = useOpenTraceRouting();
   const cache = useQueryClient();
   const [scopeParam, setScope] = useQueryState("company_scope", parseAsString);
+  const [approvalPerson] = useQueryState("approval_person", parseAsString);
   const scope = experience.can_scope ? (scopeParam ?? "all") : "self";
   const [periodQuery, setPeriod] = useQueryStates({
     start: parseAsString,
@@ -296,6 +298,7 @@ export function CompanyWorkspace({
       picker: modeled || active === "traces" || scope !== "all" ? picker : null,
     },
     activity: "idle" as const,
+    counts: { approvals: 4 },
     workers: null,
     canViewAlerts: false,
     canViewInvestigations: false,
@@ -486,6 +489,13 @@ export function CompanyWorkspace({
                             onWork={(w) => openMatches("work", w)}
                             onEdit={experience.can_manage ? () => setCategories(true) : undefined}
                             onExport={route.demo || host.autorouters ? () => setAutorouter(true) : undefined}
+                          />
+                        )}
+                        {active === "approvals" && (
+                          <Approvals
+                            initialSelectedId={approvalPerson}
+                            onInspectTraces={() => navigate("traces")}
+                            onOpenAutorouter={route.demo || host.autorouters ? () => setAutorouter(true) : undefined}
                           />
                         )}
                         {active === "insights" && data && (
