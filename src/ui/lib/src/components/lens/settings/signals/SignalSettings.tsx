@@ -30,7 +30,7 @@ export function SignalSettings({
   onConfigureSignals,
 }: {
   section: "signals" | "slack";
-  onConfigureSignals: () => void;
+  onConfigureSignals?: () => void;
 }) {
   const api = useLensApi();
   const config = useQuery(lensQueries.signalConfig(api));
@@ -55,9 +55,9 @@ export function SignalSettings({
   ) : (
     <section aria-label="Slack delivery" className="space-y-4">
       <SignalAlertSettings signals={config.data} />
-      <Button variant="link" size="sm" className="px-0" onClick={onConfigureSignals}>
+      {onConfigureSignals && <Button variant="link" size="sm" className="px-0" onClick={onConfigureSignals}>
         Configure alerts
-      </Button>
+      </Button>}
     </section>
   );
 }

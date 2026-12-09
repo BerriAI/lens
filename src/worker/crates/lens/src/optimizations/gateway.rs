@@ -6,7 +6,6 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub(super) struct Gateway {
-    state: Option<litellm_storage_clickhouse::state::ClickHouseState>,
     config: GatewayConfig,
     identity: Option<lens_inference::GatewayBase>,
     client: reqwest::Client,
@@ -59,16 +58,11 @@ pub(super) struct JudgeEvidence<'a> {
 }
 
 impl Gateway {
-    pub fn scoped(mut self, state: litellm_storage_clickhouse::state::ClickHouseState) -> Self {
-        self.state = Some(state);
-        self
-    }
     pub fn new(
         config: GatewayConfig,
         identity: Option<lens_inference::GatewayBase>,
     ) -> Result<Self, Error> {
         Ok(Self {
-            state: None,
             config,
             identity,
             client: reqwest::Client::builder()
@@ -182,11 +176,6 @@ impl Gateway {
         case: &str,
     ) -> Result<Reply, Error> {
         request.validate().map_err(Error::Invalid)?;
-        if let Some(state) = &self.state
-            && !crate::company::developer(state).await
-        {
-            return Err(Error::Invalid("Developer analysis is paused"));
-        }
         let mut body = request.parameters.clone();
         body.insert("messages".into(), json!(request.messages));
         body.insert("model".into(), json!(model));

@@ -291,7 +291,7 @@ pub async fn draft(
 ) -> Result<Attempt, Error> {
     let setting = policy(store).await?;
     let (_, config) = configuration(store).await?;
-    if !setting.mode.company() || !complete(&config) {
+    if !config.background_analysis || !setting.mode.company() || !complete(&config) {
         return Ok(Attempt::Unconfigured);
     }
     let key = entity.key(date);
@@ -388,6 +388,7 @@ async fn evidence_available(
 fn view(
     date: NaiveDate,
     configured: bool,
+    enabled: bool,
     record: Option<Record>,
     evidence_available: bool,
 ) -> Result<Value, Error> {
@@ -404,12 +405,14 @@ fn view(
         (Some(Record::Running { .. } | Record::Failed { .. }), _) if date < today => "failed",
         _ if date < today => "unavailable",
         (_, false) => "unconfigured",
+        _ if !enabled => "paused",
         (None | Some(Record::Ready { .. }), _) => "pending",
         (Some(Record::Running { .. }), _) => "running",
         (Some(Record::Failed { .. }), _) => "failed",
     };
     let retrying = date == today
         && configured
+        && enabled
         && matches!(record, Some(Record::Failed { attempts, .. }) if attempts < MAX_ATTEMPTS);
     let mut body = json!({
         "date": date, "status": status, "retrying": retrying, "window": {"start": start, "end": end},
@@ -483,6 +486,7 @@ pub(super) async fn read(
         evidence_available(&state, record.as_ref(), setting.company_since_ms).await?;
     let now = Utc::now();
     if configured
+        && config.background_analysis
         && date == now.date_naive()
         && entity != Entity::default()
         && available(models, &config)
@@ -500,7 +504,13 @@ pub(super) async fn read(
             }
         });
     }
-    view(date, configured, record, has_evidence)
+    view(
+        date,
+        configured,
+        config.background_analysis,
+        record,
+        has_evidence,
+    )
 }
 
 struct Gateway<'a>(&'a Models);

@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { parseAsString, parseAsStringLiteral, useQueryState, useQueryStates, parseAsInteger } from "nuqs";
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs } from "@base-ui/react/tabs";
 import { isEqual } from "es-toolkit";
 import { Button } from "../../ui/button";
@@ -12,7 +12,7 @@ import { ApiError } from "../../../lib/http/client";
 import { LensSidebar } from "../LensSidebar";
 import { GatewayFrameNavigation } from "../GatewayFrameNavigation";
 import { LensPageActionsContext } from "../ui/LensPageHeader";
-import { useLensRoute, LENS_TABS, tabsForView, type LensTab } from "../route";
+import { useLensRoute, useSettingsRoute, LENS_TABS, tabsForView, type LensTab } from "../route";
 import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { useTracesApi, TracesApiContext } from "../traces/api";
 import { RUN_FILTER_PARSERS, useOpenTraceRouting } from "../traces/routing";
@@ -49,6 +49,11 @@ import {
 } from "./types";
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
 import { OnboardingProvider } from "../onboarding/OnboardingContext";
+import { LensSettings } from "../settings/LensSettings";
+import { GatewayConnection } from "../settings/GatewayConnection";
+import { SlackIntegration } from "../settings/SlackIntegration";
+import { SignalSettings } from "../settings/signals/SignalSettings";
+import { AlertRuleSettings } from "../alerts/AlertRuleSettings";
 
 const companyTabs = tabsForView("executive");
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
@@ -58,6 +63,7 @@ const daysParser = parseAsInteger.withDefault(7);
 const demoState = parseAsStringLiteral(["on", "off"] as const);
 function configPollInterval(config?: Configuration): number | false {
   if (!config) return false;
+  if (config.config?.background_analysis === false) return 60_000;
   if (config.analysis_pause) return Math.min(60_000, Math.max(5000, Date.parse(config.analysis_pause.retry_at) - Date.now()));
   const progress = config.recent_sample;
   return progress && progress.processed < progress.size ? 5000 : 60_000;
@@ -65,12 +71,12 @@ function configPollInterval(config?: Configuration): number | false {
 
 export function CompanyWorkspace({
   experience,
-  settings,
+  settingsOnly,
   toggle,
   onExitDemo,
 }: {
   experience: Experience;
-  settings: ReactNode;
+  settingsOnly?: Pick<ComponentProps<typeof LensSettings>, "tracingEnabled" | "onConnectProject" | "onSetup">;
   toggle: ReactNode;
   onExitDemo: () => void;
 }) {
@@ -78,6 +84,7 @@ export function CompanyWorkspace({
   const api = useLensApi();
   const host = useLensHost();
   const route = useLensRoute();
+  const settingsRoute = useSettingsRoute();
   const trace = useOpenTraceRouting();
   const cache = useQueryClient();
   const [scopeParam, setScope] = useQueryState("company_scope", parseAsString);
@@ -93,7 +100,7 @@ export function CompanyWorkspace({
     group_by: parseAsStringLiteral(["work", "models"] as const),
   });
   const [modelDialog, setModelDialog] = useState(false);
-  const [background, setBackground] = useState(() => readDemoState(browserDemoStorage(), "company-background") !== false);
+  const [demoBackground, setDemoBackground] = useState(() => readDemoState(browserDemoStorage(), "company-background") !== false);
   const [categories, setCategories] = useState(false);
   const [autorouter, setAutorouter] = useState(false);
   const now = useNow(60_000);
@@ -120,7 +127,7 @@ export function CompanyWorkspace({
   const startMs = Date.parse(period.start),
     endMs = Date.parse(period.end) + dayMs;
   const days = (endMs - startMs) / dayMs;
-  const requested = trace.trace
+  const requested = settingsOnly ? "settings" : trace.trace
     ? "traces"
     : route.tab && companyTabs.includes(route.tab)
       ? route.tab
@@ -130,7 +137,7 @@ export function CompanyWorkspace({
   const liveConfig = useQuery<Configuration>({
     queryKey: cfgKey,
     refetchInterval: (q) => workspaceRetryInterval(q.state.error, configPollInterval(q.state.data)),
-    enabled: !route.demo,
+    enabled: !route.demo && (!settingsOnly || experience.can_manage),
     retry: false,
     queryFn: ({ signal }) =>
       apiClient.get<Configuration>("/lens/company/config", {
@@ -140,7 +147,7 @@ export function CompanyWorkspace({
   });
   const models = useQuery({
     queryKey: catalogKey,
-    enabled: !route.demo,
+    enabled: !route.demo && (!settingsOnly || experience.can_manage),
     retry: false,
     queryFn: ({ signal }) => apiClient.get<Models>("/lens/company/models", { accessToken: token, signal, timeoutMs: 15_000 }),
     refetchInterval: (q) => modelDialog || q.state.data?.status === "loading" ? 5000 : 60000,
@@ -151,6 +158,7 @@ export function CompanyWorkspace({
       ? { ...sampleConfig, model: "", embedding_model: "", efficient_model: "", smart_model: "" }
       : sampleConfig
     : settingsData?.config;
+  const background = route.demo ? demoBackground : savedConfig?.background_analysis !== false;
   const catalog = route.demo ? demoModels : models.data;
   const missing = missingModels(savedConfig ?? traceOnlyConfig, catalog);
   const modeled = !!savedConfig && !missing.length;
@@ -237,6 +245,10 @@ export function CompanyWorkspace({
       void cache.invalidateQueries({ queryKey: ["company-dashboard", token] });
     }
   };
+  const saveBackground = useMutation({
+    mutationFn: (next: Config) => save(next),
+    onSuccess: () => { void cache.invalidateQueries({ queryKey: ["company-skills", token] }); },
+  });
   const options = useMemo(() => {
     if (!experience.can_scope) return [{ value: "self", label: experience.name ?? "My usage" }];
     const org = scope === "all" ? data : undefined;
@@ -343,13 +355,121 @@ export function CompanyWorkspace({
   useEffect(() => () => traceCache.clear(), [traceCache]);
   const loading = !conf || (needsDashboard && !data);
   const failed = !route.demo && ((!conf && liveConfig.errorUpdatedAt > 0) || (needsDashboard && !data && live.errorUpdatedAt > 0 && !live.isSuccess));
+  const canManage = experience.can_manage;
+  const configStatus = liveConfig.isError
+    ? <WorkspaceReadError title="Lens couldn’t load analysis settings" error={liveConfig.error} admin={canManage} retry={refresh} />
+    : <p role="status" className="text-sm text-muted-foreground">Loading workspace settings…</p>;
+  const settingsPage = active === "settings" && (
+    <>
+      <LensSettings
+        {...settingsOnly}
+        canManageAccess={canManage}
+        canDeleteTraces={canManage && !route.demo}
+        models={canManage && (
+          <>
+            {!route.demo && <GatewayConnection />}
+            {savedConfig ? <>
+              <section className="space-y-3 rounded-lg border p-5">
+                <h2 className="font-semibold">Analysis models</h2>
+                <p className="text-sm text-muted-foreground">
+                  {modeled ? "All four model roles are configured." : "Still needed: " + missing.map((role) => role.label).join(", ")}
+                </p>
+                <Button variant="outline" size="sm" onClick={showModels}>Configure models</Button>
+                {route.demo && modeled && (
+                  <Button variant="ghost" size="sm" onClick={() => void setDemoStatus("off")}>Preview without models</Button>
+                )}
+              </section>
+              <section className="space-y-2 rounded-lg border p-5">
+                <div className="flex items-start justify-between gap-6">
+                  <div className="space-y-1">
+                    <h2 id="background-analysis" className="font-semibold">Background analysis</h2>
+                    <p id="background-analysis-description" className="max-w-2xl text-sm text-muted-foreground">
+                      {!modeled
+                        ? "Not configured. Set up all four analysis models to use background analysis."
+                        : background
+                          ? "Lens uses your analysis models to classify Work and discover Potential Skills. Turning this off pauses new analysis without removing existing results."
+                          : "Paused. New Work classification and Potential Skills discovery are paused. Existing results stay available."}
+                    </p>
+                  </div>
+                  <Switch
+                    aria-labelledby="background-analysis"
+                    aria-describedby="background-analysis-description"
+                    disabled={!modeled || saveBackground.isPending}
+                    checked={modeled && background}
+                    onCheckedChange={(next) => {
+                      if (route.demo) {
+                        setDemoBackground(next);
+                        writeDemoState(browserDemoStorage(), "company-background", next);
+                      } else {
+                        saveBackground.mutate({ ...savedConfig, background_analysis: next });
+                      }
+                    }}
+                  />
+                </div>
+                {saveBackground.isError && <p role="alert" className="text-sm text-destructive">Could not save background analysis. Try again.</p>}
+              </section>
+            </> : configStatus}
+          </>
+        )}
+        signals={canManage && (
+          <>
+            {savedConfig && traceApi ? (
+              <TracesApiContext.Provider value={traceApi}>
+                <Signals config={savedConfig} openSetup={showModels}
+                  save={(next) => save({ ...(route.demo ? sampleConfig : savedConfig), signals: next.signals })}
+                  demo={route.demo} manage />
+              </TracesApiContext.Provider>
+            ) : configStatus}
+            <section aria-label="Developer signals and rules" className="space-y-4">
+              <h2 className="font-semibold">Developer signals and rules</h2>
+              <SignalSettings section="signals" />
+              <AlertRuleSettings />
+            </section>
+            <SlackIntegration />
+            <SignalSettings section="slack" />
+          </>
+        )}
+        categories={canManage && (savedConfig ? (
+          <section className="space-y-3 rounded-lg border p-5">
+            <h2 className="font-semibold">Work categories</h2>
+            <p className="text-sm text-muted-foreground">Choose the categories Lens can assign to work.</p>
+            <Button variant="outline" size="sm" onClick={() => setCategories(true)}>Edit categories</Button>
+          </section>
+        ) : configStatus)}
+      />
+      {categories && savedConfig && <Categories config={savedConfig} save={save} close={() => setCategories(false)} />}
+      {modelDialog && savedConfig && modelSetup(savedConfig)}
+    </>
+  );
+  function modelSetup(config: Config) {
+    return (
+      <ModelSetup
+        config={config}
+        models={catalog ?? noModels}
+        catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
+        sampleLimit={background && !recentSample?.size ? settingsData?.sample_limit : undefined}
+        save={async (next, analyzeRecent) => {
+          await save(next, analyzeRecent);
+          if (route.demo) await setDemoStatus("on");
+        }}
+        demo={route.demo}
+        canManage={canManage}
+        close={() => setModelDialog(false)}
+        refresh={async () => {
+          await api.refreshGateway();
+          await models.refetch({ throwOnError: true });
+        }}
+      />
+    );
+  }
+  if (settingsOnly) return settingsPage;
   return (
     <OnboardingProvider
       value={{
         readOnly: !experience.can_manage,
         canViewInvestigations: false,
         canInvestigate: experience.can_manage,
-        canMintTracingKey: false,
+        canMintTracingKey: canManage && !route.demo,
         connect: showModels,
         create: showModels,
         openTrace: (r) => trace.openTrace({ traceId: r.trace_id, traceRef: r.trace_ref }),
@@ -400,7 +520,7 @@ export function CompanyWorkspace({
                     <DecisionModelPause pause={settingsData.analysis_pause} />
                   </div>
                 )}
-                {failed ? (
+                {active === "settings" ? settingsPage : failed ? (
                   <div className="p-5">
                     <WorkspaceReadError
                       title={conf ? "Usage couldn’t load for this date range" : "Lens couldn’t load analysis settings"}
@@ -444,7 +564,6 @@ export function CompanyWorkspace({
                           <TracesApiContext.Provider value={traceApi}>
                             <AgentTracesPage
                               accessToken={token}
-                              canDeleteTraces={!route.demo && experience.can_manage && scope === "all"}
                               companyRange={{
                                 hours: days * 24,
                                 anchorMs: endMs,
@@ -480,7 +599,7 @@ export function CompanyWorkspace({
                             retryWorkModels={() => void workModels.refetch()}
                             analysisPause={settingsData?.analysis_pause}
                             recentSample={scope === "all" ? recentSample : undefined}
-                            canSample={!!settingsData?.sample_limit && scope === "all" && experience.can_manage}
+                            canSample={background && !!settingsData?.sample_limit && scope === "all" && experience.can_manage}
                             workOnly={active === "work"}
                             days={days}
                             startMs={startMs}
@@ -493,7 +612,10 @@ export function CompanyWorkspace({
                             openSetup={showModels}
                             onTeam={chooseScope}
                             onWork={(w) => openMatches("work", w)}
-                            onEdit={experience.can_manage ? () => setCategories(true) : undefined}
+                            onEdit={experience.can_manage ? () => {
+                              settingsRoute.select("categories");
+                              navigate("settings");
+                            } : undefined}
                             onExport={route.demo || host.autorouters ? () => setAutorouter(true) : undefined}
                           />
                         )}
@@ -518,43 +640,6 @@ export function CompanyWorkspace({
                             />
                           </TracesApiContext.Provider>
                         )}
-                        {active === "settings" && (
-                          <>
-                            {settings}
-                            {(experience.can_manage || route.demo) && (
-                            <section className="space-y-3 rounded-lg border p-5">
-                              <h2 className="font-semibold">Analysis models</h2>
-                              <p className="text-sm text-muted-foreground">
-                                {modeled ? "All four model roles are configured." : "Still needed: " + missing.map((role) => role.label).join(", ")}
-                              </p>
-                              <Button variant="outline" size="sm" onClick={showModels}>
-                                Configure models
-                              </Button>
-                              {route.demo && modeled && (
-                                <Button variant="ghost" size="sm" onClick={() => void setDemoStatus("off")}>
-                                  Preview without models
-                                </Button>
-                              )}
-                            </section>
-                            )}
-                            {route.demo && (
-                              <section className="flex items-start justify-between gap-6 rounded-lg border p-5">
-                                <div className="space-y-1">
-                                  <h2 id="background-analysis" className="font-semibold">Background analysis</h2>
-                                  <p className="max-w-2xl text-sm text-muted-foreground">
-                                    {!modeled
-                                      ? "Off until analysis models are configured. The developer view never makes model calls in the background."
-                                      : background
-                                        ? "Lens classifies new traces into Work and finds Potential Skills with your analysis models. Turn this off to stop all background model calls. Traces, Signals rules, and existing results stay available."
-                                        : "Paused. Lens makes no background model calls. Work and Potential Skills show results up to the time you paused."}
-                                  </p>
-                                </div>
-                                <Switch aria-labelledby="background-analysis" disabled={!modeled} checked={modeled && background}
-                                  onCheckedChange={(next) => { setBackground(next); writeDemoState(browserDemoStorage(), "company-background", next); }} />
-                              </section>
-                            )}
-                          </>
-                        )}
                       </div>
                     )}
                     {autorouter && data && (
@@ -570,28 +655,7 @@ export function CompanyWorkspace({
                         close={() => setAutorouter(false)}
                       />
                     )}
-                    {categories && (
-                      <Categories config={conf} save={save} close={() => setCategories(false)} />
-                    )}
-                    {modelDialog && (
-                      <ModelSetup
-                        config={conf}
-                        models={catalog ?? noModels}
-                        catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
-                        sampleLimit={!recentSample?.size ? settingsData?.sample_limit : undefined}
-                        save={async (next, analyzeRecent) => {
-                          await save(next, analyzeRecent);
-                          if (route.demo) await setDemoStatus("on");
-                        }}
-                        demo={route.demo}
-                        canManage={experience.can_manage}
-                        close={() => setModelDialog(false)}
-                        refresh={async () => {
-                          await api.refreshGateway();
-                          await models.refetch({ throwOnError: true });
-                        }}
-                      />
-                    )}
+                    {modelDialog && modelSetup(conf)}
                   </>
                 )}
               </div>

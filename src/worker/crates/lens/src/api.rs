@@ -418,7 +418,7 @@ pub async fn initialize(
     let eval_runtime = EvalRuntime::new(
         EvalStore::new(store.clone()),
         traces_reader.clone(),
-        evals.judge.scoped(store.clone()),
+        evals.judge,
         endpoints,
     );
     let (eval_api, eval_cases) = lens_server::evals::split_router_with_traces(

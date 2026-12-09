@@ -256,11 +256,7 @@ async fn company_mode_can_save_promote_and_resolve_a_standalone_prompt(
         .send()
         .await
         .unwrap();
-    assert_eq!(analysis_write.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        analysis_write.json::<Value>().await.unwrap()["detail"],
-        "Enable developer analysis in workspace Settings."
-    );
+    assert_eq!(analysis_write.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let admin = format!("{}/lens/admin/agents/config", server.url);
     let selection = [("team", "alpha"), ("name", "Order status")];
     let invalid_chat = client

@@ -13,7 +13,7 @@ import { requiresModels, setupHint } from "./company/modelSetup";
 import { visibleNavigationItems } from "./LensTabs";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
-import { LENS_TABS, type LensTab } from "./route";
+import { LENS_TABS, tabsForView, type LensTab } from "./route";
 import { viewDocs } from "./company/ViewSwitch";
 
 interface GatewayFrameNavigationProps {
@@ -53,14 +53,15 @@ export function GatewayFrameNavigation({
     }),
   );
   const visibleTabs =
-    workers || company || showSettings
+    tabsForView(company ? "executive" : "developer").includes("settings") &&
+    (workers || company || showSettings)
       ? [
           ...tabs,
           {
             value: "settings" as const,
             label: LENS_TABS.settings,
             group: "Workspace",
-            status: company || connected ? undefined : "Configure analysis",
+            status: !company && workers && !connected ? "Configure analysis" : undefined,
           },
         ]
       : tabs;

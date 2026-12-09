@@ -21,7 +21,12 @@ pub use litellm_storage_clickhouse::workspace::{Mode, POLICY, Policy, developer,
 pub async fn initialize(store: &ClickHouseState) -> Result<(), crate::Error> {
     let previous = store.read(POLICY).await?;
     if !previous.value.is_null() {
-        return Ok(());
+        let policy: Policy = serde_json::from_value(previous.value.clone())?;
+        if !policy.mode.developer() {
+            return Ok(());
+        }
+        let migrated = switched(&policy, Mode::Company, false);
+        return save_policy(store, previous, migrated).await;
     }
     let settings = store
         .heads(&["ingestion-keys/catalog", "signals/config"])
@@ -29,14 +34,27 @@ pub async fn initialize(store: &ClickHouseState) -> Result<(), crate::Error> {
     let existing = settings.iter().any(|head| head.revision > 0)
         || !store.keys("lens/", "", 1).await?.is_empty();
     let mode = if existing {
-        Mode::Developer
+        Mode::Company
     } else {
         Mode::Unconfigured
     };
-    let value = serde_json::to_value(Policy {
-        mode,
-        company_since_ms: 0,
-    })?;
+    save_policy(
+        store,
+        previous,
+        Policy {
+            mode,
+            company_since_ms: 0,
+        },
+    )
+    .await
+}
+
+async fn save_policy(
+    store: &ClickHouseState,
+    previous: litellm_storage_clickhouse::state::Snapshot,
+    policy: Policy,
+) -> Result<(), crate::Error> {
+    let value = serde_json::to_value(policy)?;
     match store.commit(vec![Change { previous, value }]).await {
         Ok(_) | Err(litellm_storage_clickhouse::Error::StateConflict) => Ok(()),
         Err(error) => Err(error.into()),
@@ -94,6 +112,8 @@ enum Field {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[serde(default = "background_analysis_default")]
+    background_analysis: bool,
     categories: Vec<String>,
     #[serde(default)]
     disabled_categories: Vec<String>,
@@ -107,6 +127,11 @@ struct Config {
     #[serde(default)]
     smart_model: String,
 }
+
+fn background_analysis_default() -> bool {
+    true
+}
+
 impl Config {
     fn ready(&self, models: &crate::gateway::Models) -> bool {
         let chat = models.analysis().models();
@@ -147,6 +172,7 @@ impl Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            background_analysis: background_analysis_default(),
             categories: [
                 "Implementation",
                 "Debugging",

@@ -21,13 +21,15 @@ use wiremock::{
 };
 
 #[rstest]
-#[case::classified(200, TraceSignalStatus::Classified)]
-#[case::provider_failed(503, TraceSignalStatus::Failed)]
+#[case::classified(200, TraceSignalStatus::Classified, false)]
+#[case::provider_failed(503, TraceSignalStatus::Failed, false)]
+#[case::migrated_workspace_worker(200, TraceSignalStatus::Classified, true)]
 #[tokio::test]
 async fn ingested_trace_is_classified_and_durable_without_a_gateway(
     #[future(awt)] database: Database,
     #[case] status: u16,
     #[case] expected: TraceSignalStatus,
+    #[case] migrated_worker: bool,
 ) {
     let server = database.serve(false).await;
     let ingested_at = Utc::now();
@@ -56,16 +58,17 @@ async fn ingested_trace_is_classified_and_durable_without_a_gateway(
         .expect(1)
         .mount(&provider)
         .await;
+    let deployment = || Deployment {
+        name: "signals".into(),
+        model: "typesafe/jev-latest".into(),
+        provider: Provider::Typesafe,
+        max_input_tokens: None,
+        api_base: Some(provider.uri().parse().unwrap()),
+        api_key: Some(Secret::new("synthetic-key")),
+    };
     let models = EvaluationModels::new(
         lens_analysis::bundled_catalog().unwrap(),
-        vec![Deployment {
-            name: "signals".into(),
-            model: "typesafe/jev-latest".into(),
-            provider: Provider::Typesafe,
-            max_input_tokens: None,
-            api_base: Some(provider.uri().parse().unwrap()),
-            api_key: Some(Secret::new("synthetic-key")),
-        }],
+        vec![deployment()],
         TransportLimits {
             timeout: Duration::from_secs(5),
             max_response_bytes: 65536,
@@ -88,18 +91,6 @@ async fn ingested_trace_is_classified_and_durable_without_a_gateway(
     .unwrap();
     assert_eq!(settling.claimed, 0);
     assert!(provider.received_requests().await.unwrap().is_empty());
-    let tick = run_signal_tick(
-        &server.sources,
-        Some(&repository),
-        Some(&models),
-        &|| now,
-        true,
-        "",
-        LIVE_SWEEP,
-    )
-    .await
-    .unwrap();
-    assert_eq!(tick.claimed, 1);
     let scope = Scope {
         all_teams: true,
         ..Default::default()
@@ -133,6 +124,56 @@ async fn ingested_trace_is_classified_and_durable_without_a_gateway(
         trace_id: execution.trace_id.clone(),
         trace_ref: execution.trace_ref.clone(),
     };
+    if migrated_worker {
+        use litellm_lens::{
+            company,
+            gateway::Models,
+            signals::{CachedSignals, SignalsWorker},
+        };
+        company::initialize(&server.store).await.unwrap();
+        assert_eq!(
+            company::policy(&server.store).await.unwrap().mode,
+            company::Mode::Company
+        );
+        let worker = tokio::spawn(
+            SignalsWorker {
+                repository: CachedSignals::new(repository.clone(), Default::default()),
+                sources: server.sources.clone(),
+                models: Models::new(vec![], vec![deployment()], None, None).unwrap(),
+            }
+            .serve(),
+        );
+        let classified = tokio::time::timeout(Duration::from_secs(35), async {
+            loop {
+                if repository
+                    .traces(std::slice::from_ref(&identity))
+                    .await
+                    .unwrap()
+                    .first()
+                    .is_some_and(|row| row.classified_at.is_some())
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await;
+        worker.abort();
+        classified.expect("the signal worker should persist a verdict after migration");
+    } else {
+        let tick = run_signal_tick(
+            &server.sources,
+            Some(&repository),
+            Some(&models),
+            &|| now,
+            true,
+            "",
+            LIVE_SWEEP,
+        )
+        .await
+        .unwrap();
+        assert_eq!(tick.claimed, 1);
+    }
     let reopened = Signals(server.store.clone());
     let rows = reopened
         .traces(std::slice::from_ref(&identity))
@@ -140,7 +181,9 @@ async fn ingested_trace_is_classified_and_durable_without_a_gateway(
         .unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].claimed_until.is_none());
-    assert_eq!(rows[0].classified_at, Some(now));
+    if !migrated_worker {
+        assert_eq!(rows[0].classified_at, Some(now));
+    }
     let projected = trace_signals(&identity, rows.first(), &config).unwrap();
     assert_eq!(projected.status, expected);
     assert_eq!(projected.model, "signals");

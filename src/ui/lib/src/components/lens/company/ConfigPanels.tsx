@@ -230,7 +230,7 @@ export function Signals({
   save: Save;
   manage: boolean;
   demo: boolean;
-  openTraces: (key: string) => void;
+  openTraces?: (key: string) => void;
 }) {
   const [tuning, setTuning] = useState<SignalRow | null>(null);
   const [editing, setEditing] = useState<CompanySignal | null>(null);
@@ -333,7 +333,7 @@ export function Signals({
                 Tune
               </Button>
             )}
-            <span className="text-xs text-muted-foreground">
+            {(openTraces || (s.kind === "decision" && !config.model)) && <span className="text-xs text-muted-foreground">
               {s.kind === "decision" && !config.model
                 ? "Model required"
                 : demo && s.kind === "decision"
@@ -345,10 +345,10 @@ export function Signals({
                         ? "No analyzed traces"
                         : `${(counts[s.id] ?? 0).toLocaleString()} of ${analyzed.toLocaleString()} analyzed traces`
                       : `${(counts[s.id] ?? 0).toLocaleString()} ${counts[s.id] === 1 ? "match" : "matches"}`}
-            </span>
-            <Button variant="ghost" size="sm" disabled={!counts?.[s.id]} onClick={() => openTraces(s.id)}>
+            </span>}
+            {openTraces && <Button variant="ghost" size="sm" disabled={!counts?.[s.id]} onClick={() => openTraces(s.id)}>
               View traces <ChevronRight />
-            </Button>
+            </Button>}
           </div>
         ))}
       </div>
