@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExperienceBoundary } from "./company/Experience";
 import { CompanyWorkspace } from "./company/Workspace";
-import type { Experience } from "./company/types";
+import type { WorkspaceExperience } from "./company/types";
 import { Tabs } from "@base-ui/react/tabs";
 import { Github, Loader2 } from "lucide-react";
 import { useLensHost } from "../../host/LensHost";
@@ -106,7 +106,7 @@ function LensContent(props: Omit<WorkspaceProps, "accessToken">) {
   return (
     <ExperienceBoundary
       admin={isProxyAdminRole(props.userRole) && !props.readOnly}
-      readOnly={props.readOnly}
+      canReadAdminSignals={isProxyAdminTierRole(props.userRole)}
       renderToggle={(onChange) => (
         <DemoToggle demo={route.demo} onChange={onChange} />
       )}
@@ -126,7 +126,7 @@ function DeveloperContent({
   experience,
   onDemo,
 }: Omit<WorkspaceProps, "accessToken"> & {
-  experience: Experience | null;
+  experience: WorkspaceExperience | null;
   onDemo: (next: boolean) => void;
 }) {
   const host = useLensHost();
@@ -340,7 +340,7 @@ function DeveloperContent({
                       <TabsContent value="signals" className={PANEL}>
                         {experience ? (
                           <CompanyWorkspace
-                            experience={{ ...experience, can_manage: canManage, can_scope: canViewInvestigations && experience.can_scope }}
+                            experience={experience}
                             panel={{ tab: "signals" }}
                             toggle={null}
                             onExitDemo={() => onDemo(false)}
@@ -376,7 +376,7 @@ function DeveloperContent({
                 {canConfigure && activeTab === "settings" && (
                   <TabsContent value="settings" className={PANEL}>
                     {experience ? (
-                      <CompanyWorkspace experience={{ ...experience, can_manage: canManage }}
+                      <CompanyWorkspace experience={experience}
                         toggle={null} onExitDemo={() => onDemo(false)}
                         panel={{
                           tab: "settings",

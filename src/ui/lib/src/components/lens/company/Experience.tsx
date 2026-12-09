@@ -8,7 +8,7 @@ import { useLensAccessToken } from "../data/LensServices";
 import { tabsForView, useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
 import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
-import type { Experience, StorageCapacity } from "./types";
+import type { Experience, StorageCapacity, WorkspaceExperience } from "./types";
 import { LensViewContext } from "./ViewSwitch";
 
 type View = "company" | "developer";
@@ -17,12 +17,12 @@ const demoModes = parseAsStringLiteral(["company", "developer", "both", "unconfi
 export function ExperienceBoundary({
   developer,
   renderToggle,
-  readOnly,
+  canReadAdminSignals,
   admin,
 }: {
-  developer: (experience: Experience | null, onDemo: (next: boolean) => void) => ReactNode;
+  developer: (experience: WorkspaceExperience | null, onDemo: (next: boolean) => void) => ReactNode;
   renderToggle: (onChange: (next: boolean) => void) => ReactNode;
-  readOnly: boolean;
+  canReadAdminSignals: boolean;
   admin: boolean;
 }) {
   const token = useLensAccessToken();
@@ -59,7 +59,8 @@ export function ExperienceBoundary({
   const result = route.demo ? preview : live.data;
   const data = result && {
     ...result,
-    can_manage: result.can_manage && !readOnly,
+    can_manage: result.can_manage && admin,
+    canReadGlobalSignals: result.can_scope && canReadAdminSignals,
   };
   const prefKey = (route.demo ? "lens-demo-view:" : "lens-view:") + (data?.user_id ?? "");
   const stored = () => {

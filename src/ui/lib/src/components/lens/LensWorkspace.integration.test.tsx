@@ -1469,33 +1469,39 @@ it("opens a usage signal’s matching traces with the same team and dates from D
   expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/lens/admin/signals/overview");
 });
 
-it("loads only personal signal activity for an Internal user following an all-users link", async () => {
+it.each([
+  { canScope: false, selection: "all", allowed: "self" },
+  { canScope: true, selection: "all", allowed: "all" },
+  { canScope: true, selection: "team:Platform", allowed: "team:Platform" },
+])("keeps permitted usage scope $allowed in both Signals views for a non-admin", async ({ canScope, selection, allowed }) => {
   const user = userEvent.setup();
-  network.mockImplementation(async (input) => {
-    const path = requestPath(input);
+  network.mockImplementation(async (input, init) => {
+    const { path, query } = await readRequest(input, init);
     if (path === "/lens/workspace/experience") return Response.json({
-      mode: "company", can_manage: false, can_scope: false, user_id: "example",
+      mode: "company", can_manage: false, can_scope: canScope, user_id: "example",
     });
     if (path === "/lens/company/config") return Response.json({ revision: 1, config: {
       ...defaultConfig, signals: [{ id: "errors", name: "Tool errors", kind: "metadata", field: "tool_errors", minimum: 2 }],
     } });
-    if (path === "/lens/company/dashboard") return Response.json({ totals: emptyMetrics(), groups: {}, signals: { errors: 1 } });
+    if (path === "/lens/company/dashboard") return Response.json({
+      totals: emptyMetrics(), groups: {}, signals: { errors: query.get("scope") === allowed ? 2 : 1 },
+    });
     return defaultResponse(path, true);
   });
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Internal User" readOnly={false} />, {
-    searchParams: "?tab=signals&company_scope=all",
+    searchParams: `?tab=signals&company_scope=${encodeURIComponent(selection)}`,
   });
-  expect(await screen.findByText("1 match")).toBeVisible();
-  expect(screen.getByRole("button", { name: "View Tool errors" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Add signal" })).not.toBeInTheDocument();
+  const expectScopedActivity = async () => {
+    expect(await screen.findByText("2 matches")).toBeVisible();
+    expect(screen.getByRole("button", { name: "View Tool errors" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Configure signals" })).not.toBeInTheDocument();
+    const requests = network.mock.calls.map(([input]) => requestPath(input));
+    expect(requests.filter((path) => path.startsWith("/lens/admin/signals") || path.startsWith("/lens/admin/alerts/rules"))).toEqual([]);
+  };
+  await expectScopedActivity();
   await user.click(screen.getByRole("radio", { name: "Developer" }));
   expect(await screen.findByRole("tab", { name: "Signals", selected: true })).toBeVisible();
-  expect(await screen.findByText("1 match")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Configure signals" })).not.toBeInTheDocument();
-  const requests = await Promise.all(network.mock.calls.map(([input, init]) => readRequest(input, init)));
-  expect(requests.find(({ path }) => path === "/lens/company/dashboard")?.query.get("scope")).toBe("self");
-  expect(requests.map(({ path }) => path)).not.toContain("/lens/admin/signals/overview");
-  expect(requests.map(({ path }) => path)).not.toContain("/lens/admin/alerts/rules/overview");
+  await expectScopedActivity();
 });
 
 it.each(["?tab=settings&settings_section=signals", "?tab=signals&alert_settings=signals"])(

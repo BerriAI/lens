@@ -40,7 +40,7 @@ import {
   hasModelBreakdown,
   type Config,
   type Configuration,
-  type Experience,
+  type WorkspaceExperience,
   type Models,
   completedDashboard,
   preparationStatus,
@@ -76,7 +76,7 @@ export function CompanyWorkspace({
   toggle,
   onExitDemo,
 }: {
-  experience: Experience;
+  experience: WorkspaceExperience;
   panel?: { tab: "signals" } | {
     tab: "settings";
     options: Pick<ComponentProps<typeof LensSettings>, "tracingEnabled" | "onConnectProject" | "onSetup">;
@@ -478,9 +478,9 @@ export function CompanyWorkspace({
   const signalsPage = active === "signals" && (
     <>
       <SignalsPage
-        showActivity={experience.can_scope && scope === "all" && !usageDenied}
+        showActivity={experience.canReadGlobalSignals && scope === "all" && !usageDenied}
         canConfigure={canManage}
-        showAllUsers={experience.can_scope && scope !== "all" && !usageDenied ? () => chooseScope("all") : undefined}
+        showAllUsers={experience.canReadGlobalSignals && scope !== "all" && !usageDenied ? () => chooseScope("all") : undefined}
         savedSignals={savedConfig?.signals.length ? savedSignals() : !savedConfig ? configStatus : undefined}
         modelSignals={modelSignals}
         ruleSettings={signalRules}
