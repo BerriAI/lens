@@ -11,7 +11,7 @@ pub(super) enum Error {
     #[error("{0}")]
     Invalid(String),
     #[error("A newer version was saved. Reload the draft or compare versions before saving.")]
-    Conflict,
+    StaleVersion,
     #[error("The environment changed. Refresh and review the deployment diff again.")]
     DeploymentConflict,
     #[error("You do not have access to this agent configuration")]
@@ -40,7 +40,14 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match &self {
             Self::Invalid(_) => StatusCode::BAD_REQUEST,
-            Self::Conflict | Self::DeploymentConflict => StatusCode::CONFLICT,
+            Self::StaleVersion => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({"code": "stale_version", "detail": self.to_string()})),
+                )
+                    .into_response();
+            }
+            Self::DeploymentConflict => StatusCode::CONFLICT,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound | Self::RuntimeNotFound(_) => StatusCode::NOT_FOUND,
             Self::NoPrompt => StatusCode::NOT_FOUND,

@@ -70,12 +70,15 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
     try {
       await action();
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        setError(deployment ? "The environment changed. Review the deployment diff again." : "The configuration changed. Reload the draft or compare versions before trying again.");
-        setDeployment(undefined);
+      const conflict = error instanceof ApiError && error.status === 409;
+      const body = conflict ? error.body : undefined;
+      const stale = typeof body === "object" && body !== null && "code" in body && body.code === "stale_version";
+      setError(stale
+        ? "The configuration changed. Reload the draft or compare versions before trying again."
+        : error instanceof Error ? error.message : String(error));
+      if (stale || (conflict && deployment)) {
+        if (deployment) setDeployment(undefined);
         await history.refetch();
-      } else {
-        setError(error instanceof Error ? error.message : String(error));
       }
     } finally {
       setBusy(false);

@@ -89,11 +89,57 @@ async fn save_rejects_unsupported_sampling_before_creating_revision(
 
 #[rstest]
 #[tokio::test]
-async fn standalone_prompt_is_listed_and_resolves_by_name(#[future(awt)] database: Database) {
+async fn company_mode_can_save_promote_and_resolve_a_standalone_prompt(
+    #[future(awt)] database: Database,
+) {
     let server = database.serve(false).await;
     let client = Client::new();
+    let experience = format!("{}/lens/workspace/experience", server.url);
+    let settings = client
+        .get(&experience)
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        client
+            .put(&experience)
+            .bearer_auth(ADMIN)
+            .json(&json!({"mode":"company","revision":settings["revision"]}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let analysis_write = client
+        .post(format!("{}/lens/admin/optimizations", server.url))
+        .bearer_auth(ADMIN)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(analysis_write.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        analysis_write.json::<Value>().await.unwrap()["detail"],
+        "Enable developer analysis in workspace Settings."
+    );
     let admin = format!("{}/lens/admin/agents/config", server.url);
     let selection = [("team", "alpha"), ("name", "Order status")];
+    let invalid_chat = client
+        .post(format!("{admin}/chat"))
+        .query(&selection)
+        .bearer_auth(ADMIN)
+        .json(&json!({"model":"model-one","messages":[],"config":draft("model-one","Hello {{name}}")["config"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid_chat.status(), StatusCode::BAD_REQUEST);
     let saved = client
         .post(&admin)
         .query(&selection)
@@ -209,6 +255,10 @@ async fn versioning_is_immutable_and_runtime_is_team_scoped(#[future(awt)] datab
         .await
         .unwrap();
     assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        stale.json::<Value>().await.unwrap()["code"],
+        "stale_version"
+    );
     let deployment = |version, reason| {
         client
             .put(&labels)

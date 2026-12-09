@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { renderWithProviders, testQueryClient } from "../../../../tests/test-utils";
 import { PromptManagement } from "./PromptManagement";
+import { ConfigWorkbench } from "./ConfigWorkbench";
+import { ApiError } from "../../../lib/http/client";
 import { apiClient } from "../../../lib/http/requests";
 
 vi.mock("../../../lib/http/requests", () => ({ apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn() }, modelProviders: vi.fn(async () => ({})) }));
@@ -120,6 +122,33 @@ it("creates a standalone prompt in the empty registry without a traced agent", a
   expect(apiClient.post).toHaveBeenCalledWith("/lens/admin/agents/config", expect.objectContaining({
     query: { agent: undefined, name: "orders", team: "" },
   }));
+});
+
+it.each([
+  {
+    body: { code: "stale_version", detail: "A newer version was saved." },
+    expected: "The configuration changed. Reload the draft or compare versions before trying again.",
+  },
+  {
+    body: { detail: "Enable developer analysis in workspace Settings." },
+    expected: "Enable developer analysis in workspace Settings.",
+  },
+])("shows $expected for a save conflict", async ({ body, expected }) => {
+  const user = userEvent.setup();
+  vi.mocked(apiClient.get).mockImplementation(async (path) => path.endsWith("/models")
+    ? { data: [{ model_group: "gateway-model" }] }
+    : { versions: [], labels: {} });
+  vi.mocked(apiClient.post).mockRejectedValueOnce(new ApiError(body.detail, 409, body));
+  renderWithProviders(<ConfigWorkbench name="orders" accessToken="" readOnly={false} onBack={() => {}} />);
+  const model = await screen.findByRole("combobox", { name: "Model" });
+  await within(model).findByRole("option", { name: "gateway-model" });
+  await user.selectOptions(model, "gateway-model");
+  const template = screen.getByRole("textbox", { name: "Template" });
+  fireEvent.change(template, { target: { value: "Keep this draft" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Version message (required)" }), { target: { value: "Update greeting" } });
+  await user.click(screen.getByRole("button", { name: "Save as v1" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+  expect(template).toHaveValue("Keep this draft");
 });
 
 it("blocks saving a non-default temperature after switching models and lets users clear it", async () => {

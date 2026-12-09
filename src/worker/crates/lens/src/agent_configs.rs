@@ -404,7 +404,7 @@ async fn save<R: SessionRepository>(
     let (previous, mut history) = load_history(&app.store, &prefix).await?;
     let newest = history.versions.last().map_or(0, |info| info.version);
     if request.base_version != newest {
-        return Err(Error::Conflict);
+        return Err(Error::StaleVersion);
     }
     let version = newest + 1;
     if version > 1000 {

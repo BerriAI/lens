@@ -847,8 +847,9 @@ pub(crate) async fn analysis_policy(
     let analysis_write = !request.method().is_safe()
         && !matches!(
             data_path,
-            "/admin/signals/tune/question" | "/admin/signals/tune/score"
+            "/admin/signals/tune/question" | "/admin/signals/tune/score" | "/admin/agents/config"
         )
+        && !data_path.starts_with("/admin/agents/config/")
         && ((path.starts_with("/lens/admin/")
             && ![
                 "gateway",
