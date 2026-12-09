@@ -74,5 +74,6 @@ export interface TraceToolCall {
 export type TraceMessage = Omit<UIMessage, "role" | "tool_calls"> & {
   role: string;
   tool_call_id?: string;
+  intermediate?: boolean;
   tool_calls?: TraceToolCall[];
 };

@@ -59,13 +59,24 @@ describe("trace conversation", () => {
         ]),
       );
       if (native !== "absent") {
-        spans.push({ ...root, type: "tool", span_id: "native", name: "read", start_offset_ms: 50, duration_ms: 2 });
+        spans.push({
+          ...root,
+          type: "tool",
+          span_id: "native",
+          parent_span_id: native === "identified" ? null : spans[0].parent_span_id,
+          name: "read",
+          start_offset_ms: 50,
+          duration_ms: 2,
+        });
         details.set("native", {
           ...detail("native", { path: "b" }, "native b"),
           attributes: native === "identified" ? { "gen_ai.tool.call.id": "b" } : {},
         });
       }
-      const partial = buildThread(groupConversation(buildConversation([spans[0]], details, true), [spans[0]], details));
+      const partialSpans = [spans[0], ...spans.filter((span) => span.type === "tool")];
+      const partial = buildThread(
+        groupConversation(buildConversation(partialSpans, details, true), partialSpans, details),
+      );
       expect(partial[0].toolCalls).toBe(2);
       expect(partial[0].reply).toBeNull();
       const turns = buildThread(groupConversation(buildConversation(spans, details, true), spans, details));
@@ -91,6 +102,50 @@ describe("trace conversation", () => {
       ]);
     },
   );
+
+  it("keeps a gateway answer when a tool step is recorded after it", () => {
+    const model: Span = { ...root, span_id: "model", parent_span_id: "root", type: "llm", start_offset_ms: 5 };
+    const tool: Span = { ...model, span_id: "tool", type: "tool", name: "read", start_offset_ms: 10 };
+    const spans = [root, model, tool];
+    const gateway = { "lens.capture.source": "gateway" };
+    const details = new Map([
+      ["root", detail("root", [], [])],
+      ["model", { ...detail("model", [user], [answer]), attributes: gateway }],
+      ["tool", { ...detail("tool", { file: "a" }, "late result"), attributes: gateway }],
+    ]);
+    const turns = buildThread(groupConversation(buildConversation(spans, details, true), spans, details));
+    expect(turns.map((turn) => [turn.reply?.content, turn.toolCalls])).toEqual([[answer.content, 1]]);
+  });
+
+  it("preserves both results when another agent runs the same tool without a call ID", () => {
+    const agent: Span = { ...root, span_id: "child", parent_span_id: "root", start_offset_ms: 2 };
+    const first: Span = { ...root, type: "llm", span_id: "first", parent_span_id: "root", start_offset_ms: 5 };
+    const native: Span = {
+      ...first,
+      type: "tool",
+      span_id: "native",
+      parent_span_id: "child",
+      name: "read",
+      start_offset_ms: 15,
+    };
+    const second: Span = { ...first, span_id: "second", start_offset_ms: 25 };
+    const spans = [root, agent, first, native, second];
+    const args = { file: "a" };
+    const issued = { role: "assistant", content: "", tool_calls: [{ id: "a", name: "read", args }] };
+    const returned = { role: "tool", tool_call_id: "a", content: "parent result" };
+    const gateway = { "lens.capture.source": "gateway" };
+    const details = new Map([
+      ["root", detail("root", [], [])],
+      ["child", detail("child", [], [])],
+      ["first", { ...detail("first", [user], [issued]), attributes: gateway }],
+      ["native", detail("native", args, "child result")],
+      ["second", { ...detail("second", [user, issued, returned], [answer]), attributes: gateway }],
+    ]);
+    const items = buildConversation(spans, details, true);
+    const calls = items.flatMap((item) => item.messages.flatMap((message) => message.tool_calls ?? []));
+    expect(calls.map((tool) => tool.client?.result)).toEqual(["parent result"]);
+    expect(items.find((item) => item.span.span_id === "native")?.toolResult).toBe("child result");
+  });
 
   it("keeps missing nested details pending through framework and native agent ancestors", () => {
     const agent = {

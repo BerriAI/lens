@@ -34,7 +34,10 @@ const isCompaction = (message: TraceMessage): boolean =>
 const isContext = (message: TraceMessage): boolean => message.role === "system" && !isCompaction(message);
 const isHeading = (message: TraceMessage): boolean => isPrompt(message) || isContext(message) || isCompaction(message);
 const isReply = (message: TraceMessage): boolean =>
-  message.role === "assistant" && Boolean(message.content.trim()) && !message.tool_calls?.length;
+  message.role === "assistant" &&
+  !message.intermediate &&
+  Boolean(message.content.trim()) &&
+  !message.tool_calls?.length;
 
 function itemSpanMs(item: ConversationItem): { start: number; end: number } {
   const start = item.time ?? item.span.start_offset_ms;
@@ -87,11 +90,6 @@ interface TurnHead {
 
 function lastReply(pieces: readonly Piece[]): { item: ConversationItem; message: TraceMessage } | null {
   const direct = pieces.flatMap((p) => (p.work.kind === "step" ? [p.work.item] : []));
-  const last = direct.at(-1);
-  if (last?.gatewayModel) {
-    const message = last.messages.at(-1);
-    return message && isReply(message) ? { item: last, message } : null;
-  }
   const nested = pieces.flatMap((p) => (p.work.kind === "subagent" ? flatItems(p.work.groups) : []));
   const latest = (items: readonly ConversationItem[]) =>
     items

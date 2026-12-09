@@ -84,16 +84,26 @@ export function conversationMessages(value: string, content: UIContent | undefin
 }
 
 function recordedMessages(detail: SpanDetail, side: "input" | "output"): TraceMessage[] {
-  if (detail.attributes["lens.capture.source"] === "gateway") {
-    const messages = parseMessages(detail[side]);
-    if (messages)
-      return messages.map((message) => (message.role === "developer" ? { ...message, role: "system" } : message));
-  }
-  return conversationMessages(
-    detail[side],
-    detail[side === "input" ? "input_ui" : "output_ui"],
-    side === "input" ? "user" : "assistant",
-  );
+  const gateway = detail.attributes["lens.capture.source"] === "gateway";
+  const messages =
+    (gateway && parseMessages(detail[side])) ||
+    conversationMessages(
+      detail[side],
+      detail[side === "input" ? "input_ui" : "output_ui"],
+      side === "input" ? "user" : "assistant",
+    );
+  if (!gateway) return messages;
+  const lastAssistant =
+    side === "output" &&
+    messages.findLast(
+      (message) => message.role === "assistant" && (message.content.trim() || message.tool_calls?.length),
+    );
+  return messages.map((message) => {
+    if (message.role === "developer") return { ...message, role: "system" };
+    if (message.role === "assistant" && (message !== lastAssistant || message.tool_calls?.length))
+      return { ...message, intermediate: true };
+    return message;
+  });
 }
 
 function inputMessages(detail: SpanDetail): TraceMessage[] {
@@ -426,7 +436,14 @@ export function buildConversation(
     const span = byId.get(id);
     return span ? agentIdentity(span, details) : id;
   };
-  return pairGatewayTools(items, details, equalArguments)
+  const toolBranch = (span: Span) => {
+    const id = branch(span);
+    const owner = byId.get(id);
+    if (owner?.parent_span_id === null && (owner.type === "llm" || (owner.type === "tool" && !isNativeAgent(owner))))
+      return undefined;
+    return id;
+  };
+  return pairGatewayTools(items, details, equalArguments, toolBranch)
     .map((item) => ({
       ...item,
       agentId: actor(branch(item.span)),

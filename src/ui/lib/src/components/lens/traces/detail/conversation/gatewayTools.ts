@@ -1,15 +1,16 @@
-import type { SpanDetail, TraceToolCall } from "../../types";
+import type { Span, SpanDetail, TraceToolCall } from "../../types";
 import type { ConversationItem } from "./conversation";
 
 export function pairGatewayTools(
   items: ConversationItem[],
   details: ReadonlyMap<string, SpanDetail>,
   equalArgs: (a: unknown, b: unknown) => boolean,
+  branch: (span: Span) => string | undefined,
 ): ConversationItem[] {
   const gateway = (item: ConversationItem) =>
-    details.get(item.span.span_id)?.attributes["lens.capture.source"] === "gateway";
+    item.span.type === "llm" && details.get(item.span.span_id)?.attributes["lens.capture.source"] === "gateway";
   if (!items.some(gateway)) return items;
-  const calls = new Map<string, { call: TraceToolCall; time: number }>();
+  const calls = new Map<string, { call: TraceToolCall; time: number; branch: string | undefined }>();
   const results = new Map<string, { content: string; time: number }>();
   for (const item of items.filter(gateway)) {
     for (const message of item.messages) {
@@ -18,7 +19,7 @@ export function pairGatewayTools(
       }
       for (const call of message.tool_calls ?? []) {
         if (call.id && !calls.has(call.id)) {
-          calls.set(call.id, { call, time: item.span.start_offset_ms });
+          calls.set(call.id, { call, time: item.span.start_offset_ms, branch: branch(item.span) });
         }
       }
     }
@@ -33,8 +34,10 @@ export function pairGatewayTools(
       continue;
     }
     const time = item.span.start_offset_ms;
+    const nativeBranch = branch(item.span);
     const matches = [...calls].filter(
       ([id, issued]) =>
+        issued.branch === nativeBranch &&
         issued.call.name === item.toolCall?.name &&
         issued.time <= time &&
         time <= (results.get(id)?.time ?? Infinity) &&
