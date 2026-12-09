@@ -30,7 +30,7 @@ pub(super) enum Error {
     Traces(#[from] lens_server::tracing::TraceReadError),
     #[error("Agent findings could not be loaded")]
     Findings(#[from] lens_investigations::RepositoryError),
-    #[error("The selected gateway model could not propose a valid configuration")]
+    #[error("Prompt assistant gateway error: {0}")]
     Gateway(#[source] crate::error::OptimizationError),
     #[error("No system prompt was detected in recent model calls for this agent and team")]
     NoPrompt,

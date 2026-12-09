@@ -57,8 +57,12 @@ pub enum OptimizationError {
     Json(#[from] serde_json::Error),
     #[error("Authentication failed")]
     Authentication(#[from] lens_auth::Error),
-    #[error("Configure a reachable gateway before running optimizations")]
+    #[error("Configure a reachable gateway")]
     Gateway,
+    #[error("{0}")]
+    GatewayRequest(&'static str),
+    #[error("The gateway returned HTTP {}", .0.as_u16())]
+    GatewayStatus(reqwest::StatusCode),
     #[error("Trace or dataset evidence is unavailable")]
     Evidence,
 }

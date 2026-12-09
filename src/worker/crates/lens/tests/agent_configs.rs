@@ -87,14 +87,8 @@ async fn save_rejects_unsupported_sampling_before_creating_revision(
     assert_eq!(saved.json::<Revision>().await.unwrap().info.version, 1);
 }
 
-#[rstest]
-#[tokio::test]
-async fn company_mode_can_save_promote_and_resolve_a_standalone_prompt(
-    #[future(awt)] database: Database,
-) {
-    let server = database.serve(false).await;
-    let client = Client::new();
-    let experience = format!("{}/lens/workspace/experience", server.url);
+async fn select_company_mode(client: &Client, url: &str) {
+    let experience = format!("{url}/lens/workspace/experience");
     let settings = client
         .get(&experience)
         .bearer_auth(ADMIN)
@@ -117,6 +111,16 @@ async fn company_mode_can_save_promote_and_resolve_a_standalone_prompt(
             .status(),
         StatusCode::NO_CONTENT
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn company_mode_can_save_promote_and_resolve_a_standalone_prompt(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let client = Client::new();
+    select_company_mode(&client, &server.url).await;
     let analysis_write = client
         .post(format!("{}/lens/admin/optimizations", server.url))
         .bearer_auth(ADMIN)
@@ -189,6 +193,69 @@ async fn company_mode_can_save_promote_and_resolve_a_standalone_prompt(
         .unwrap();
     assert_eq!(resolved.name.as_deref(), Some("Order status"));
     assert_eq!(resolved.config.model, "model-one");
+}
+
+#[rstest]
+#[case::success(200, "message", "Keep the greeting.")]
+#[case::gateway_rejection(
+    429,
+    "detail",
+    "Prompt assistant gateway error: The gateway returned HTTP 429"
+)]
+#[tokio::test]
+async fn company_mode_prompt_chat_reaches_the_gateway(
+    #[future(awt)] database: Database,
+    #[case] gateway_status: u16,
+    #[case] field: &str,
+    #[case] expected: &str,
+) {
+    let gateway = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/model_group/info"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data":[{"model_group":"model-one","mode":"chat"}]})),
+        )
+        .mount(&gateway)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(gateway_status).set_body_json(if gateway_status == 200 {
+            json!({"model":"model-one","choices":[{"message":{"content":"Keep the greeting."}}]})
+        } else {
+            json!({"error":{"message":"Untrusted upstream error details"}})
+        }))
+        .expect(1)
+        .mount(&gateway)
+        .await;
+    let gateway_config =
+        litellm_lens::gateway::GatewayConfig::new(&gateway.uri(), "<API_KEY>".into()).unwrap();
+    let models =
+        litellm_lens::gateway::Models::new(vec![], vec![], None, Some(gateway_config)).unwrap();
+    let server = database.serve_registry(true, models).await;
+    let client = Client::new();
+    select_company_mode(&client, &server.url).await;
+    let response = client
+        .post(format!("{}/lens/admin/agents/config/chat", server.url))
+        .query(&[("name", "Greeting")])
+        .bearer_auth(ADMIN)
+        .json(&json!({
+            "model": "model-one",
+            "messages": [{"role":"user","content":"Review the greeting"}],
+            "config": draft("model-one", "Hello {{name}}")["config"],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        if gateway_status == 200 {
+            StatusCode::OK
+        } else {
+            StatusCode::BAD_GATEWAY
+        }
+    );
+    assert_eq!(response.json::<Value>().await.unwrap()[field], expected);
 }
 
 #[rstest]

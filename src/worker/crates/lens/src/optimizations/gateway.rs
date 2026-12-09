@@ -86,18 +86,13 @@ impl Gateway {
         path: &str,
         body: Option<&Value>,
     ) -> Result<(T, Option<f64>), Error> {
-        if body.is_some()
-            && let Some(state) = &self.state
-            && !crate::company::developer(state).await
-        {
-            return Err(Error::Invalid("Developer analysis is paused"));
-        }
         let url = format!(
             "{}/{}",
             self.config.base.as_str().trim_end_matches('/'),
             path
         );
-        let endpoint = url::Url::parse(&url).map_err(|_| Error::Gateway)?;
+        let endpoint = url::Url::parse(&url)
+            .map_err(|_| Error::GatewayRequest("The gateway URL is invalid"))?;
         let request = match body {
             Some(body) => self.client.post(endpoint.clone()).json(body),
             None => self.client.get(endpoint.clone()),
@@ -108,12 +103,20 @@ impl Gateway {
             .as_ref()
             .is_some_and(|gateway| !gateway.covers(&endpoint))
         {
-            return Err(Error::Gateway);
+            return Err(Error::GatewayRequest(
+                "The endpoint is outside the configured gateway",
+            ));
         }
         let request = request.header(reqwest::header::USER_AGENT, lens_inference::LENS_AGENT);
-        let mut response = request.send().await.map_err(|_| Error::Gateway)?;
+        let mut response = request.send().await.map_err(|error| {
+            Error::GatewayRequest(if error.is_timeout() {
+                "The gateway request timed out"
+            } else {
+                "Could not send the request to the gateway"
+            })
+        })?;
         if !response.status().is_success() {
-            return Err(Error::Gateway);
+            return Err(Error::GatewayStatus(response.status()));
         }
         let cost = response
             .headers()
@@ -122,14 +125,21 @@ impl Gateway {
             .and_then(|value| value.parse::<f64>().ok())
             .filter(|cost| cost.is_finite() && *cost >= 0.0);
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| Error::Gateway)? {
+        while let Some(chunk) = response.chunk().await.map_err(|error| {
+            Error::GatewayRequest(if error.is_timeout() {
+                "The gateway response timed out"
+            } else {
+                "Could not read the gateway response"
+            })
+        })? {
             if bytes.len().saturating_add(chunk.len()) > 8_000_000 {
-                return Err(Error::Gateway);
+                return Err(Error::GatewayRequest("The gateway response is too large"));
             }
             bytes.extend_from_slice(&chunk);
         }
         Ok((
-            serde_json::from_slice(&bytes).map_err(|_| Error::Gateway)?,
+            serde_json::from_slice(&bytes)
+                .map_err(|_| Error::GatewayRequest("The gateway returned an invalid response"))?,
             cost,
         ))
     }
@@ -172,6 +182,11 @@ impl Gateway {
         case: &str,
     ) -> Result<Reply, Error> {
         request.validate().map_err(Error::Invalid)?;
+        if let Some(state) = &self.state
+            && !crate::company::developer(state).await
+        {
+            return Err(Error::Invalid("Developer analysis is paused"));
+        }
         let mut body = request.parameters.clone();
         body.insert("messages".into(), json!(request.messages));
         body.insert("model".into(), json!(model));
