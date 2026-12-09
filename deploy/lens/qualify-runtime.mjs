@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
-import { privateValue, selectDeveloperWorkspace, tracePayload, withFixture } from "./qualification-fixture.mjs";
+import { privateValue, selectCompanyWorkspace, tracePayload, withFixture } from "./qualification-fixture.mjs";
 
 await withFixture("runtime", process.argv[2], async (fixture) => {
   const { request, docker, storage, server } = fixture;
   await fixture.startServer();
   const datasetRequest = { name: "Before workspace selection" };
   assert.equal((await request("POST", "/lens/admin/datasets", datasetRequest, "")).status, 401);
-  assert.equal((await request("POST", "/lens/admin/datasets", datasetRequest)).status, 409);
-  await selectDeveloperWorkspace(request);
+  const beforeSetup = await request("POST", "/lens/admin/datasets", datasetRequest);
+  assert.equal(beforeSetup.status, 200);
+  assert.equal(beforeSetup.data.name, datasetRequest.name);
+  await selectCompanyWorkspace(request);
   for (const endpoint of ["/lens", "/v1/traces", "/lens/admin/tracing/keys", "/lens/admin/datasets"]) {
     assert.equal((await request("GET", endpoint, undefined, "")).status, 401, `${endpoint} requires authentication`);
     assert.equal((await request("GET", endpoint, undefined, "invalid-fixture-token")).status, 401, `${endpoint} rejects an invalid token`);
