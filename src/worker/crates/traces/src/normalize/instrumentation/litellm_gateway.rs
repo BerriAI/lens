@@ -27,7 +27,13 @@ impl Rule for LitellmGateway {
             .filter(|task| context.scope == MODEL_CALL_SCOPE && !task.is_empty())
             .map(|task| task.chars().take(messages::PREVIEW_CHARS).collect());
         extraction.map_facts(|facts| SpanFacts {
-            input_preview: sent_task.or(facts.input_preview),
+            input_preview: if attr(context.attributes, "lens.capture.source") == "gateway"
+                && attr(context.attributes, "query_source_safe") == "generate_session_title"
+            {
+                Some(String::new())
+            } else {
+                sent_task.or(facts.input_preview)
+            },
             ..facts
         })
     }

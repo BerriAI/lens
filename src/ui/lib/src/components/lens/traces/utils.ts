@@ -486,9 +486,11 @@ const parseToolCall = (call: unknown): TraceToolCall => {
   const source = fn && typeof fn === "object" ? fn : call;
   const name: unknown = Reflect.get(source, "name");
   if (typeof name !== "string" || !name) return unknownCall;
-  if ("args" in source) return { name, args: source.args };
+  const callId = "id" in call && typeof call.id === "string" && call.id ? { id: call.id } : {};
+  if ("args" in source) return { ...callId, name, args: source.args };
   const args: unknown = Reflect.get(source, "arguments");
   return {
+    ...callId,
     name,
     args: typeof args === "string" ? (parseJson(args) ?? args) : args,
   };

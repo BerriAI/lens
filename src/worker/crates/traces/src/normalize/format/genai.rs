@@ -119,7 +119,11 @@ fn payload(context: &SpanContext<'_>, keys: &[&'static str]) -> Payload {
         };
     };
     Payload {
-        text: if attribute.source == keys[0] {
+        text: if attribute.source == INPUT_KEYS[0]
+            && attr(context.attributes, "lens.capture.source") == "gateway"
+        {
+            messages::gateway_input(attribute.text)
+        } else if attribute.source == keys[0] {
             messages::canonical(attribute.text)
         } else {
             attribute.text.to_owned()
