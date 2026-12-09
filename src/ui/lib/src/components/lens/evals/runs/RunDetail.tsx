@@ -47,7 +47,7 @@ export function RunDetail({ runId, caseId, onBack, onOpenCase }: RunDetailProps)
       </StateMessage>
     );
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex shrink-0 grow flex-col">
       <RunHeader run={run.data} onBack={onBack} />
       <RunBody run={run.data} caseId={caseId} onOpenCase={onOpenCase} />
     </div>
