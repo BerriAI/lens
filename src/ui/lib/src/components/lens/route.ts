@@ -23,7 +23,8 @@ export const LENS_TABS = {
   home: "Connect agent",
   agents: "Agents",
   traces: "Traces",
-  alerts: "Alerts",
+  alerts: "Signals",
+  prompts: "Prompts",
   profiles: "Profiles",
   reports: "Reports",
   findings: "Findings",
@@ -131,6 +132,18 @@ const CONNECTOR_PARSERS = {
   mcp_cursor: parseAsString,
   mcp_to: parseAsInteger,
 };
+
+const PROMPT_PARSERS = {
+  prompt: parseAsString,
+  prompt_version: parseAsInteger,
+  prompt_view: parseAsStringLiteral(["new", "edit"]),
+  prompt_tab: parseAsStringLiteral(["prompt", "config", "traces", "use"]).withDefault("prompt"),
+};
+
+export function usePromptRoute() {
+  const [state, set] = useQueryStates(PROMPT_PARSERS, { history: "push" });
+  return { ...state, set: (next: Partial<typeof state>) => void set(next) };
+}
 
 const LEGACY_PARSERS = { dataset_tab: parseAsString };
 const GITHUB_PARSERS = {
