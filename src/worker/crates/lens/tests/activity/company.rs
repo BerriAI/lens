@@ -78,6 +78,120 @@ pub(super) async fn read(server: &Server, credential: &str, path: &str) -> (u16,
 }
 
 #[rstest]
+#[case::user("/lens/insights/users/owner", "user", Some("owner"), "user:owner", (14., 2, true))]
+#[case::team("/lens/insights/teams/engineering", "team", Some("engineering"), "team:engineering", (10., 2, true))]
+#[case::organization("/lens/insights/organizations/first", "organization", Some("first"), "organization:first", (14., 2, true))]
+#[case::key("/lens/insights/keys/key", "key", Some("key"), "key:key", (16., 2, true))]
+#[case::company("/lens/company/spend-insights", "company", None, "all", (34., 4, true))]
+#[case::legacy_scope("/lens/company/spend-insights?scope=team:engineering", "team", Some("engineering"), "team:engineering", (10., 2, true))]
+#[case::unknown_organization("/lens/insights/organizations/missing", "organization", Some("missing"), "organization:missing", (0., 0, false))]
+#[tokio::test]
+async fn spend_insights_scope_metrics_and_session_evidence(
+    #[future(awt)] database: Database,
+    #[case] path: &str,
+    #[case] kind: &str,
+    #[case] entity_id: Option<&str>,
+    #[case] scope: &str,
+    #[case] expected: (f64, u64, bool),
+) {
+    let (spend, sessions, has_spike) = expected;
+    let date = chrono::Utc::now().date_naive();
+    let at = format!("{date} 12:00:00");
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(
+                OWNED,
+                "owner",
+                &at,
+                0,
+                json!({"SpanAttributes":{"litellm.org_id":"first"}}),
+            ),
+            span(
+                UNBILLED,
+                "other",
+                &at,
+                0,
+                json!({"SpanAttributes":{"litellm.org_id":"second"},"ApiKeyHash":"other"}),
+            ),
+        ],
+    )
+    .await;
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            json!({"request_id":"one","trace_id":OWNED,"user":"owner","team_id":"engineering","organization_id":"first","api_key":"key","start_time":at,"spend":3.,"model":"first-model"}),
+            json!({"request_id":"two","trace_id":UNBILLED,"user":"other","team_id":"engineering","organization_id":"second","api_key":"other","start_time":at,"spend":7.,"model":"second-model"}),
+            json!({"request_id":"three","user":"owner","team_id":"platform","organization_id":"first","api_key":"third","start_time":at,"spend":11.,"model":"first-model"}),
+            json!({"request_id":"four","user":"other","team_id":"platform","organization_id":"second","api_key":"key","start_time":at,"spend":13.,"model":"second-model"}),
+        ],
+    )
+    .await;
+    company::initialize(&database.sessions).await.unwrap();
+    let server = database.serve(false).await;
+    let separator = if path.contains('?') { '&' } else { '?' };
+    let (status, body) = read(
+        &server,
+        ADMIN,
+        &format!("{path}{separator}start={date}&end={date}"),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["entity_type"], kind);
+    assert_eq!(body.get("entity_id"), Some(&json!(entity_id)));
+    assert_eq!(body["scope"], scope);
+    assert_eq!(body["total_spend_usd"], spend);
+    assert_eq!(body["sessions"], sessions);
+    assert_eq!(body["spike_session"].is_object(), has_spike);
+    if kind == "organization" && has_spike {
+        assert_eq!(
+            body["model_mix"],
+            json!([{"model":"first-model","pct":100,"spend_usd":14.}])
+        );
+        assert_eq!(body["spike_session"]["trace_id"], OWNED);
+    }
+    assert_eq!(body["recommendation"], "approve");
+    assert!(body["recommendation_reason"].is_string());
+    assert!(body["ai_utilization_score"].is_u64());
+    assert_eq!(body["avoidable_waste_usd"], 0.);
+    assert_eq!(body["avoidable_waste_pct"], 0);
+    assert_eq!(body["cache_hit_pct"], 0);
+    assert_eq!(body.get("avg_difficulty"), Some(&Value::Null));
+    assert!(body["work_mix"].is_array());
+    assert_eq!(body["waste_drivers"], json!([]));
+}
+
+#[rstest]
+#[case::own_user("/lens/insights/users/owner?scope=all", 200)]
+#[case::other_user("/lens/insights/users/other?scope=self", 403)]
+#[case::team("/lens/insights/teams/engineering", 403)]
+#[case::organization("/lens/insights/organizations/first", 403)]
+#[case::key("/lens/insights/keys/key", 403)]
+#[tokio::test]
+async fn spend_insights_preserves_company_scope_authorization(
+    #[future(awt)] database: Database,
+    #[case] path: &str,
+    #[case] expected: u16,
+) {
+    company::initialize(&database.sessions).await.unwrap();
+    let server = database.serve(false).await;
+    let member = delegated(Identity {
+        user_id: Some("owner".into()),
+        team_id: Some("engineering".into()),
+        org_id: Some("first".into()),
+        ..Default::default()
+    });
+    let (status, body) = read(&server, &member, path).await;
+    assert_eq!(status, expected, "{body}");
+    if expected == 200 {
+        assert_eq!(body["entity_id"], "owner");
+        assert_eq!(body["scope"], "user:owner");
+    }
+}
+
+#[rstest]
 #[tokio::test]
 async fn populated_gateway_opens_first_use_before_an_experience_is_chosen(
     #[future(awt)] database: Database,

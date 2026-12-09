@@ -17,6 +17,7 @@ import views from "./views.json";
 
 export const LENS_TABS = {
   overview: "Overview",
+  approvals: "Approval Requests",
   work: "Work",
   insights: "Insights",
   opportunities: "Potential Skills",

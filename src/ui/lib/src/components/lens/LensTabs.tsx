@@ -14,6 +14,7 @@ import {
   FlaskConical,
   Plug,
   Settings,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import { requiresModels, setupHint } from "./company/modelSetup";
@@ -41,6 +42,7 @@ interface LensTabsProps {
 
 const icons: Partial<Record<LensTab, LucideIcon>> = {
   overview: LayoutDashboard,
+  approvals: ShieldCheck,
   traces: Activity,
   agents: Bot,
   alerts: Flag,
@@ -55,11 +57,21 @@ const icons: Partial<Record<LensTab, LucideIcon>> = {
   connectors: Plug,
 };
 
+const companyNavMeta: Partial<Record<LensTab, { group: string; sub: boolean }>> = {
+  approvals: { group: "Spend Management", sub: true },
+  work: { group: "Spend Management", sub: true },
+  traces: { group: "Observability", sub: false },
+  insights: { group: "Observability", sub: false },
+  opportunities: { group: "Observability", sub: false },
+  signals: { group: "Observability", sub: false },
+};
+
 export function visibleNavigationItems(canViewAlerts: boolean, company = false) {
   return tabsForView(company ? "executive" : "developer").flatMap((value) => {
     const icon = icons[value];
     if (!icon || ((value === "alerts" || value === "prompts") && !canViewAlerts)) return [];
-    return [{ value, label: LENS_TABS[value], icon, group: "" }];
+    const meta = company ? companyNavMeta[value] : undefined;
+    return [{ value, label: LENS_TABS[value], icon, group: meta?.group ?? "", sub: meta?.sub ?? false }];
   });
 }
 
@@ -83,6 +95,7 @@ export function LensTabs({
     label: string,
     Icon: LucideIcon,
     status?: string,
+    sub = false,
   ) => {
     const locked = modelsLocked && requiresModels(value);
     const trigger = <TabsTrigger
@@ -106,6 +119,7 @@ export function LensTabs({
         vertical
           ? "lens-nav-tab h-9 w-full justify-start rounded-md px-2.5 after:hidden data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground hover:bg-sidebar-accent/60"
           : "h-9 rounded-none px-2 after:inset-x-0 after:bottom-0 after:h-0.5",
+        vertical && sub && !collapsed && "pl-5 text-[12.5px]",
         collapsed && "justify-center px-0",
         locked && "aria-disabled:pointer-events-auto cursor-default hover:bg-transparent",
         value === "settings" && vertical && "mt-auto",
@@ -163,19 +177,19 @@ export function LensTabs({
           : "h-9 w-max justify-start gap-1",
       )}
     >
-      {items.map(({ value, label, icon, group }, index) => (
+      {items.map(({ value, label, icon, group, sub }, index) => (
         <Fragment key={value}>
           {vertical && group && group !== items[index - 1]?.group && (
             <span
               className={cn(
-                "px-2.5 pb-1 pt-3 text-xs font-medium text-muted-foreground first:pt-0",
+                "px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground/80 first:pt-0",
                 collapsed && "mx-2 my-2 border-t border-sidebar-border p-0",
               )}
             >
               <span className={cn(collapsed && "sr-only")}>{group}</span>
             </span>
           )}
-          {item(value, label, icon)}
+          {item(value, label, icon, undefined, sub)}
         </Fragment>
       ))}
       {tabsForView(company ? "executive" : "developer").includes("settings") &&

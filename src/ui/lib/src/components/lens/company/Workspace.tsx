@@ -21,6 +21,7 @@ import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./Work
 import { SetupOverview } from "./SetupOverview";
 import { missingModels, noModels, requiresModels } from "./modelSetup";
 import { PotentialSkills } from "./PotentialSkills";
+import { Approvals } from "./Approvals";
 import { Insights, insightTitle } from "./Insights";
 import { DecisionModelPause, FirstBreakdown, UsageCharts } from "./Charts";
 import { Categories, ModelSetup, Signals } from "./ConfigPanels";
@@ -88,6 +89,8 @@ export function CompanyWorkspace({
   const trace = useOpenTraceRouting();
   const cache = useQueryClient();
   const [scopeParam, setScope] = useQueryState("company_scope", parseAsString);
+  const [approvalPerson, setApprovalPerson] = useQueryState("approval_person", parseAsString);
+  const [pendingApprovals, setPendingApprovals] = useState(4);
   const scope = experience.can_scope ? (scopeParam ?? "all") : "self";
   const [periodQuery, setPeriod] = useQueryStates({
     start: parseAsString,
@@ -313,6 +316,7 @@ export function CompanyWorkspace({
       picker: modeled || active === "traces" || scope !== "all" ? picker : null,
     },
     activity: "idle" as const,
+    counts: { approvals: pendingApprovals },
     workers: null,
     canViewAlerts: false,
     canViewInvestigations: false,
@@ -616,6 +620,14 @@ export function CompanyWorkspace({
                               navigate("settings");
                             } : undefined}
                             onExport={route.demo || host.autorouters ? () => setAutorouter(true) : undefined}
+                          />
+                        )}
+                        {active === "approvals" && (
+                          <Approvals
+                            selectedId={approvalPerson}
+                            onSelectId={(id) => void setApprovalPerson(id)}
+                            onPendingCountChange={setPendingApprovals}
+                            onInspectTraces={(req) => openMatches("work", req.archetype)}
                           />
                         )}
                         {active === "insights" && data && (

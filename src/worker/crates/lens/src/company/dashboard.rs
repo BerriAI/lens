@@ -4,6 +4,7 @@ use litellm_storage_clickhouse::Parameter;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     sync::{Arc, OnceLock},
 };
@@ -137,6 +138,8 @@ struct Flagged {
 pub(super) struct Window<'a> {
     pub user: &'a str,
     pub team: &'a str,
+    pub organization: &'a str,
+    pub key: &'a str,
     pub start: chrono::NaiveDate,
     pub end: chrono::NaiveDate,
     pub rolled: Option<i64>,
@@ -230,6 +233,11 @@ fn window_params(window: &Window<'_>, config: &super::Config) -> BTreeMap<String
         ),
         ("user".into(), Parameter::Text(window.user.into())),
         ("team".into(), Parameter::Text(window.team.into())),
+        (
+            "organization".into(),
+            Parameter::Text(window.organization.into()),
+        ),
+        ("api_key_hash".into(), Parameter::Text(window.key.into())),
         ("start".into(), Parameter::Text(window.start.to_string())),
         ("end".into(), Parameter::Text(window.end.to_string())),
     ])
@@ -257,14 +265,25 @@ async fn scored_params(
     );
     Ok(params)
 }
+fn direct_sources(window: &Window<'_>) -> Cow<'static, str> {
+    let sources = include_str!("usage_sources.sql");
+    if window.organization.is_empty() {
+        Cow::Borrowed(sources)
+    } else {
+        Cow::Owned(sources.replace(
+            "/*CAPTURE_ORGANIZATION_FILTER*/",
+            include_str!("organization_captures.sql"),
+        ))
+    }
+}
 fn scored_sql(window: &Window<'_>, config: &super::Config, tail: &str) -> String {
     let (sources, usage) = if window.rolled.is_some() {
         (
-            include_str!("rolled_sources.sql"),
+            Cow::Borrowed(include_str!("rolled_sources.sql")),
             include_str!("rolled_usage.sql"),
         )
     } else {
-        (include_str!("usage_sources.sql"), include_str!("usage.sql"))
+        (direct_sources(window), include_str!("usage.sql"))
     };
     format!(
         "{sources}{}{tail}",
@@ -441,15 +460,16 @@ pub(super) async fn read(
     let (summary, gateway) = if window.rolled.is_some() {
         (
             include_str!("rolled_summary.sql"),
-            include_str!("rolled_gateway.sql"),
+            Cow::Borrowed(include_str!("rolled_gateway.sql")),
         )
     } else {
         (
             include_str!("summary.sql"),
-            concat!(
-                include_str!("usage_sources.sql"),
+            Cow::Owned(format!(
+                "{}{}",
+                direct_sources(window),
                 include_str!("gateway_summary.sql")
-            ),
+            )),
         )
     };
     let summary = scored_sql(window, config, summary);
@@ -470,7 +490,7 @@ pub(super) async fn read(
         .into_iter()
         .map(|row| ((row.dim.clone(), row.label.clone()), row))
         .collect();
-    for group in read_rows::<GatewayFacet>(state, &reader, gateway, &params).await? {
+    for group in read_rows::<GatewayFacet>(state, &reader, &gateway, &params).await? {
         let facet = facets
             .entry((group.dim.clone(), group.label.clone()))
             .or_insert_with(|| Facet {

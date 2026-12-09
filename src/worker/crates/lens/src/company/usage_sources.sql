@@ -7,7 +7,9 @@ WITH captures AS (
     WHERE EndTs >= toDateTime({start:String},'UTC') AND StartTs < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
       AND (empty({team:String}) OR TeamId={team:String})
       AND (empty({user:String}) OR arrayDistinct(UserIds)=[{user:String}])
+      AND (empty({api_key_hash:String}) OR ApiKeyHash={api_key_hash:String})
       AND NOT arrayExists(x -> startsWith(x,'litellm-lens'),AgentNames)
+      /*CAPTURE_ORGANIZATION_FILTER*/
 ), request_links AS (
     SELECT team, owner_key, arrayJoin(arrayDistinct(requests)) AS request, any(ref) AS linked_ref
     FROM captures WHERE notEmpty(requests) GROUP BY team,owner_key,request HAVING uniqExact(ref)=1
@@ -15,6 +17,8 @@ WITH captures AS (
     SELECT * FROM spend_logs FINAL
           WHERE start_time >= toDateTime({start:String},'UTC') AND start_time < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
             AND (empty({team:String}) OR team_id={team:String}) AND (empty({user:String}) OR user={user:String})
+            AND (empty({organization:String}) OR organization_id={organization:String})
+            AND (empty({api_key_hash:String}) OR api_key={api_key_hash:String})
             AND NOT arrayExists(x -> startsWith(x,'litellm-lens'),request_tags)
             /*SPEND_FILTER*/
 ), linked_spend AS (

@@ -1,5 +1,7 @@
 {
   "overview": "executive",
+  "approvals": "executive",
+  "work": "executive",
   "traces": "both",
   "agents": "developer",
   "alerts": "developer",
@@ -7,7 +9,6 @@
   "datasets": "developer",
   "evals": "developer",
   "optimizations": "developer",
-  "work": "executive",
   "insights": "executive",
   "opportunities": "executive",
   "signals": "executive",
