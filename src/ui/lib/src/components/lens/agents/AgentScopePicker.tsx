@@ -8,6 +8,7 @@ export function AgentScopePicker({ agents, onSelect }: { agents: LensAgents; onS
   const names = agents.list.agents.map(({ name }) => name);
   return (
     <UserPicker
+      agents
       label="Filter agents"
       searchLabel="Find an agent"
       empty="No matching agents."

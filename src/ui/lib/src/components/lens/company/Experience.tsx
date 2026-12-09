@@ -129,9 +129,21 @@ export function ExperienceBoundary({
     company_scope: parseAsString,
     match: parseAsString,
     demo_models: parseAsString,
+    prompt: parseAsString,
+    prompt_version: parseAsString,
+    prompt_view: parseAsString,
+    prompt_tab: parseAsString,
   });
   const onDemo = (next: boolean) => {
-    void clearScope({ company_scope: null, match: null, demo_models: null });
+    void clearScope({
+      company_scope: null,
+      match: null,
+      demo_models: null,
+      prompt: null,
+      prompt_version: null,
+      prompt_view: null,
+      prompt_tab: null,
+    });
     void setDemoMode(
       next &&
         (data?.mode === "company" ||
@@ -181,7 +193,7 @@ export function ExperienceBoundary({
     <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
       {!route.demo && data.can_scope && data.storage_capacity && <CapacityNotice initial={data.storage_capacity} />}
       {current === "company"
-        ? <CompanyWorkspace experience={data} settings={settings} toggle={toggle} />
+        ? <CompanyWorkspace experience={data} settings={settings} toggle={toggle} onExitDemo={() => onDemo(false)} />
         : developer(settings, onDemo)}
     </div>
     </LensViewContext.Provider>

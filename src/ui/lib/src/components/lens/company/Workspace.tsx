@@ -67,10 +67,12 @@ export function CompanyWorkspace({
   experience,
   settings,
   toggle,
+  onExitDemo,
 }: {
   experience: Experience;
   settings: ReactNode;
   toggle: ReactNode;
+  onExitDemo: () => void;
 }) {
   const token = useLensAccessToken();
   const api = useLensApi();
@@ -421,7 +423,7 @@ export function CompanyWorkspace({
                 ) : (
                   <>
                     {active === "connectors" ? (
-                      <ConnectorsView demo={route.demo} onExitDemo={() => route.setDemo(false)} />
+                      <ConnectorsView demo={route.demo} onExitDemo={onExitDemo} />
                     ) : active === "traces" && traceApi ? (
                       <>
                         <div className="px-[var(--lens-page-gutter)]">

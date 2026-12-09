@@ -21,6 +21,7 @@ export function UserPicker({
   value,
   change,
   fixed = false,
+  agents = false,
   lookup,
   label = "Filter users",
   searchLabel = "Find a user or team",
@@ -30,6 +31,7 @@ export function UserPicker({
   value: string;
   change: (value: string) => void;
   fixed?: boolean;
+  agents?: boolean;
   lookup?: ScopeLookup;
   label?: string;
   searchLabel?: string;
@@ -55,7 +57,6 @@ export function UserPicker({
   });
   const current = options.find((o) => o.value === value);
   const labelText = current?.label ?? value.replace(/^(team|user|agent):/, "");
-  const agents = options.some((o) => o.value.startsWith("agent:"));
   const Icon = agents ? Bot : value.startsWith("user:") || fixed ? UserRound : UsersRound;
   const selection = (
     <>
