@@ -107,6 +107,13 @@ const shareableRoute = Object.fromEntries(
     "signal",
     "view",
     "span_tab",
+    "experience",
+    "demo",
+    "demo_view",
+    "prompt",
+    "prompt_version",
+    "prompt_view",
+    "prompt_tab",
   ].map((key) => [key, parseAsString]),
 );
 

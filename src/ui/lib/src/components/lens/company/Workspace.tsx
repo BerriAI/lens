@@ -27,6 +27,9 @@ import { Categories, ModelSetup, Signals } from "./ConfigPanels";
 import { companyTraces } from "./traceService";
 import { UserPicker } from "./UserPicker";
 import "./company.css";
+import { ViewSwitch } from "./ViewSwitch";
+import { ConnectorsView } from "../connectors/ConnectorsView";
+import { Switch } from "../../ui/switch";
 import { DateRange, dayMs, isoDay, trailingDays, validPeriod } from "./DateRange";
 import { AutorouterExport } from "./AutorouterExport";
 import { averageDifficulty } from "./autorouter";
@@ -47,7 +50,7 @@ import {
 import { browserDemoStorage, readDemoState, writeDemoState } from "../data/demo/storage";
 import { OnboardingProvider } from "../onboarding/OnboardingContext";
 
-const companyTabs = ["overview", "traces", "work", "insights", "opportunities", "signals", "settings"];
+const companyTabs = ["overview", "traces", "work", "insights", "opportunities", "signals", "connectors", "settings"];
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
 const demoSelection = { model: "Demo decision", embedding_model: "Demo embedding", efficient_model: "gpt-6-luna", smart_model: "gpt-6.2-astra" };
 const traceOnlyConfig: Config = { model: "", signals: [], categories: [] };
@@ -64,10 +67,12 @@ export function CompanyWorkspace({
   experience,
   settings,
   toggle,
+  onExitDemo,
 }: {
   experience: Experience;
   settings: ReactNode;
   toggle: ReactNode;
+  onExitDemo: () => void;
 }) {
   const token = useLensAccessToken();
   const api = useLensApi();
@@ -88,6 +93,7 @@ export function CompanyWorkspace({
     group_by: parseAsStringLiteral(["work", "models"] as const),
   });
   const [modelDialog, setModelDialog] = useState(false);
+  const [background, setBackground] = useState(() => readDemoState(browserDemoStorage(), "company-background") !== false);
   const [categories, setCategories] = useState(false);
   const [autorouter, setAutorouter] = useState(false);
   const now = useNow(60_000);
@@ -369,15 +375,16 @@ export function CompanyWorkspace({
             )}
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <header className="lens-workspace-header lens-mobile-navigation">
-                <h1 className="text-base font-semibold">{LENS_TABS[active]}</h1>
+                <div className="flex min-w-0 items-center gap-3">
+                  <h1 className="truncate text-base font-semibold">{LENS_TABS[active]}</h1>
+                </div>
                 <div className="lens-company-controls">
-                  {active !== "settings" && (
-                    <>
-                      {host.gatewayFrameNavigation && nav.company.picker}
-                      {active !== "opportunities" && <DateRange period={period} today={today} apply={choosePeriod} />}
-                    </>
+                  {host.gatewayFrameNavigation && nav.company.picker}
+                  {active !== "settings" && active !== "connectors" && active !== "opportunities" && (
+                    <DateRange period={period} today={today} apply={choosePeriod} />
                   )}
                   {toggle}
+                  <ViewSwitch />
                 </div>
               </header>
               <div className="lens-page-toolbar"><div ref={setPageActions} className="ml-auto" /></div>
@@ -415,7 +422,9 @@ export function CompanyWorkspace({
                   </p>
                 ) : (
                   <>
-                    {active === "traces" && traceApi ? (
+                    {active === "connectors" ? (
+                      <ConnectorsView demo={route.demo} onExitDemo={onExitDemo} />
+                    ) : active === "traces" && traceApi ? (
                       <>
                         <div className="px-[var(--lens-page-gutter)]">
                           {params.match && (
@@ -527,6 +536,22 @@ export function CompanyWorkspace({
                                 </Button>
                               )}
                             </section>
+                            )}
+                            {route.demo && (
+                              <section className="flex items-start justify-between gap-6 rounded-lg border p-5">
+                                <div className="space-y-1">
+                                  <h2 id="background-analysis" className="font-semibold">Background analysis</h2>
+                                  <p className="max-w-2xl text-sm text-muted-foreground">
+                                    {!modeled
+                                      ? "Off until analysis models are configured. The developer view never makes model calls in the background."
+                                      : background
+                                        ? "Lens classifies new traces into Work and finds Potential Skills with your analysis models. Turn this off to stop all background model calls. Traces, Signals rules, and existing results stay available."
+                                        : "Paused. Lens makes no background model calls. Work and Potential Skills show results up to the time you paused."}
+                                  </p>
+                                </div>
+                                <Switch aria-labelledby="background-analysis" disabled={!modeled} checked={modeled && background}
+                                  onCheckedChange={(next) => { setBackground(next); writeDemoState(browserDemoStorage(), "company-background", next); }} />
+                              </section>
                             )}
                           </>
                         )}

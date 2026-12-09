@@ -152,6 +152,33 @@ it.each(["Authorization", "X-Gateway-Key"])(
   },
 );
 
+it("publishes the view and the open prompt to the gateway so a refresh restores them", async () => {
+  const published = () =>
+    vi
+      .mocked(parent.postMessage)
+      .mock.calls.flatMap(([message]) =>
+        (message as { type: string }).type === "location"
+          ? [Object.fromEntries(new URLSearchParams((message as { search: string }).search))]
+          : [],
+      )
+      .at(-1);
+  renderWithProviders(<Workspace />, {
+    searchParams: "?demo=true&demo_view=developer&tab=prompts&prompt=support%2Ftriage&prompt_version=1&prompt_tab=config",
+  });
+  authenticate();
+  expect(await screen.findByRole("heading", { level: 1, name: "Prompts" })).toBeVisible();
+  expect(published()).toEqual({
+    tab: "prompts",
+    demo: "true",
+    demo_view: "developer",
+    prompt: "support/triage",
+    prompt_version: "1",
+    prompt_tab: "config",
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Executive" }));
+  await waitFor(() => expect(published()).toEqual({ tab: "overview", demo: "true", demo_view: "company" }));
+});
+
 it("waits for fresh auth after remounting at a queryless URL with the same frame attribute", async () => {
   window.history.replaceState(null, "", "/gateway/lens/ui/?tab=traces");
   const page = renderWithProviders(<Workspace />, { searchParams: "?tab=traces" });
