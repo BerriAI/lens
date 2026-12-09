@@ -667,6 +667,8 @@ describe("Lens interactive demo", () => {
       </LensHostProvider>,
       { searchParams: "?tab=settings&settings_section=tracing", onUrlUpdate },
     );
+    const settings = await screen.findByRole("tab", { name: "Settings", selected: true });
+    expect(settings).not.toContainHTML("bg-warning");
     const panel = within(await screen.findByRole("region", { name: "Settings" }));
     expect(panel.getByRole("tab", { name: "Access", selected: true })).toBeVisible();
     expect(await panel.findByText("Tracing enabled", { exact: true })).toBeVisible();
@@ -1422,6 +1424,33 @@ it("creates a Choice signal in the company demo and reopens its alert and tuning
   const tuning = within(await screen.findByRole("region", { name: "Tune from traces" }));
   expect(await tuning.findByRole("button", { name: "Code" })).toBeEnabled();
   expect(tuning.getByRole("button", { name: "Design" })).toBeEnabled();
+});
+
+it("loads scope-filtered traces when tuning an executive signal from Settings", async () => {
+  const user = userEvent.setup();
+  const { trace } = createLensDemoData().runs[0];
+  network.mockImplementation(async (input, init) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", can_manage: true, can_scope: true });
+    if (path === "/lens/company/config")
+      return Response.json({ revision: 1, config: {
+        ...defaultConfig, model: "decision",
+        signals: [{ id: "review", name: "Review requested", kind: "decision", question: "Was a review requested?" }],
+      } });
+    if (path === "/lens/admin/alerts/rules") return Response.json({ revision: 0, rules: [] });
+    if (path === "/v1/traces") {
+      const scope = new Headers(input instanceof Request ? input.headers : init?.headers).get("x-lens-company-scope");
+      return Response.json({ data: scope === "team%3AEngineering" ? [{ ...trace.summary, trace_ref: "review-trace" }] : [], next_cursor: null });
+    }
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="fixture" userRole="Admin" readOnly={false} />, {
+    searchParams: "?tab=settings&settings_section=signals&company_scope=team%3AEngineering",
+  });
+  await user.click(await screen.findByRole("button", { name: "Tune Review requested from traces" }));
+  const tuning = within(await screen.findByRole("region", { name: "Tune from traces" }));
+  expect(await tuning.findByRole("button", { name: /skip/i })).toBeEnabled();
 });
 
 it("reopens the workspace automatically after a confirmed memory limit clears", async () => {

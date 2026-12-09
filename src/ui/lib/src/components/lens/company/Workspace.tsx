@@ -413,10 +413,12 @@ export function CompanyWorkspace({
         )}
         signals={canManage && (
           <>
-            {savedConfig ? (
-              <Signals config={savedConfig} openSetup={showModels}
-                save={(next) => save({ ...(route.demo ? sampleConfig : savedConfig), signals: next.signals })}
-                demo={route.demo} manage />
+            {savedConfig && traceApi ? (
+              <TracesApiContext.Provider value={traceApi}>
+                <Signals config={savedConfig} openSetup={showModels}
+                  save={(next) => save({ ...(route.demo ? sampleConfig : savedConfig), signals: next.signals })}
+                  demo={route.demo} manage />
+              </TracesApiContext.Provider>
             ) : configStatus}
             <section aria-label="Developer signals and rules" className="space-y-4">
               <h2 className="font-semibold">Developer signals and rules</h2>
