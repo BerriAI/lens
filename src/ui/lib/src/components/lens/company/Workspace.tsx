@@ -55,7 +55,7 @@ import { SlackIntegration } from "../settings/SlackIntegration";
 import { SignalSettings } from "../settings/signals/SignalSettings";
 import { AlertRuleSettings } from "../alerts/AlertRuleSettings";
 
-const companyTabs = tabsForView("executive");
+const companyTabs = tabsForView("internal");
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
 const demoSelection = { model: "Demo decision", embedding_model: "Demo embedding", efficient_model: "gpt-6-luna", smart_model: "gpt-6.2-astra" };
 const traceOnlyConfig: Config = { model: "", signals: [], categories: [] };

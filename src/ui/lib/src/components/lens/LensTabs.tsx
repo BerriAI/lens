@@ -56,7 +56,7 @@ const icons: Partial<Record<LensTab, LucideIcon>> = {
 };
 
 export function visibleNavigationItems(canViewAlerts: boolean, company = false) {
-  return tabsForView(company ? "executive" : "developer").flatMap((value) => {
+  return tabsForView(company ? "internal" : "developer").flatMap((value) => {
     const icon = icons[value];
     if (!icon || ((value === "alerts" || value === "prompts") && !canViewAlerts)) return [];
     return [{ value, label: LENS_TABS[value], icon, group: "" }];
@@ -178,7 +178,7 @@ export function LensTabs({
           {item(value, label, icon)}
         </Fragment>
       ))}
-      {tabsForView(company ? "executive" : "developer").includes("settings") &&
+      {tabsForView(company ? "internal" : "developer").includes("settings") &&
         (workers || showSettings || company) &&
         item(
           "settings",

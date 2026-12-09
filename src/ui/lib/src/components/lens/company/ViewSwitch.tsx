@@ -5,7 +5,7 @@ import { cn } from "../../../lib/cva.config";
 export type LensView = "developer" | "company";
 export const LENS_VIEWS: readonly { value: LensView; label: string; docs: string }[] = [
   { value: "developer", label: "Developer", docs: "https://docs.litellm.ai/docs/proxy/lens/agent-development" },
-  { value: "company", label: "Executive", docs: "https://docs.litellm.ai/docs/proxy/lens/company-usage" },
+  { value: "company", label: "Internal", docs: "https://docs.litellm.ai/docs/proxy/lens/company-usage" },
 ];
 export const viewDocs = (view: LensView) => LENS_VIEWS.find((item) => item.value === view)!.docs;
 
