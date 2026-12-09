@@ -152,6 +152,12 @@ function InputCell({ run }: { run: TraceSummary }) {
         </span>
       )}
       <PreviewText preview={run.input_preview} empty="No input recorded" />
+      {run.prompt_configs?.map(({ id, version }) => (
+        <span key={JSON.stringify([id, version])} title={`${id} · v${version}`} className="flex min-w-0 max-w-48 gap-1 rounded border px-1 font-mono text-xs text-muted-foreground">
+          <span className="truncate">{id}</span>
+          <span className="shrink-0 whitespace-nowrap">· v{version}</span>
+        </span>
+      ))}
       {run.resolution_limited && (
         <span
           className="shrink-0 text-xs text-muted-foreground"

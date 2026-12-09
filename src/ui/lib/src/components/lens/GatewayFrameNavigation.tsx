@@ -13,7 +13,7 @@ import { requiresModels, setupHint } from "./company/modelSetup";
 import { visibleNavigationItems } from "./LensTabs";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
-import { LENS_TABS, useLensRoute, type LensTab } from "./route";
+import { LENS_TABS, tabsForView, type LensTab } from "./route";
 import { viewDocs } from "./company/ViewSwitch";
 
 interface GatewayFrameNavigationProps {
@@ -39,8 +39,7 @@ export function GatewayFrameNavigation({
   onNavigate,
 }: GatewayFrameNavigationProps) {
   const connected = useWorkerConnected(workers);
-  const { demo } = useLensRoute();
-  const tabs = visibleNavigationItems(canViewAlerts, !!company, demo).map(
+  const tabs = visibleNavigationItems(canViewAlerts, !!company).map(
     ({ value, label, group }) => ({
       value,
       label,
@@ -54,7 +53,8 @@ export function GatewayFrameNavigation({
     }),
   );
   const visibleTabs =
-    workers || company || showSettings
+    tabsForView(company ? "executive" : "developer").includes("settings") &&
+    (workers || company || showSettings)
       ? [
           ...tabs,
           {

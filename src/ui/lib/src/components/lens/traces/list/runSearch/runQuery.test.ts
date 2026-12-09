@@ -7,6 +7,18 @@ import { filterRuns, RUN_INDEX } from "./runQuery";
 const ids = (query: string) => filterRuns(runs, query).map((r) => r.trace_id);
 
 describe("filterRuns", () => {
+  it("filters loaded traces by managed prompt ID and version", () => {
+    const linked = run({ prompt_configs: [{ id: "agent-config/team/prompt", version: 2 }] });
+    const unlinked = run({});
+    expect(filterRuns([linked, unlinked], "config_id:agent-config/team/prompt config_version:2")).toEqual([linked]);
+  });
+  it("rejects matches split across two prompt configurations on the same trace", () => {
+    const mixed = run({ prompt_configs: [{ id: "delivery", version: 1 }, { id: "billing", version: 2 }] });
+    const matched = run({ prompt_configs: [{ id: "delivery", version: 2 }] });
+    expect(filterRuns([mixed, matched], "config_id:del* config_version:2")).toEqual([matched]);
+    expect(filterRuns([mixed, matched], "config_id:delivery -config_version:1")).toEqual([matched]);
+    expect(filterRuns([mixed, matched], "config_version:2")).toEqual([mixed, matched]);
+  });
   it("matches free text against input, name and trace id, but not agents or models", () => {
     expect(ids("REFUND")).toEqual(["aaa111"]);
     expect(ids("lead")).toEqual(["bbb222"]);

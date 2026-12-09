@@ -45,6 +45,8 @@ fn row(span_id: &str, parent: &str, name: &str, kind: &str, agent: &str) -> Trac
         tool_call_id: String::new(),
         source_type: String::new(),
         source_url: String::new(),
+        config_id: String::new(),
+        config_version: String::new(),
         source_title: String::new(),
         source_user: String::new(),
         team_id: String::new(),

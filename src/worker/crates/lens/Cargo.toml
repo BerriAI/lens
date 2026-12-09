@@ -37,6 +37,7 @@ litellm-storage-clickhouse.workspace = true
 prost.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
+redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp"] }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true

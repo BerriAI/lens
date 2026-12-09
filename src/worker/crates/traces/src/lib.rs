@@ -51,6 +51,6 @@ pub use ui::{ChatRole, UiContent, UiField, UiMessage, UiToolCall, to_ui_content}
 pub use view::{
     AgentNode, PromptCacheUsage, PullRequestState, RunSource, RunSourceType, Span, SpanDetail,
     SpanErrorPage, SpanEvent, SpanStatus, SpendMatch, Trace, TraceConversationPage,
-    TraceConversationTurn, TraceOutcome, TracePage, TracePromptCache, TraceSummary, TraceTaskKind,
-    TraceTaskType,
+    TraceConversationTurn, TraceOutcome, TracePage, TracePromptCache, TracePromptConfig,
+    TraceSummary, TraceTaskKind, TraceTaskType,
 };

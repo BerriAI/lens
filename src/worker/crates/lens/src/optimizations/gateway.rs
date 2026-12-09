@@ -14,10 +14,13 @@ pub(super) struct Gateway {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Model {
     pub model_group: String,
+    #[serde(default)]
+    pub providers: Vec<String>,
     pub mode: Option<String>,
     pub input_cost_per_token: Option<f64>,
     pub output_cost_per_token: Option<f64>,
     pub supported_openai_params: Option<Vec<String>>,
+    pub supports_sampling_params: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +85,8 @@ impl Gateway {
             self.config.base.as_str().trim_end_matches('/'),
             path
         );
-        let endpoint = url::Url::parse(&url).map_err(|_| Error::Gateway)?;
+        let endpoint = url::Url::parse(&url)
+            .map_err(|_| Error::GatewayRequest("The gateway URL is invalid"))?;
         let request = match body {
             Some(body) => self.client.post(endpoint.clone()).json(body),
             None => self.client.get(endpoint.clone()),
@@ -93,12 +97,20 @@ impl Gateway {
             .as_ref()
             .is_some_and(|gateway| !gateway.covers(&endpoint))
         {
-            return Err(Error::Gateway);
+            return Err(Error::GatewayRequest(
+                "The endpoint is outside the configured gateway",
+            ));
         }
         let request = request.header(reqwest::header::USER_AGENT, lens_inference::LENS_AGENT);
-        let mut response = request.send().await.map_err(|_| Error::Gateway)?;
+        let mut response = request.send().await.map_err(|error| {
+            Error::GatewayRequest(if error.is_timeout() {
+                "The gateway request timed out"
+            } else {
+                "Could not send the request to the gateway"
+            })
+        })?;
         if !response.status().is_success() {
-            return Err(Error::Gateway);
+            return Err(Error::GatewayStatus(response.status()));
         }
         let cost = response
             .headers()
@@ -107,14 +119,21 @@ impl Gateway {
             .and_then(|value| value.parse::<f64>().ok())
             .filter(|cost| cost.is_finite() && *cost >= 0.0);
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| Error::Gateway)? {
+        while let Some(chunk) = response.chunk().await.map_err(|error| {
+            Error::GatewayRequest(if error.is_timeout() {
+                "The gateway response timed out"
+            } else {
+                "Could not read the gateway response"
+            })
+        })? {
             if bytes.len().saturating_add(chunk.len()) > 8_000_000 {
-                return Err(Error::Gateway);
+                return Err(Error::GatewayRequest("The gateway response is too large"));
             }
             bytes.extend_from_slice(&chunk);
         }
         Ok((
-            serde_json::from_slice(&bytes).map_err(|_| Error::Gateway)?,
+            serde_json::from_slice(&bytes)
+                .map_err(|_| Error::GatewayRequest("The gateway returned an invalid response"))?,
             cost,
         ))
     }
@@ -126,6 +145,27 @@ impl Gateway {
             .into_iter()
             .filter(|model| model.mode.as_deref() == Some("chat"))
             .collect())
+    }
+
+    pub(super) async fn team_ids(&self) -> Result<Vec<String>, Error> {
+        #[derive(Deserialize)]
+        struct Team {
+            team_id: String,
+        }
+        let (teams, _) = self.request::<Vec<Team>>("team/list", None).await?;
+        Ok(teams.into_iter().map(|team| team.team_id).collect())
+    }
+
+    pub(super) async fn config_chat_turn(&self, body: &Value) -> Result<Value, Error> {
+        let (completion, _) = self
+            .request::<Completion>("chat/completions", Some(body))
+            .await?;
+        completion
+            .choices
+            .into_iter()
+            .next()
+            .map(|choice| choice.message)
+            .ok_or(Error::Invalid("The model returned no answer"))
     }
 
     pub async fn complete(

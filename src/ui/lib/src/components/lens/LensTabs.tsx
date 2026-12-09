@@ -23,7 +23,7 @@ import { TabsList, TabsTrigger } from "../ui/tabs";
 import { useWorkerConnected } from "./hooks/useWorkerConnected";
 import type { InvestigationActivity } from "./model/status";
 import type { LensList } from "./model/types";
-import { useLensRoute, type LensTab } from "./route";
+import { LENS_TABS, tabsForView, type LensTab } from "./route";
 
 interface LensTabsProps {
   readonly company?: boolean;
@@ -39,45 +39,28 @@ interface LensTabsProps {
   readonly canViewInvestigations: boolean;
 }
 
-export const NAVIGATION_ITEMS = [
-  { value: "traces", label: "Traces", icon: Activity, group: "" },
-  { value: "agents", label: "Agents", icon: Bot, group: "" },
-  { value: "alerts", label: "Signals", icon: Flag, group: "" },
-  { value: "prompts", label: "Prompts", icon: FileText, group: "" },
-  { value: "datasets", label: "Datasets", icon: Database, group: "" },
-  { value: "evals", label: "Evals", icon: FlaskConical, group: "" },
-  {
-    value: "optimizations",
-    label: "Model optimizations",
-    icon: ChartNoAxesColumn,
-    group: "",
-  },
-  { value: "connectors", label: "Connectors", icon: Plug, group: "" },
-] as const;
+const icons: Partial<Record<LensTab, LucideIcon>> = {
+  overview: LayoutDashboard,
+  traces: Activity,
+  agents: Bot,
+  alerts: Flag,
+  prompts: FileText,
+  datasets: Database,
+  evals: FlaskConical,
+  optimizations: ChartNoAxesColumn,
+  work: BriefcaseBusiness,
+  insights: ChartNoAxesColumn,
+  opportunities: Lightbulb,
+  signals: Flag,
+  connectors: Plug,
+};
 
-export const COMPANY_ITEMS = [
-  { value: "overview", label: "Overview", icon: LayoutDashboard, group: "" },
-  { value: "traces", label: "Traces", icon: Activity, group: "" },
-  { value: "work", label: "Work", icon: BriefcaseBusiness, group: "" },
-  { value: "insights", label: "Insights", icon: ChartNoAxesColumn, group: "" },
-  {
-    value: "opportunities",
-    label: "Potential Skills",
-    icon: Lightbulb,
-    group: "",
-  },
-  { value: "signals", label: "Signals", icon: Flag, group: "" },
-  { value: "connectors", label: "Connectors", icon: Plug, group: "" },
-] as const;
-export function visibleNavigationItems(
-  canViewAlerts: boolean,
-  company = false,
-  prompts = false,
-) {
-  if (company) return COMPANY_ITEMS;
-  return NAVIGATION_ITEMS.filter(
-    ({ value }) => (value !== "alerts" || canViewAlerts) && (value !== "prompts" || prompts),
-  );
+export function visibleNavigationItems(canViewAlerts: boolean, company = false) {
+  return tabsForView(company ? "executive" : "developer").flatMap((value) => {
+    const icon = icons[value];
+    if (!icon || ((value === "alerts" || value === "prompts") && !canViewAlerts)) return [];
+    return [{ value, label: LENS_TABS[value], icon, group: "" }];
+  });
 }
 
 export function LensTabs({
@@ -94,8 +77,7 @@ export function LensTabs({
 }: LensTabsProps) {
   const connected = useWorkerConnected(workers);
   const vertical = orientation === "vertical";
-  const { demo } = useLensRoute();
-  const items = visibleNavigationItems(canViewAlerts, company, demo);
+  const items = visibleNavigationItems(canViewAlerts, company);
   const item = (
     value: LensTab,
     label: string,
@@ -196,7 +178,8 @@ export function LensTabs({
           {item(value, label, icon)}
         </Fragment>
       ))}
-      {(workers || showSettings || company) &&
+      {tabsForView(company ? "executive" : "developer").includes("settings") &&
+        (workers || showSettings || company) &&
         item(
           "settings",
           "Settings",

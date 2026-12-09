@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../../../lib/http/requests";
 import { ApiError, isStorageMemoryLimit } from "../../../lib/http/client";
 import { useLensAccessToken } from "../data/LensServices";
-import { useLensRoute } from "../route";
+import { tabsForView, useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
 import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
 import type { Experience, StorageCapacity } from "./types";
@@ -100,7 +100,7 @@ export function ExperienceBoundary({
         prompt_view: null,
         prompt_tab: null,
       });
-      route.setTab(next === "company" ? "overview" : "traces");
+      route.setTab(tabsForView(next === "company" ? "executive" : "developer")[0] ?? "traces");
     },
     [prefKey, route, setView, setDemoView, clearContext],
   );

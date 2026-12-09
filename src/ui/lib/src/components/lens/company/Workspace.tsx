@@ -12,7 +12,7 @@ import { ApiError } from "../../../lib/http/client";
 import { LensSidebar } from "../LensSidebar";
 import { GatewayFrameNavigation } from "../GatewayFrameNavigation";
 import { LensPageActionsContext } from "../ui/LensPageHeader";
-import { useLensRoute, useSettingsRoute, LENS_TABS, type LensTab } from "../route";
+import { useLensRoute, useSettingsRoute, LENS_TABS, tabsForView, type LensTab } from "../route";
 import { useLensAccessToken, useLensApi } from "../data/LensServices";
 import { useTracesApi, TracesApiContext } from "../traces/api";
 import { RUN_FILTER_PARSERS, useOpenTraceRouting } from "../traces/routing";
@@ -55,7 +55,7 @@ import { SlackIntegration } from "../settings/SlackIntegration";
 import { SignalSettings } from "../settings/signals/SignalSettings";
 import { AlertRuleSettings } from "../alerts/AlertRuleSettings";
 
-const companyTabs = ["overview", "traces", "work", "insights", "opportunities", "signals", "connectors", "settings"];
+const companyTabs = tabsForView("executive");
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
 const demoSelection = { model: "Demo decision", embedding_model: "Demo embedding", efficient_model: "gpt-6-luna", smart_model: "gpt-6.2-astra" };
 const traceOnlyConfig: Config = { model: "", signals: [], categories: [] };

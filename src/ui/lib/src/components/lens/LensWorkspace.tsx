@@ -27,7 +27,7 @@ import { LensSidebar } from "./LensSidebar";
 import { GatewayFrameNavigation } from "./GatewayFrameNavigation";
 import { investigationActivity, listPollInterval } from "./model/status";
 import { cn } from "../../lib/cva.config";
-import { LENS_TABS, useGitHubRoute, useLensRoute, useSettingsRoute, type LensTab } from "./route";
+import { LENS_TABS, tabsForView, useGitHubRoute, useLensRoute, useSettingsRoute, type LensTab } from "./route";
 import { LensGettingStarted } from "./onboarding/LensGettingStarted";
 import { useLensReadiness } from "./hooks/useLensReadiness";
 import { OnboardingProvider, type Onboarding } from "./onboarding/OnboardingContext";
@@ -37,6 +37,7 @@ import { AgentsView } from "./agents/AgentsView";
 import { AgentScopePicker } from "./agents/AgentScopePicker";
 import { ViewSwitch } from "./company/ViewSwitch";
 import { PromptsView } from "./prompts/PromptsView";
+import { PromptManagement } from "./agents/PromptManagement";
 import { LensHome } from "./onboarding/LensHome";
 import { AgentGitHubDialog } from "./agents/AgentGitHubDialog";
 import { LensPageActionsContext, LensPageHelp } from "./ui/LensPageHeader";
@@ -135,6 +136,7 @@ function DeveloperContent({
   const {
     tab,
     defaultTab: entryTab,
+    agentView,
     demo,
     settingUp,
     setTab,
@@ -155,9 +157,8 @@ function DeveloperContent({
           github.open(name);
         }
       : undefined;
-  const cut = (value: LensTab) =>
-    ["findings", "investigations", "profiles", "reports", "overview", "work", "insights", "opportunities", "signals"].includes(value) ||
-    (value === "prompts" && !demo);
+  const developerTabs = tabsForView("developer");
+  const cut = (value: LensTab) => !developerTabs.includes(value) || (value === "prompts" && !canViewInvestigations);
   const defaultTab = cut(entryTab) || (embedded && entryTab === "home") ? "traces" : entryTab;
   const requestedTab =
     (tab === "settings" && !canConfigure) || (tab === "alerts" && !canViewAlerts)
@@ -351,9 +352,9 @@ function DeveloperContent({
                         />
                       </TabsContent>
                     )}
-                    {demo && (
+                    {canViewInvestigations && (
                       <TabsContent value="prompts" className={PANEL}>
-                        <PromptsView />
+                        {demo ? <PromptsView /> : <PromptManagement key={agentView === "config" ? agents.agent : null} agent={agentView === "config" ? agents.agent ?? undefined : undefined} accessToken={accessToken} readOnly={!isAdmin || readOnly} agents={agents.list.agents} />}
                       </TabsContent>
                     )}
                     <TabsContent value="datasets" className={PANEL}>
