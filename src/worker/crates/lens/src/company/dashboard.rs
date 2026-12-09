@@ -237,7 +237,7 @@ fn window_params(window: &Window<'_>, config: &super::Config) -> BTreeMap<String
             "organization".into(),
             Parameter::Text(window.organization.into()),
         ),
-        ("key".into(), Parameter::Text(window.key.into())),
+        ("api_key_hash".into(), Parameter::Text(window.key.into())),
         ("start".into(), Parameter::Text(window.start.to_string())),
         ("end".into(), Parameter::Text(window.end.to_string())),
     ])

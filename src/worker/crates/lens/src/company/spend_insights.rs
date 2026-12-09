@@ -308,50 +308,37 @@ mod tests {
 
     #[rstest]
     #[case::high_roi_builder(
-        485.0,
-        28.0,
-        0.0,
-        840_000,
-        1_000_000,
-        44.0,
-        10,
+        (485.0, 28.0, 0.0),
+        (840_000, 1_000_000),
+        (44.0, 10),
         5,
         RecommendationAction::Approve
     )]
     #[case::heavy_explorer_waste(
-        472.0,
-        182.0,
-        64.0,
-        410_000,
-        1_000_000,
-        21.0,
-        10,
+        (472.0, 182.0, 64.0),
+        (410_000, 1_000_000),
+        (21.0, 10),
         1,
         RecommendationAction::AssignAutorouter
     )]
     #[case::moderate_team_waste(
-        1000.0,
-        260.0,
-        0.0,
-        620_000,
-        1_000_000,
-        31.0,
-        10,
+        (1000.0, 260.0, 0.0),
+        (620_000, 1_000_000),
+        (31.0, 10),
         4,
         RecommendationAction::AssignAutorouter
     )]
-    #[case::empty_snapshot(0.0, 0.0, 0.0, 0, 0, 0.0, 0, 4, RecommendationAction::Approve)]
+    #[case::empty_snapshot((0.0, 0.0, 0.0), (0, 0), (0.0, 0), 4, RecommendationAction::Approve)]
     fn analyze_scores_and_recommends_from_dashboard_snapshot(
-        #[case] spend: f64,
-        #[case] savings: f64,
-        #[case] metadata_savings: f64,
-        #[case] cached: u64,
-        #[case] input: u64,
-        #[case] difficulty: f64,
-        #[case] rated: u64,
+        #[case] costs: (f64, f64, f64),
+        #[case] tokens: (u64, u64),
+        #[case] ratings: (f64, u64),
         #[case] expected_score: u8,
         #[case] expected_action: RecommendationAction,
     ) {
+        let (spend, savings, metadata_savings) = costs;
+        let (cached, input) = tokens;
+        let (difficulty, rated) = ratings;
         let snapshot = json!({
             "totals": {
                 "spend": spend,
