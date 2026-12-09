@@ -38,14 +38,14 @@ export const LENS_TABS = {
 } as const;
 export type LensTab = keyof typeof LENS_TABS;
 const lensTabs = Object.keys(LENS_TABS) as LensTab[];
-const validPlacements = new Set(["developer", "executive", "both", null]);
+const validPlacements = new Set(["developer", "internal", "both", null]);
 
 if (lensTabs.some((tab) => !Object.hasOwn(views, tab) || !validPlacements.has(views[tab])) ||
     Object.keys(views).some((tab) => !Object.hasOwn(LENS_TABS, tab))) {
   throw new Error("Lens view placements must match the registered tabs");
 }
 
-export function tabsForView(view: "developer" | "executive"): LensTab[] {
+export function tabsForView(view: "developer" | "internal"): LensTab[] {
   return (Object.keys(views) as LensTab[]).filter((tab) => views[tab] === "both" || views[tab] === view);
 }
 

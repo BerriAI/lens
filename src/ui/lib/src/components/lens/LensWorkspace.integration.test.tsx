@@ -1235,7 +1235,7 @@ it.each(["standalone", "embedded"] as const)(
 );
 
 it.each(["standalone", "embedded"] as const)(
-  "switches between Developer and Executive from the top bar, right of Demo data, in %s",
+  "switches between Developer and Internal from the top bar, right of Demo data, in %s",
   async (surface) => {
     const user = userEvent.setup();
     const onUrlUpdate = vi.fn();
@@ -1256,9 +1256,9 @@ it.each(["standalone", "embedded"] as const)(
     await screen.findByRole("table", { name: "Agent runs" });
     expect(placed().getByRole("radio", { name: "Developer" })).toBeChecked();
     expect(screen.getByRole("tab", { name: "Prompt Management" })).toBeVisible();
-    await user.click(placed().getByRole("radio", { name: "Executive" }));
+    await user.click(placed().getByRole("radio", { name: "Internal" }));
     expect(await screen.findByRole("button", { name: "Filter users: All users" })).toBeVisible();
-    expect(placed().getByRole("radio", { name: "Executive" })).toBeChecked();
+    expect(placed().getByRole("radio", { name: "Internal" })).toBeChecked();
     expect(screen.queryByRole("tab", { name: "Prompt Management" })).not.toBeInTheDocument();
     await expectUrl(onUrlUpdate, (url) => expect(url.get("demo_view")).toBe("company"));
     expect(lastUrl(onUrlUpdate).get("tab")).toBe("overview");
@@ -1429,7 +1429,7 @@ it("creates a Choice signal in the company demo and reopens its alert and tuning
   expect(tuning.getByRole("button", { name: "Design" })).toBeEnabled();
 });
 
-it("loads scope-filtered traces when tuning an executive signal from Settings", async () => {
+it("loads scope-filtered traces when tuning an internal signal from Settings", async () => {
   const user = userEvent.setup();
   const { trace } = createLensDemoData().runs[0];
   network.mockImplementation(async (input, init) => {

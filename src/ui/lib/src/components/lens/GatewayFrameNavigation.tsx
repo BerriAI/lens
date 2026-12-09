@@ -53,7 +53,7 @@ export function GatewayFrameNavigation({
     }),
   );
   const visibleTabs =
-    tabsForView(company ? "executive" : "developer").includes("settings") &&
+    tabsForView(company ? "internal" : "developer").includes("settings") &&
     (workers || company || showSettings)
       ? [
           ...tabs,

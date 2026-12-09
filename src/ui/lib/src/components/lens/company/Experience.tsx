@@ -100,7 +100,7 @@ export function ExperienceBoundary({
         prompt_view: null,
         prompt_tab: null,
       });
-      route.setTab(tabsForView(next === "company" ? "executive" : "developer")[0] ?? "traces");
+      route.setTab(tabsForView(next === "company" ? "internal" : "developer")[0] ?? "traces");
     },
     [prefKey, route, setView, setDemoView, clearContext],
   );

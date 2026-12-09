@@ -114,7 +114,7 @@ export function LensSettings({
   const token = useLensAccessToken();
   const sections: Record<Section, ReactNode> = {
     general: (
-      <SettingsSection heading="Workspace" description="Settings apply to both the Developer and Executive views.">
+      <SettingsSection heading="Workspace" description="Settings apply to both the Developer and Internal views.">
         {canDeleteTraces && <DeleteTraces key={token} accessToken={token} />}
       </SettingsSection>
     ),
