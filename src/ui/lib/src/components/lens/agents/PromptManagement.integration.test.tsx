@@ -43,6 +43,8 @@ it("imports a detected prompt and applies chat tool changes without saving a ver
   await waitFor(() => expect(open).toBeEnabled());
   await user.click(open);
   await screen.findByText("No prompt versions yet.");
+  await user.click(screen.getByText("Prompt assistant", { selector: "summary" }));
+  await user.click(screen.getByText("Save without publishing", { selector: "summary" }));
   expect(screen.getByText("Import a prompt from a recent trace, or tell the assistant what you want your agent to do.")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Import detected system prompt" }));
@@ -116,6 +118,7 @@ it("creates a standalone prompt in the empty registry without a traced agent", a
   await within(model).findByRole("option", { name: "gateway-model" });
   await user.selectOptions(model, "gateway-model");
   fireEvent.change(screen.getByRole("textbox", { name: "Template" }), { target: { value: "Say hello" } });
+  await user.click(screen.getByText("Save without publishing", { selector: "summary" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Version message (required)" }), { target: { value: "Initial version" } });
   await user.click(screen.getByRole("button", { name: "Save as v1" }));
   expect(await screen.findByText("Saved v1. Labels are unchanged.")).toBeVisible();
@@ -145,6 +148,7 @@ it.each([
   await user.selectOptions(model, "gateway-model");
   const template = screen.getByRole("textbox", { name: "Template" });
   fireEvent.change(template, { target: { value: "Keep this draft" } });
+  await user.click(screen.getByText("Save without publishing", { selector: "summary" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Version message (required)" }), { target: { value: "Update greeting" } });
   await user.click(screen.getByRole("button", { name: "Save as v1" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(expected);
@@ -174,6 +178,7 @@ it("blocks saving a non-default temperature after switching models and lets user
   const temperature = screen.getByRole("spinbutton", { name: "Temperature" });
   fireEvent.change(temperature, { target: { value: "0.5" } });
   await user.selectOptions(model, "claude-opus-5-5");
+  await user.click(screen.getByText("Save without publishing", { selector: "summary" }));
   expect(temperature).toHaveAccessibleDescription("Use the model default. Clear this field before saving.");
   expect(screen.getByRole("button", { name: "Save as v1" })).toBeDisabled();
   expect(apiClient.post).not.toHaveBeenCalled();
@@ -225,9 +230,45 @@ it("promotes the latest saved version to the environment selected in the header"
   expect(await screen.findByRole("heading", { name: "Review staging: unset → v2" })).toBeVisible();
   expect(screen.getByText("+ Say hello")).toBeVisible();
   expect(apiClient.put).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Confirm deployment" })).toBeDisabled();
+  fireEvent.change(screen.getByRole("textbox", { name: "Deployment reason (required)" }), { target: { value: "Validate in staging" } });
   await user.click(screen.getByRole("button", { name: "Confirm deployment" }));
   expect(await screen.findByText("staging now resolves to v2.")).toBeVisible();
   expect(apiClient.put).toHaveBeenCalledWith("/lens/admin/agents/config/labels", expect.objectContaining({
-    body: { label: "staging", version: 2, base_version: 0 },
+    body: { label: "staging", version: 2, base_version: 0, reason: "Validate in staging" },
+  }));
+});
+
+it("runs a standalone case and reviews the unsaved prompt before publishing v1", async () => {
+  const user = userEvent.setup();
+  const config = { model: "gateway-model", params: {}, prompts: { system: { template: "Return the delivery status.", variables: {} } } };
+  const revision = { id: "card-delivery-id", agent: "card-delivery", version: 1, author: "editor", message: "Publish delivery status", created_at: "2026-01-01T00:00:00Z", config };
+  vi.mocked(apiClient.get).mockImplementation(async (path) => {
+    if (path.endsWith("/models")) return { data: [{ model_group: "gateway-model" }] };
+    if (path.endsWith("/pickup")) return [];
+    return { versions: [], labels: {} };
+  });
+  vi.mocked(apiClient.post).mockImplementation(async (path) => {
+    if (path.endsWith("/try")) return { production: null, draft: "Dispatched" };
+    if (path.endsWith("/review")) return { valid: true };
+    return revision;
+  });
+  vi.mocked(apiClient.put).mockResolvedValue({ versions: [revision], labels: { production: 1 } });
+  renderWithProviders(<ConfigWorkbench name="card-delivery" team="payments-team" accessToken="" readOnly={false} onBack={() => {}} />);
+  const model = await screen.findByRole("combobox", { name: "Model" });
+  await within(model).findByRole("option", { name: "gateway-model" });
+  await user.selectOptions(model, "gateway-model");
+  fireEvent.change(screen.getByRole("textbox", { name: "Template" }), { target: { value: config.prompts.system.template } });
+  fireEvent.change(screen.getByRole("textbox", { name: "User message" }), { target: { value: "Has my card shipped?" } });
+  await user.click(screen.getByRole("button", { name: "Run case" }));
+  expect(await screen.findByText("Dispatched")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Review draft" }));
+  expect(await screen.findByText("Typed contract and model capability checks passed.")).toBeVisible();
+  expect(apiClient.put).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole("textbox", { name: "Deployment reason (required)" }), { target: { value: "Publish delivery status" } });
+  await user.click(screen.getByRole("button", { name: "Publish" }));
+  expect(await screen.findByText("production now resolves to v1.")).toBeVisible();
+  expect(apiClient.put).toHaveBeenCalledWith("/lens/admin/agents/config/labels", expect.objectContaining({
+    body: { label: "production", version: 1, base_version: 0, reason: "Publish delivery status" },
   }));
 });

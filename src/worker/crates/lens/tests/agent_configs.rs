@@ -27,12 +27,140 @@ fn gateway_key(team: &str) -> String {
     .unwrap()
 }
 
+fn release_admin(user: &str) -> String {
+    let now = chrono::Utc::now().timestamp();
+    encode(
+        &Header::default(),
+        &json!({
+            "iss": "litellm", "aud": "litellm-lens", "sub": user,
+            "iat": now, "exp": now + 60,
+            "identity": {"user_id": user, "user_role": "proxy_admin"}
+        }),
+        &EncodingKey::from_secret(GATEWAY.as_bytes()),
+    )
+    .unwrap()
+}
+
+#[rstest]
+#[tokio::test]
+async fn approval_requires_a_second_user_and_records_both_users(#[future(awt)] database: Database) {
+    let server = database.serve(true).await;
+    let admin = format!("{}/lens/admin/agents/config", server.url);
+    let client = Client::new();
+    let requester = release_admin("requester");
+    let approver = release_admin("approver");
+    let selection = [("name", "card-delivery"), ("team", "payments-team")];
+    let put = |suffix: &str, token: &str, body: Value| {
+        client
+            .put(format!("{admin}/{suffix}"))
+            .query(&selection)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+    };
+    let saved = client
+        .post(&admin)
+        .query(&selection)
+        .bearer_auth(&requester)
+        .json(&draft("gateway-model", "Hello {{name}}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::CREATED);
+    put("approval", &requester, json!({"require_approval":true}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let pending = put("labels", &requester, json!({"label":"production","version":1,"base_version":0,"reason":"Publish delivery update"}))
+        .await.unwrap().error_for_status().unwrap().json::<History>().await.unwrap();
+    assert!(pending.labels.is_empty());
+    assert!(pending.deployments.is_empty());
+    let approve = json!({"label":"production","version":1,"base_version":0,"approve":true});
+    assert_eq!(
+        put("labels", &requester, approve.clone())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let released = put("labels", &approver, approve)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<History>()
+        .await
+        .unwrap();
+    assert!(released.pending_release.is_none());
+    let event = &released.deployments[0];
+    assert_eq!(
+        (
+            event.author.as_str(),
+            event.requested_by.as_deref(),
+            event.reason.as_deref(),
+            event.version
+        ),
+        (
+            "approver",
+            Some("requester"),
+            Some("Publish delivery update"),
+            1
+        )
+    );
+}
+
 fn draft(model: &str, template: &str) -> Value {
     json!({
         "config": {"model":model,"prompts":{"system":{"template":template,"variables":{"name":{"type":"str"}}}}},
         "message": "Update greeting",
         "base_version": 0
     })
+}
+
+#[rstest]
+#[tokio::test]
+async fn standalone_case_renders_typed_variables_and_runs_through_gateway(
+    #[future(awt)] database: Database,
+) {
+    use wiremock::matchers::body_partial_json;
+    let gateway = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/model_group/info"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data":[{"model_group":"gateway-model","mode":"chat"}]})),
+        )
+        .mount(&gateway)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_partial_json(json!({
+            "model":"gateway-model",
+            "messages":[{"role":"system","content":"Find delivery for Standard."},{"role":"user","content":"Has my card shipped?"}]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"model":"gateway-model","choices":[{"message":{"role":"assistant","content":"Dispatched"}}]})))
+        .expect(1).mount(&gateway).await;
+    let gateway_config =
+        litellm_lens::gateway::GatewayConfig::new(&gateway.uri(), "<API_KEY>".into()).unwrap();
+    let models =
+        litellm_lens::gateway::Models::new(vec![], vec![], None, Some(gateway_config)).unwrap();
+    let server = database.serve_registry(true, models).await;
+    let result = Client::new()
+        .post(format!("{}/lens/admin/agents/config/try", server.url))
+        .query(&[("name", "card-delivery"), ("team", "payments-team")])
+        .bearer_auth(ADMIN)
+        .json(
+            &json!({"config":draft("gateway-model","Find delivery for {{name}}.")["config"],
+            "case":{"input":"Has my card shipped?","variables":{"name":"Standard"}}}),
+        )
+        .send()
+        .await
+        .unwrap();
+    let status = result.status();
+    let body = result.json::<Value>().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"production":null,"draft":"Dispatched"}));
 }
 
 #[rstest]

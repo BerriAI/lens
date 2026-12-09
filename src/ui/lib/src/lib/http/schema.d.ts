@@ -40,6 +40,18 @@ export interface paths {
     "/lens/admin/agents/config/chat": {
         post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").ChatRequest>; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").ChatReply> } };
     };
+    "/lens/admin/agents/config/pickup": {
+        get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<{ version: number; last_seen_ms: number }[]> } };
+    };
+    "/lens/admin/agents/config/try": {
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").Trial>; responses: { 200: LensJson<{ production: string | null; draft: string }> } };
+    };
+    "/lens/admin/agents/config/review": {
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").Config>; responses: { 200: LensJson<{ valid: boolean }> } };
+    };
+    "/lens/admin/agents/config/approval": {
+        put: { parameters: LensAgentConfigQuery; requestBody: LensJson<{ require_approval: boolean; cancel_request?: boolean }>; responses: { 200: LensJson<LensAgentHistory> } };
+    };
     "/lens/admin/optimizations/models": {
         get: { responses: { 200: LensJson<{ data: (Omit<import("../../components/lens/agents/agentConfig").GatewayModel, "providers"> & {
             providers: string[];

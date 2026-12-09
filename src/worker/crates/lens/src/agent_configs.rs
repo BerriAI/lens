@@ -11,8 +11,8 @@ use chrono::Utc;
 use lens_auth::{Authentication, SessionRepository};
 use lens_contract::{
     agent_config::{
-        DeploymentEvent, History, Label, Promotion, PromptIdentity, PromptSummary, Revision,
-        RevisionInfo, SaveConfig,
+        DeploymentEvent, History, Label, Promotion, PromptIdentity, PromptSummary, ReleaseRequest,
+        Revision, RevisionInfo, SaveConfig,
     },
     auth::{Identity, Role},
 };
@@ -27,6 +27,7 @@ use crate::{
 mod chat;
 mod error;
 mod evidence;
+mod trial;
 use error::Error;
 
 const DASHBOARD_TEAM: &str = "litellm-dashboard";
@@ -127,6 +128,13 @@ pub(crate) fn router<R: SessionRepository + 'static>(
         )
         .route("/lens/admin/agents/config/teams", get(evidence::teams::<R>))
         .route("/lens/admin/agents/config/chat", post(chat::chat::<R>))
+        .route("/lens/admin/agents/config/try", post(trial::run::<R>))
+        .route("/lens/admin/agents/config/review", post(trial::review::<R>))
+        .route("/lens/admin/agents/config/pickup", get(pickup::<R>))
+        .route(
+            "/lens/admin/agents/config/approval",
+            axum::routing::put(approval_policy::<R>),
+        )
         .route("/lens/admin/agents/config/list", get(list::<R>))
         .layer(DefaultBodyLimit::max(128 * 1024))
         .with_state(Arc::new(App {
@@ -486,6 +494,66 @@ async fn promote<R: SessionRepository>(
             "Deployment reason must have at most 1024 bytes".into(),
         ));
     }
+    let current = history.labels.get(&request.label).copied().unwrap_or(0);
+    let mut requested_by = None;
+    let mut reason = reason.map(str::to_owned);
+    if history.require_approval && current != request.version {
+        let id = caller
+            .user_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .ok_or(Error::Forbidden)?;
+        if request.approve {
+            let pending = history
+                .pending_release
+                .take()
+                .ok_or(Error::DeploymentConflict)?;
+            if pending.version != request.version
+                || pending.label != request.label
+                || pending.base_version != current
+            {
+                return Err(Error::DeploymentConflict);
+            }
+            if pending.requester_id == id {
+                return Err(Error::SelfApproval);
+            }
+            let release_author = history
+                .versions
+                .iter()
+                .find(|info| info.version == request.version);
+            let approver = caller
+                .user_name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or(id);
+            if release_author.is_some_and(|info| info.author == approver) {
+                return Err(Error::SelfApproval);
+            }
+            requested_by = Some(pending.requester);
+            reason = pending.reason;
+        } else {
+            if history.pending_release.is_some() {
+                return Err(Error::DeploymentConflict);
+            }
+            history.pending_release = Some(ReleaseRequest {
+                label: request.label,
+                version: request.version,
+                base_version: current,
+                requester_id: id.to_owned(),
+                requester: author(caller)?,
+                reason,
+            });
+            app.store
+                .commit(vec![Change {
+                    previous,
+                    value: serde_json::to_value(&history)?,
+                }])
+                .await?;
+            return Ok(Json(history));
+        }
+    } else if request.approve {
+        return Err(Error::DeploymentConflict);
+    }
     let previous_version = history.labels.insert(request.label, request.version);
     if previous_version == Some(request.version) {
         return Ok(Json(history));
@@ -496,8 +564,54 @@ async fn promote<R: SessionRepository>(
         version: request.version,
         author: author(caller)?,
         created_at: Utc::now(),
-        reason: reason.map(str::to_owned),
+        reason,
+        requested_by,
     });
+    app.store
+        .commit(vec![Change {
+            previous,
+            value: serde_json::to_value(&history)?,
+        }])
+        .await?;
+    Ok(Json(history))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovalPolicy {
+    require_approval: bool,
+    #[serde(default)]
+    cancel_request: bool,
+}
+
+async fn pickup<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Query(selection): Query<Selection>,
+) -> Result<Json<Vec<litellm_traces_clickhouse::query::lens::PromptPickupRow>>, Error> {
+    let caller = identity(&app, &headers, &Method::GET, true).await?;
+    let team = namespace(&caller, selection.team.as_deref())?;
+    let config_id = prefix(&caller, Some(&team), selection.name()?)?;
+    Ok(Json(app.traces.prompt_pickup(config_id, team).await?))
+}
+
+async fn approval_policy<R: SessionRepository>(
+    State(app): State<Arc<App<R>>>,
+    headers: HeaderMap,
+    Query(selection): Query<Selection>,
+    Json(request): Json<ApprovalPolicy>,
+) -> Result<Json<History>, Error> {
+    let caller = identity(&app, &headers, &Method::PUT, true).await?;
+    let prefix = prefix(&caller, selection.team.as_deref(), selection.name()?)?;
+    let (previous, mut history) = load_history(&app.store, &prefix).await?;
+    if request.cancel_request {
+        history.pending_release = None;
+    } else {
+        if history.pending_release.is_some() {
+            return Err(Error::DeploymentConflict);
+        }
+        history.require_approval = request.require_approval;
+    }
     app.store
         .commit(vec![Change {
             previous,

@@ -75,7 +75,7 @@ export function AgentConfigFields({ draft, disabled, models, gatewayModel, onCha
   });
   const warnings = prompt ? promptWarnings(prompt) : [];
   return <div className="grid min-w-0 gap-2">
-    <PromptCard icon={SlidersHorizontal} title="Model & parameters">
+    <div className="order-last"><PromptCard icon={SlidersHorizontal} title="Model & parameters">
     <div className="grid gap-2 px-3 py-2 sm:grid-cols-3 xl:grid-cols-[minmax(0,2.4fr)_repeat(3,minmax(0,1fr))]">
       <label className={`${labelClass} sm:col-span-3 xl:col-span-1`}>Model
         <span className="flex items-center gap-2">
@@ -108,7 +108,7 @@ export function AgentConfigFields({ draft, disabled, models, gatewayModel, onCha
         </label>
       </details>
     </div>
-    </PromptCard>
+    </PromptCard></div>
     <PromptCard icon={FilePenLine} title="Prompts" actions={!disabled && <Button size="sm" variant="outline" type="button" className={actionClass} onClick={() => {
           onChange({ ...draft, prompts: [...draft.prompts, emptyPrompt()] });
           setSelected(draft.prompts.length);

@@ -14,6 +14,8 @@ pub(super) enum Error {
     StaleVersion,
     #[error("The environment changed. Refresh and review the deployment diff again.")]
     DeploymentConflict,
+    #[error("A different user must approve this release.")]
+    SelfApproval,
     #[error("You do not have access to this agent configuration")]
     Forbidden,
     #[error("Agent configuration version or label not found")]
@@ -48,7 +50,7 @@ impl IntoResponse for Error {
                     .into_response();
             }
             Self::DeploymentConflict => StatusCode::CONFLICT,
-            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::SelfApproval => StatusCode::FORBIDDEN,
             Self::NotFound | Self::RuntimeNotFound(_) => StatusCode::NOT_FOUND,
             Self::NoPrompt => StatusCode::NOT_FOUND,
             Self::Auth(_) => StatusCode::UNAUTHORIZED,

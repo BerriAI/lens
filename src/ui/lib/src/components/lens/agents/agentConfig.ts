@@ -62,10 +62,15 @@ export const historySchema = z.object({
     author: z.string(),
     created_at: z.string(),
     reason: z.string().nullish(),
+    requested_by: z.string().nullish(),
   })).default([]),
   prompt: identity.optional(),
   labels: z.object({ production: z.number().optional(), staging: z.number().optional() }),
+  require_approval: z.boolean().default(false),
+  pending_release: z.object({ label: z.enum(labels), version: z.number(), base_version: z.number(), requester: z.string(), reason: z.string().nullish() }).nullish(),
 });
+export const pickupSchema = z.array(z.object({ version: z.number(), last_seen_ms: z.number() }));
+export const trialResultSchema = z.object({ production: z.string().nullable(), draft: z.string() });
 export const detectedSchema = z.object({ trace_id: z.string(), config: configSchema });
 export const chatReplySchema = z.object({
   config: draftConfigSchema,
@@ -105,7 +110,8 @@ export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type ChatRequest = { config: Config; model: string; messages: ChatMessage[] };
 export type Detected = z.infer<typeof detectedSchema>;
 export type SaveConfig = { config: Config; message: string; base_version: number };
-export type Promotion = { label: Label; version: number; reason?: string; base_version?: number };
+export type Promotion = { label: Label; version: number; reason?: string; base_version?: number; approve?: boolean };
+export type Trial = { config: Config; case: { input: string; variables: Record<string, unknown> } };
 
 export const formatConfig = (v: unknown) => JSON.stringify(v, null, 2);
 

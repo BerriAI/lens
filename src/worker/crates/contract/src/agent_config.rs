@@ -127,6 +127,10 @@ pub struct History {
     pub versions: Vec<RevisionInfo>,
     #[serde(default)]
     pub deployments: Vec<DeploymentEvent>,
+    #[serde(default)]
+    pub require_approval: bool,
+    #[serde(default)]
+    pub pending_release: Option<ReleaseRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<PromptIdentity>,
 }
@@ -155,6 +159,18 @@ pub struct Promotion {
     pub version: u32,
     pub reason: Option<String>,
     pub base_version: Option<u32>,
+    #[serde(default)]
+    pub approve: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+pub struct ReleaseRequest {
+    pub label: Label,
+    pub version: u32,
+    pub base_version: u32,
+    pub requester: String,
+    pub requester_id: String,
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -165,6 +181,29 @@ pub struct DeploymentEvent {
     pub author: String,
     pub created_at: DateTime<Utc>,
     pub reason: Option<String>,
+    #[serde(default)]
+    pub requested_by: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TestCase {
+    pub input: String,
+    #[serde(default)]
+    pub variables: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Trial {
+    pub config: Config,
+    pub case: TestCase,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+pub struct TrialResult {
+    pub production: Option<String>,
+    pub draft: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
