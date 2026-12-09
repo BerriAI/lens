@@ -7,6 +7,7 @@ import {
   conversationWarnings,
   pendingConversationBranches,
 } from "./conversation";
+import { buildThread } from "./thread";
 import type { Span, SpanDetail, TraceMessage } from "../../types";
 import research from "../../__fixtures__/research_trace.json";
 
@@ -27,6 +28,70 @@ const detail = (span_id: string, input: unknown, output: unknown): SpanDetail =>
 });
 
 describe("trace conversation", () => {
+  it.each(["absent", "identified", "unidentified"])(
+    "pairs gateway reads by ID across turns with a %s native span",
+    (native) => {
+      const spans = ["first", "second", "third"].map((id, index): Span => ({
+        ...root,
+        type: "llm",
+        span_id: id,
+        parent_span_id: `request-${id}`,
+        start_offset_ms: index * 100,
+        duration_ms: 5,
+      }));
+      const calls = ["a", "b"].map((id) => ({ id, name: "read", args: { path: id } }));
+      const issued = { role: "assistant", content: "", tool_calls: calls };
+      const returned = ["b", "a"].map((id) => ({ role: "tool", tool_call_id: id, content: `file ${id}` }));
+      const history = [user, issued, ...returned, answer];
+      const requests = [[user], [user, issued, ...returned], [...history, { role: "user", content: "Next question" }]];
+      const outputs = [
+        [{ role: "assistant", content: "Reading both files" }, issued],
+        [answer],
+        [{ role: "assistant", content: "Second answer" }],
+      ];
+      const details = new Map(
+        spans.map((span, index) => [
+          span.span_id,
+          {
+            ...detail(span.span_id, requests[index], outputs[index]),
+            attributes: { "lens.capture.source": "gateway" } as Record<string, string>,
+          },
+        ]),
+      );
+      if (native !== "absent") {
+        spans.push({ ...root, type: "tool", span_id: "native", name: "read", start_offset_ms: 50, duration_ms: 2 });
+        details.set("native", {
+          ...detail("native", { path: "b" }, "native b"),
+          attributes: native === "identified" ? { "gen_ai.tool.call.id": "b" } : {},
+        });
+      }
+      const partial = buildThread(groupConversation(buildConversation([spans[0]], details, true), [spans[0]], details));
+      expect(partial[0].toolCalls).toBe(2);
+      expect(partial[0].reply).toBeNull();
+      const turns = buildThread(groupConversation(buildConversation(spans, details, true), spans, details));
+      expect(
+        turns.map((turn) => [turn.prompt.map((message) => message.content), turn.reply?.content, turn.toolCalls]),
+      ).toEqual([
+        [[user.content], answer.content, 2],
+        [["Next question"], "Second answer", 0],
+      ]);
+      const tools = turns[0].work.flatMap((work) =>
+        work.kind === "step"
+          ? [
+              ...work.item.messages.flatMap(
+                (message) => message.tool_calls?.map((call) => [call.args, call.client?.result]) ?? [],
+              ),
+              ...(work.item.toolCall ? [[work.item.toolCall.args, work.item.toolResult]] : []),
+            ]
+          : [],
+      );
+      expect(tools).toEqual([
+        [{ path: "a" }, "file a"],
+        [{ path: "b" }, native !== "absent" ? "native b" : "file b"],
+      ]);
+    },
+  );
+
   it("keeps missing nested details pending through framework and native agent ancestors", () => {
     const agent = {
       ...root,

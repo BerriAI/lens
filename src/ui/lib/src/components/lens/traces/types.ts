@@ -65,11 +65,14 @@ export type UIField = components["schemas"]["UIField"];
 export type UIContent = ApiSpanDetail["input_ui"];
 
 export interface TraceToolCall {
+  id?: string;
+  client?: { result?: string };
   name: string;
   args: unknown;
 }
 
 export type TraceMessage = Omit<UIMessage, "role" | "tool_calls"> & {
   role: string;
+  tool_call_id?: string;
   tool_calls?: TraceToolCall[];
 };

@@ -60,9 +60,13 @@ function piece(group: ConversationGroup): Piece {
 
 function countWork(work: readonly ThreadWork[]): { llmCalls: number; toolCalls: number; failed: boolean } {
   const items = work.flatMap((w) => (w.kind === "step" ? [w.item] : flatItems(w.groups)));
+  const requested = items
+    .flatMap((item) => item.messages)
+    .flatMap((message) => message.tool_calls ?? [])
+    .filter((call) => call.client);
   return {
     llmCalls: items.filter((item) => item.span.type === "llm").length,
-    toolCalls: items.filter((item) => item.toolResult !== undefined).length,
+    toolCalls: items.filter((item) => item.toolResult !== undefined).length + requested.length,
     failed: items.some((item) => item.span.status === "error"),
   };
 }
@@ -83,13 +87,19 @@ interface TurnHead {
 
 function lastReply(pieces: readonly Piece[]): { item: ConversationItem; message: TraceMessage } | null {
   const direct = pieces.flatMap((p) => (p.work.kind === "step" ? [p.work.item] : []));
+  const last = direct.at(-1);
+  if (last?.gatewayModel) {
+    const message = last.messages.at(-1);
+    return message && isReply(message) ? { item: last, message } : null;
+  }
   const nested = pieces.flatMap((p) => (p.work.kind === "subagent" ? flatItems(p.work.groups) : []));
   const latest = (items: readonly ConversationItem[]) =>
     items
       .filter((i) => i.messages.some(isReply))
-      .reduce<
-        ConversationItem | undefined
-      >((best, i) => (!best || itemSpanMs(i).end >= itemSpanMs(best).end ? i : best), undefined);
+      .reduce<ConversationItem | undefined>(
+        (best, i) => (!best || itemSpanMs(i).end >= itemSpanMs(best).end ? i : best),
+        undefined,
+      );
   const item = direct.findLast((i) => i.messages.some(isReply)) ?? latest(nested);
   const message = item?.messages.findLast(isReply);
   return item && message ? { item, message } : null;

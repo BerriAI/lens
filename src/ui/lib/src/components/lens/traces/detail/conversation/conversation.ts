@@ -1,3 +1,4 @@
+import { pairGatewayTools } from "./gatewayTools";
 import { groupBy, orderBy } from "es-toolkit";
 import type { Span, SpanDetail, TraceMessage, TraceToolCall, UIContent } from "../../types";
 import { isFrameworkSpan, parseAssistantSummary, parseMessages, prettyPayload } from "../../utils";
@@ -82,10 +83,21 @@ export function conversationMessages(value: string, content: UIContent | undefin
   return text ? [{ role, content: text }] : [];
 }
 
+function recordedMessages(detail: SpanDetail, side: "input" | "output"): TraceMessage[] {
+  if (detail.attributes["lens.capture.source"] === "gateway") {
+    const messages = parseMessages(detail[side]);
+    if (messages)
+      return messages.map((message) => (message.role === "developer" ? { ...message, role: "system" } : message));
+  }
+  return conversationMessages(
+    detail[side],
+    detail[side === "input" ? "input_ui" : "output_ui"],
+    side === "input" ? "user" : "assistant",
+  );
+}
+
 function inputMessages(detail: SpanDetail): TraceMessage[] {
-  return detail.attributes["lens.capture.messages_separate"] === "true"
-    ? []
-    : conversationMessages(detail.input, detail.input_ui, "user");
+  return detail.attributes["lens.capture.messages_separate"] === "true" ? [] : recordedMessages(detail, "input");
 }
 
 function stableValue(value: unknown): unknown {
@@ -98,6 +110,9 @@ function stableValue(value: unknown): unknown {
     );
   return value;
 }
+
+const equalArguments = (a: unknown, b: unknown): boolean =>
+  JSON.stringify(stableValue(a)) === JSON.stringify(stableValue(b));
 
 const messageKey = (message: TraceMessage): string =>
   JSON.stringify(
@@ -132,6 +147,7 @@ export interface ConversationItem {
   branchId?: string;
   parentBranchId?: string;
   model?: string;
+  gatewayModel?: boolean;
   time?: number;
   showError?: boolean;
 }
@@ -146,9 +162,7 @@ function toolItem(
   const call = { name: span.name, args };
   const match = pending.findIndex(
     (candidate) =>
-      candidate.name === call.name &&
-      (candidate.args === undefined ||
-        JSON.stringify(stableValue(candidate.args)) === JSON.stringify(stableValue(call.args))),
+      candidate.name === call.name && (candidate.args === undefined || equalArguments(candidate.args, call.args)),
   );
   if (match >= 0) {
     const [matched] = pending.splice(match, 1);
@@ -299,7 +313,9 @@ function requestUpdate(request: readonly TraceMessage[], summary: TraceMessage |
   return [
     { role: "system", content: CONTEXT_COMPACTED },
     { role: "system", content: summary.content },
-    ...fresh.filter((message, index) => index !== fresh.findIndex((other) => messageKey(other) === messageKey(summary))),
+    ...fresh.filter(
+      (message, index) => index !== fresh.findIndex((other) => messageKey(other) === messageKey(summary)),
+    ),
   ];
 }
 
@@ -341,7 +357,7 @@ export function buildConversation(
     const key = branch(span);
     const history = histories.get(key) ?? [];
     if (event.output) {
-      const output = conversationMessages(detail.output, detail.output_ui, "assistant");
+      const output = recordedMessages(detail, "output");
       const fresh = withoutForwardedAnswers(
         span.span_id,
         newConversationMessages(history, output),
@@ -367,11 +383,11 @@ export function buildConversation(
       continue;
     }
     const input = inputMessages(detail);
-    const output = conversationMessages(detail.output, detail.output_ui, "assistant");
+    const output = recordedMessages(detail, "output");
     const fresh =
       detail.attributes["lens.capture.source"] === "session_transcript"
         ? input
-        : standalone.has(span.span_id)
+        : standalone.has(span.span_id) || detail.attributes["lens.capture.source"] === "gateway"
           ? requestUpdate(input, compacted.get(span.span_id))
           : newConversationMessages(history, input);
     if (span.type === "agent" || span.parent_span_id === null) {
@@ -385,7 +401,9 @@ export function buildConversation(
     histories.set(key, [...retained, ...output]);
     pendingCalls.set(
       key,
-      output.flatMap((message) => message.tool_calls ?? []),
+      detail.attributes["lens.capture.source"] === "gateway"
+        ? []
+        : output.flatMap((message) => message.tool_calls ?? []),
     );
     const item = {
       id: span.span_id,
@@ -408,7 +426,7 @@ export function buildConversation(
     const span = byId.get(id);
     return span ? agentIdentity(span, details) : id;
   };
-  return items
+  return pairGatewayTools(items, details, equalArguments)
     .map((item) => ({
       ...item,
       agentId: actor(branch(item.span)),
