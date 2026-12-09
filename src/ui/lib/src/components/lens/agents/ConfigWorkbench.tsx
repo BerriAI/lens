@@ -13,6 +13,7 @@ import { AgentConfigChat, ConfigChanges } from "./AgentConfigChat";
 import { diffConfig, labels, parameterRestriction, type ChatMessage, type Config, type Label } from "./agentConfig";
 import { agentConfigApi } from "./agentConfigApi";
 import { AgentConfigFields, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
+import { PromptCode } from "./PromptCode";
 import { initialDraft, numericParams, parseDraft, toDraft, type Draft, type VariableDraft } from "./agentConfigDraft";
 import { PromptTable, promptAuthor, promptBadge, promptCell, promptRow } from "./PromptTable";
 
@@ -79,6 +80,8 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
   }
   const displayedVersion = selectedVersion ?? activeLabel ?? newest;
   const revision = useQuery({ queryKey: [...key, displayedVersion], queryFn: () => api.revision(displayedVersion!), enabled: displayedVersion !== undefined });
+  const productionVersion = history.data?.labels.production;
+  const production = useQuery({ queryKey: [...key, productionVersion], queryFn: () => api.revision(productionVersion!), enabled: productionVersion !== undefined });
   const [edited, setEdited] = useState<{ draft: Draft; base: number }>();
   const draft = edited?.draft ?? (revision.data ? toDraft(revision.data.config) : initialDraft);
   const viewing = readOnly || (!editing && newest !== undefined);
@@ -189,6 +192,7 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
           <div role="group" aria-label="Environment" className="flex flex-wrap gap-0.5">
             {labels.map((environment) => <Button key={environment} size="sm" variant={environment === label ? "secondary" : "ghost"} className="h-7 rounded-full px-2 text-xs" aria-label={environment} aria-pressed={environment === label} disabled={busy} onClick={() => { if (environment === label) return; setLabel(environment); if (viewing) setSelectedVersion(undefined); }}>{pickupLabel(environment)}</Button>)}
           </div>
+          {production.data && <PromptCode name={name} config={production.data.config} />}
           {!readOnly && <Button size="sm" variant="outline" disabled={busy || loading} onClick={() => { setError(""); setTrying(true); }}><FlaskConical aria-hidden />Try it</Button>}
           {!readOnly && viewing && <Button size="sm" disabled={busy || loading || revision.isError} onClick={() => { setSelectedVersion(displayedVersion); setEdited({ draft, base: newest ?? 0 }); setEditing(true); setError(""); }}><Plus aria-hidden />New version</Button>}
           {!viewing && <Button size="sm" disabled={busy || loading || history.isError || revision.isError || restricted || base !== (newest ?? 0) || !!pending} onClick={reviewDraft}>Review draft</Button>}

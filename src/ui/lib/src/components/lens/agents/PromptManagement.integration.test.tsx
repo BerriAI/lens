@@ -16,6 +16,34 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+it("shows production adoption examples with typed variables and environment-based credentials", async () => {
+  const user = userEvent.setup();
+  vi.mocked(apiClient.get).mockImplementation(async (path) => {
+    if (path.endsWith("/versions/1")) return {
+      id: "prompt-id", agent: "card-delivery", version: 1, author: "editor",
+      created_at: "2026-01-01T00:00:00Z", message: "Initial version",
+      config: { model: "gateway-model", params: {}, prompts: { system: {
+        template: "{{tier}} {{days}} {{tracked}} {{score}}",
+        variables: { tier: { type: "enum", values: ["gold"] }, days: { type: "int" }, tracked: { type: "bool" }, score: { type: "float" } },
+      } } },
+    };
+    if (path.endsWith("/models")) return { data: [{ model_group: "gateway-model" }] };
+    if (path.endsWith("/pickup")) return [];
+    return { labels: { production: 1 }, versions: [{ version: 1, author: "editor", message: "Initial version", created_at: "2026-01-01T00:00:00Z" }] };
+  });
+  renderWithProviders(<ConfigWorkbench name="card-delivery" team="payments-team" accessToken="" readOnly={false} onBack={() => {}} />);
+  await user.click(await screen.findByRole("button", { name: "Use in code" }));
+  const dialog = screen.getByRole("dialog", { name: "Use card-delivery in code" });
+  expect(within(dialog).getByRole("tabpanel")).toHaveTextContent('"tier": "gold", "days": 3, "tracked": True, "score": 0.5');
+  for (const name of ["OpenAI TS", "LiteLLM SDK", "LangGraph", "Claude Agent SDK", "curl"]) {
+    await user.click(within(dialog).getByRole("tab", { name }));
+    const panel = within(dialog).getByRole("tabpanel", { name });
+    expect(panel).toHaveTextContent("card-delivery");
+    expect(panel).toHaveTextContent("LITELLM_PROXY_API_KEY");
+    expect(panel).toHaveTextContent("gold");
+  }
+});
+
 it("imports a detected prompt and applies chat tool changes without saving a version", async () => {
   const user = userEvent.setup();
   const config = { model: "gateway-model", params: {}, prompts: { system: { template: "Say hello" } } };

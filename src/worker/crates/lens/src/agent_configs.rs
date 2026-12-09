@@ -27,6 +27,7 @@ use crate::{
 mod chat;
 mod error;
 mod evidence;
+mod pickup_cache;
 mod trial;
 use error::Error;
 
@@ -74,6 +75,7 @@ struct App<R> {
     store: ClickHouseState,
     optimizations: Optimizations,
     traces: TraceApi,
+    pickup_cache: pickup_cache::Invalidation,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +144,7 @@ pub(crate) fn router<R: SessionRepository + 'static>(
             store,
             optimizations,
             traces: TraceApi(state),
+            pickup_cache: pickup_cache::Invalidation::from_env(),
         }))
 }
 
@@ -573,6 +576,7 @@ async fn promote<R: SessionRepository>(
             value: serde_json::to_value(&history)?,
         }])
         .await?;
+    app.pickup_cache.publish(&prefix, request.label).await;
     Ok(Json(history))
 }
 
