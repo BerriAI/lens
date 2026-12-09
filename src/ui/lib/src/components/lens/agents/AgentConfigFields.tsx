@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { Braces, FilePenLine, SlidersHorizontal, TableProperties } from "lucide-react";
 import { PromptModel } from "./PromptModel";
 import { PromptCard } from "./PromptCard";
+import { parameterRestriction, type GatewayModel } from "./agentConfig";
 import { PromptTable, promptCell, promptRow } from "./PromptTable";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
@@ -64,7 +65,8 @@ function VariableTable({ prompt, disabled, onChange, children }: { prompt: Promp
   </PromptCard>;
 }
 
-export function AgentConfigFields({ draft, disabled, models, provider, onChange }: { draft: Draft; disabled: boolean; models: readonly string[]; provider?: string; onChange: (draft: Draft) => void }) {
+export function AgentConfigFields({ draft, disabled, models, gatewayModel, onChange }: { draft: Draft; disabled: boolean; models: readonly string[]; gatewayModel?: GatewayModel; onChange: (draft: Draft) => void }) {
+  const parameterHint = useId();
   const [selected, setSelected] = useState(0);
   const index = Math.min(selected, draft.prompts.length - 1);
   const prompt = draft.prompts[index];
@@ -77,17 +79,26 @@ export function AgentConfigFields({ draft, disabled, models, provider, onChange 
     <div className="grid gap-2 px-3 py-2 sm:grid-cols-3 xl:grid-cols-[minmax(0,2.4fr)_repeat(3,minmax(0,1fr))]">
       <label className={`${labelClass} sm:col-span-3 xl:col-span-1`}>Model
         <span className="flex items-center gap-2">
-        {draft.model && <PromptModel model={draft.model} provider={provider} logoOnly />}
+        {draft.model && <PromptModel model={draft.model} provider={gatewayModel?.providers?.[0]} logoOnly />}
         <select className={`${selectClass} min-w-0 flex-1`} value={draft.model} disabled={disabled} onChange={(event) => onChange({ ...draft, model: event.target.value })}>
           <ModelOptions model={draft.model} models={models} />
         </select>
         </span>
       </label>
-      {numericParams.map(({ key, label, min, max, step }) =>
-        <label className={labelClass} key={key}>{label}
-          <Input type="number" className={controlClass} placeholder="Default" min={min} max={max} step={step} value={draft.params[key]} readOnly={disabled}
-            onChange={(event) => onChange({ ...draft, params: { ...draft.params, [key]: event.target.value } })} />
-        </label>)}
+      {numericParams.map(({ key, label, min, max, step }) => {
+        const value = draft.params[key];
+        const restriction = parameterRestriction(gatewayModel, key, value);
+        const hint = `${parameterHint}-${key}`;
+        return <div className="min-w-0" key={key}>
+          <label className={labelClass}>{label}
+            <Input type="number" className={controlClass} placeholder="Default" min={min} max={max} step={step} value={value}
+              readOnly={disabled || (!!restriction && value === "")} aria-describedby={restriction ? hint : undefined}
+              aria-invalid={!!restriction && value !== ""}
+              onChange={(event) => onChange({ ...draft, params: { ...draft.params, [key]: event.target.value } })} />
+          </label>
+          {restriction && <p id={hint} className={`mt-1 text-xs ${value ? "text-destructive" : "text-muted-foreground"}`}>{restriction}{value ? ". Clear this field before saving." : "."}</p>}
+        </div>;
+      })}
       <details className="col-span-full">
         <summary className={`w-fit cursor-pointer rounded-sm text-xs font-medium text-muted-foreground ${actionClass}`}>Advanced JSON</summary>
         <label className={`${labelClass} mt-2`}>Additional parameters

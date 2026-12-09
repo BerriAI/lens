@@ -19,12 +19,52 @@ use lens_contract::{
 use litellm_storage_clickhouse::state::{Change, ClickHouseState, Snapshot};
 use serde::{Deserialize, de::DeserializeOwned};
 
-use crate::{optimizations::Optimizations, storage::TraceApi};
+use crate::{
+    optimizations::{Model, Optimizations},
+    storage::TraceApi,
+};
 
 mod chat;
 mod error;
 mod evidence;
 use error::Error;
+
+fn validate_parameters<'a>(
+    model: Option<&Model>,
+    parameters: impl IntoIterator<Item = (&'a String, &'a serde_json::Value)>,
+) -> Result<(), String> {
+    let Some(model) = model else { return Ok(()) };
+    let supported = model
+        .supported_openai_params
+        .as_ref()
+        .filter(|params| !params.is_empty());
+    for (key, value) in parameters {
+        if value.is_null() {
+            continue;
+        }
+        if model.supports_sampling_params == Some(false)
+            && matches!(key.as_str(), "temperature" | "top_p")
+        {
+            if key == "temperature"
+                && value.as_f64() == Some(1.0)
+                && supported.is_some_and(|params| params.contains(key))
+            {
+                continue;
+            }
+            return Err(format!(
+                "{} does not support custom {key}. Leave it unset to use the model default.",
+                model.model_group
+            ));
+        }
+        if supported.is_some_and(|params| !params.contains(key)) {
+            return Err(format!(
+                "{} does not support {key}. Leave it unset.",
+                model.model_group
+            ));
+        }
+    }
+    Ok(())
+}
 
 struct App<R> {
     authentication: Arc<Authentication<R>>,
@@ -310,6 +350,20 @@ async fn save<R: SessionRepository>(
         return Err(Error::Invalid(
             "version message must have 1–1024 bytes".into(),
         ));
+    }
+    let parameters = serde_json::to_value(&request.config.params)?;
+    if let Some(parameters) = parameters
+        .as_object()
+        .filter(|params| params.values().any(|value| !value.is_null()))
+        && let Ok(models) = app.optimizations.models().await
+    {
+        validate_parameters(
+            models
+                .iter()
+                .find(|model| model.model_group == request.config.model),
+            parameters,
+        )
+        .map_err(Error::Invalid)?;
     }
     let (previous, mut history) = load_history(&app.store, &prefix).await?;
     let version = history.versions.last().map_or(1, |info| info.version + 1);

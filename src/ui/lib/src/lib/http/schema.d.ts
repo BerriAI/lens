@@ -40,6 +40,14 @@ export interface paths {
     "/lens/admin/agents/config/chat": {
         post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").ChatRequest>; responses: { 200: LensJson<import("../../components/lens/agents/agentConfig").ChatReply> } };
     };
+    "/lens/admin/optimizations/models": {
+        get: { responses: { 200: LensJson<{ data: (Omit<import("../../components/lens/agents/agentConfig").GatewayModel, "providers"> & {
+            providers: string[];
+            mode: string | null;
+            input_cost_per_token: number | null;
+            output_cost_per_token: number | null;
+        })[] }> } };
+    };
     "/auth/session": { get: LensSessionRead };
     "/lens/auth/session": { get: LensSessionRead };
     "/lens/model-providers": {

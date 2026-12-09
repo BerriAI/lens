@@ -21,6 +21,7 @@ pub struct Model {
     pub input_cost_per_token: Option<f64>,
     pub output_cost_per_token: Option<f64>,
     pub supported_openai_params: Option<Vec<String>>,
+    pub supports_sampling_params: Option<bool>,
 }
 
 #[derive(Deserialize)]

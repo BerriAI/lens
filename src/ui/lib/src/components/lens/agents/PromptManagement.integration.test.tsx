@@ -109,6 +109,37 @@ it("creates a standalone prompt in the empty registry without a traced agent", a
   }));
 });
 
+it("blocks saving a non-default temperature after switching models and lets users clear it", async () => {
+  const user = userEvent.setup();
+  vi.mocked(apiClient.get).mockImplementation(async (path) => {
+    if (path.endsWith("/list")) return [];
+    if (path.endsWith("/teams")) return [""];
+    if (path.endsWith("/models")) return { data: [
+      { model_group: "gateway-model" },
+      { model_group: "claude-opus-5-5", supported_openai_params: ["temperature", "max_tokens"], supports_sampling_params: false },
+    ] };
+    return { versions: [], labels: {} };
+  });
+  renderWithProviders(<PromptManagement agents={[]} accessToken="" readOnly={false} />);
+  await user.click(await screen.findByRole("button", { name: "New prompt" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Prompt name" }), { target: { value: "orders" } });
+  const open = screen.getByRole("button", { name: "Open editor" });
+  await waitFor(() => expect(open).toBeEnabled());
+  await user.click(open);
+  const model = screen.getByRole("combobox", { name: "Model" });
+  await within(model).findByRole("option", { name: "gateway-model" });
+  await user.selectOptions(model, "gateway-model");
+  const temperature = screen.getByRole("spinbutton", { name: "Temperature" });
+  fireEvent.change(temperature, { target: { value: "0.5" } });
+  await user.selectOptions(model, "claude-opus-5-5");
+  expect(temperature).toHaveAccessibleDescription("Use the model default. Clear this field before saving.");
+  expect(screen.getByRole("button", { name: "Save as v1" })).toBeDisabled();
+  expect(apiClient.post).not.toHaveBeenCalled();
+  fireEvent.change(temperature, { target: { value: "" } });
+  expect(temperature).toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "Save as v1" })).toBeEnabled();
+});
+
 it("searches and filters prompts and displays a readable admin author", async () => {
   const user = userEvent.setup();
   const common = { team: "payments", production: 1, model: "gateway-model", updated_at: "2026-01-01T00:00:00Z" };

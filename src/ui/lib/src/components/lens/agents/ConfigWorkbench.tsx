@@ -6,10 +6,10 @@ import { ArrowLeft, History as HistoryIcon } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { AgentConfigChat, ConfigChanges } from "./AgentConfigChat";
-import { diffConfig, labels, type ChatMessage, type Config, type Label } from "./agentConfig";
+import { diffConfig, labels, parameterRestriction, type ChatMessage, type Config, type Label } from "./agentConfig";
 import { agentConfigApi } from "./agentConfigApi";
 import { AgentConfigFields, actionClass, controlClass, labelClass, selectClass } from "./AgentConfigFields";
-import { initialDraft, parseDraft, toDraft, type Draft } from "./agentConfigDraft";
+import { initialDraft, numericParams, parseDraft, toDraft, type Draft } from "./agentConfigDraft";
 import { PromptCard } from "./PromptCard";
 import { PromptTable, promptAuthor, promptBadge, promptCell, promptRow } from "./PromptTable";
 
@@ -37,7 +37,8 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
   const [status, setStatus] = useState("");
   const models = useQuery({ queryKey: ["agent-config-models", accessToken], queryFn: api.models, enabled: !readOnly });
   const modelNames = [...new Set(models.data?.map(({ model_group }) => model_group))];
-  const provider = models.data?.find(({ model_group }) => model_group === draft.model)?.providers?.[0];
+  const gatewayModel = models.data?.find(({ model_group }) => model_group === draft.model);
+  const restricted = numericParams.some(({ key }) => draft.params[key] !== "" && parameterRestriction(gatewayModel, key, draft.params[key]));
   const activeLabel = history.data?.labels[label];
   const next = newest === undefined ? 1 : newest + 1;
   const loading = history.isPending || latest.isFetching;
@@ -87,7 +88,7 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
           <div role="group" aria-label="Environment" className="flex gap-0.5 rounded-full border bg-muted/30 p-0.5">
             {(["production", "staging"] as const).map((environment) => <Button key={environment} size="sm" variant={environment === label ? "secondary" : "ghost"} className="h-7 rounded-full px-3 text-xs" aria-pressed={environment === label} onClick={() => setLabel(environment)}>{environment}</Button>)}
           </div>
-          <Button type="submit" form={saveForm} size="sm" variant={newest !== undefined && newest !== activeLabel && !edited ? "outline" : "default"} disabled={busy || loading || history.isError}>Save as v{next}</Button>
+          <Button type="submit" form={saveForm} size="sm" variant={newest !== undefined && newest !== activeLabel && !edited ? "outline" : "default"} disabled={busy || loading || history.isError || restricted}>Save as v{next}</Button>
           <Button size="sm" variant={newest !== undefined && newest !== activeLabel && !edited ? "default" : "outline"} disabled={busy || loading || history.isError || newest === undefined || newest === activeLabel}
             onClick={() => newest !== undefined && promote(newest)} title="Promote the latest saved version">Promote latest</Button>
         </div>}
@@ -110,10 +111,11 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
                 setStatus(`System prompt imported from trace ${detected.trace_id}. Save to create v1.`);
               })}>Import detected system prompt</Button>
             )}
-          <AgentConfigFields draft={draft} models={modelNames} provider={provider} disabled={readOnly || busy || loading} onChange={setEdited} />
+          <AgentConfigFields draft={draft} models={modelNames} gatewayModel={gatewayModel} disabled={readOnly || busy || loading} onChange={setEdited} />
         </div>
         {!readOnly && <form id={saveForm} className="lens-panel px-3 py-2" onSubmit={(event) => {
           event.preventDefault();
+          if (restricted) return;
           void run(async () => {
             const saved = await api.save({ config: parseDraft(draft), message });
             setEdited(undefined);

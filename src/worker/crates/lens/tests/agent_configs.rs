@@ -8,6 +8,10 @@ use lens_contract::agent_config::{History, Revision};
 use reqwest::{Client, StatusCode};
 use rstest::rstest;
 use serde_json::{Value, json};
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{method, path},
+};
 
 fn gateway_key(team: &str) -> String {
     let now = chrono::Utc::now().timestamp();
@@ -28,6 +32,50 @@ fn draft(model: &str, template: &str) -> Value {
         "config": {"model":model,"prompts":{"system":{"template":template,"variables":{"name":{"type":"str"}}}}},
         "message": "Update greeting"
     })
+}
+
+#[rstest]
+#[tokio::test]
+async fn save_rejects_unsupported_sampling_before_creating_revision(
+    #[future(awt)] database: Database,
+) {
+    let gateway = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/model_group/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[{
+            "model_group":"runtime-model","mode":"chat",
+            "supported_openai_params":["temperature","max_tokens"],"supports_sampling_params":false
+        }]})))
+        .mount(&gateway)
+        .await;
+    let gateway_config =
+        litellm_lens::gateway::GatewayConfig::new(&gateway.uri(), "<API_KEY>".into()).unwrap();
+    let models =
+        litellm_lens::gateway::Models::new(vec![], vec![], None, Some(gateway_config)).unwrap();
+    let server = database.serve_registry(true, models).await;
+    let admin = format!("{}/lens/admin/agents/config", server.url);
+    let client = Client::new();
+    let save = |body: Value| {
+        client
+            .post(&admin)
+            .query(&[("name", "Greeting")])
+            .bearer_auth(ADMIN)
+            .json(&body)
+            .send()
+    };
+    let mut body = draft("runtime-model", "Hello {{name}}");
+    body["config"]["params"] = json!({"temperature":0.5});
+
+    let rejected = save(body.clone()).await.unwrap();
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        rejected.json::<Value>().await.unwrap()["detail"],
+        "runtime-model does not support custom temperature. Leave it unset to use the model default."
+    );
+    body["config"]["params"] = json!({"max_tokens":128});
+    let saved = save(body).await.unwrap();
+    assert_eq!(saved.status(), StatusCode::CREATED);
+    assert_eq!(saved.json::<Revision>().await.unwrap().info.version, 1);
 }
 
 #[rstest]

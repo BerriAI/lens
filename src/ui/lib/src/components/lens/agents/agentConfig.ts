@@ -62,7 +62,23 @@ export const chatReplySchema = z.object({
     changes: z.array(z.object({ field: z.string(), before: z.unknown(), after: z.unknown() })),
   })),
 });
-export const modelsSchema = z.object({ data: z.array(z.object({ model_group: z.string(), providers: z.array(z.string()).optional() })) });
+export const modelsSchema = z.object({ data: z.array(z.object({
+  model_group: z.string(),
+  providers: z.array(z.string()).optional(),
+  supported_openai_params: z.array(z.string()).nullish(),
+  supports_sampling_params: z.boolean().nullish(),
+})) });
+export type GatewayModel = z.infer<typeof modelsSchema>["data"][number];
+
+export function parameterRestriction(model: GatewayModel | undefined, key: string, value: string) {
+  if (model?.supports_sampling_params === false && (key === "temperature" || key === "top_p")) {
+    if (key === "temperature" && Number(value) === 1 && model.supported_openai_params?.includes(key)) return;
+    return "Use the model default";
+  }
+  if (model?.supported_openai_params?.length && !model.supported_openai_params.includes(key)) {
+    return "Not supported by this model";
+  }
+}
 export const teamsSchema = z.array(z.string()).min(1);
 
 export const labels = ["staging", "production"] as const;

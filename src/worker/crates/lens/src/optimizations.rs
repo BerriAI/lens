@@ -19,6 +19,7 @@ use serde_json::json;
 use std::sync::{Arc, RwLock};
 
 use crate::error::OptimizationError as Error;
+pub(crate) use gateway::Model;
 pub use http::router;
 use store::{Record, Store, digest, key};
 
