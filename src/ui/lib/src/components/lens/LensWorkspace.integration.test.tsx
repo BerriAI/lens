@@ -2156,7 +2156,10 @@ it.each(["developer", "company"])("only offers trace deletion in Settings in the
   expect(await screen.findByRole("tab", { name: "Traces", selected: true })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Delete Lens data" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Settings" }));
-  expect(await screen.findByRole("tab", { name: "General", selected: true })).toBeVisible();
+  expect(await screen.findByRole("tab", { name: "Models & analysis", selected: true })).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "General" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Access" }));
+  expect(await screen.findByRole("tab", { name: "Access", selected: true })).toBeVisible();
   await user.click(await screen.findByRole("button", { name: "Delete Lens data" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Delete Lens data" }));
   if (activity) {
@@ -2196,11 +2199,33 @@ it.each([
   });
   const panel = within(await screen.findByRole("region", { name: "Settings" }));
   const tabs = within(panel.getByRole("tablist", { name: "Settings sections" }));
-  expect(tabs.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["General", "Connectors"]);
-  expect(tabs.getByRole("tab", { name: "General", selected: true })).toBeVisible();
+  expect(tabs.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Connectors"]);
+  expect(tabs.getByRole("tab", { name: "Connectors", selected: true })).toBeVisible();
   expect(panel.queryByRole("button", { name: "Delete Lens data" })).not.toBeInTheDocument();
   expect(panel.queryByRole("button", { name: "Manage tracing keys" })).not.toBeInTheDocument();
   expect(network.mock.calls.map(([input]) => requestPath(input))).not.toContain("/lens/admin/trace-deletions");
+});
+
+it("maps legacy general settings links to Models & analysis", async () => {
+  network.mockImplementation(async (input) => {
+    const path = requestPath(input);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="fixture" userRole="Admin" readOnly={false} />, {
+    searchParams: "?tab=settings&settings_section=general&experience=company",
+  });
+  const panel = within(await screen.findByRole("region", { name: "Settings" }));
+  const tabs = within(panel.getByRole("tablist", { name: "Settings sections" }));
+  expect(tabs.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+    "Models & analysis",
+    "Signals & Slack",
+    "Categories",
+    "Connectors",
+    "Access",
+  ]);
+  expect(tabs.getByRole("tab", { name: "Models & analysis", selected: true })).toBeVisible();
 });
 
 it("updates the capacity warning when a poll hits the ClickHouse memory limit and when it recovers", async () => {

@@ -40,7 +40,7 @@ For production recovery, use your deployment's public URL and TLS proxy. Keep wr
 
 ## Delete Lens activity
 
-As an administrator, open **Settings** in Lens and select **Delete Lens data** under **General**
+As an administrator, open **Settings** in Lens and select **Delete Lens data** under **Access**
 
 **Traces only** deletes retained traces from all services or one selected service. Lens keeps the usage history shown on the dashboard
 

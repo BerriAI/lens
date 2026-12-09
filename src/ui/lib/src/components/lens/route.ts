@@ -105,10 +105,10 @@ const FINDINGS_VIEW_PARSERS = {
   findings_view: parseAsStringLiteral(["investigations"]),
 };
 const INVESTIGATION_HISTORY_PARSERS = { investigation_history: parseAsString };
-export const SETTINGS_SECTIONS = ["general", "analysis", "signals", "categories", "integrations", "access"] as const;
+export const SETTINGS_SECTIONS = ["analysis", "signals", "categories", "integrations", "access"] as const;
 export type SettingsSection = typeof SETTINGS_SECTIONS[number];
 const SETTINGS_PARSERS = {
-  settings_section: parseAsStringLiteral([...SETTINGS_SECTIONS, "tracing"]).withDefault("general"),
+  settings_section: parseAsStringLiteral([...SETTINGS_SECTIONS, "tracing", "general"]).withDefault("analysis"),
   slack_settings: parseAsStringLiteral(["connection", "findings"]),
 };
 
@@ -348,12 +348,18 @@ export function useAgentSearchRoute(): [string, (search: string) => void] {
 
 export function useSettingsRoute() {
   const [{ settings_section, slack_settings }, setParams] = useQueryStates(SETTINGS_PARSERS, { history: "push" });
+  const section: SettingsSection =
+    settings_section === "tracing"
+      ? "access"
+      : settings_section === "general"
+        ? "analysis"
+        : settings_section;
   return {
-    section: settings_section === "tracing" ? "access" : settings_section,
+    section,
     slack: slack_settings,
-    select: (section: SettingsSection) =>
-      void setParams({ settings_section: section, slack_settings: null }),
-    configureSlack: (section: "connection" | "findings" | null) => void setParams({ slack_settings: section }),
+    select: (next: SettingsSection) =>
+      void setParams({ settings_section: next, slack_settings: null }),
+    configureSlack: (next: "connection" | "findings" | null) => void setParams({ slack_settings: next }),
   };
 }
 
