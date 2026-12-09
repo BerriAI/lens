@@ -946,6 +946,96 @@ async fn company_background_analysis_can_be_paused_and_resumed(#[future(awt)] da
 }
 
 #[rstest]
+#[case::same_worker(true)]
+#[case::another_worker(false)]
+#[tokio::test]
+async fn pausing_company_analysis_saves_in_flight_work_and_releases_the_lease(
+    #[future(awt)] database: Database,
+    #[case] wake_worker: bool,
+) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Notify;
+
+    let called = Arc::new(Notify::new());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let observed = called.clone();
+    let count = requests.clone();
+    let (_provider, models) = judge(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        observed.notify_one();
+        debugging().set_delay(Duration::from_secs(3))
+    })
+    .await;
+    judged_workspace(&database).await;
+    let server = database
+        .serve_with_gateway(false, vec![], models.clone())
+        .await;
+    let at = (chrono::Utc::now() - chrono::Duration::hours(1))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &at, 0, json!({"Input":"Find the bug"})),
+            span(
+                UNBILLED,
+                "owner",
+                &at,
+                0,
+                json!({"Input":"Find another bug"}),
+            ),
+        ],
+    )
+    .await;
+    let worker = company::CompanyWorker {
+        wake: Default::default(),
+        models,
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+    };
+    let task = tokio::spawn(worker.clone().serve());
+    tokio::time::timeout(Duration::from_secs(10), called.notified())
+        .await
+        .unwrap();
+    let (_, initial) = read(&server, ADMIN, "/lens/company/config").await;
+    let mut off = initial["config"].clone();
+    off["background_analysis"] = json!(false);
+    let saved = server
+        .client
+        .put(server.url.join("/lens/company/config").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&json!({"revision":initial["revision"],"config":off}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 204);
+    if wake_worker {
+        worker.wake.notify();
+    }
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while !database
+            .sessions
+            .read("company/worker")
+            .await
+            .unwrap()
+            .value
+            .is_null()
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("worker releases the lease after draining its in-flight response");
+    let work = analyzed(&database).await;
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0]["Category"], "Debugging");
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    task.abort();
+}
+
+#[rstest]
 #[tokio::test]
 async fn a_session_is_judged_from_its_own_sampled_steps_read_in_one_pass(
     #[future(awt)] database: Database,

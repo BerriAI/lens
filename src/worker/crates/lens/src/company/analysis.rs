@@ -311,6 +311,7 @@ struct Run<'a> {
 struct Page {
     lease: Snapshot,
     reached: Option<usize>,
+    interrupted: bool,
     halt: Option<Halt>,
 }
 
@@ -690,7 +691,7 @@ impl CompanyWorker {
             ),
             None => (full, last),
         };
-        if !more {
+        if !more || page.interrupted {
             self.release(page.lease).await?;
         }
         progress.cursor = next_cursor(more, reached, std::mem::take(&mut progress.cursor));
@@ -701,17 +702,16 @@ impl CompanyWorker {
         })
     }
 
-    async fn check_current(&self, revision: u64, lease: &Snapshot) -> Result<(), Error> {
+    async fn check_current(&self, revision: u64, lease: &Snapshot) -> Result<Config, Error> {
         let (_, config) = configuration(&self.store).await?;
-        if !config.background_analysis
-            || !policy(&self.store).await?.mode.company()
+        if !policy(&self.store).await?.mode.company()
             || config.analysis_revision() != revision
             || (!config.model.is_empty() && !config.ready(&self.models))
             || self.store.read(&lease.head.key).await?.head != lease.head
         {
             return Err(Error::Unavailable);
         }
-        Ok(())
+        Ok(config)
     }
 
     async fn gather(
@@ -821,21 +821,28 @@ impl CompanyWorker {
         let mut settings = run.settings.clone();
         let started = Instant::now();
         let (mut checked, mut written) = (None::<Instant>, started);
-        let (mut reading, mut unread, mut halt, mut woken) = (true, 0, None, false);
+        let (mut reading, mut unread, mut halt, mut interrupted) = (true, 0, None, false);
         loop {
             let now = Instant::now();
-            let sending = halt.is_none() && !woken;
+            if halt.is_none()
+                && !interrupted
+                && checked.is_none_or(|at| now.duration_since(at) >= CHECK_EVERY)
+            {
+                lease = self
+                    .lead(run.owner, lease)
+                    .await?
+                    .ok_or(Error::Unavailable)?;
+                interrupted = !self
+                    .check_current(run.revision, &lease)
+                    .await?
+                    .background_analysis;
+                checked = Some(now);
+            }
+            interrupted |= settings.has_changed().unwrap_or(false);
+            let sending = halt.is_none() && !interrupted;
             let fetching = sending && reading && now.duration_since(started) < PAGE_TIME;
             let mut wait = WRITE_EVERY;
             if sending {
-                if checked.is_none_or(|at| now.duration_since(at) >= CHECK_EVERY) {
-                    lease = self
-                        .lead(run.owner, lease)
-                        .await?
-                        .ok_or(Error::Unavailable)?;
-                    self.check_current(run.revision, &lease).await?;
-                    checked = Some(now);
-                }
                 while let Some((index, evidence)) = ready.pop_front() {
                     let candidate = &due[index];
                     if evidence.steps.is_empty() {
@@ -907,7 +914,7 @@ impl CompanyWorker {
                         None => retry_later(progress, &due[index]),
                     },
                 },
-                _ = settings.changed(), if !woken => woken = true,
+                _ = settings.changed(), if !interrupted => interrupted = true,
                 () = tokio::time::sleep(wait) => {}
             }
             if rows.len() >= WRITE_ROWS || (!rows.is_empty() && written.elapsed() >= WRITE_EVERY) {
@@ -924,6 +931,7 @@ impl CompanyWorker {
         Ok(Page {
             lease,
             reached: (halt.is_none() && next < due.len()).then_some(next),
+            interrupted,
             halt,
         })
     }

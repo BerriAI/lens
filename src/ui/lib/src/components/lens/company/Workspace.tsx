@@ -486,7 +486,7 @@ export function CompanyWorkspace({
                             retryWorkModels={() => void workModels.refetch()}
                             analysisPause={settingsData?.analysis_pause}
                             recentSample={scope === "all" ? recentSample : undefined}
-                            canSample={!!settingsData?.sample_limit && scope === "all" && experience.can_manage}
+                            canSample={background && !!settingsData?.sample_limit && scope === "all" && experience.can_manage}
                             workOnly={active === "work"}
                             days={days}
                             startMs={startMs}

@@ -1519,6 +1519,30 @@ it("saves the live background analysis switch and restores it when reopening Set
   );
 });
 
+it.each([true, false])("only offers recent session analysis when background analysis is enabled (%s)", async (background_analysis) => {
+  network.mockImplementation(async (input, init) => {
+    const { path } = await readRequest(input, init);
+    if (path === "/lens/workspace/experience")
+      return Response.json({ mode: "company", revision: 1, can_manage: true, can_scope: true });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, sample_limit: 12, config: {
+      ...defaultConfig, background_analysis, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
+    } });
+    if (path === "/lens/company/models")
+      return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    const pending = { ...emptyMetrics(), sessions: 2 };
+    if (path === "/lens/company/dashboard")
+      return Response.json({ totals: pending, groups: { work: { "Awaiting analysis": pending } } });
+    return defaultResponse(path, true);
+  });
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: "?tab=overview&experience=company",
+  });
+  expect(await screen.findByText("2 recorded sessions without a work category.")).toBeVisible();
+  const action = screen.queryByRole("button", { name: "Analyze recent sessions" });
+  if (background_analysis) expect(action).toBeVisible();
+  else expect(action).not.toBeInTheDocument();
+});
+
 it("activates only the Company preset an admin saves", async () => {
   const user = userEvent.setup();
   const writes: unknown[] = [];
