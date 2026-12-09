@@ -156,6 +156,10 @@ struct TraceSpansRowEncoding {
     #[serde(default)]
     pub source_url: String,
     #[serde(default)]
+    pub config_id: String,
+    #[serde(default)]
+    pub config_version: String,
+    #[serde(default)]
     pub source_title: String,
     #[serde(default)]
     pub source_user: String,

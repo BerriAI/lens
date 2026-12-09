@@ -58,7 +58,7 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
     setReason("");
     setDeployment(undefined);
     setShowLatest(false);
-    if (activeLabel !== undefined && version < activeLabel) setEdited(undefined);
+    setEdited(undefined);
     await history.refetch();
     setStatus(`${label} now resolves to v${version}.`);
   });
@@ -102,12 +102,12 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
           <Button variant="ghost" size="icon-sm" aria-label="Back to prompts" onClick={onBack}><ArrowLeft aria-hidden /></Button>
           <div className="min-w-0">
             <h2 className="break-words text-base font-semibold">{name}</h2>
-            <p className="text-xs text-muted-foreground">{agent ? `Linked to ${agent}` : "Standalone prompt"}</p>
+            <p className="text-xs text-muted-foreground">{agent ? `Linked to ${agent}` : "Standalone prompt"} · Team: {team || "No team"}</p>
           </div>
         </div>
         {!readOnly && <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="Environment" className="flex gap-0.5 rounded-full border bg-muted/30 p-0.5">
-            {(["production", "staging"] as const).map((environment) => <Button key={environment} size="sm" variant={environment === label ? "secondary" : "ghost"} className="h-7 rounded-full px-3 text-xs" aria-pressed={environment === label} disabled={busy} onClick={() => { setLabel(environment); setShowLatest(false); setDeployment(undefined); }}>{environment}</Button>)}
+            {(["production", "staging"] as const).map((environment) => <Button key={environment} size="sm" variant={environment === label ? "secondary" : "ghost"} className="h-7 rounded-full px-3 text-xs" aria-pressed={environment === label} disabled={busy} onClick={() => { if (environment === label) return; setLabel(environment); setShowLatest(false); setDeployment(undefined); setEdited(undefined); }}>{environment}</Button>)}
           </div>
           <Button type="submit" form={saveForm} size="sm" variant={newest !== undefined && newest !== activeLabel && !edited ? "outline" : "default"} disabled={busy || loading || history.isError || revision.isError || restricted || (newest ?? 0) !== base}>Save as v{next}</Button>
           <Button size="sm" variant={newest !== undefined && newest !== activeLabel && !edited ? "default" : "outline"} disabled={busy || loading || history.isError || newest === undefined || newest === activeLabel}
@@ -162,7 +162,7 @@ export function ConfigWorkbench({ agent, name, accessToken, readOnly, team, onBa
             setStatus(`Saved v${saved.version}. Labels are unchanged.`);
           });
         }}>
-          <label className={`${labelClass} flex-1`}>Version message
+          <label className={`${labelClass} flex-1`}>Version message (required)
             <Input className={controlClass} value={message} onChange={(event) => setMessage(event.target.value)} required maxLength={1024} />
           </label>
         </form>}

@@ -26,7 +26,9 @@ LEFT JOIN (
   SELECT TeamId, ApiKeyHash, TraceId,
          argMaxIf(KeyAlias, tuple(Timestamp, KeyAlias), KeyAlias != '') AS key_alias,
          argMaxIf(UserEmail, tuple(Timestamp, UserEmail, UserId), UserEmail != '') AS user_email,
-         argMaxIf(UserId, tuple(Timestamp, UserEmail, UserId), UserEmail != '') AS email_user
+         argMaxIf(UserId, tuple(Timestamp, UserEmail, UserId), UserEmail != '') AS email_user,
+         groupUniqArrayIf(SpanAttributes['lens.config.id'], SpanAttributes['lens.config.id'] != '') AS config_ids,
+         groupUniqArrayIf(SpanAttributes['lens.config.version'], SpanAttributes['lens.config.id'] != '' AND SpanAttributes['lens.config.version'] != '') AS config_versions
   FROM otel_traces
   WHERE ${timeBound(range, "Timestamp", true)}
     AND (TeamId, ApiKeyHash, TraceId) IN (
@@ -64,6 +66,8 @@ const FIELD_PREDICATES: Record<RunField, (value: string) => string> = {
   agent: (value) => anyMatches("agents", likePattern(value)),
   status: statusPredicate,
   model: (value) => anyMatches("models", likePattern(value)),
+  config_id: (value) => anyMatches("any(labels.config_ids)", likePattern(value)),
+  config_version: (value) => anyMatches("any(labels.config_versions)", likePattern(value)),
   input: (value) => matches("input", likePattern(value)),
   trace_id: (value) => matches("trace_id", likePattern(value)),
   user: (value) => anyMatches("arrayFilter(x -> x != '', [owner_user, owner_email])", likePattern(value)),
@@ -95,7 +99,7 @@ export const runPredicates = (query: SearchQuery<RunField>): string[] => [
 
 /** The runs list as a trace query: one row per trace from the per-key rollup, filtered like the list. */
 export function runQuerySql(query: SearchQuery<RunField>, range?: TimeWindow): string {
-  const withOwner = query.filters.some(({ field }) => field === "user" || field === "key" || field === "team");
+  const withOwner = query.filters.some(({ field }) => field === "user" || field === "key" || field === "team" || field === "config_id" || field === "config_version");
   const having = [timeBound(range, "min(StartTs)", withOwner), ...runPredicates(query)].join("\n   AND ");
   return `${withOwner ? ownerRows(range) : RUN_ROWS}\nHAVING ${having}\nORDER BY min(StartTs) DESC\nLIMIT 100`;
 }

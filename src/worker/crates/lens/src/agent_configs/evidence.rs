@@ -72,10 +72,22 @@ pub(super) async fn teams<R: SessionRepository>(
     Query(selection): Query<Selection>,
 ) -> Result<Json<Vec<String>>, Error> {
     let caller = identity(&app, &headers, &Method::GET, true).await?;
+    if !matches!(
+        caller.user_role,
+        lens_contract::auth::Role::ProxyAdmin | lens_contract::auth::Role::ProxyAdminViewer
+    ) {
+        return Ok(Json(vec![namespace(&caller, selection.team.as_deref())?]));
+    }
     if selection.agent.is_none() {
-        let preferred = namespace(&caller, None)?;
+        let preferred = caller
+            .team_id
+            .as_deref()
+            .filter(|team| *team != super::DASHBOARD_TEAM)
+            .unwrap_or_default()
+            .to_owned();
         let mut teams = app.optimizations.team_ids().await.unwrap_or_default();
-        teams.retain(|team| !team.is_empty() && *team != preferred);
+        teams
+            .retain(|team| !team.is_empty() && *team != preferred && team != super::DASHBOARD_TEAM);
         teams.sort_unstable();
         teams.dedup();
         if !preferred.is_empty() || teams.is_empty() {

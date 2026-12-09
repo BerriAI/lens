@@ -7,6 +7,11 @@ import { filterRuns, RUN_INDEX } from "./runQuery";
 const ids = (query: string) => filterRuns(runs, query).map((r) => r.trace_id);
 
 describe("filterRuns", () => {
+  it("filters loaded traces by managed prompt ID and version", () => {
+    const linked = run({ prompt_configs: [{ id: "agent-config/team/prompt", version: 2 }] });
+    const unlinked = run({});
+    expect(filterRuns([linked, unlinked], "config_id:agent-config/team/prompt config_version:2")).toEqual([linked]);
+  });
   it("matches free text against input, name and trace id, but not agents or models", () => {
     expect(ids("REFUND")).toEqual(["aaa111"]);
     expect(ids("lead")).toEqual(["bbb222"]);

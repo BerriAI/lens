@@ -16,11 +16,11 @@ type LensSessionRead = { responses: {
 
 export interface paths {
     "/lens/agents/config": {
-        get: { parameters: { query: LensAgentConfigQuery["query"] & { label?: "production" | "staging"; version?: number } }; responses: { 200: LensJson<LensAgentRevision> } };
+        get: { parameters: { query: LensAgentConfigQuery["query"] & { label?: "production" | "staging"; version?: number } }; responses: { 200: LensJson<LensAgentRevision>; 404: LensJson<{ detail: string }> } };
     };
     "/lens/admin/agents/config": {
         get: { parameters: LensAgentConfigQuery; responses: { 200: LensJson<LensAgentHistory> } };
-        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").SaveConfig>; responses: { 201: LensJson<LensAgentRevision>; 409: LensJson<{ detail: string }> } };
+        post: { parameters: LensAgentConfigQuery; requestBody: LensJson<import("../../components/lens/agents/agentConfig").SaveConfig>; responses: { 201: LensJson<LensAgentRevision>; 400: LensJson<{ detail: string }>; 409: LensJson<{ detail: string }> } };
     };
     "/lens/admin/agents/config/versions/{version}": {
         get: { parameters: LensAgentConfigQuery & { path: { version: number } }; responses: { 200: LensJson<LensAgentRevision> } };
@@ -48783,6 +48783,7 @@ export interface components {
         /** TraceSummary */
         TraceSummary: {
             owner?: import("./traces").TraceOwner | null;
+            prompt_configs?: { id: string; version: number }[];
             /** Agent Count */
             agent_count: number;
             /** Agent Invocations */

@@ -80,6 +80,7 @@ export function PromptManagement({ accessToken, readOnly, agents, agent, demo }:
             {choices.map((choice) => <option key={choice} value={choice}>{choice || "No team"}</option>)}
           </select>
         </label>}
+        {choices.length === 1 && <span className="text-xs text-muted-foreground">Team: {effectiveTeam || "No team"}</span>}
         <Button type="submit" size="sm" disabled={teams.isPending || teams.isError}>Open editor</Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => create(false)}>Cancel</Button>
         {teams.error && <p role="alert" className="basis-full text-sm text-destructive">{teams.error.message}</p>}

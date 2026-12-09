@@ -16,6 +16,11 @@ const params = z.strictObject({
   max_tokens: z.number().int().positive().nullish(),
   top_p: z.number().min(0).max(1).nullish(),
   tools: z.array(object).nullish(),
+  reasoning_effort: z.string().nullish(),
+  stop: z.union([z.string(), z.array(z.string())]).nullish(),
+  seed: z.number().int().nullish(),
+  presence_penalty: z.number().min(-2).max(2).nullish(),
+  frequency_penalty: z.number().min(-2).max(2).nullish(),
 });
 const prompt = z.strictObject({
   template: z.string().min(1),

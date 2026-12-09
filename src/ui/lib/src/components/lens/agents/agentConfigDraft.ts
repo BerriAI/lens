@@ -25,11 +25,11 @@ export const initialDraft: Draft = {
 };
 
 export function toDraft(config: Config): Draft {
-  const { temperature, max_tokens, top_p, tools } = config.params;
+  const { temperature, max_tokens, top_p, ...advanced } = config.params;
   return {
     model: config.model,
     params: { temperature: String(temperature ?? ""), max_tokens: String(max_tokens ?? ""), top_p: String(top_p ?? "") },
-    advanced: formatConfig(tools == null ? {} : { tools }),
+    advanced: formatConfig(Object.fromEntries(Object.entries(advanced).filter(([, value]) => value != null))),
     prompts: Object.entries(config.prompts).map(([name, prompt]) => ({
       name,
       template: prompt.template,

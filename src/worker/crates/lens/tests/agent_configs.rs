@@ -65,13 +65,21 @@ async fn save_rejects_unsupported_sampling_before_creating_revision(
             .send()
     };
     let mut body = draft("runtime-model", "Hello {{name}}");
-    body["config"]["params"] = json!({"temperature":0.5});
+    body["config"]["params"] = json!({"temperature":0.2});
 
     let rejected = save(body.clone()).await.unwrap();
     assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
         rejected.json::<Value>().await.unwrap()["detail"],
         "runtime-model does not support custom temperature. Leave it unset to use the model default."
+    );
+    let unknown = save(draft("unknown-model", "Hello {{name}}"))
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        unknown.json::<Value>().await.unwrap()["detail"],
+        "Choose a model from the gateway catalog."
     );
     body["config"]["params"] = json!({"max_tokens":128});
     let saved = save(body).await.unwrap();
@@ -165,6 +173,10 @@ async fn versioning_is_immutable_and_runtime_is_team_scoped(#[future(awt)] datab
         .await
         .unwrap();
     assert_eq!(unpublished.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        unpublished.json::<Value>().await.unwrap()["detail"],
+        "Prompt version or label not found in team \"alpha\""
+    );
     let labels = format!("{admin}/labels");
     let promoted = client
         .put(&labels)
@@ -248,10 +260,10 @@ async fn versioning_is_immutable_and_runtime_is_team_scoped(#[future(awt)] datab
         .unwrap();
     assert_eq!(other_team.status(), StatusCode::FORBIDDEN);
     let forbidden_write = client
-        .post(&admin)
+        .put(&labels)
         .query(&scoped)
         .bearer_auth(alpha)
-        .json(&draft("model-three", "{{name}}"))
+        .json(&json!({"label":"production","version":1}))
         .send()
         .await
         .unwrap();

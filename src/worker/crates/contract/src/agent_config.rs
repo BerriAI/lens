@@ -54,6 +54,23 @@ pub struct Params {
     pub max_tokens: Option<u32>,
     pub top_p: Option<f64>,
     pub tools: Option<Vec<Map<String, Value>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop: Option<StopSequences>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum StopSequences {
+    One(String),
+    Many(Vec<String>),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -302,6 +319,14 @@ impl Config {
             .is_some_and(|x| !(0.0..=2.0).contains(&x))
             || self.params.top_p.is_some_and(|x| !(0.0..=1.0).contains(&x))
             || self.params.max_tokens == Some(0)
+            || self
+                .params
+                .presence_penalty
+                .is_some_and(|x| !(-2.0..=2.0).contains(&x))
+            || self
+                .params
+                .frequency_penalty
+                .is_some_and(|x| !(-2.0..=2.0).contains(&x))
         {
             return Err("invalid model parameters".into());
         }

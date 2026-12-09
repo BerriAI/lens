@@ -74,6 +74,16 @@ it("imports a detected prompt and applies chat tool changes without saving a ver
   await user.click(screen.getByRole("button", { name: "Undo turn" }));
   expect(screen.getByRole("textbox", { name: "Template" })).toHaveValue("Say hello {{name}}");
   expect(screen.getByRole("spinbutton", { name: "Temperature" })).toHaveValue(0.2);
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Temperature" }), { target: { value: "" } });
+  vi.mocked(apiClient.post).mockResolvedValueOnce({
+    config: { ...config, params: {} }, message: "No changes.", steps: [],
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Review the current draft" } });
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("No changes.")).toBeVisible();
+  expect(apiClient.post).toHaveBeenLastCalledWith("/lens/admin/agents/config/chat", expect.objectContaining({
+    body: expect.objectContaining({ config: expect.objectContaining({ params: {} }) }),
+  }));
   expect(apiClient.put).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Save as v1" })).toBeVisible();
 });
@@ -104,7 +114,7 @@ it("creates a standalone prompt in the empty registry without a traced agent", a
   await within(model).findByRole("option", { name: "gateway-model" });
   await user.selectOptions(model, "gateway-model");
   fireEvent.change(screen.getByRole("textbox", { name: "Template" }), { target: { value: "Say hello" } });
-  fireEvent.change(screen.getByRole("textbox", { name: "Version message" }), { target: { value: "Initial version" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Version message (required)" }), { target: { value: "Initial version" } });
   await user.click(screen.getByRole("button", { name: "Save as v1" }));
   expect(await screen.findByText("Saved v1. Labels are unchanged.")).toBeVisible();
   expect(apiClient.post).toHaveBeenCalledWith("/lens/admin/agents/config", expect.objectContaining({

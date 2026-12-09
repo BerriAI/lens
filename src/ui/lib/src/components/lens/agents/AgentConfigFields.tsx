@@ -97,6 +97,7 @@ export function AgentConfigFields({ draft, disabled, models, gatewayModel, onCha
               onChange={(event) => onChange({ ...draft, params: { ...draft.params, [key]: event.target.value } })} />
           </label>
           {restriction && <p id={hint} className={`mt-1 text-xs ${value ? "text-destructive" : "text-muted-foreground"}`}>{restriction}{value ? ". Clear this field before saving." : "."}</p>}
+          {key === "max_tokens" && value && Number(value) < 128 && <p className="mt-1 text-xs text-muted-foreground">A low token budget can truncate or leave the response empty, especially on reasoning models.</p>}
         </div>;
       })}
       <details className="col-span-full">

@@ -18,6 +18,8 @@ pub(super) enum Error {
     Forbidden,
     #[error("Agent configuration version or label not found")]
     NotFound,
+    #[error("Prompt version or label not found in {0}")]
+    RuntimeNotFound(String),
     #[error(transparent)]
     Auth(#[from] lens_auth::Error),
     #[error("Agent configuration storage failed")]
@@ -40,7 +42,7 @@ impl IntoResponse for Error {
             Self::Invalid(_) => StatusCode::BAD_REQUEST,
             Self::Conflict | Self::DeploymentConflict => StatusCode::CONFLICT,
             Self::Forbidden => StatusCode::FORBIDDEN,
-            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::NotFound | Self::RuntimeNotFound(_) => StatusCode::NOT_FOUND,
             Self::NoPrompt => StatusCode::NOT_FOUND,
             Self::Auth(_) => StatusCode::UNAUTHORIZED,
             Self::Storage(StorageError::StateConflict) => {

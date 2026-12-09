@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State, rejection::JsonRejection},
     http::{HeaderMap, Method, StatusCode, header},
     routing::{get, post},
 };
@@ -28,6 +28,8 @@ mod chat;
 mod error;
 mod evidence;
 use error::Error;
+
+const DASHBOARD_TEAM: &str = "litellm-dashboard";
 
 fn validate_parameters<'a>(
     model: Option<&Model>,
@@ -145,11 +147,28 @@ async fn identity<R: SessionRepository>(
     if caller.user_role == Role::SlackInvestigator
         || (admin
             && caller.user_role != Role::ProxyAdmin
-            && !(method == Method::GET && caller.user_role == Role::ProxyAdminViewer))
+            && !(method == Method::GET && caller.user_role == Role::ProxyAdminViewer)
+            && !(method != Method::PUT
+                && caller
+                    .team_id
+                    .as_deref()
+                    .is_some_and(|team| !team.is_empty() && team != DASHBOARD_TEAM)
+                && matches!(
+                    caller.user_role,
+                    Role::InternalUser | Role::OrgAdmin | Role::Team
+                )))
     {
         return Err(Error::Forbidden);
     }
     Ok(caller)
+}
+
+fn author(caller: Identity) -> Result<String, Error> {
+    caller
+        .user_name
+        .filter(|name| !name.trim().is_empty())
+        .or(caller.user_id)
+        .ok_or(Error::Forbidden)
 }
 
 fn namespace(caller: &Identity, team: Option<&str>) -> Result<String, Error> {
@@ -223,11 +242,17 @@ async fn list<R: SessionRepository>(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<PromptSummary>>, Error> {
-    identity(&app, &headers, &Method::GET, true).await?;
-    let range = query.team.as_ref().map_or_else(
-        || "agent-config/".to_owned(),
-        |team| format!("agent-config/{}/", URL_SAFE_NO_PAD.encode(team)),
-    );
+    let caller = identity(&app, &headers, &Method::GET, true).await?;
+    let range = if query.team.is_none()
+        && matches!(caller.user_role, Role::ProxyAdmin | Role::ProxyAdminViewer)
+    {
+        "agent-config/".to_owned()
+    } else {
+        format!(
+            "agent-config/{}/",
+            URL_SAFE_NO_PAD.encode(namespace(&caller, query.team.as_deref())?)
+        )
+    };
     let mut cursor = String::new();
     let mut rows = Vec::new();
     loop {
@@ -298,7 +323,15 @@ async fn resolve<R: SessionRepository>(
     Query(selection): Query<Selection>,
 ) -> Result<([(axum::http::HeaderName, &'static str); 1], Json<Revision>), Error> {
     let caller = identity(&app, &headers, &Method::GET, false).await?;
-    let prefix = prefix(&caller, selection.team.as_deref(), selection.name()?)?;
+    let team = namespace(&caller, selection.team.as_deref())?;
+    let prefix = prefix(&caller, Some(&team), selection.name()?)?;
+    let not_found = || {
+        Error::RuntimeNotFound(if team.is_empty() {
+            "the unscoped prompt registry".into()
+        } else {
+            format!("team {team:?}")
+        })
+    };
     let version = match selection.version {
         Some(version) => version,
         None => {
@@ -306,12 +339,19 @@ async fn resolve<R: SessionRepository>(
             *history
                 .labels
                 .get(&selection.label.unwrap_or_default())
-                .ok_or(Error::NotFound)?
+                .ok_or_else(not_found)?
         }
     };
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
-        Json(load_revision(&app.store, &prefix, version).await?),
+        Json(
+            load_revision(&app.store, &prefix, version)
+                .await
+                .map_err(|error| match error {
+                    Error::NotFound => not_found(),
+                    other => other,
+                })?,
+        ),
     ))
 }
 
@@ -340,9 +380,10 @@ async fn save<R: SessionRepository>(
     State(app): State<Arc<App<R>>>,
     headers: HeaderMap,
     Query(selection): Query<Selection>,
-    Json(request): Json<SaveConfig>,
+    request: Result<Json<SaveConfig>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Revision>), Error> {
     let caller = identity(&app, &headers, &Method::POST, true).await?;
+    let Json(request) = request.map_err(|error| Error::Invalid(error.body_text()))?;
     let name = selection.name()?.to_owned();
     let prefix = prefix(&caller, selection.team.as_deref(), &name)?;
     request.config.validate().map_err(Error::Invalid)?;
@@ -352,18 +393,13 @@ async fn save<R: SessionRepository>(
         ));
     }
     let parameters = serde_json::to_value(&request.config.params)?;
-    if let Some(parameters) = parameters
-        .as_object()
-        .filter(|params| params.values().any(|value| !value.is_null()))
-        && let Ok(models) = app.optimizations.models().await
-    {
-        validate_parameters(
-            models
-                .iter()
-                .find(|model| model.model_group == request.config.model),
-            parameters,
-        )
-        .map_err(Error::Invalid)?;
+    if let Ok(models) = app.optimizations.models().await {
+        let model = models
+            .iter()
+            .find(|model| model.model_group == request.config.model)
+            .ok_or_else(|| Error::Invalid("Choose a model from the gateway catalog.".into()))?;
+        validate_parameters(Some(model), parameters.as_object().into_iter().flatten())
+            .map_err(Error::Invalid)?;
     }
     let (previous, mut history) = load_history(&app.store, &prefix).await?;
     let newest = history.versions.last().map_or(0, |info| info.version);
@@ -378,7 +414,7 @@ async fn save<R: SessionRepository>(
     }
     let info = RevisionInfo {
         version,
-        author: caller.user_id.ok_or(Error::Forbidden)?,
+        author: author(caller)?,
         created_at: Utc::now(),
         message: request.message,
     };
@@ -458,7 +494,7 @@ async fn promote<R: SessionRepository>(
         label: request.label,
         previous_version,
         version: request.version,
-        author: caller.user_id.ok_or(Error::Forbidden)?,
+        author: author(caller)?,
         created_at: Utc::now(),
         reason: reason.map(str::to_owned),
     });
