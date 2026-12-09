@@ -34,6 +34,9 @@ it("shows production adoption examples with typed variables and environment-base
   renderWithProviders(<ConfigWorkbench name="card-delivery" team="payments-team" accessToken="" readOnly={false} onBack={() => {}} />);
   await user.click(await screen.findByRole("button", { name: "Use in code" }));
   const dialog = screen.getByRole("dialog", { name: "Use card-delivery in code" });
+  expect(within(dialog).getByRole("link", { name: "Prompt Management quickstart" })).toHaveAttribute(
+    "href", "https://docs.litellm.ai/docs/proxy/lens/prompt-management",
+  );
   expect(within(dialog).getByRole("tabpanel")).toHaveTextContent('"tier": "gold", "days": 3, "tracked": True, "score": 0.5');
   for (const name of ["OpenAI TS", "LiteLLM SDK", "LangGraph", "Claude Agent SDK", "curl"]) {
     await user.click(within(dialog).getByRole("tab", { name }));

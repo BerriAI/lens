@@ -131,6 +131,14 @@ export function PromptCode({ name, config }: { name: string; config: Config }) {
       <DialogContent className="sm:max-w-3xl">
         <DialogTitle>Use {name} in code</DialogTitle>
         <DialogDescription>Set <code>LITELLM_PROXY_API_BASE</code> to your gateway URL without <code>/v1</code>, and <code>LITELLM_PROXY_API_KEY</code> to a key in this prompt’s team. These examples use the production version.</DialogDescription>
+        <a
+          href="https://docs.litellm.ai/docs/proxy/lens/prompt-management"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sm text-primary underline underline-offset-4"
+        >
+          Prompt Management quickstart
+        </a>
         <Tabs defaultValue="OpenAI Python" onValueChange={() => setCopyStatus("")}>
           <TabsList aria-label="Code examples" className="h-auto flex-wrap">
             {snippets.map(({ name }) => <TabsTrigger key={name} value={name}>{name}</TabsTrigger>)}
