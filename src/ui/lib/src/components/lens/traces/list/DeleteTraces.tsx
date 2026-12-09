@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { LoaderCircle } from "lucide-react";
 import type { components, paths } from "../../../../lib/http/schema";
 import { ApiError } from "../../../../lib/http/client";
 import { apiClient } from "../../../../lib/http/requests";
@@ -21,20 +22,37 @@ type Selection =
   paths["/lens/admin/trace-deletions/preview"]["post"]["requestBody"]["content"]["application/json"];
 const endpoint = "/lens/admin/trace-deletions";
 
+function records(preview: Preview) {
+  const counts: [number, string][] = [[preview.count, "trace"]];
+  if (preview.activity)
+    counts.push(
+      [preview.activity.usage_records, "usage record"],
+      [preview.activity.log_records, "log record"],
+    );
+  return counts
+    .map(([n, name]) => `${n.toLocaleString()} ${name}${n === 1 ? "" : "s"}`)
+    .join(", ");
+}
+
 export function DeleteTraces({ accessToken }: { accessToken: string }) {
   const cache = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [scope, setScope] = useState<Selection["scope"]>("service");
+  const [scope, setScope] = useState<Selection["scope"]>("all");
   const [service, setService] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [watch, setWatch] = useState("");
   const listId = useId();
-  const jobKey = ["traceDeletion", accessToken];
+  const jobKey = ["traceDeletion", accessToken, watch];
   const job = useQuery({
     queryKey: jobKey,
-    queryFn: () => apiClient.get<Job | null>(endpoint, { accessToken }),
-    enabled: (query) => open || query.state.data?.status === "running",
-    refetchInterval: (query) =>
-      query.state.data?.status === "running" ? 1000 : false,
+    queryFn: () =>
+      apiClient.get<Job | null>(
+        watch ? endpoint + "/" + encodeURIComponent(watch) : endpoint,
+        { accessToken },
+      ),
+    enabled: open,
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 1000 : false),
+    refetchIntervalInBackground: true,
   });
   const services = useQuery({
     queryKey: ["traceDeletionServices", accessToken],
@@ -46,9 +64,9 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     mutationFn: () =>
       apiClient.post<Preview>(endpoint + "/preview", {
         accessToken,
-        body: (scope === "all"
-          ? { scope }
-          : { scope, service }) satisfies Selection,
+        body: (scope === "service"
+          ? { scope, service }
+          : { scope }) satisfies Selection,
       }),
     onSuccess: setPreview,
   });
@@ -58,7 +76,8 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
         accessToken,
       }),
     onSuccess: (data) => {
-      cache.setQueryData(jobKey, data);
+      cache.setQueryData(["traceDeletion", accessToken, data.id], data);
+      setWatch(data.id);
       setPreview(null);
     },
     onError: (error) => {
@@ -66,161 +85,201 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
       void job.refetch();
     },
   });
-  const refreshed = useRef("");
-  const completed = job.data?.status === "completed" ? job.data.id : "";
   useEffect(() => {
-    if (!completed || completed === refreshed.current) return;
-    refreshed.current = completed;
+    if (!watch && job.data?.status === "running") {
+      cache.setQueryData(["traceDeletion", accessToken, job.data.id], job.data);
+      setWatch(job.data.id);
+    }
+  }, [accessToken, cache, job.data, watch]);
+  const refreshed = useRef("");
+  const completed = job.data?.status === "completed" ? job.data : undefined;
+  useEffect(() => {
+    if (!completed || completed.id === refreshed.current) return;
+    refreshed.current = completed.id;
     void cache.invalidateQueries({
-      predicate: (query) =>
-        /^(agentTrace|traceConversation|trace-availability|traceDeletionServices|company-dashboard)/.test(
-          String(query.queryKey[0]),
+      predicate: (q) =>
+        /^(agentTrace|traceConversation|trace-availability|traceDeletionServices|traceFeedback|traceSignals|traceFindings|otel-log|lensAgents|company-|scope-lookup|scope-selection)/.test(
+          String(q.queryKey[0]),
         ),
     });
   }, [completed, cache]);
-  const running = job.data?.status === "running";
-  const failed = job.data?.status === "failed" ? job.data : null;
-  const canPreview = !running && (!failed || failed.step === 0);
-  const busy = prepare.isPending || submit.isPending;
+  const deleting = submit.isPending || job.data?.status === "running";
+  const failed = job.data?.status === "failed" ? job.data : undefined;
+  const finished = !!completed && !!watch;
+  const choosing =
+    !deleting && !finished && (!failed || failed.step === 0 || preview);
+  const missingService = scope === "service" && !service.trim();
   const error = prepare.error ?? submit.error ?? job.error;
-  function changeScope() {
+  function changeScope(next: Selection["scope"]) {
+    setScope(next);
     setPreview(null);
     prepare.reset();
     submit.reset();
   }
   function setDialogOpen(next: boolean) {
+    if (!next && (deleting || prepare.isPending)) return;
     setOpen(next);
-    if (!next && !busy) changeScope();
+    if (!next) {
+      setWatch("");
+      changeScope("all");
+      setService("");
+    }
   }
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        Delete traces
+      <Button size="sm" variant="outline" onClick={() => setDialogOpen(true)}>
+        Delete Lens data
       </Button>
       <Dialog open={open} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle>Delete traces</DialogTitle>
+            <DialogTitle>Delete Lens data</DialogTitle>
             <DialogDescription>
-              Preview the retained traces to permanently delete from this
-              gateway. New traces can continue arriving.
+              {deleting
+                ? "Lens is checking that the selected records are removed."
+                : finished
+                  ? "Lens verified the deletion in storage."
+                  : "Choose which records to permanently delete from this Lens workspace."}
             </DialogDescription>
           </DialogHeader>
-          {running && (
-            <p role="status">
-              Deleting {job.data?.count.toLocaleString()} traces. You can close
-              this dialog.
+          {deleting && (
+            <p role="status" className="flex items-center gap-2">
+              <LoaderCircle aria-hidden className="size-4 animate-spin" />
+              {job.data?.activity || preview?.activity
+                ? "Deleting Lens activity…"
+                : "Deleting traces…"}
             </p>
           )}
-          {failed && (
+          {failed && !deleting && (
             <p role="alert">
-              Deletion stopped before it finished. Retry to continue with the
-              same traces.
+              Deletion stopped before it finished. Retry to continue.
             </p>
           )}
-          {canPreview && (
-            <fieldset className="space-y-3" disabled={busy}>
-              <legend className="sr-only">Deletion scope</legend>
-              <label className="flex items-center gap-2">
+          {choosing && (
+            <fieldset className="grid gap-3" disabled={prepare.isPending}>
+              <legend className="sr-only">Data to delete</legend>
+              <label className="flex items-center gap-2 font-medium">
                 <input
-                  name={listId + "-scope"}
                   type="radio"
-                  checked={scope === "service"}
-                  onChange={() => {
-                    changeScope();
-                    setScope("service");
-                  }}
-                />
-                One service
+                  name={listId}
+                  checked={scope !== "activity"}
+                  onChange={() => changeScope("all")}
+                />{" "}
+                Traces only
               </label>
-              {scope === "service" && (
-                <label className="grid gap-1">
-                  Service name
-                  <input
-                    className="rounded-md border bg-background px-3 py-2"
-                    list={listId}
-                    value={service}
-                    onChange={(e) => {
-                      changeScope();
-                      setService(e.target.value);
-                    }}
-                  />
-                  <datalist id={listId}>
-                    {services.data?.map((name) => (
-                      <option key={name} value={name} />
-                    ))}
-                  </datalist>
-                </label>
+              {scope !== "activity" && (
+                <div className="ml-5 grid gap-2">
+                  <label className="grid gap-1 text-sm">
+                    Services{" "}
+                    <select
+                      className="rounded-md border bg-background px-3 py-2"
+                      value={scope}
+                      onChange={(e) =>
+                        changeScope(
+                          e.target.value === "service" ? "service" : "all",
+                        )
+                      }
+                    >
+                      <option value="all">All services</option>
+                      <option value="service">One service</option>
+                    </select>
+                  </label>
+                  {scope === "service" && (
+                    <label className="grid gap-1">
+                      Service name
+                      <input
+                        className="rounded-md border bg-background px-3 py-2"
+                        list={listId + "-services"}
+                        value={service}
+                        onChange={(e) => {
+                          changeScope("service");
+                          setService(e.target.value);
+                        }}
+                      />
+                      <datalist id={listId + "-services"}>
+                        {services.data?.map((s) => (
+                          <option key={s} value={s} />
+                        ))}
+                      </datalist>
+                    </label>
+                  )}
+                </div>
               )}
-              <label className="flex items-center gap-2">
+              <label className="grid grid-cols-[auto_1fr] items-center gap-x-2 font-medium">
                 <input
-                  name={listId + "-scope"}
                   type="radio"
-                  checked={scope === "all"}
-                  onChange={() => {
-                    changeScope();
-                    setScope("all");
-                  }}
-                />
-                All services
+                  name={listId}
+                  checked={scope === "activity"}
+                  onChange={() => changeScope("activity")}
+                />{" "}
+                All Lens activity
+                <span className="col-start-2 mt-1 text-sm font-normal text-muted-foreground">
+                  Traces, logs, and usage history across all services. Gateway
+                  billing and settings are kept.
+                </span>
               </label>
             </fieldset>
           )}
-          {preview && canPreview && (
+          {preview && !deleting && (
             <p role="status">
-              <strong>{preview.count.toLocaleString()} traces</strong> matched{" "}
-              {preview.service || "all services"} as of{" "}
+              {records(preview)} matched as of{" "}
               {new Date(preview.cutoff_ms).toLocaleString()}.
             </p>
           )}
-          {!preview && completed && (
+          {completed && !deleting && !preview && (
             <p role="status">
-              Last deletion completed. {job.data?.count.toLocaleString()} traces
-              selected.
+              {finished ? "Deletion complete." : "Last deletion completed."}{" "}
+              {records(completed)} deleted.
             </p>
           )}
-          {error && <p role="alert">{error.message}</p>}
-          {failed?.step === 0 && !preview && (
-            <Button
-              variant="outline"
-              disabled={busy || (scope === "service" && !service.trim())}
-              onClick={() => prepare.mutate()}
-            >
-              Preview a new deletion
-            </Button>
+          {error && (
+            <p role="alert">
+              {error.message}
+              {job.error && (
+                <Button variant="link" onClick={() => void job.refetch()}>
+                  Retry status check
+                </Button>
+              )}
+            </p>
           )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
-              Close
-            </Button>
-            {failed && !preview ? (
-              <Button disabled={busy} onClick={() => submit.mutate(failed.id)}>
-                Retry deletion
+          {!deleting && (
+            <DialogFooter>
+              <Button
+                variant="outline"
+                disabled={prepare.isPending}
+                onClick={() => setDialogOpen(false)}
+              >
+                {finished ? "Done" : "Cancel"}
               </Button>
-            ) : (
-              !running &&
-              (preview && preview.count > 0 ? (
-                <Button
-                  variant="destructive"
-                  disabled={busy}
-                  onClick={() => submit.mutate(preview.id)}
-                >
-                  Delete {preview.count.toLocaleString()} traces
+              {failed && !preview && (
+                <Button onClick={() => submit.mutate(failed.id)}>
+                  Retry deletion
                 </Button>
-              ) : (
-                <Button
-                  disabled={
-                    busy ||
-                    job.isPending ||
-                    (scope === "service" && !service.trim())
-                  }
-                  onClick={() => prepare.mutate()}
-                >
-                  Preview deletion
-                </Button>
-              ))
-            )}
-          </DialogFooter>
+              )}
+              {choosing &&
+                (preview && (preview.count > 0 || preview.activity) ? (
+                  <Button
+                    variant="destructive"
+                    onClick={() => submit.mutate(preview.id)}
+                  >
+                    {preview.activity
+                      ? "Delete all Lens activity"
+                      : "Delete " + records(preview)}
+                  </Button>
+                ) : (
+                  <Button
+                    disabled={
+                      prepare.isPending || job.isPending || missingService
+                    }
+                    onClick={() => prepare.mutate()}
+                  >
+                    {prepare.isPending
+                      ? "Preparing preview…"
+                      : "Preview deletion"}
+                  </Button>
+                ))}
+            </DialogFooter>
+          )}
         </DialogContent>
       </Dialog>
     </>

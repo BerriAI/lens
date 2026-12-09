@@ -197,7 +197,42 @@ struct Progress {
     failures: u32,
 }
 
+pub(crate) async fn deletion_lease(
+    store: &ClickHouseState,
+    job: &str,
+) -> Result<Option<Snapshot>, litellm_storage_clickhouse::Error> {
+    lead(store, LEASE, job, None).await
+}
+
+pub(crate) async fn reset_usage_state(
+    store: &ClickHouseState,
+) -> Result<Vec<Change>, litellm_storage_clickhouse::Error> {
+    let records = store.read_many(&[COVERAGE, super::RECENT_SAMPLE]).await?;
+    Ok(records
+        .into_iter()
+        .map(|previous| Change {
+            previous,
+            value: serde_json::Value::Null,
+        })
+        .collect())
+}
+
 impl UsageWorker {
+    async fn lease(&self, held: Option<Snapshot>) -> Result<Option<Snapshot>, Error> {
+        if crate::trace_deletion::clearing_activity(&self.store).await? {
+            if let Some(previous) = held {
+                self.store
+                    .commit(vec![Change {
+                        previous,
+                        value: serde_json::Value::Null,
+                    }])
+                    .await?;
+            }
+            return Ok(None);
+        }
+        Ok(lead(&self.store, LEASE, &self.owner, held).await?)
+    }
+
     pub async fn serve(self) {
         let mut progress = Progress::default();
         loop {
@@ -231,8 +266,7 @@ impl UsageWorker {
             return Ok(None);
         }
         let started = std::time::Instant::now();
-        let Some(lease) = lead(&self.store, LEASE, &self.owner, progress.lease.take()).await?
-        else {
+        let Some(lease) = self.lease(progress.lease.take()).await? else {
             return Ok(None);
         };
         progress.lease = Some(lease);
@@ -355,7 +389,7 @@ impl UsageWorker {
         sql: &str,
         params: &[(&str, Parameter)],
     ) -> Result<(), Error> {
-        *lease = lead(&self.store, LEASE, &self.owner, lease.take()).await?;
+        *lease = self.lease(lease.take()).await?;
         if lease.is_none() {
             return Err(litellm_storage_clickhouse::Error::StateConflict.into());
         }
