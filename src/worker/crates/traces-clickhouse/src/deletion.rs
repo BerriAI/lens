@@ -318,10 +318,13 @@ impl Deletions {
             .collect())
     }
 
-    pub async fn release(&self, id: &str) -> Result<(), Error> {
+    pub async fn release(&self, preview: &Preview) -> Result<(), Error> {
+        if preview.count == 0 {
+            return Ok(());
+        }
         self.write(
             "ALTER TABLE lens_trace_deletion_targets DROP PARTITION {job:UUID}",
-            &[("job", Parameter::Text(id.into()))],
+            &[("job", Parameter::Text(preview.id.clone()))],
         )
         .await
     }

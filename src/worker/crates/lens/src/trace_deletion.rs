@@ -167,7 +167,7 @@ impl App {
             return Ok(None);
         };
         if job.status == Status::Completed {
-            self.traces.release(&job.preview.id).await?;
+            self.traces.release(&job.preview).await?;
             return Ok(None);
         }
         if job.status == Status::Failed {
@@ -297,7 +297,7 @@ async fn confirm(
                 .filter(|p| Utc::now().timestamp_millis() - p.cutoff_ms < 3_600_000)
                 .ok_or(Error::Expired)?;
             if let Some(done) = previous_job.filter(|job| job.status == Status::Completed) {
-                app.traces.release(&done.preview.id).await?;
+                app.traces.release(&done.preview).await?;
             }
             Job {
                 preview,

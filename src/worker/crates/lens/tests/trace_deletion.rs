@@ -491,4 +491,14 @@ async fn clears_only_lens_activity_through_the_preview_cutoff(
         server.store.read("company/config").await.unwrap().value["model"],
         "example-model"
     );
+    let next = call(&server, "/preview", Some(json!({"scope":"activity"}))).await;
+    assert_eq!(next["count"], 0);
+    assert_eq!(next["activity"]["usage_records"], 1);
+    let path = format!("/{}", next["id"].as_str().unwrap());
+    call(&server, &path, Some(json!({}))).await;
+    assert_eq!(wait_for_job(&server, &path).await["status"], "completed");
+    assert_eq!(
+        count(&server, "SELECT toUInt32(count()) AS n FROM spend_logs").await,
+        0
+    );
 }
