@@ -40,8 +40,32 @@ pub enum RecommendationAction {
     AssignAutorouter,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityType {
+    User,
+    Team,
+    Organization,
+    Key,
+    Company,
+}
+
+impl EntityType {
+    pub(super) fn scope(self, id: &str) -> String {
+        match self {
+            Self::User => format!("user:{id}"),
+            Self::Team => format!("team:{id}"),
+            Self::Organization => format!("organization:{id}"),
+            Self::Key => format!("key:{id}"),
+            Self::Company => "all".to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SpendInsights {
+    pub entity_type: EntityType,
+    pub entity_id: Option<String>,
     pub scope: String,
     pub total_spend_usd: f64,
     pub sessions: u64,
@@ -58,8 +82,12 @@ pub struct SpendInsights {
     pub recommendation_reason: String,
 }
 
-/// Derive read-only Spend Insights for AI Gateway Smart Caps from a Lens company dashboard snapshot.
-pub fn analyze(scope: &str, snapshot: &Value) -> SpendInsights {
+pub(super) fn analyze(
+    entity_type: EntityType,
+    entity_id: Option<&str>,
+    scope: &str,
+    snapshot: &Value,
+) -> SpendInsights {
     let totals = snapshot.get("totals").unwrap_or(&Value::Null);
     let total_spend_usd = round2(num(totals, "spend"));
     let input_tokens = uint(totals, "input");
@@ -112,6 +140,8 @@ pub fn analyze(scope: &str, snapshot: &Value) -> SpendInsights {
     };
 
     SpendInsights {
+        entity_type,
+        entity_id: entity_id.map(str::to_owned),
         scope: scope.to_owned(),
         total_spend_usd,
         sessions,
@@ -129,7 +159,11 @@ pub fn analyze(scope: &str, snapshot: &Value) -> SpendInsights {
     }
 }
 
-fn utilization_score(avoidable_waste_pct: u8, cache_hit_pct: u8, avg_difficulty: Option<f64>) -> u8 {
+fn utilization_score(
+    avoidable_waste_pct: u8,
+    cache_hit_pct: u8,
+    avg_difficulty: Option<f64>,
+) -> u8 {
     let mut score: f64 = 5.0;
     if avoidable_waste_pct >= 45 {
         score -= 2.5;
@@ -273,9 +307,39 @@ mod tests {
     use serde_json::json;
 
     #[rstest]
-    #[case::high_roi_builder(485.0, 28.0, 0.0, 840_000, 1_000_000, 44.0, 10, 5, RecommendationAction::Approve)]
-    #[case::heavy_explorer_waste(472.0, 182.0, 64.0, 410_000, 1_000_000, 21.0, 10, 1, RecommendationAction::AssignAutorouter)]
-    #[case::moderate_team_waste(1000.0, 260.0, 0.0, 620_000, 1_000_000, 31.0, 10, 4, RecommendationAction::AssignAutorouter)]
+    #[case::high_roi_builder(
+        485.0,
+        28.0,
+        0.0,
+        840_000,
+        1_000_000,
+        44.0,
+        10,
+        5,
+        RecommendationAction::Approve
+    )]
+    #[case::heavy_explorer_waste(
+        472.0,
+        182.0,
+        64.0,
+        410_000,
+        1_000_000,
+        21.0,
+        10,
+        1,
+        RecommendationAction::AssignAutorouter
+    )]
+    #[case::moderate_team_waste(
+        1000.0,
+        260.0,
+        0.0,
+        620_000,
+        1_000_000,
+        31.0,
+        10,
+        4,
+        RecommendationAction::AssignAutorouter
+    )]
     #[case::empty_snapshot(0.0, 0.0, 0.0, 0, 0, 0.0, 0, 4, RecommendationAction::Approve)]
     fn analyze_scores_and_recommends_from_dashboard_snapshot(
         #[case] spend: f64,
@@ -323,11 +387,17 @@ mod tests {
             }]
         });
 
-        let insights = analyze("user:alex", &snapshot);
+        let insights = analyze(EntityType::User, Some("alex"), "user:alex", &snapshot);
         assert_eq!(insights.ai_utilization_score, expected_score);
         assert_eq!(insights.recommendation, expected_action);
-        assert_eq!(insights.work_mix.first().map(|w| w.label.as_str()), Some("Explore"));
-        assert_eq!(insights.waste_drivers.first().map(|d| d.amount_usd), Some(142.0));
+        assert_eq!(
+            insights.work_mix.first().map(|w| w.label.as_str()),
+            Some("Explore")
+        );
+        assert_eq!(
+            insights.waste_drivers.first().map(|d| d.amount_usd),
+            Some(142.0)
+        );
         assert_eq!(
             insights.spike_session.as_ref().map(|s| s.cost_usd),
             Some(52.4)

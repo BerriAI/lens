@@ -1,13 +1,13 @@
 use super::{
     CONFIG, Config, Mode, POLICY, Policy, RECENT_SAMPLE, Rule, SAMPLE_SIZE, configuration,
-    dashboard,
+    dashboard, spend_insights::EntityType,
 };
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{MethodRouter, get},
 };
 use bytes::Bytes;
 use lens_auth::Authentication;
@@ -26,6 +26,8 @@ struct DashboardKey {
     generation: u64,
     user: String,
     team: String,
+    organization: String,
+    key: String,
     start: chrono::NaiveDate,
     end: chrono::NaiveDate,
     revision: u64,
@@ -111,6 +113,22 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
         .route("/lens/company/breakdown", get(breakdown))
         .route("/lens/company/work-models", get(work_models))
         .route("/lens/company/spend-insights", get(spend_insights))
+        .route(
+            "/lens/insights/users/{user_id}",
+            entity_insights(EntityType::User),
+        )
+        .route(
+            "/lens/insights/teams/{team_id}",
+            entity_insights(EntityType::Team),
+        )
+        .route(
+            "/lens/insights/organizations/{org_id}",
+            entity_insights(EntityType::Organization),
+        )
+        .route(
+            "/lens/insights/keys/{key_id}",
+            entity_insights(EntityType::Key),
+        )
         .route("/lens/admin/company/skills/audiences", get(skill_audiences))
         .route("/lens/admin/company/directory", get(directory))
         .route("/lens/company/matches", get(matched))
@@ -123,9 +141,13 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
                 .time_to_live(Duration::from_secs(30))
                 .max_capacity(32 * 1024 * 1024)
                 .weigher(|key: &DashboardKey, body: &Bytes| {
-                    (256 + key.team.len() + key.user.len() + body.len())
-                        .try_into()
-                        .unwrap_or(u32::MAX)
+                    (256 + key.team.len()
+                        + key.user.len()
+                        + key.organization.len()
+                        + key.key.len()
+                        + body.len())
+                    .try_into()
+                    .unwrap_or(u32::MAX)
                 })
                 .build(),
             dashboard_slot: Semaphore::new(1),
@@ -567,9 +589,9 @@ fn references(refs: &str) -> Result<Vec<String>, Failure> {
 }
 const MAX_REFS: usize = 100;
 #[derive(Clone, Copy)]
-enum View {
+enum View<'a> {
     Dashboard(DashboardPart),
-    SpendInsights,
+    SpendInsights(Option<(EntityType, &'a str)>),
     Matches,
     Flags,
 }
@@ -624,6 +646,8 @@ async fn usage_dashboard(
         part,
         user: window.user.to_owned(),
         team: window.team.to_owned(),
+        organization: window.organization.to_owned(),
+        key: window.key.to_owned(),
         start: window.start,
         end: window.end,
         revision,
@@ -639,10 +663,30 @@ async fn view(
     app: &App,
     headers: &HeaderMap,
     query: &Filter,
-    view: View,
+    view: View<'_>,
 ) -> Result<Response, Failure> {
     let who = identity(app, headers, Method::GET).await?;
-    let (user, team) = scope(&who, &query.scope)?;
+    let requested_scope = match view {
+        View::SpendInsights(Some((kind, id))) => kind.scope(id),
+        _ => query.scope.clone(),
+    };
+    let ((user, team), organization, key) = match view {
+        View::SpendInsights(Some((kind @ (EntityType::Organization | EntityType::Key), id))) => {
+            if !admin(&who) || id.is_empty() {
+                return Err(forbidden());
+            }
+            (
+                Default::default(),
+                if kind == EntityType::Organization {
+                    id
+                } else {
+                    ""
+                },
+                if kind == EntityType::Key { id } else { "" },
+            )
+        }
+        _ => (scope(&who, &requested_scope)?, "", ""),
+    };
     let (start, end) = period(query, chrono::Utc::now().date_naive())?;
     let coverage = super::rollup::coverage(&app.auth.sessions.0).await?.1;
     let session_counts = matches!(
@@ -663,10 +707,20 @@ async fn view(
             );
         }
     }
-    let rolled = coverage.as_of(start, end, session_counts);
+    let rolled = if organization.is_empty() && key.is_empty() {
+        coverage.as_of(
+            start,
+            end,
+            session_counts || matches!(view, View::SpendInsights(_)),
+        )
+    } else {
+        None
+    };
     let window = dashboard::Window {
         user: &user,
         team: &team,
+        organization,
+        key,
         start,
         end,
         rolled,
@@ -685,18 +739,32 @@ async fn view(
             )
                 .into_response());
         }
-        View::SpendInsights => {
+        View::SpendInsights(entity) => {
             let body =
-                usage_dashboard(app, &window, &config, revision, DashboardPart::Full).await?;
+                usage_dashboard(app, &window, &config, revision, DashboardPart::Usage).await?;
             let snapshot: Value = serde_json::from_slice(&body).map_err(crate::Error::from)?;
-            let label = if query.scope.is_empty() {
+            let label = if requested_scope.is_empty() {
                 "all"
             } else {
-                &query.scope
+                &requested_scope
+            };
+            let (entity_type, entity_id) = if let Some((kind, id)) = entity {
+                (kind, Some(id))
+            } else if !user.is_empty() {
+                (EntityType::User, Some(user.as_str()))
+            } else if !team.is_empty() {
+                (EntityType::Team, Some(team.as_str()))
+            } else {
+                (EntityType::Company, None)
             };
             return Ok((
                 [(axum::http::header::CACHE_CONTROL, "private, no-store")],
-                Json(super::spend_insights::analyze(label, &snapshot)),
+                Json(super::spend_insights::analyze(
+                    entity_type,
+                    entity_id,
+                    label,
+                    &snapshot,
+                )),
             )
                 .into_response());
         }
@@ -836,7 +904,23 @@ async fn spend_insights(
     headers: HeaderMap,
     Query(query): Query<Filter>,
 ) -> Result<Response, Failure> {
-    view(&app, &headers, &query, View::SpendInsights).await
+    view(&app, &headers, &query, View::SpendInsights(None)).await
+}
+fn entity_insights(kind: EntityType) -> MethodRouter<Arc<App>> {
+    get(
+        move |State(app): State<Arc<App>>,
+              headers: HeaderMap,
+              Path(id): Path<String>,
+              Query(query): Query<Filter>| async move {
+            view(
+                &app,
+                &headers,
+                &query,
+                View::SpendInsights(Some((kind, &id))),
+            )
+            .await
+        },
+    )
 }
 async fn matched(
     State(app): State<Arc<App>>,

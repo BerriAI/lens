@@ -199,12 +199,6 @@
   color: var(--muted-foreground);
 }
 
-.sm-pill.is-denied {
-  color: var(--lens-rose);
-  border-color: color-mix(in srgb, var(--lens-rose) 35%, var(--border));
-  background: color-mix(in srgb, var(--lens-rose) 10%, var(--background));
-}
-
 .sm-table {
   width: 100%;
   border-collapse: collapse;
@@ -327,12 +321,6 @@
   color: var(--lens-cyan);
   border-color: color-mix(in srgb, var(--lens-cyan) 32%, var(--border));
   background: color-mix(in srgb, var(--lens-cyan) 7%, var(--background));
-}
-
-.sm-pill.is-done {
-  color: var(--lens-brand);
-  border-color: color-mix(in srgb, var(--lens-brand) 30%, var(--border));
-  background: color-mix(in srgb, var(--lens-brand) 7%, var(--background));
 }
 
 .sm-pill.is-brand {
@@ -694,19 +682,6 @@
 
 .sm-btn-review:hover {
   background: color-mix(in srgb, var(--lens-brand) 10%, var(--background));
-}
-
-.sm-toast {
-  padding: 12px 16px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--lens-cyan) 30%, var(--border));
-  background: color-mix(in srgb, var(--lens-cyan) 6%, var(--background));
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 12.5px;
-  color: var(--foreground);
 }
 
 @media (max-width: 1080px) {

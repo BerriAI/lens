@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
-  Check,
   Code2,
   FileText,
   Flame,
@@ -28,7 +27,6 @@ import "./approvals.css";
 
 type Recommendation = "optimize" | "approve";
 type FilterMode = "all" | Recommendation;
-type DecisionState = "pending" | "autorouter" | "approved" | "denied";
 
 interface OrgPeerPoint {
   readonly id: string;
@@ -80,7 +78,6 @@ export interface ApprovalRequest {
   readonly recommendation: Recommendation;
   readonly verdictTitle: string;
   readonly verdictBody: string;
-  readonly nextStepPrimary: string;
   readonly archetype: string;
   readonly primaryModel: string;
   readonly avgDifficulty: string;
@@ -122,7 +119,6 @@ export const APPROVAL_REQUESTS: readonly ApprovalRequest[] = [
     verdictTitle: "Assign Autorouter before raising budget",
     verdictBody:
       "$246 (52%) is avoidable waste from running Opus on routine codebase research and bash exploration (1.8 / 5 difficulty). Routing routine tasks to Sonnet saves ~$142/mo without raising the cap.",
-    nextStepPrimary: "Assign Autorouter",
     archetype: "Heavy explorer",
     primaryModel: "Opus 4.6 (89%)",
     avgDifficulty: "1.8 / 5",
@@ -176,7 +172,6 @@ export const APPROVAL_REQUESTS: readonly ApprovalRequest[] = [
     verdictTitle: "Assign Autorouter before raising budget",
     verdictBody:
       "6 merged PRs at $71.70/PR. $168 (39%) is avoidable waste from routine documentation edits and Terraform diff loops running on Opus.",
-    nextStepPrimary: "Assign Autorouter",
     archetype: "Ops explorer",
     primaryModel: "Opus 4.6 (77%)",
     avgDifficulty: "2.1 / 5",
@@ -225,7 +220,6 @@ export const APPROVAL_REQUESTS: readonly ApprovalRequest[] = [
     verdictTitle: "Approve $750 monthly limit",
     verdictBody:
       "19 merged PRs at $25.50/PR (lowest in the org). Opus spend matches high-difficulty architecture work (4.4 / 5) with 84% cache hit rate and only $28 (6%) avoidable waste.",
-    nextStepPrimary: "Approve $750 limit",
     archetype: "High-leverage builder",
     primaryModel: "Opus 64% / Sonnet 36%",
     avgDifficulty: "4.4 / 5",
@@ -274,7 +268,6 @@ export const APPROVAL_REQUESTS: readonly ApprovalRequest[] = [
     verdictTitle: "Approve $700 monthly limit",
     verdictBody:
       "14 merged PRs at $31.80/PR (17% below org median). Already splits routine edits to Sonnet with 79% cache hit rate and low waste.",
-    nextStepPrimary: "Approve $700 limit",
     archetype: "Steady builder",
     primaryModel: "Sonnet 52% / Opus 48%",
     avgDifficulty: "3.9 / 5",
@@ -337,15 +330,12 @@ export function Approvals({
   const [teamFilter, setTeamFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [localOpenId, setLocalOpenId] = useState<string | null>(null);
-  const [decisions, setDecisions] = useState<Record<string, DecisionState>>({});
-  const [toast, setToast] = useState<string | null>(null);
 
   const openId = selectedId !== undefined
     ? (selectedId && APPROVAL_REQUESTS.some((r) => r.id === selectedId) ? selectedId : null)
     : localOpenId;
 
   function setOpenId(next: string | null) {
-    setToast(null);
     if (onSelectId) {
       onSelectId(next);
     } else {
@@ -353,10 +343,7 @@ export function Approvals({
     }
   }
 
-  const pendingTotal = useMemo(
-    () => APPROVAL_REQUESTS.filter((r) => (decisions[r.id] ?? "pending") === "pending").length,
-    [decisions],
-  );
+  const pendingTotal = APPROVAL_REQUESTS.length;
 
   useEffect(() => {
     onPendingCountChange?.(pendingTotal);
@@ -401,42 +388,8 @@ export function Approvals({
   const optimizeCount = scopedRequests.filter((r) => r.recommendation === "optimize").length;
   const approveCount = scopedRequests.filter((r) => r.recommendation === "approve").length;
 
-  function recordDecision(req: ApprovalRequest, next: DecisionState, message: string) {
-    setDecisions((prev) => ({ ...prev, [req.id]: next }));
-    setToast(message);
-  }
-
-  function undoDecision(req: ApprovalRequest) {
-    setDecisions((prev) => {
-      const copy = { ...prev };
-      delete copy[req.id];
-      return copy;
-    });
-    setToast(`Reopened approval request for ${req.name}.`);
-  }
-
-  function decisionLabel(req: ApprovalRequest, state: DecisionState): string {
-    if (state === "approved") return `Approved $${req.requestedCap}`;
-    if (state === "autorouter") return "Autorouter assigned";
-    if (state === "denied") return "Denied";
-    return req.recommendation === "approve" ? "Approve increase" : "Optimize first";
-  }
-
-  function handlePrimaryAction(req: ApprovalRequest) {
-    if (req.recommendation === "optimize") {
-      recordDecision(
-        req,
-        "autorouter",
-        `Assigned Autorouter policy to ${req.name} (routine tasks routed to Sonnet).`,
-      );
-      return;
-    }
-    recordDecision(req, "approved", `Approved $${req.requestedCap}/mo budget cap for ${req.name}.`);
-  }
-
   // VIEW 2: Focused Approval Report for one teammate
   if (selected) {
-    const decision = decisions[selected.id] ?? "pending";
     const usageSegments = [
       {
         key: "research",
@@ -482,15 +435,6 @@ export function Approvals({
 
     return (
       <div className="sm-page">
-        {toast && (
-          <div className="sm-toast" role="status">
-            <span>{toast}</span>
-            <button type="button" className="sm-btn" onClick={() => setToast(null)}>
-              Dismiss
-            </button>
-          </div>
-        )}
-
         <div className="sm-crumb-bar">
           <button type="button" className="sm-back-btn" onClick={() => setOpenId(null)}>
             <ArrowLeft className="size-3.5" aria-hidden="true" />
@@ -526,6 +470,7 @@ export function Approvals({
                 <span className="sm-pill">Read-only Lens Spend Insights</span>
                 <a
                   href={`/budget-approvals?view=review&id=${encodeURIComponent(selected.id)}`}
+                  target="_top"
                   className="sm-btn sm-btn-primary"
                 >
                   Act in AI Gateway
@@ -785,15 +730,6 @@ export function Approvals({
   // VIEW 1: Manager's Approval Requests Queue (grouped by team hierarchy)
   return (
     <div className="sm-page">
-      {toast && (
-        <div className="sm-toast" role="status">
-          <span>{toast}</span>
-          <button type="button" className="sm-btn" onClick={() => setToast(null)}>
-            Dismiss
-          </button>
-        </div>
-      )}
-
       <div className="sm-queue-bar">
         <div className="sm-role-bar">
           <span className="sm-pill is-brand">Org Admin</span>
@@ -893,9 +829,6 @@ export function Approvals({
           </section>
         ) : (
           grouped.map((group) => {
-            const pendingInGroup = group.items.filter(
-              (item) => (decisions[item.id] ?? "pending") === "pending",
-            ).length;
             return (
               <section key={group.team} className="sm-surface" aria-label={`${group.team} requests`}>
                 <div className="sm-group-head">
@@ -903,7 +836,7 @@ export function Approvals({
                     <Users className="size-4 text-muted-foreground" aria-hidden="true" />
                     <span>{group.team}</span>
                     <span className="sm-pill">
-                      {pendingInGroup > 0 ? `${pendingInGroup} pending` : "All resolved"}
+                      {group.items.length} pending
                     </span>
                   </div>
                   <span className="sm-group-meta">Manager: {group.manager}</span>
@@ -932,7 +865,6 @@ export function Approvals({
                 <tbody>
                   {group.items.map((req) => {
                     const pct = Math.round((req.spent / req.cap) * 100);
-                    const state = decisions[req.id] ?? "pending";
                     return (
                       <tr key={req.id} onClick={() => setOpenId(req.id)}>
                         <td>
@@ -969,16 +901,10 @@ export function Approvals({
                         <td>
                           <span
                             className={`sm-pill ${
-                              state === "denied"
-                                ? "is-denied"
-                                : state !== "pending"
-                                  ? "is-done"
-                                  : req.recommendation === "approve"
-                                    ? "is-approve"
-                                    : "is-optimize"
+                              req.recommendation === "approve" ? "is-approve" : "is-optimize"
                             }`}
                           >
-                            {decisionLabel(req, state)}
+                            {req.recommendation === "approve" ? "Approve increase" : "Optimize first"}
                           </span>
                         </td>
                         <td style={{ textAlign: "right" }}>

@@ -2056,7 +2056,10 @@ it("opens traces before setup and unlocks analytics immediately after saving all
   );
   expect(await screen.findByRole("heading", { name: "Set up your models" })).toBeVisible();
   const nav = within(screen.getByRole("tablist", { name: "Lens" }));
-  expect(nav.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Traces", "Work", "Insights", "Potential Skills", "Signals", "Connectors", "Settings"]);
+  expect(nav.getAllByRole("tab")).toEqual(
+    ["Overview", "Approval Requests", "Work", "Traces", "Insights", "Potential Skills", "Signals", "Connectors", "Settings"]
+      .map((name) => nav.getByRole("tab", { name, exact: true })),
+  );
   for (const name of ["Work", "Insights", "Potential Skills"]) {
     const locked = nav.getByRole("tab", { name });
     expect(locked).toHaveAttribute("aria-disabled", "true");
@@ -2064,6 +2067,13 @@ it("opens traces before setup and unlocks analytics immediately after saving all
   }
   await user.click(nav.getByRole("tab", { name: "Work" }));
   expect(nav.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+  await user.click(nav.getByRole("tab", { name: "Approval Requests" }));
+  const request = within(screen.getByRole("row", { name: /Maya Lin/ }));
+  await user.click(request.getByRole("button", { name: "Review report" }));
+  const handoff = await screen.findByRole("link", { name: "Act in AI Gateway" });
+  expect(handoff).toHaveAttribute("href", "/budget-approvals?view=review&id=maya-lin");
+  expect(handoff).toHaveAttribute("target", "_top");
+  expect(screen.queryByRole("button", { name: /^(Approve|Deny|Assign Autorouter|Undo)/i })).not.toBeInTheDocument();
   await user.click(nav.getByRole("tab", { name: "Signals" }));
   expect(await screen.findByText("No trace signals configured.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Add signal" }));
