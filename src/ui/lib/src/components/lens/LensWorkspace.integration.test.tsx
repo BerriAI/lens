@@ -1349,7 +1349,7 @@ it("saves the live background analysis switch and restores it when reopening Set
   );
 });
 
-it.each([true, false])("only offers recent session analysis when background analysis is enabled (%s)", async (background_analysis) => {
+it.each([true, false])("opens classified Work results from the overview when background analysis is enabled or paused (%s)", async (background_analysis) => {
   network.mockImplementation(async (input, init) => {
     const { path } = await readRequest(input, init);
     if (path === "/lens/workspace/experience")
@@ -1359,6 +1359,7 @@ it.each([true, false])("only offers recent session analysis when background anal
     } });
     if (path === "/lens/company/models")
       return Response.json({ decision: ["decision"], chat: ["chat"], embedding: ["embedding"] });
+    if (path === "/lens/company/work-pending") return Response.json({ sessions: 1 });
     const pending = { ...emptyMetrics(), sessions: 2 };
     if (path === "/lens/company/dashboard")
       return Response.json({ totals: pending, groups: { work: { "Awaiting analysis": pending } } });
@@ -1370,10 +1371,9 @@ it.each([true, false])("only offers recent session analysis when background anal
   expect(await screen.findByText(background_analysis ? "2 traces awaiting analysis" : "Work analysis paused")).toBeVisible();
   expect(screen.queryByText("0 of 2 recorded traces categorized in this period")).not.toBeInTheDocument();
   await userEvent.click(screen.getByText(background_analysis ? "2 traces awaiting analysis" : "Work analysis paused"));
-  expect(await screen.findByText("0 of 2 recorded traces categorized in this period")).toBeVisible();
-  const action = screen.queryByRole("button", { name: "Analyze recent sessions" });
-  if (background_analysis) expect(action).toBeVisible();
-  else expect(action).not.toBeInTheDocument();
+  expect(await screen.findByText("1 active session has not been classified.")).toBeVisible();
+  expect(screen.getByText("No classified sessions in this period.")).toBeVisible();
+  expect(screen.queryByText("0 of 2 recorded traces categorized in this period")).not.toBeInTheDocument();
 });
 
 it("activates only the Company preset an admin saves", async () => {

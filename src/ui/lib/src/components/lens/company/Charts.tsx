@@ -138,16 +138,18 @@ export function DecisionModelPause({ pause }: { pause: Configuration["analysis_p
   );
 }
 
-export function FirstBreakdown({ data, workPage, loadingOverview, viewWork, openMatches, openTrace }: {
+export function FirstBreakdown({ data, workPage, groupBy, loadingOverview, viewWork, openMatches, openTrace }: {
   data?: Breakdown;
   workPage: boolean;
+  groupBy?: "work" | "models" | null;
   loadingOverview?: { progress?: string; pause?: Configuration["analysis_pause"] };
   viewWork: () => void;
   openMatches: (kind: "work" | "model", name: string) => void;
   openTrace: (id: string, ref: string) => void;
 }) {
   const previewRows = data?.rows ?? [];
-  const work = previewRows.filter((row) => row.kind === "work");
+  const work = previewRows.filter((row) => row.kind === "work" && isWorkCategory(row.name));
+  if (workPage && ((groupBy === "work" && !work.length) || (groupBy === "models" && work.length))) return null;
   const rows = work.length ? (workPage ? work : work.slice(0, 6)) : previewRows.filter((row) => row.kind === "model");
   const latest = work[0]?.latest;
   const latestLink = latest && <LinkAction go={() => openTrace(...latest)}>Open latest {work[0].name} trace</LinkAction>;
@@ -173,7 +175,7 @@ export function FirstBreakdown({ data, workPage, loadingOverview, viewWork, open
     </Panel>
   ) : (
     <Panel title={work.length ? "Work breakdown" : data?.sample_size ? "Sample of gateway usage" : "Usage by model"} action={latestLink}>
-      {!loadingOverview && billing}
+      {!loadingOverview && (!workPage || !work.length) && billing}
       {data?.sample_size && <p className="mb-2 text-xs text-muted-foreground">Based on {counted(data.sample_size, "gateway response")} in this date range.</p>}
       <table className="org-table">
         <thead><tr><th>{work.length ? "Work type" : "Model"}</th><th>{work.length ? "Classified traces" : "Gateway responses"}</th>{!work.length && <th>Recorded spend</th>}</tr></thead>
@@ -287,20 +289,15 @@ function Trend({
 interface ChartProps {
   data: Dashboard;
   workOnly: boolean;
-  recentSample?: Configuration["recent_sample"];
+  pendingSessions?: number;
   analysisPause?: Configuration["analysis_pause"];
   workModelsStatus?: "loading" | "failed";
   retryWorkModels: () => void;
-  canSample: boolean;
   background?: boolean;
-  analysisSince?: number | null;
-  includeHistory?: { run: () => void; busy: boolean; failed: boolean };
-  modeled: boolean;
   days: number;
   startMs: number;
   canScope: boolean;
   scope: string;
-  openSetup: () => void;
   onTeam: (s: string) => void;
   onWork: (s: string) => void;
   onModel: (s: string) => void;
@@ -312,20 +309,15 @@ interface ChartProps {
 export function UsageCharts({
   data,
   workOnly,
-  recentSample,
+  pendingSessions = 0,
   analysisPause,
   workModelsStatus,
   retryWorkModels,
-  canSample,
   background = true,
-  analysisSince,
-  includeHistory,
-  modeled,
   days,
   startMs,
   canScope,
   scope,
-  openSetup,
   onTeam,
   onWork,
   onModel,
@@ -373,33 +365,6 @@ export function UsageCharts({
   const pending = work["Awaiting analysis"]?.sessions ?? 0;
   const withoutTrace = work["Gateway only"]?.sessions ?? 0;
   const noContent = work["Not classified"]?.sessions ?? 0;
-  const coverage = (
-    <div className="space-y-2 text-sm text-muted-foreground">
-      <DecisionModelPause pause={analysisPause} />
-      {recentSample && recentSample.size > recentSample.processed && (
-        <p role="status">{recentSample.processed} of {recentSample.size} recent workspace sessions analyzed. Results update here.</p>
-      )}
-      {recentSample?.size === 0 && <p>No recent sessions to analyze. Send a trace, then try again.</p>}
-      {pending > 0 && <>
-        <p role="status" className="font-medium text-foreground">{categorizedSessions.toLocaleString()} of {(categorizedSessions + noContent + pending).toLocaleString()} recorded traces categorized in this period</p>
-        <p>{!background ? "Background analysis is paused." : analysisPause ? null :
-          analysisSince && startMs < analysisSince ? `Automatic analysis covers sessions active since ${new Date(analysisSince).toLocaleString()}.` :
-          modeled ? "Your decision model classifies new sessions automatically." : null}</p>
-        {includeHistory && <div>
-          <Button size="sm" variant="outline" onClick={includeHistory.run} disabled={includeHistory.busy}>Include earlier sessions</Button>
-          <p>Applies to all workspace history. Model calls are billed through your gateway.</p>
-          {includeHistory.failed && <p role="alert">Could not include earlier sessions. Try again.</p>}
-        </div>}
-      </>}
-      {noContent > 0 && <p>{counted(noContent, "session")} had no captured conversation to classify.</p>}
-      {withoutTrace > 0 && <p>{counted(withoutTrace, "billing session")} {withoutTrace === 1 ? "has" : "have"} no matching trace. Gateway usage is included in the totals.</p>}
-      {!modeled && pending > 0 && <p>A gateway model can identify work from captured session content.</p>}
-      {(!modeled || (canSample && !recentSample?.size)) && pending > 0 && (
-        <Button size="sm" variant="outline" onClick={openSetup}>{modeled ? "Analyze recent sessions" : "Configure analysis model"}</Button>
-      )}
-      {!m.sessions && <p>No usage in this date range.</p>}
-    </div>
-  );
   const breakdown = (
     <Panel title={showModels ? "Usage by model" : "Work breakdown"} action={!workOnly && <LinkAction go={openBreakdown}>View all</LinkAction>}>
       {!!breakdownRows.length && (
@@ -429,9 +394,10 @@ export function UsageCharts({
   const table = (dim: Dimension, full: boolean) => {
     const showTopModel = full && dim === "work";
     const showDifficulty = dim !== "models" && !!m.rated;
-    const rows = Object.entries(data.groups[dim] ?? {}).sort(
+    const rows = (dim === "work" ? [...categories] : Object.entries(data.groups[dim] ?? {})).sort(
       (a, b) => value(b[1], metric) - value(a[1], metric),
     );
+    const total = dim === "work" ? rows.reduce((sum, [, row]) => sum + value(row, metric), 0) : value(m, metric);
     const label = {
       teams: "Team",
       users: "User",
@@ -510,8 +476,8 @@ export function UsageCharts({
               return (
               <tr key={name}>
                 <td>
-                  {name === "Unattributed" || (dim === "work" && name === "Gateway only") || (dim === "models" && r.traces === 0) ? (
-                    dim === "work" && name === "Gateway only" ? "Trace not available" : title
+                  {name === "Unattributed" || (dim === "models" && r.traces === 0) ? (
+                    title
                   ) : (
                     <button className="text-left font-medium hover:underline" onClick={() => select(name)}>
                       {title}
@@ -526,12 +492,12 @@ export function UsageCharts({
                     <span className="eff-bar">
                       <i
                         style={{
-                          width: barWidth(value(r, metric), value(m, metric)),
+                          width: barWidth(value(r, metric), total),
                           background: full ? palette[i % palette.length] : palette[0],
                         }}
                       />
                     </span>
-                    {metric === "spend" && !r.priced ? "—" : percent(value(r, metric), value(m, metric))}
+                    {metric === "spend" && !r.priced ? "—" : percent(value(r, metric), total)}
                   </div>
                 </td>
                 <td>{r.sessions.toLocaleString()}</td>
@@ -543,7 +509,7 @@ export function UsageCharts({
             })}
           </tbody>
         </table>
-        {rows.length === 0 && <p className="eff-muted p-4">No usage in this period.</p>}
+        {rows.length === 0 && <p className="eff-muted p-4">{dim === "work" ? "No classified sessions in this period." : "No usage in this period."}</p>}
         {!!rows.length && !filtered.length && <p role="status" className="eff-muted p-4">No matches.</p>}
         {expanded && filtered.length > size && (
           <div className="flex flex-wrap items-center gap-2 p-2">
@@ -584,10 +550,12 @@ export function UsageCharts({
             )}
           </div>
         </div>
-        {workDim === "work" && (pending > 0 || withoutTrace > 0 || noContent > 0 || !m.sessions || recentSample || analysisPause) && (
-          <section className="lens-panel p-4">{coverage}</section>
+        <section className="lens-panel">{table(workDim, true)}</section>
+        {workDim === "work" && pendingSessions > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {counted(pendingSessions, "active session")} {pendingSessions === 1 ? "has" : "have"} not been classified.
+          </p>
         )}
-        {(workDim === "models" || m.sessions > 0) && <section className="lens-panel">{table(workDim, true)}</section>}
       </>
     );
   const stats = [

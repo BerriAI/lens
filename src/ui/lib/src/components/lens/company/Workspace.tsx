@@ -182,6 +182,7 @@ export function CompanyWorkspace({
       void cache.invalidateQueries({ queryKey: ["company-dashboard", token] });
       void cache.invalidateQueries({ queryKey: ["company-breakdown", token] });
       void cache.invalidateQueries({ queryKey: ["company-work-models", token] });
+      void cache.invalidateQueries({ queryKey: ["company-work-pending", token] });
     }
   }, [cache, token, recentProcessed]);
   const sample = useMemo(() => (route.demo ? companyDemo(now) : null), [route.demo, now]);
@@ -216,9 +217,17 @@ export function CompanyWorkspace({
     refetchInterval: (q) => dashboard?.exact?.ready === false && !q.state.data?.billing ? 15_000 : false,
     queryFn: ({ signal }) => apiClient.get<Breakdown>("/lens/company/breakdown", { accessToken: token, signal, timeoutMs: 20_000, query: range }),
   });
+  const showingWorkTypes = !route.demo && active === "work" && !!data && (params.group_by === "work" || (!params.group_by && !hasModelBreakdown(data)));
+  const pendingWork = useQuery({
+    queryKey: ["company-work-pending", token, range],
+    enabled: showingWorkTypes,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    queryFn: ({ signal }) => apiClient.get<{ sessions: number }>("/lens/company/work-pending", { accessToken: token, signal, timeoutMs: 30_000, query: range }),
+  });
   const workModels = useQuery({
     queryKey: ["company-work-models", token, range],
-    enabled: !route.demo && active === "work" && !!data && (params.group_by === "work" || (!params.group_by && !hasModelBreakdown(data))),
+    enabled: showingWorkTypes,
     retry: false,
     staleTime: 60_000,
     refetchInterval: 60_000,
@@ -249,6 +258,7 @@ export function CompanyWorkspace({
       const refreshSettings = Promise.all([cache.invalidateQueries({ queryKey: cfgKey }), cache.invalidateQueries({ queryKey: ["workspace-experience", token] })]);
       if (!confirmed) await refreshSettings;
       void cache.invalidateQueries({ queryKey: ["company-work-models", token] });
+      void cache.invalidateQueries({ queryKey: ["company-work-pending", token] });
       void cache.invalidateQueries({ queryKey: ["company-breakdown", token] });
       void cache.invalidateQueries({ queryKey: ["company-dashboard", token] });
     }
@@ -554,11 +564,11 @@ export function CompanyWorkspace({
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
                 {(failed || loading) && !usageDenied && showsCharts && (loadingOverview || first.data?.rows?.length) ? (
                   <div className="mx-auto w-full max-w-[1500px] space-y-4 px-[var(--lens-page-gutter)] pt-5">
-                    <FirstBreakdown data={first.data} workPage={active === "work"} viewWork={() => navigate("work")}
+                    <FirstBreakdown data={first.data} workPage={active === "work"} groupBy={params.group_by} viewWork={() => navigate("work")}
                       openMatches={openMatches} openTrace={openTrace} loadingOverview={loadingOverview} />
                   </div>
                 ) : null}
-                {!loadingOverview && (failed || loading) && needsDashboard && settingsData?.analysis_pause && (
+                {!loadingOverview && active !== "work" && (failed || loading) && needsDashboard && settingsData?.analysis_pause && (
                   <div className="px-[var(--lens-page-gutter)] pt-3 text-sm text-muted-foreground">
                     <DecisionModelPause pause={settingsData.analysis_pause} />
                   </div>
@@ -638,25 +648,19 @@ export function CompanyWorkspace({
                         {data && modeled && showsCharts && (
                           <UsageCharts
                             data={workModels.data && active === "work" ? { ...data, work_top_models: workModels.data } : data}
+                            pendingSessions={route.demo ? data.groups.work?.["Awaiting analysis"]?.sessions : pendingWork.data?.sessions}
                             workModelsStatus={route.demo || workModels.data || Object.keys(data.work_top_models ?? {}).length > 0 ? undefined : workModels.isError ? "failed" : "loading"}
                             retryWorkModels={() => void workModels.refetch()}
                             analysisPause={settingsData?.analysis_pause}
                             background={background}
-                            analysisSince={analysisSince}
-                            recentSample={!supportsHistory && scope === "all" ? recentSample : undefined}
-                            includeHistory={background && supportsHistory && !!analysisSince && startMs < analysisSince && canManage && scope === "all" && savedConfig
-                              ? { run: () => saveBackground.mutate({ ...savedConfig, include_past_sessions: true }), busy: saveBackground.isPending, failed: saveBackground.isError } : undefined}
-                            canSample={background && !supportsHistory && !!settingsData?.sample_limit && scope === "all" && experience.can_manage}
                             workOnly={active === "work"}
                             days={days}
                             startMs={startMs}
-                            modeled={modeled}
                             scope={scope}
                             navigate={navigate}
                             onModel={(m) => openMatches("model", m)}
                             onTrace={(s) => openTrace(s.id, s.ref)}
                             canScope={experience.can_scope}
-                            openSetup={showModels}
                             onTeam={chooseScope}
                             onWork={(w) => openMatches("work", w)}
                             onEdit={experience.can_manage ? () => {

@@ -1387,28 +1387,48 @@ async fn a_session_is_judged_from_its_own_sampled_steps_read_in_one_pass(
         "owner",
         &at(3),
         0,
-        json!({"Input":"other-00"}),
+        json!({"Input":json!({"input":[{"role":"system","content":"environment"},{"role":"user","content":[{"type":"input_text","text":"other-00"}]}]}).to_string()}),
     ));
     spans.push(span(
         &short,
         "owner",
         &at(9),
         1,
-        json!({"Output":"other-01"}),
+        json!({"Output":json!([{"role":"assistant","parts":[{"type":"text","content":"other-01"}]}]).to_string()}),
     ));
-    spans.push(span(&silent, "owner", &at(4), 0, json!({})));
+    spans.extend([
+        span(&short, "owner", &at(10), 2, json!({"ObservationType":"tool","Output":"tool evidence"})),
+        span(&silent, "owner", &at(7), 3, json!({"Output":json!({"type":"function_call_output","output":"tool result"}).to_string()})),
+        span(&silent, "owner", &at(4), 0, json!({"Input":" \t\n", "Output":"{}"})),
+        span(&silent, "owner", &at(5), 1, json!({"Input":"[]", "Output":json!([
+            {"role":"system","content":"System instructions"},
+            {"role":"assistant","content":"","tool_calls":[{"function":{"name":"search","arguments":"{}"}}]},
+            {"role":"user","content":[{"type":"image_url","image_url":{"url":"image"}}]}
+        ]).to_string()})),
+        span(&silent, "owner", &at(6), 2, json!({"ObservationType":"tool","Output":"tool result"})),
+    ]);
     insert(&database, "otel_traces", &spans).await;
     judged_workspace(&database).await;
 
-    let worker = tokio::spawn(
-        company::CompanyWorker {
-            wake: Default::default(),
-            models,
-            state: database.state.clone(),
-            store: database.sessions.clone(),
-        }
-        .serve(),
+    let server = database.serve(false).await;
+    let range = format!(
+        "start={}&end={}",
+        hour.date_naive(),
+        chrono::Utc::now().date_naive()
     );
+    let pending = format!("/lens/company/work-pending?{range}");
+    let (status, before) = read(&server, ADMIN, &pending).await;
+    assert_eq!((status, &before["sessions"]), (200, &json!(2)));
+    let (_, dashboard) = read(&server, ADMIN, &format!("/lens/company/dashboard?{range}")).await;
+    assert_eq!(dashboard["totals"]["sessions"], 3);
+
+    let worker = company::CompanyWorker {
+        wake: Default::default(),
+        models,
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+    };
+    let task = tokio::spawn(worker.serve());
     tokio::time::timeout(Duration::from_secs(20), async {
         while analyzed(&database).await.len() != 3 {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1416,7 +1436,8 @@ async fn a_session_is_judged_from_its_own_sampled_steps_read_in_one_pass(
     })
     .await
     .unwrap();
-    worker.abort();
+    task.abort();
+    let _ = task.await;
 
     let work = analyzed(&database).await;
     let category = |trace: &str| {
@@ -1441,8 +1462,38 @@ async fn a_session_is_judged_from_its_own_sampled_steps_read_in_one_pass(
         .collect();
     assert_eq!(
         requests,
-        [vec!["other-00".to_owned(), "other-01".to_owned()], sampled]
+        [
+            vec![
+                "other-00".to_owned(),
+                "other-01".to_owned(),
+                "tool evidence".to_owned()
+            ],
+            sampled
+        ]
     );
+    let (_, finished) = read(&server, ADMIN, &pending).await;
+    assert_eq!(finished["sessions"], 0);
+    insert(
+        &database,
+        "otel_traces",
+        &[span(
+            &silent,
+            "owner",
+            &at(30),
+            4,
+            json!({"Output":json!({"role":"assistant","content":"late reply"}).to_string()}),
+        )],
+    )
+    .await;
+    let (_, resumed) = read(&server, ADMIN, &pending).await;
+    assert_eq!(resumed["sessions"], 1);
+    let (_, scoped) = read(
+        &server,
+        ADMIN,
+        &format!("{pending}&scope=user:someone-else"),
+    )
+    .await;
+    assert_eq!(scoped["sessions"], 0);
 }
 
 #[rstest]

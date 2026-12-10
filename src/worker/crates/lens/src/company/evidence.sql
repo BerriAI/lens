@@ -1,8 +1,11 @@
-WITH spans AS (
+WITH /*WORK_TEXT*/, spans AS (
     SELECT hex(SHA256(concat(TeamId,char(0),ApiKeyHash,char(0),TraceId))) AS reference,
            Timestamp, SpanId, EngineReceivedMs, ObservationType AS kind, SpanName AS name,
-           substringUTF8(concat(substringUTF8(Input,1,600),' ',substringUTF8(Output,1,250)),1,850) AS content,
-           notEmpty(Input) OR notEmpty(Output) AS filled,
+           if({work:UInt8}=1, workExcerpt(Input,Output,kind), '') AS conversation,
+           notEmpty(conversation) AS has_text,
+           substringUTF8(concat(substringUTF8(Input,1,600),' ',substringUTF8(Output,1,250)),1,850) AS raw_content,
+           if(has_text, conversation, raw_content) AS content,
+           if({work:UInt8}=1, has_text OR (kind='tool' AND notEmpty(trimmed(raw_content))), notEmpty(Input) OR notEmpty(Output)) AS filled,
            ObservationType='llm' AND notEmpty(LiteLLMRequestId) AS call, LiteLLMRequestId AS request, Model AS model,
            if(call,if(startsWith(trimLeft(Input),'['),JSONExtractArrayRaw(Input),JSONExtractArrayRaw(Input,'messages')),[]) AS messages,
            if(JSONExtractString(messages[1],'role') IN ('system','developer'),JSONExtractString(messages[1],'content'),'') AS prefix,
@@ -15,17 +18,19 @@ WITH spans AS (
       AND reference IN {refs:Array(String)}
 ), versions AS (
     SELECT reference, SpanId,
-           argMax(tuple(Timestamp,kind,name,content,filled,call,request,model,prefix_hash,chars,excess_chars),EngineReceivedMs) AS span
+           argMax(tuple(Timestamp,kind,name,content,filled,call,request,model,prefix_hash,chars,excess_chars,has_text),EngineReceivedMs) AS span
     FROM spans GROUP BY reference, SpanId
 ), latest AS (
     SELECT reference, SpanId, span.1 AS Timestamp, span.2 AS kind, span.3 AS name, span.4 AS content, span.5 AS filled,
-           span.6 AS call, span.7 AS request, span.8 AS model, span.9 AS prefix_hash, span.10 AS chars, span.11 AS excess_chars
+           span.6 AS call, span.7 AS request, span.8 AS model, span.9 AS prefix_hash, span.10 AS chars, span.11 AS excess_chars, span.12 AS has_text
     FROM versions
 ), measured AS (
     SELECT reference, Timestamp, SpanId, kind, name, content, request,
            row_number() OVER (PARTITION BY reference, filled ORDER BY Timestamp, SpanId) AS n,
            count() OVER (PARTITION BY reference, filled) AS total,
-           {excerpts:UInt8}=1 AND filled AND (total<=12 OR n=1 OR n=total OR modulo(n-1,greatest(1,intDiv(total,10)))=0) AS excerpt,
+           argMinIf(SpanId,tuple(Timestamp,SpanId),has_text) OVER (PARTITION BY reference) AS first_text,
+           {excerpts:UInt8}=1 AND ({work:UInt8}=0 OR notEmpty(first_text)) AND filled
+               AND (total<=12 OR n=1 OR n=total OR modulo(n-1,greatest(1,intDiv(total,10)))=0 OR (has_text AND SpanId=first_text)) AS excerpt,
            lagInFrame(toUnixTimestamp64Milli(Timestamp),1,0) OVER
              (PARTITION BY reference, call, model, prefix_hash ORDER BY Timestamp, SpanId) AS previous,
            if(call AND chars>=16384 AND previous>0 AND toUnixTimestamp64Milli(Timestamp)-previous<=300000,intDiv(chars,4),0) AS prefix_tokens,

@@ -230,7 +230,7 @@ impl App {
                 updated: record.updated_ms,
             };
             decision_state(
-                evidence::read(&self.sources.0, &[session], true)
+                evidence::read(&self.sources.0, &[session], evidence::Excerpts::Signal)
                     .await
                     .map_err(|_| unavailable())?
                     .remove(reference)
