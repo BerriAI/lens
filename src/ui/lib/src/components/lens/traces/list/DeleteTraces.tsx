@@ -51,7 +51,7 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
         watch ? endpoint + "/" + encodeURIComponent(watch) : endpoint,
         { accessToken },
       ),
-    enabled: open,
+    enabled: open || !!watch,
     refetchInterval: (q) => (q.state.data?.status === "running" ? 1000 : false),
     refetchIntervalInBackground: true,
   });
@@ -87,11 +87,11 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     },
   });
   useEffect(() => {
-    if (!watch && job.data?.status === "running") {
+    if (open && !watch && job.data?.status === "running") {
       cache.setQueryData(["traceDeletion", accessToken, job.data.id], job.data);
       setWatch(job.data.id);
     }
-  }, [accessToken, cache, job.data, watch]);
+  }, [accessToken, cache, job.data, open, watch]);
   const refreshed = useRef("");
   const completed = job.data?.status === "completed" ? job.data : undefined;
   useEffect(() => {
@@ -104,6 +104,9 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
         ),
     });
   }, [completed, cache]);
+  useEffect(() => {
+    if (!open && watch && job.data && job.data.status !== "running") setWatch("");
+  }, [job.data, open, watch]);
   const deleting = submit.isPending || job.data?.status === "running";
   const progress = deleting ? deletionProgress(job.data) : null;
   const failed = job.data?.status === "failed" ? job.data : undefined;
@@ -119,10 +122,10 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     submit.reset();
   }
   function setDialogOpen(next: boolean) {
-    if (!next && (deleting || prepare.isPending)) return;
+    if (!next && (submit.isPending || prepare.isPending)) return;
     setOpen(next);
     if (!next) {
-      setWatch("");
+      if (!deleting) setWatch("");
       changeScope("all");
       setService("");
     }
@@ -138,7 +141,7 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
             <DialogTitle>Delete Lens data</DialogTitle>
             <DialogDescription>
               {deleting
-                ? "Lens is checking that the selected records are removed."
+                ? "You can close this dialog while Lens deletes the selected records."
                 : finished
                   ? "Lens verified the deletion in storage."
                   : "Choose which records to permanently delete from this Lens workspace."}
@@ -279,6 +282,13 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
                 </Button>
               )}
             </p>
+          )}
+          {job.data?.status === "running" && (
+            <DialogFooter>
+              <Button variant="outline" disabled={submit.isPending} onClick={() => setDialogOpen(false)}>
+                Close
+              </Button>
+            </DialogFooter>
           )}
           {!deleting && (
             <DialogFooter>
