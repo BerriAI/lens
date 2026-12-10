@@ -41,7 +41,7 @@ export function ConversationSteps({
 export function ConversationStep({ item, onOpenStep }: { item: ConversationItem; onOpenStep: (id: string) => void }) {
   return (
     <section className="min-w-0 space-y-2" aria-label={`Conversation step ${item.span.name}`}>
-      {item.toolResult === undefined && (
+      {item.toolResult === undefined && !item.fromHistory && (
         <div className="flex min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
           <div className="flex min-w-0 items-center gap-2">
             {item.model && (

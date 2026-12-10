@@ -5,7 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use flate2::read::MultiGzDecoder;
-use litellm_traces::Tenant;
+use litellm_traces::{DecodedSpan, Tenant};
 use litellm_traces_clickhouse::{InsertTable, insert_shared_rows};
 use prost::Message;
 use std::{collections::BTreeMap, io::Read, sync::Arc, time::Duration};
@@ -273,8 +273,42 @@ fn gateway_owner(attributes: &BTreeMap<String, String>) -> Option<Tenant> {
             api_key_hash: stamp("litellm.api_key.hash"),
             org_id: stamp("litellm.metadata.user_api_key_org_id"),
             user_id: stamp("litellm.metadata.user_api_key_user_id"),
-            ..Tenant::default()
+            key_alias: stamp("metadata.user_api_key_alias"),
+            user_email: stamp("metadata.user_api_key_user_email"),
         })
+}
+
+fn gateway_telemetry_request(span: &DecodedSpan) -> bool {
+    if span.scope_name.as_str() != "litellm" || span.name != "litellm_request" {
+        return false;
+    }
+    let Some(route) = span.attributes.get("http.route") else {
+        return false;
+    };
+    let route = route
+        .strip_prefix("/lens/")
+        .unwrap_or_else(|| route.trim_start_matches('/'));
+    let mut segments = route.split('/');
+    segments.next() == Some("v1") && matches!(segments.next(), Some("traces" | "logs"))
+}
+
+fn unlinked_gateway_auth_failure(span: &DecodedSpan) -> bool {
+    span.scope_name.as_str() == "litellm"
+        && span.name == "Failed Proxy Server Request"
+        && span.normalized.model.is_none()
+        && !["http.route", "session.id", "lens.original_trace_id"]
+            .iter()
+            .any(|key| span.attributes.get(*key).is_some_and(|v| !v.is_empty()))
+        && span
+            .resource_attributes
+            .get("session.id")
+            .is_none_or(String::is_empty)
+        && [
+            "Authentication Error, Malformed API Key passed in.",
+            "Authentication Error, No api key passed in.",
+        ]
+        .iter()
+        .any(|prefix| span.status_message.starts_with(prefix))
 }
 
 fn gateway_span_rows(
@@ -284,22 +318,29 @@ fn gateway_span_rows(
 ) -> Result<Vec<litellm_traces_clickhouse::InsertRow>, Error> {
     let spans = litellm_traces::decode_otlp(payload, content_type)
         .map_err(litellm_traces_clickhouse::Error::from)?;
+    let native_export = forwarded == &Tenant::default();
     let owners: BTreeMap<String, Tenant> = spans
         .iter()
         .filter_map(|span| Some((span.trace_id.clone(), gateway_owner(&span.attributes)?)))
         .collect();
-    let mut traces: BTreeMap<String, Vec<litellm_traces::DecodedSpan>> = BTreeMap::new();
+    let mut traces: BTreeMap<String, Vec<DecodedSpan>> = BTreeMap::new();
     for span in spans {
         traces.entry(span.trace_id.clone()).or_default().push(span);
     }
     Ok(traces
         .into_iter()
-        .flat_map(|(trace_id, spans)| {
+        .flat_map(|(trace_id, mut spans)| {
             let owner = if forwarded.api_key_hash.is_empty() {
                 owners.get(&trace_id).unwrap_or(forwarded)
             } else {
                 forwarded
             };
+            if native_export {
+                spans.retain(|span| !gateway_telemetry_request(span));
+                if owner == &Tenant::default() && spans.iter().all(unlinked_gateway_auth_failure) {
+                    return Vec::new();
+                }
+            }
             litellm_traces_clickhouse::span_rows(spans, owner)
         })
         .collect())

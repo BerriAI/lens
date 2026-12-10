@@ -220,6 +220,8 @@ async fn gateway_traces_are_owned_by_the_virtual_key_each_call_used(
             ("litellm.team.id", "team-a"),
             ("litellm.metadata.user_api_key_user_id", "user-a"),
             ("litellm.metadata.user_api_key_org_id", "org-a"),
+            ("metadata.user_api_key_alias", "Development"),
+            ("metadata.user_api_key_user_email", "developer@example.com"),
         ]),
         gateway_call("0af7651916cd43dd8448eb211c80319b", &[("litellm.api_key.hash", "key-b")]),
         gateway_call("0af7651916cd43dd8448eb211c80319c", &[]),
@@ -256,7 +258,9 @@ async fn gateway_traces_are_owned_by_the_virtual_key_each_call_used(
                 row["TeamId"],
                 row["ApiKeyHash"],
                 row["UserId"],
-                row["ResourceAttributes"]["litellm.org_id"]
+                row["ResourceAttributes"]["litellm.org_id"],
+                row["KeyAlias"],
+                row["UserEmail"]
             ])
         })
         .collect();
@@ -269,7 +273,9 @@ async fn gateway_traces_are_owned_by_the_virtual_key_each_call_used(
                 "team-a",
                 "key-a",
                 "user-a",
-                "org-a"
+                "org-a",
+                "Development",
+                "developer@example.com"
             ],
             [
                 "0af7651916cd43dd8448eb211c80319a",
@@ -277,13 +283,17 @@ async fn gateway_traces_are_owned_by_the_virtual_key_each_call_used(
                 "team-a",
                 "key-a",
                 "user-a",
-                "org-a"
+                "org-a",
+                "Development",
+                "developer@example.com"
             ],
             [
                 "0af7651916cd43dd8448eb211c80319b",
                 "chat gpt-4o-mini",
                 "",
                 "key-b",
+                "",
+                "",
                 "",
                 ""
             ],
@@ -293,6 +303,8 @@ async fn gateway_traces_are_owned_by_the_virtual_key_each_call_used(
                 "",
                 "key-b",
                 "",
+                "",
+                "",
                 ""
             ],
             [
@@ -301,11 +313,15 @@ async fn gateway_traces_are_owned_by_the_virtual_key_each_call_used(
                 "",
                 "",
                 "",
+                "",
+                "",
                 ""
             ],
             [
                 "0af7651916cd43dd8448eb211c80319c",
                 "execute_guardrail",
+                "",
+                "",
                 "",
                 "",
                 "",

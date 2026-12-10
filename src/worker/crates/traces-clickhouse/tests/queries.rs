@@ -7,7 +7,8 @@ use litellm_traces_clickhouse::{
     Connection, InsertTable, Parameter, QueryScope, ReadQuery, execute_named_read, insert_rows,
     insert_shared_rows,
     query::lens::{
-        ExecutionSource, LensAccessParams, LensSample, LensSampleEligibility, LensSampleParams,
+        ContentSource, ExecutionSource, LensAccessParams, LensContent, LensContentParams,
+        LensSample, LensSampleEligibility, LensSampleParams,
     },
     query::named::{
         ListTraces, ListTracesParams, SpanDetail, SpanDetailParams, TraceSpans, TraceSpansParams,
@@ -45,6 +46,8 @@ async fn trace_activity_filter_applies_to_both_samples_and_eligibility(
         ("model", "model-root", "", "agent"),
         ("model", "chat", "model-root", "llm"),
         ("tool", "tool", "", "tool"),
+        ("model", "analysis", "model-root", "llm"),
+        ("internal", "analysis", "", "llm"),
     ]
     .into_iter()
     .enumerate()
@@ -58,6 +61,7 @@ async fn trace_activity_filter_applies_to_both_samples_and_eligibility(
             ("SpanId".into(), serde_json::json!(span)),
             ("ParentSpanId".into(), serde_json::json!(parent)),
             ("SpanName".into(), serde_json::json!(span)),
+            ("SpanAttributes".into(), serde_json::json!({ "http.user_agent": if span == "analysis" { "lens-signals" } else { "sdk" } })),
             ("ObservationType".into(), serde_json::json!(kind)),
             (
                 "AgentName".into(),
@@ -77,12 +81,13 @@ async fn trace_activity_filter_applies_to_both_samples_and_eligibility(
     )
     .await?;
     let connection = Connection::reader(&fixture.database.url, DATABASE)?;
+    let access = || LensAccessParams {
+        all_teams: false,
+        team: "team-lens".into(),
+        key_hash: String::new(),
+    };
     let parameters = LensSampleParams {
-        access: LensAccessParams {
-            all_teams: false,
-            team: "team-lens".into(),
-            key_hash: String::new(),
-        },
+        access: access(),
         source: ExecutionSource::Traces,
         start: now,
         end: now + 60_000,
@@ -103,6 +108,30 @@ async fn trace_activity_filter_applies_to_both_samples_and_eligibility(
         execution_ids: vec![],
     };
     let sample = fetch::<LensSample>(&fixture.database.client, &connection, &parameters).await?;
+    let mixed = sample.iter().find(|row| row.trace_id == "model").unwrap();
+    assert_eq!(mixed.span_count, 2);
+    let parts = fetch::<LensContent>(
+        &fixture.database.client,
+        &connection,
+        &LensContentParams {
+            access: access(),
+            source: ContentSource::Traces,
+            id: mixed.trace_id.clone(),
+            record_team: mixed.team_id.clone(),
+            start_time: mixed.start_time.clone(),
+            trace_ref: mixed.trace_ref.clone(),
+            cursor: String::new(),
+            offset: 0,
+        },
+    )
+    .await?;
+    assert_eq!(
+        parts
+            .iter()
+            .map(|row| row.span_id.as_str())
+            .collect::<Vec<_>>(),
+        ["chat", "model-root"]
+    );
     let count = fetch::<LensSampleEligibility>(
         &fixture.database.client,
         &connection,

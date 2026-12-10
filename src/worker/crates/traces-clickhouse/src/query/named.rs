@@ -131,7 +131,11 @@ struct TraceSpansRowEncoding {
     pub reply_preview: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tool_output: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requested_tools: Vec<(String, String, String)>,
     pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_label: String,
     #[serde(deserialize_with = "super::number::deserialize")]
     pub input_tokens: u32,
     #[serde(deserialize_with = "super::number::deserialize")]
@@ -274,6 +278,7 @@ impl Query for ListTraces {
     type Row = ListTracesRow;
 
     const SQL: &'static str = concat!(
+        "WITH false AS chats_only, ",
         include_str!("../../query/list_traces.sql"),
         include_str!("../../query/list_trace_rows.sql")
     );

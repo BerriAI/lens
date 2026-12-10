@@ -243,6 +243,9 @@ interface ChartProps {
   workModelsStatus?: "loading" | "failed";
   retryWorkModels: () => void;
   canSample: boolean;
+  background?: boolean;
+  analysisSince?: number | null;
+  includeHistory?: { run: () => void; busy: boolean; failed: boolean };
   modeled: boolean;
   days: number;
   startMs: number;
@@ -265,6 +268,9 @@ export function UsageCharts({
   workModelsStatus,
   retryWorkModels,
   canSample,
+  background = true,
+  analysisSince,
+  includeHistory,
   modeled,
   days,
   startMs,
@@ -325,9 +331,19 @@ export function UsageCharts({
         <p role="status">{recentSample.processed} of {recentSample.size} recent workspace sessions analyzed. Results update here.</p>
       )}
       {recentSample?.size === 0 && <p>No recent sessions to analyze. Send a trace, then try again.</p>}
-      {pending > 0 && <p>{counted(pending, "recorded session")} without a work category.</p>}
-      {noContent > 0 && <p>{counted(noContent, "session")} had no captured content to classify.</p>}
-      {withoutTrace > 0 && <p>Trace not available for {counted(withoutTrace, "session")}. Usage is included in the totals.</p>}
+      {pending > 0 && <>
+        <p role="status" className="font-medium text-foreground">{categorizedSessions.toLocaleString()} of {(categorizedSessions + noContent + pending).toLocaleString()} recorded traces categorized in this period</p>
+        <p>{!background ? "Background analysis is paused." : analysisPause ? null :
+          analysisSince && startMs < analysisSince ? `Automatic analysis covers sessions active since ${new Date(analysisSince).toLocaleString()}.` :
+          modeled ? "Your decision model classifies new sessions automatically." : null}</p>
+        {includeHistory && <div>
+          <Button size="sm" variant="outline" onClick={includeHistory.run} disabled={includeHistory.busy}>Include earlier sessions</Button>
+          <p>Applies to all workspace history. Model calls are billed through your gateway.</p>
+          {includeHistory.failed && <p role="alert">Could not include earlier sessions. Try again.</p>}
+        </div>}
+      </>}
+      {noContent > 0 && <p>{counted(noContent, "session")} had no captured conversation to classify.</p>}
+      {withoutTrace > 0 && <p>{counted(withoutTrace, "billing session")} {withoutTrace === 1 ? "has" : "have"} no matching trace. Gateway usage is included in the totals.</p>}
       {!modeled && pending > 0 && <p>A gateway model can identify work from captured session content.</p>}
       {(!modeled || (canSample && !recentSample?.size)) && pending > 0 && (
         <Button size="sm" variant="outline" onClick={openSetup}>{modeled ? "Analyze recent sessions" : "Configure analysis model"}</Button>
@@ -354,7 +370,11 @@ export function UsageCharts({
           })}
         </div>
       )}
-      {coverage}
+      {(pending > 0 || noContent > 0 || withoutTrace > 0 || analysisPause) && (
+        <LinkAction go={() => { void setWorkDim("work"); navigate("work"); }}>
+          {analysisPause || !background ? "Work analysis paused" : pending ? `${counted(pending, "trace")} awaiting analysis` : "View analysis details"}
+        </LinkAction>
+      )}
     </Panel>
   );
   const table = (dim: Dimension, full: boolean) => {

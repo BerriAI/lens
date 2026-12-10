@@ -15,7 +15,7 @@ SELECT * FROM (
                 content_offset,8000)) AS content,
         {offset:UInt32}!=0 AND lengthUTF8(concat('Input: ',Input,'\nOutput: ',Output,'\nStatus: ',StatusCode,' ',StatusMessage))
             >= content_offset+8000 AS truncated
-    FROM otel_traces WHERE {source:String}='traces'
+    FROM lens_visible_spans WHERE {source:String}='traces'
       AND ({all_teams:UInt8}=1 OR TeamId={team:String})
       AND ({key_hash:String}='' OR ApiKeyHash={key_hash:String})
       AND Timestamp >= parseDateTime64BestEffortOrZero({start_time:String}, 9) - INTERVAL 7 DAY

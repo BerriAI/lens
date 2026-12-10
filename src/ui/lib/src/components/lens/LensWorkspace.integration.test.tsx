@@ -1367,7 +1367,10 @@ it.each([true, false])("only offers recent session analysis when background anal
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
     searchParams: "?tab=overview&experience=company",
   });
-  expect(await screen.findByText("2 recorded sessions without a work category.")).toBeVisible();
+  expect(await screen.findByText(background_analysis ? "2 traces awaiting analysis" : "Work analysis paused")).toBeVisible();
+  expect(screen.queryByText("0 of 2 recorded traces categorized in this period")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText(background_analysis ? "2 traces awaiting analysis" : "Work analysis paused"));
+  expect(await screen.findByText("0 of 2 recorded traces categorized in this period")).toBeVisible();
   const action = screen.queryByRole("button", { name: "Analyze recent sessions" });
   if (background_analysis) expect(action).toBeVisible();
   else expect(action).not.toBeInTheDocument();
@@ -1690,7 +1693,7 @@ it("preserves a configured model missing from the catalog when saving the other 
   })]));
 });
 
-it.each(["acknowledged", "response lost"] as const)(
+it.each(["acknowledged", "response lost", "inactive analysis"] as const)(
   "unlocks Work after adding a gateway model and saving (%s)", async (outcome) => {
   const user = userEvent.setup();
   let refreshed = false;
@@ -1701,7 +1704,9 @@ it.each(["acknowledged", "response lost"] as const)(
     const { path, method, body } = await readRequest(input, init);
     if (path === "/lens/workspace/experience") return Response.json({ mode: "unconfigured", revision: 1, can_manage: true, can_scope: true });
     if (path === "/lens/company/config" && method === "PUT") {
-      expect(body).toMatchObject({ config: confirmed.config, analyze_recent: true });
+      if (outcome === "inactive analysis") {
+        expect(body).toEqual({ config: confirmed.config, revision: 1, return_config: true });
+      } else expect(body).toMatchObject({ config: confirmed.config, analyze_recent: true });
       saved = true;
       if (outcome === "response lost") throw new TypeError("Connection interrupted");
       return Response.json(confirmed);
@@ -1710,7 +1715,7 @@ it.each(["acknowledged", "response lost"] as const)(
       if (outcome === "response lost") return Response.json({ ...confirmed, recent_sample: { size: 3, processed: 0 } });
       return progress.promise;
     }
-    if (path === "/lens/company/config") return Response.json({ revision: 1, config: defaultConfig, sample_limit: 3 });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: defaultConfig, sample_limit: 3, ...(outcome === "inactive analysis" && { analysis_since_ms: null }) });
     if (path === "/lens/admin/gateway/refresh" && method === "POST") {
       refreshed = true;
       return Response.json({ configured: true, connected: true });
@@ -1726,7 +1731,7 @@ it.each(["acknowledged", "response lost"] as const)(
   expect(dialog.getByRole("combobox", { name: "Embedding model" })).toBeDisabled();
   await user.click(dialog.getByRole("button", { name: "Refresh models" }));
   await waitFor(() => expect(dialog.getByRole("combobox", { name: "Embedding model" })).toHaveTextContent("vectors"));
-  await user.click(dialog.getByRole("button", { name: "Save and analyze recent work" }));
+  await user.click(dialog.getByRole("button", { name: outcome === "inactive analysis" ? "Save models" : "Save and analyze recent work" }));
   try {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("tab", { name: "Work" })).not.toHaveAttribute("aria-disabled", "true");
@@ -1837,13 +1842,14 @@ it("opens the traces behind an insight for the same person and date range", asyn
     }
     if (path === "/lens/company/matches") {
       matches.push(query);
-      return Response.json({ data: [], summaries: query.get("include_internal") === "true" ? summaries : [], next_cursor: null });
+      const showFailures = query.get("include_internal") === "true" && query.get("chats_only") !== "true";
+      return Response.json({ data: [], summaries: showFailures ? summaries : [], next_cursor: null });
     }
     if (path === "/v1/traces") return Response.json({ data: summaries, next_cursor: null });
     return defaultResponse(path, true);
   });
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
-    searchParams: "?tab=insights&company_scope=user%3Aanalyst&start=2024-04-03&end=2024-04-09&q=unrelated&agent=unrelated&status=ok&internal=false",
+    searchParams: "?tab=insights&company_scope=user%3Aanalyst&start=2024-04-03&end=2024-04-09&q=unrelated&agent=unrelated&status=ok&internal=false&chats_only=true",
   });
   await user.click(await screen.findByText("Review billed failures"));
   expect(screen.getByText("1 user · 2 traces")).toBeVisible();
@@ -1852,6 +1858,7 @@ it("opens the traces behind an insight for the same person and date range", asyn
   const clear = await screen.findByRole("button", { name: /Review billed failures · Clear filter/ });
   expect(await screen.findByText("Captured startup failure 1")).toBeVisible();
   expect(screen.getByText("Captured startup failure 2")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Chats only" })).not.toBeChecked();
   const toggle = screen.getByRole("switch", { name: "Internal traces" });
   expect(toggle).toBeChecked();
   await user.click(toggle);
@@ -1863,6 +1870,7 @@ it("opens the traces behind an insight for the same person and date range", asyn
   expect(await screen.findByText("Captured startup failure 1")).toBeVisible();
   await user.click(clear);
   expect(screen.getByRole("switch", { name: "Internal traces" })).not.toBeChecked();
+  expect(screen.getByRole("switch", { name: "Chats only" })).toBeChecked();
 });
 
 it("opens traces from the model breakdown while scoped totals are still preparing", async () => {

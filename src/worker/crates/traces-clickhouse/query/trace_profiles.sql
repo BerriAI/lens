@@ -33,7 +33,7 @@ trace_profiles AS (
                         tuple(if(ParentSpanId='',0,1),Timestamp,SpanId),
                         recorded_profile(SpanAttributes,ResourceAttributes)!='') AS recorded,
                toUnixTimestamp64Milli(min(Timestamp)) AS run_start_ms
-        FROM otel_traces
+        FROM lens_visible_spans
         WHERE (TeamId,ApiKeyHash,TraceId) IN (SELECT TeamId,ApiKeyHash,TraceId FROM profile_candidates)
         GROUP BY TeamId,ApiKeyHash,TraceId
     ) AS recorded_rows

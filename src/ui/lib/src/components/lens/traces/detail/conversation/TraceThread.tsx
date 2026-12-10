@@ -245,7 +245,7 @@ function WorkItem({ work, onOpenStep }: { work: ThreadWork; onOpenStep: (id: str
 
 function ReplyMeta({ turn, onOpenStep }: { turn: ThreadTurn; onOpenStep: (id: string) => void }) {
   const item = turn.replyItem;
-  if (!item) return null;
+  if (!item || item.fromHistory) return null;
   const tokens = item.span.input_tokens + item.span.output_tokens;
   return (
     <div className="flex items-center gap-3 px-1 text-xs text-muted-foreground tabular-nums">

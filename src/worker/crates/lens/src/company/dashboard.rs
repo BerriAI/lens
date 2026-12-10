@@ -680,6 +680,7 @@ pub(super) struct MatchList<'a> {
     pub offset: u64,
     pub agent: &'a str,
     pub include_internal: bool,
+    pub chats_only: bool,
     pub last_activity: bool,
 }
 
@@ -701,6 +702,10 @@ pub(super) async fn matches(
     params.insert(
         "last_activity".into(),
         Parameter::Unsigned(u64::from(list.last_activity)),
+    );
+    params.insert(
+        "chats_only".into(),
+        Parameter::Unsigned(u64::from(list.chats_only)),
     );
     params.insert("kind".into(), Parameter::Text(kind.into()));
     params.insert("key".into(), Parameter::Text(key.into()));

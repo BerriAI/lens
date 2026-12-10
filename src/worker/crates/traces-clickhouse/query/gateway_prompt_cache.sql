@@ -15,7 +15,7 @@ FROM (
             OR JSONExtractRaw(metadata, 'usage_object', 'cache_read_input_tokens') NOT IN ('', 'null')
             OR JSONExtractRaw(metadata, 'usage_object', 'cache_creation_input_tokens') NOT IN ('', 'null')) AS reported
     FROM spend_logs FINAL
-    WHERE team_id = {team:String}
+    WHERE NOT IsLensInternalCall AND team_id = {team:String}
       AND if({owner_key:String} != '', api_key = {owner_key:String},
              {owner_user:String} != '' AND user = {owner_user:String})
       AND ({all_teams:UInt8} = 1 OR has({team_ids:Array(String)}, team_id)

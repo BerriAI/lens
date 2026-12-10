@@ -176,7 +176,7 @@ export function AgentTracesSection({
     fullScreen,
     setFullScreen,
   } = useOpenTraceRouting();
-  const { query, setQuery, agent, status, includeInternal, sort, setSort } =
+  const { query, setQuery, agent, status, includeInternal, chatsOnly, sort, setSort } =
     useRunFilterRouting();
   const [showSetup, setShowSetup] = useState(false);
   const [showActivity, setShowActivity] = useState(true);
@@ -191,6 +191,7 @@ export function AgentTracesSection({
     enabled: isActive,
     agent,
     includeInternal,
+    chatsOnly,
     sort,
   };
   const traces = useAgentTraces(traceQuery);

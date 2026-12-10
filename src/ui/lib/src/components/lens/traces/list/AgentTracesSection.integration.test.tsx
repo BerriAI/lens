@@ -12,6 +12,7 @@ import { filterRuns } from "./runSearch/runQuery";
 import type { RelativeRangeState } from "../../../shared/timeRange/useRelativeRange";
 import { traceAgentNames } from "../utils";
 
+import { LensViewContext } from "../../company/ViewSwitch";
 import { AgentTracesSection } from "./AgentTracesSection";
 import type { TraceFeedbackSummary, TraceFindingCount, TracePage, TraceSummary } from "../types";
 
@@ -127,6 +128,31 @@ describe("AgentTracesSection", () => {
     vi.mocked(logListCall).mockReset();
     serveService(true);
     stubPost(async (traces) => traces.map((trace) => ({ ...trace, finding_count: null })));
+  });
+
+  it.each([
+    ["company", true],
+    ["developer", false],
+  ] as const)("defaults Chats only in the %s view and restores requests when switched off", async (view, chatsOnly) => {
+    vi.mocked(agentTraceListCall).mockImplementation(async (request) => ({
+      data: request.chatsOnly ? runs.slice(0, 1) : runs.slice(0, 2),
+      next_cursor: null,
+    }));
+    const onUrlUpdate = vi.fn();
+    renderWithProviders(
+      <LensViewContext.Provider value={{ current: view, choose: vi.fn(), openTraces: vi.fn() }}>
+        <AgentTracesSection accessToken="test" isActive range={ROLLING_DAY} />
+      </LensViewContext.Provider>,
+      { onUrlUpdate },
+    );
+    expect(await screen.findAllByTestId("agent-trace-row")).toHaveLength(chatsOnly ? 1 : 2);
+    const toggle = screen.getByRole("switch", { name: "Chats only" });
+    expect(toggle).toHaveAttribute("aria-checked", String(chatsOnly));
+    await userEvent.click(toggle);
+    await waitFor(() => expect(screen.getAllByTestId("agent-trace-row")).toHaveLength(chatsOnly ? 2 : 1));
+    expect(lastUrl(onUrlUpdate).get("chats_only")).toBe(String(!chatsOnly));
+    await userEvent.click(screen.getByRole("switch", { name: "Chats only" }));
+    await waitFor(() => expect(lastUrl(onUrlUpdate).has("chats_only")).toBe(false));
   });
 
   it("loads and renders the runs for the selected agent", async () => {

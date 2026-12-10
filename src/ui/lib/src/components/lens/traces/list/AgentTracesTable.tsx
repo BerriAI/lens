@@ -355,6 +355,7 @@ const DEFAULT_VISIBILITY = {
   findings: false,
   feedback: false,
 };
+const WITH_OWNER = { ...DEFAULT_VISIBILITY, owner: true };
 
 const RUN_COLUMNS: ColumnDef<TraceSummary>[] = [
   {
@@ -596,7 +597,7 @@ export function AgentTracesTable({
   const autoContinue = canContinue && traces.length > 0 && !lastPageEmpty;
   const { columnVisibility, onColumnVisibilityChange } = usePersistedColumnVisibility(
     "lens-traces",
-    DEFAULT_VISIBILITY,
+    traces.some(({ owner }) => owner?.user_email || owner?.key_alias) ? WITH_OWNER : DEFAULT_VISIBILITY,
   );
   const { columnOrder, onColumnOrderChange } = usePersistedColumnOrder("lens-traces");
   const { columnSizing, onColumnSizingChange } = usePersistedColumnSizing("lens-traces");

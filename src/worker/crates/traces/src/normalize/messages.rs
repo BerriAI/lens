@@ -471,15 +471,21 @@ pub(super) fn gateway_input(raw: &str) -> String {
     else {
         return raw.to_owned();
     };
-    for index in 1..messages.len() {
-        let previous = &messages[index - 1];
-        let content = previous.content.trim();
-        if messages[index].role == "user"
-            && previous.role == "user"
-            && content.starts_with("<environment_context>")
-            && content.ends_with("</environment_context>")
-        {
-            messages[index - 1].role = "system".to_owned();
+    for message in &mut messages {
+        let content = message.content.trim();
+        let wrapped = |open, close| {
+            content
+                .strip_prefix(open)
+                .and_then(|body| body.split_once(close))
+                .is_some_and(|(_, rest)| rest.trim().is_empty())
+        };
+        let context = wrapped("<environment_context>", "</environment_context>")
+            || wrapped("<system-reminder>", "</system-reminder>");
+        let instructions = content.starts_with("# AGENTS.md instructions for ")
+            && content.contains("\n<INSTRUCTIONS>")
+            && content.ends_with("</INSTRUCTIONS>");
+        if message.role == "user" && (context || instructions) {
+            message.role = "system".to_owned();
         }
     }
     encode(&messages)

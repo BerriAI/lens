@@ -82,6 +82,7 @@ impl TraceReader for Reader {
         &self,
         scope: ReadAccessParams,
         agent: String,
+        chats_only: bool,
         include_internal: bool,
         by_last_activity: bool,
         start_ms: i64,
@@ -91,7 +92,7 @@ impl TraceReader for Reader {
     ) -> Result<TracePage, TraceReadError> {
         self.record(
             scope,
-            json!({"start_ms":start_ms,"end_ms":end_ms,"cursor":cursor,"limit":limit,"agent":agent,"include_internal":include_internal,"by_last_activity":by_last_activity}),
+            json!({"start_ms":start_ms,"end_ms":end_ms,"cursor":cursor,"limit":limit,"agent":agent,"chats_only":chats_only,"include_internal":include_internal,"by_last_activity":by_last_activity}),
         )?;
         Ok(TracePage {
             data: Vec::new(),
@@ -556,7 +557,7 @@ async fn admin_reads_use_all_rows_and_preserve_supplied_request_parameters(
     assert!(calls[0].scope.team_ids.is_empty());
     assert_eq!(
         calls[0].parameters,
-        json!({"start_ms":1,"end_ms":2,"cursor":"opaque","limit":50,"agent":"A","include_internal":false,"by_last_activity":false})
+        json!({"start_ms":1,"end_ms":2,"cursor":"opaque","limit":50,"agent":"A","chats_only":false,"include_internal":false,"by_last_activity":false})
     );
 }
 
@@ -665,6 +666,8 @@ async fn invalid_query_never_reaches_reader(
 #[case::omitted("/v1/traces?start_ms=1&end_ms=2", false)]
 #[case::off("/v1/traces?start_ms=1&end_ms=2&include_internal=false", false)]
 #[case::on("/v1/traces?start_ms=1&end_ms=2&include_internal=true", true)]
+#[case::chats("/lens/traces/chats?start_ms=1&end_ms=2", false)]
+#[case::internal_chats("/lens/traces/chats?include_internal=true", true)]
 #[tokio::test]
 async fn list_shows_internal_traces_only_when_asked(
     #[future(awt)] database: Database,
@@ -683,6 +686,10 @@ async fn list_shows_internal_traces_only_when_asked(
     assert_eq!(response.status(), 200);
     let calls = reader.calls.lock().unwrap();
     assert_eq!(calls[0].parameters["include_internal"], include_internal);
+    assert_eq!(
+        calls[0].parameters["chats_only"],
+        path.starts_with("/lens/traces/chats")
+    );
 }
 
 #[rstest]

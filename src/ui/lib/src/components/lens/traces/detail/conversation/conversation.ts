@@ -158,6 +158,7 @@ export interface ConversationItem {
   parentBranchId?: string;
   model?: string;
   gatewayModel?: boolean;
+  fromHistory?: boolean;
   time?: number;
   showError?: boolean;
 }
@@ -329,6 +330,59 @@ function requestUpdate(request: readonly TraceMessage[], summary: TraceMessage |
   ];
 }
 
+interface GatewaySnapshot {
+  input: string[];
+  output: string[];
+}
+
+function gatewayRequest(
+  input: TraceMessage[], output: TraceMessage[], snapshots: GatewaySnapshot[],
+): TraceMessage[] {
+  const gatewayKey = (message: TraceMessage) => JSON.stringify([message.tool_call_id, messageKey(message)]);
+  const positions = input.flatMap((message, index) => message.role === "system" ? [] : [index]);
+  const keys = positions.map((index) => gatewayKey(input[index]));
+  const snapshot = { input: keys, output: output.map(gatewayKey) };
+  let shared = 0;
+  let extended = -1;
+  for (const [index, previous] of snapshots.entries()) {
+    let offset = 0;
+    while (offset < previous.input.length && previous.input[offset] === keys[offset]) offset++;
+    if (offset === previous.input.length) {
+      let echoed = 0;
+      while (offset < keys.length && input[positions[offset]].role === "assistant") {
+        const match = previous.output.indexOf(keys[offset], echoed);
+        if (match < 0) break;
+        echoed = match + 1;
+        offset++;
+      }
+      if (offset >= shared && (echoed > 0 || !previous.output.length ||
+          (offset === keys.length && previous.output.every((key, i) => key === snapshot.output[i])))) extended = index;
+    }
+    shared = Math.max(shared, offset);
+  }
+  if (extended === -1) snapshots.push(snapshot);
+  else snapshots[extended] = snapshot;
+  return input.slice(shared ? positions[shared - 1] + 1 : 0);
+}
+
+function replayGatewayHistory(messages: TraceMessage[], span: Span, items: ConversationItem[]): TraceMessage[] {
+  const last = messages.findLastIndex((message) => message.role === "assistant");
+  if (last < 0) return messages;
+  let group: TraceMessage[] = [];
+  let answered = false;
+  for (const [index, message] of messages.slice(0, last + 1).entries()) {
+    if (message.role === "user" && answered) {
+      items.push({ id: `${span.span_id}-history-${index}`, span, messages: group, fromHistory: true });
+      group = [];
+      answered = false;
+    }
+    if (message.role === "assistant") answered = true;
+    group.push(message);
+  }
+  items.push({ id: `${span.span_id}-history`, span, messages: group, fromHistory: true });
+  return messages.slice(last + 1);
+}
+
 export function buildConversation(
   recordedSpans: readonly Span[],
   recordedDetails: ReadonlyMap<string, SpanDetail>,
@@ -353,6 +407,7 @@ export function buildConversation(
   );
   const byId = new Map(spans.map((span) => [span.span_id, span]));
   const histories = new Map<string, TraceMessage[]>();
+  const gatewaySnapshots = new Map<string, GatewaySnapshot[]>();
   const completedOutputs = new Map<string, TraceMessage[]>();
   const pendingCalls = new Map<string, TraceToolCall[]>();
   const items: ConversationItem[] = [];
@@ -394,12 +449,30 @@ export function buildConversation(
     }
     const input = inputMessages(detail);
     const output = recordedMessages(detail, "output");
-    const fresh =
-      detail.attributes["lens.capture.source"] === "session_transcript"
-        ? input
-        : standalone.has(span.span_id) || detail.attributes["lens.capture.source"] === "gateway"
-          ? requestUpdate(input, compacted.get(span.span_id))
-          : newConversationMessages(history, input);
+    const source = detail.attributes["lens.capture.source"];
+    const summary = compacted.get(span.span_id);
+    let fresh: TraceMessage[];
+    if (source === "gateway" && span.type === "llm" && input.length) {
+      const owner = byId.get(key);
+      const thread = owner?.type === "agent" || (owner && isNativeAgent(owner)) ? key : "";
+      const firstPrompt = input.find((message) => message.role === "user")?.content;
+      const snapshotKey = JSON.stringify([thread, firstPrompt]);
+      const snapshots = gatewaySnapshots.get(snapshotKey) ?? [];
+      const first = snapshots.length === 0;
+      const messages = gatewayRequest(input, output, snapshots);
+      gatewaySnapshots.set(snapshotKey, snapshots);
+      if (summary || (first && history.length)) fresh = requestUpdate(input, summary);
+      else {
+        const replay = messages.map((message, index, messages) => {
+          if (message.role !== "assistant" || message.tool_calls?.length) return message;
+          const next = messages.slice(index + 1).find((other) => other.role !== "system");
+          return next?.role === "user" ? { ...message, intermediate: false } : message;
+        });
+        fresh = replayGatewayHistory(replay, span, items);
+      }
+    } else if (source === "session_transcript") fresh = input;
+    else if (standalone.has(span.span_id) || source === "gateway") fresh = requestUpdate(input, summary);
+    else fresh = newConversationMessages(history, input);
     if (span.type === "agent" || span.parent_span_id === null) {
       histories.set(key, input);
       const item = { id: span.span_id, span, time: event.time, messages: fresh };

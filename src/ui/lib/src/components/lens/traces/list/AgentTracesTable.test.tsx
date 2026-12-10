@@ -335,7 +335,7 @@ describe("AgentTracesTable owner cell", () => {
       userLabel: "dev@example.com",
     },
     { alias: "", email: "", keyLabel: "1234567890ab", userLabel: "dev-id" },
-  ])("shows $keyLabel and $userLabel once Owner is turned on", async ({ alias, email, keyLabel, userLabel }) => {
+  ])("shows $keyLabel and $userLabel, with named owners visible by default", async ({ alias, email, keyLabel, userLabel }) => {
     localStorage.clear();
     const user = userEvent.setup();
     const run = {
@@ -362,9 +362,11 @@ describe("AgentTracesTable owner cell", () => {
       ),
     );
     const owner = () => screen.getAllByRole("columnheader").findIndex((cell) => cell.textContent === "Owner");
-    expect(owner()).toBe(-1);
-    await user.click(screen.getByRole("button", { name: "Columns" }));
-    await user.click(await screen.findByTestId("view-option-owner"));
+    if (!alias && !email) {
+      expect(owner()).toBe(-1);
+      await user.click(screen.getByRole("button", { name: "Columns" }));
+      await user.click(await screen.findByTestId("view-option-owner"));
+    }
     const index = owner();
     const cell = within(screen.getByTestId("agent-trace-row")).getAllByRole("cell")[index];
     expect(within(cell).getByText(keyLabel)).toBeVisible();

@@ -81,6 +81,7 @@ export function companyTraces(
             cursor: w.cursor ?? undefined,
             agent: f.agent || undefined,
             include_internal: f.includeInternal,
+            chats_only: f.chatsOnly || undefined,
             sort: f.sort === "last_activity" ? f.sort : undefined,
           },
           abort,
@@ -98,7 +99,7 @@ export function companyTraces(
         return { data, next_cursor: next };
       }
       return request<TracePage>(
-        "/v1/traces",
+        f.chatsOnly ? "/lens/traces/chats" : "/v1/traces",
         {
           start_ms: w.startMs,
           end_ms: w.endMs,

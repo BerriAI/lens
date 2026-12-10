@@ -8,13 +8,13 @@ WITH scoped_spend AS (
     FROM spend_logs FINAL
     WHERE start_time >= toDateTime({start:String}, 'UTC')
       AND start_time < toDateTime({end:String}, 'UTC') + INTERVAL 1 DAY
-      AND NOT arrayExists(x -> startsWith(x, 'litellm-lens'), request_tags)
+      AND NOT IsLensInternalCall
       AND (has({users:Array(String)}, user) OR has({teams:Array(String)}, toString(team_id)))
 )
 SELECT 'user_email' AS kind, UserId AS id,
        argMax(UserEmail, (Timestamp, UserEmail)) AS label,
        toUnixTimestamp64Milli(toDateTime64(max(Timestamp), 3)) AS seen
-FROM otel_traces
+FROM lens_visible_spans
 WHERE notEmpty({users:Array(String)})
   AND Timestamp >= toDateTime({start:String}, 'UTC')
   AND Timestamp < toDateTime({end:String}, 'UTC') + INTERVAL 1 DAY

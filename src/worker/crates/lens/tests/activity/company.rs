@@ -181,6 +181,32 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         &database,
         "otel_traces",
         &[
+            span(
+                "10000000000000000000000000000001",
+                "owner",
+                &at(0),
+                0,
+                json!({"SpanName":"litellm_request","Input":"gateway envelope"}),
+            ),
+            span(
+                "10000000000000000000000000000002",
+                "owner",
+                &at(0),
+                1,
+                json!({"SpanName":"Failed Proxy Server Request"}),
+            ),
+            span(
+                "10000000000000000000000000000003",
+                "owner",
+                &at(0),
+                0,
+                json!({"SpanName":"POST /example"}),
+            ),
+            span(
+                "10000000000000000000000000000004",
+                "owner", &at(0), 0,
+                json!({"ScopeName":"litellm", "SpanAttributes":{"gen_ai.operation.name":"chat","metadata.user_agent":"lens-signals"}}),
+            ),
             span(OWNED, "owner", &at(0), 0, json!({})),
             span(
                 OWNED,
@@ -220,10 +246,19 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
                "trace_id":trace,"start_time":at(1),"end_time":at(2),"spend":amount,
                "model":if trace==OWNED || request==PAGED_RESPONSE {"example-ultra-fast"} else {"example-small"},"status":status})
     };
+    let mut lens_spend = spend(
+        "analysis",
+        "owner",
+        "10000000000000000000000000000004",
+        2.0,
+        "success",
+    );
+    lens_spend["metadata"] = json!(json!({"litellm_lens_internal": true}).to_string());
     insert(
         &database,
         "spend_logs",
         &[
+            lens_spend,
             spend("first-response", "owner", OWNED, 0.5, "failure"),
             spend(PAGED_RESPONSE, "owner", "", 0.25, "success"),
             spend("gateway-only", "colleague", "", 1.0, "success"),
@@ -380,6 +415,62 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
 
 #[rstest]
 #[tokio::test]
+async fn work_excludes_later_lens_calls_after_a_scoped_reader_is_provisioned(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let started = format!("{day} 12:00:00");
+    let later = format!("{day} 12:10:00");
+    let model = json!({"ObservationType":"llm","InputTokens":12,"OutputTokens":4});
+    insert(
+        &database,
+        "otel_traces",
+        &[span(OWNED, "owner", &started, 0, model)],
+    )
+    .await;
+    let path = format!("/lens/company/dashboard?start={day}&end={day}&scope=user:owner");
+    let (status, before) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert_eq!(before["totals"]["sessions"], 1);
+    assert_eq!(before["totals"]["calls"], 1);
+    let internal = json!({"ObservationType":"llm","InputTokens":80,"SpanAttributes":{"metadata.user_agent":"lens-signals"}});
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &later, 1, internal.clone()),
+            span(UNBILLED, "owner", &later, 0, internal),
+        ],
+    )
+    .await;
+    let storage = &database.state.storage;
+    let config = storage.config.storage();
+    let readers = litellm_traces_clickhouse::QueryReaders::new(
+        config.writer().clone(),
+        config.database().into(),
+    );
+    let reader = readers
+        .connection(&storage.client, &litellm_traces::QueryScope::All, "fixture")
+        .await
+        .unwrap();
+    let raw = litellm_traces_clickhouse::query_sql(
+        &storage.client,
+        &reader,
+        "SELECT count() AS n FROM otel_traces",
+    )
+    .await
+    .unwrap();
+    let result: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(result["data"][0]["n"].to_string().trim_matches('"'), "1");
+    let (status, after) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert_eq!(after["totals"], before["totals"]);
+    assert_eq!(after["groups"]["work"], before["groups"]["work"]);
+}
+
+#[rstest]
+#[tokio::test]
 async fn drilldowns_filter_before_paging_and_sort_by_the_requested_time(
     #[future(awt)] database: Database,
 ) {
@@ -402,6 +493,7 @@ async fn drilldowns_filter_before_paging_and_sort_by_the_requested_time(
             0,
             json!({
                 "AgentName":if i==2 {"other"} else {"support"},
+                "SpanAttributes":if i==0 {json!({"session.id":"chat"})} else {json!({})},
                 "ObservationType":if i<3 {"llm"} else {"chain"},
                 "Duration":if i==0 {240_000_000_000_u64} else {1_000_000_000},
                 "Model":"example-model",
@@ -442,6 +534,16 @@ async fn drilldowns_filter_before_paging_and_sort_by_the_requested_time(
             );
             assert!(page["next_cursor"].is_null());
         }
+        let (status, chats) = read(
+            &server,
+            ADMIN,
+            &format!("{path}&chats_only=true&include_internal=true"),
+        )
+        .await;
+        assert_eq!(status, 200, "{selection}: {chats}");
+        assert_eq!(chats["data"].as_array().unwrap().len(), 1);
+        assert_eq!(chats["data"][0]["trace_id"], format!("{:032x}", 0));
+        assert!(chats["next_cursor"].is_null());
         let (_, page) = read(&server, ADMIN, &format!("{path}&include_internal=true")).await;
         assert_eq!(page["next_cursor"], "50", "{selection}: {page}");
     }
@@ -970,6 +1072,96 @@ fn steps(request: &wiremock::Request) -> Vec<String> {
         .iter()
         .map(|step| step["content"].as_str().unwrap().trim().to_owned())
         .collect()
+}
+
+#[rstest]
+#[tokio::test]
+async fn automatic_work_analysis_drains_history_and_new_sessions(
+    #[future(awt)] database: Database,
+) {
+    use litellm_storage_clickhouse::state::Change;
+    let (_provider, models) = judge(|_| debugging()).await;
+    judged_workspace(&database).await;
+    let cutoff = chrono::Utc::now() - chrono::Duration::minutes(3);
+    let previous = database.sessions.read(company::POLICY).await.unwrap();
+    database
+        .sessions
+        .commit(vec![Change {
+            previous,
+            value: json!({"mode":"company","company_since_ms":cutoff.timestamp_millis()}),
+        }])
+        .await
+        .unwrap();
+    let old = (cutoff - chrono::Duration::hours(2))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let active = (cutoff + chrono::Duration::minutes(1))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let history: Vec<_> = (1..=13)
+        .map(|n| {
+            span(
+                &format!("{n:032x}"),
+                "owner",
+                &old,
+                0,
+                json!({"Input":"Debug a test"}),
+            )
+        })
+        .collect();
+    insert(&database, "otel_traces", &history).await;
+    insert(
+        &database,
+        "otel_traces",
+        &[span(
+            OWNED,
+            "owner",
+            &active,
+            0,
+            json!({"Input":"Inspect the failing test"}),
+        )],
+    )
+    .await;
+    let server = database
+        .serve_with_gateway(false, vec![], models.clone())
+        .await;
+    let service = company::CompanyWorker {
+        wake: Default::default(),
+        models,
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+    };
+    let task = tokio::spawn(service.clone().serve());
+    let wait_for = async |count| {
+        tokio::time::timeout(Duration::from_secs(40), async {
+            loop {
+                let work = analyzed(&database).await;
+                if work.len() == count {
+                    break work;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(wait_for(1).await[0]["TraceRef"], reference(OWNED));
+    let (_, settings) = read(&server, ADMIN, "/lens/company/config").await;
+    let mut config = settings["config"].clone();
+    config["include_past_sessions"] = json!(true);
+    let saved = server
+        .client
+        .put(server.url.join("/lens/company/config").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&json!({"revision":settings["revision"],"config":config}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 204);
+    service.wake.notify();
+    assert_eq!(wait_for(14).await[0]["Category"], "Debugging");
+    task.abort();
+    let _ = task.await;
 }
 
 #[rstest]

@@ -174,6 +174,8 @@ export function CompanyWorkspace({
   const showsCharts = active === "overview" || active === "work";
   const needsDashboard = modeled && (showsCharts || active === "insights");
   const recentSample = route.demo ? undefined : settingsData?.recent_sample;
+  const supportsHistory = settingsData?.analysis_since_ms !== undefined;
+  const analysisSince = savedConfig?.include_past_sessions ? 0 : settingsData?.analysis_since_ms;
   const recentProcessed = recentSample?.processed;
   useEffect(() => {
     if (recentProcessed) {
@@ -292,7 +294,7 @@ export function CompanyWorkspace({
     route.setTab(tab);
     if (tab !== "traces") {
       trace.openTrace(null);
-      if (params.match) void setParams({ match: null, internal: null });
+      if (params.match) void setParams({ match: null, internal: null, chats_only: null });
     }
     host.navigation?.onNavigate();
   };
@@ -333,7 +335,7 @@ export function CompanyWorkspace({
   const openMatches = (kind: string, key: string) => {
     view?.openTraces("company");
     trace.openTrace(null);
-    void setParams({ match: kind + ":" + key, from: null, to: null, q: null, agent: null, status: null, internal: null });
+    void setParams({ match: kind + ":" + key, from: null, to: null, q: null, agent: null, status: null, internal: null, chats_only: null });
   };
   const openTrace = (id: string, ref: string) => {
     navigate("traces");
@@ -464,7 +466,8 @@ export function CompanyWorkspace({
         config={config}
         models={catalog ?? noModels}
         catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
-        sampleLimit={background && !recentSample?.size ? settingsData?.sample_limit : undefined}
+        includeHistory={background && !!analysisSince}
+        sampleLimit={background && !supportsHistory && !recentSample?.size ? settingsData?.sample_limit : undefined}
         save={async (next, analyzeRecent) => {
           await save(next, analyzeRecent);
           if (route.demo) await setDemoStatus("on");
@@ -588,7 +591,7 @@ export function CompanyWorkspace({
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => void setParams({ match: null, internal: null })}
+                              onClick={() => void setParams({ match: null, internal: null, chats_only: null })}
                             >
                               {kind === "signal"
                                 ? (conf.signals.find((s) => s.id === filter)?.name ?? filter)
@@ -635,8 +638,12 @@ export function CompanyWorkspace({
                             workModelsStatus={route.demo || workModels.data || Object.keys(data.work_top_models ?? {}).length > 0 ? undefined : workModels.isError ? "failed" : "loading"}
                             retryWorkModels={() => void workModels.refetch()}
                             analysisPause={settingsData?.analysis_pause}
-                            recentSample={scope === "all" ? recentSample : undefined}
-                            canSample={background && !!settingsData?.sample_limit && scope === "all" && experience.can_manage}
+                            background={background}
+                            analysisSince={analysisSince}
+                            recentSample={!supportsHistory && scope === "all" ? recentSample : undefined}
+                            includeHistory={background && supportsHistory && !!analysisSince && startMs < analysisSince && canManage && scope === "all" && savedConfig
+                              ? { run: () => saveBackground.mutate({ ...savedConfig, include_past_sessions: true }), busy: saveBackground.isPending, failed: saveBackground.isError } : undefined}
+                            canSample={background && !supportsHistory && !!settingsData?.sample_limit && scope === "all" && experience.can_manage}
                             workOnly={active === "work"}
                             days={days}
                             startMs={startMs}

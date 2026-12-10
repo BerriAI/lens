@@ -1,4 +1,5 @@
 "use client";
+import { RUN_FILTER_PARSERS } from "../traces/routing";
 import { useCallback, useMemo, type ReactNode } from "react";
 import { parseAsStringLiteral, parseAsString, useQueryStates, useQueryState } from "nuqs";
 import { useQuery } from "@tanstack/react-query";
@@ -79,6 +80,7 @@ export function ExperienceBoundary({
     company_scope: parseAsString,
     match: parseAsString,
     agent: parseAsString,
+    chats_only: RUN_FILTER_PARSERS.chats_only,
     prompt: parseAsString,
     prompt_version: parseAsString,
     prompt_view: parseAsString,
@@ -96,6 +98,7 @@ export function ExperienceBoundary({
         ...(route.tab === "signals" ? {} : { company_scope: null }),
         match: null,
         agent: null,
+        chats_only: null,
         prompt: null,
         prompt_version: null,
         prompt_view: null,
@@ -109,7 +112,7 @@ export function ExperienceBoundary({
   const openTraces = useCallback((next: View) => {
     if (next !== current) {
       void (route.demo ? setDemoView : setView)(next);
-      void clearContext({ agent: null, match: null });
+      void clearContext({ agent: null, match: null, chats_only: null });
     }
     route.setTab("traces");
   }, [current, route, setDemoView, setView, clearContext]);

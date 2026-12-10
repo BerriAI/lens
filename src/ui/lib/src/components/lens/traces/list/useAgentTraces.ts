@@ -1,5 +1,5 @@
 import { useTracesApi } from "../api";
-import { keepPreviousData, useInfiniteQuery, useQuery, type UseQueryOptions } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, type UseQueryOptions } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import {
@@ -45,6 +45,7 @@ interface UseAgentTracesOptions {
   enabled: boolean;
   agent: string;
   includeInternal: boolean;
+  chatsOnly?: boolean;
   sort: TraceSort;
 }
 
@@ -76,21 +77,22 @@ export function useAgentTraces({
   enabled,
   agent,
   includeInternal,
+  chatsOnly = false,
   sort,
 }: UseAgentTracesOptions): AgentTracesResult {
   const traces = useTracesApi(accessToken);
   const fetchPage = async (pageParam: unknown, signal: AbortSignal): Promise<LoadedTracePage> => {
     const window = (pageParam as TraceWindow | null) ?? timeWindow(range, Date.now());
-    return { ...(await traces.list(window, { agent, includeInternal, sort }, signal)), window };
+    return { ...(await traces.list(window, { agent, includeInternal, chatsOnly, sort }, signal)), window };
   };
   const queryOptions: Parameters<typeof useInfiniteQuery<LoadedTracePage, Error>>[0] = {
-    queryKey: ["agentTraces", accessToken, range.hours, range.anchorMs, agent, includeInternal, sort],
+    queryKey: ["agentTraces", accessToken, range.hours, range.anchorMs, agent, includeInternal, sort, chatsOnly],
     queryFn: ({ pageParam, signal }) => fetchPage(pageParam, signal),
     initialPageParam: null,
     getNextPageParam: (lastPage) =>
       lastPage.next_cursor ? { ...lastPage.window, cursor: lastPage.next_cursor } : undefined,
     enabled,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => query?.queryKey.at(-1) === chatsOnly ? previous : undefined,
     staleTime: LIVE_TAIL_INTERVAL_MS,
     retry: (failureCount, error) => !requiresUserAction(error) && failureCount < 1,
     refetchInterval: (q) => (isLive(range) && !requiresUserAction(q.state.error) ? LIVE_TAIL_INTERVAL_MS : false),

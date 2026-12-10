@@ -46,6 +46,9 @@ async fn database() -> support::TestResult<Database> {
     ensure_schema(&instance.client, &admin, &name, 7).await?;
     for sql in [
         format!(
+            "INSERT INTO `{name}`.otel_traces (TeamId, ApiKeyHash, TraceId, SpanId, Timestamp, SpanAttributes) VALUES ('team-a', 'key-a', 'shared', 'lens-call', now(), map('metadata.user_agent', 'lens-signals'))"
+        ),
+        format!(
             "INSERT INTO `{name}`.otel_traces (TeamId, ApiKeyHash, TraceId, SpanId, Timestamp) VALUES \
             ('team-a', 'key-a', 'shared', 'allowed', now()), \
             ('team-a', 'key-b', 'shared', 'wrong-key', now()), \

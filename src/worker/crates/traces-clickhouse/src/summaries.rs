@@ -13,7 +13,7 @@ use crate::{ClickHouseTraces, Config, Connection, Error};
 
 struct Summaries;
 
-const RESOLUTION_VERSION: u32 = 5;
+const RESOLUTION_VERSION: u32 = 7;
 const MAX_RUN_BYTES: usize = 2 * 1024 * 1024;
 const RETRY_DELAY_MS: u64 = 60_000;
 
@@ -45,7 +45,7 @@ struct Page;
 #[derive(Serialize)]
 struct PageParams {
     #[serde(flatten)]
-    list: crate::query::named::ListTracesParams,
+    list: crate::reads::RunListParams,
     resolution_version: u32,
 }
 
@@ -74,12 +74,13 @@ pub(crate) async fn page(
     client: &Client,
     connection: &Connection,
     params: &litellm_traces::query::named::ListTracesParams,
+    chats_only: bool,
 ) -> Result<Option<SummaryPage>, Error> {
     let rows = fetch::<Page>(
         client,
         connection,
         &PageParams {
-            list: params.clone().into(),
+            list: crate::reads::RunListParams::new(params, chats_only),
             resolution_version: RESOLUTION_VERSION,
         },
     )

@@ -27,6 +27,7 @@ export type CompanySignal = { id: string; name: string } & (
 );
 export interface Config {
   background_analysis?: boolean;
+  include_past_sessions?: boolean;
   categories: string[];
   disabled_categories?: string[];
   embedding_model?: string;
@@ -36,6 +37,7 @@ export interface Config {
   model: string;
 }
 export interface Configuration {
+  analysis_since_ms?: number | null;
   analysis_pause?: { reason: "rate_limited" | "unavailable"; retry_at: string } | null;
   recent_sample?: { size: number; processed: number } | null;
   sample_limit?: number;

@@ -268,6 +268,7 @@ impl Optimizations {
                 record.config.agent.clone(),
                 false,
                 false,
+                false,
                 record.created_at,
                 end,
                 record.scan_cursor.clone(),

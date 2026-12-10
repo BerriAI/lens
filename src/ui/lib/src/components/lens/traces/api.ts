@@ -41,6 +41,7 @@ export interface TraceWindow {
 export interface TraceListFilter {
   readonly agent: string;
   readonly includeInternal: boolean;
+  readonly chatsOnly?: boolean;
   readonly sort: TraceSort;
 }
 

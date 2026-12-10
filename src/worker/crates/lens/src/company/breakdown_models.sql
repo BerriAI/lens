@@ -5,7 +5,7 @@ FROM (
     SELECT model, model_group, spend, prompt_tokens, completion_tokens FROM scoped_spend
     WHERE empty({user:String}) OR team_id IN (
         SELECT DISTINCT team_id FROM spend_logs PREWHERE user={user:String}
-        WHERE start_time >= toDateTime({start:String},'UTC') AND start_time < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
+        WHERE NOT IsLensInternalCall AND start_time >= toDateTime({start:String},'UTC') AND start_time < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
     )
     LIMIT {preview_limit:UInt64}
 ) AS l
