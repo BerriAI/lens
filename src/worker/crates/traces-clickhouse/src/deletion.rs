@@ -28,6 +28,7 @@ pub struct Activity {
 
 pub enum Progress {
     NextStep(usize),
+    Deleting { parts_left: u64, failure: String },
     ClearedAt(i64),
 }
 
@@ -257,7 +258,12 @@ impl Deletions {
         Ok(())
     }
 
-    pub async fn advance(&self, preview: &Preview, step: usize) -> Result<Progress, Error> {
+    pub async fn advance(
+        &self,
+        preview: &Preview,
+        step: usize,
+        submitted: bool,
+    ) -> Result<Progress, Error> {
         if step == 0 {
             self.preserve(preview).await?;
             return Ok(Progress::NextStep(1));
@@ -266,23 +272,62 @@ impl Deletions {
             return self.verify(preview).await;
         };
         let predicate = target_predicate(table);
-        let sql = if predicate == "1" {
-            "TRUNCATE TABLE {table:Identifier} SYNC".to_owned()
-        } else {
-            format!(
-                "ALTER TABLE {{table:Identifier}} DELETE WHERE {predicate} SETTINGS mutations_sync=2"
-            )
-        };
+        let parameters = [
+            ("job", Parameter::Text(preview.id.clone())),
+            ("cutoff", Parameter::Integer(preview.cutoff_ms)),
+            ("table", Parameter::Text(table.into())),
+        ];
+        if predicate == "1" {
+            self.write("TRUNCATE TABLE {table:Identifier} SYNC", &parameters)
+                .await?;
+            return Ok(Progress::NextStep(step + 1));
+        }
+        if let Some(deleting) = self.unfinished_mutations(table).await? {
+            return Ok(deleting);
+        }
+        if submitted {
+            return Ok(Progress::NextStep(step + 1));
+        }
         self.write(
-            &sql,
-            &[
-                ("job", Parameter::Text(preview.id.clone())),
-                ("cutoff", Parameter::Integer(preview.cutoff_ms)),
-                ("table", Parameter::Text(table.into())),
-            ],
+            &format!("ALTER TABLE {{table:Identifier}} DELETE WHERE {predicate}"),
+            &parameters,
         )
         .await?;
-        Ok(Progress::NextStep(step + 1))
+        Ok(self
+            .unfinished_mutations(table)
+            .await?
+            .unwrap_or(Progress::Deleting {
+                parts_left: 0,
+                failure: String::new(),
+            }))
+    }
+
+    async fn unfinished_mutations(&self, table: &str) -> Result<Option<Progress>, Error> {
+        #[derive(Deserialize)]
+        struct Row {
+            mutations: u64,
+            parts_left: u64,
+            failure: String,
+        }
+        #[derive(Deserialize)]
+        struct Rows {
+            data: [Row; 1],
+        }
+        let params = BTreeMap::from([("table".into(), Parameter::Text(table.into()))]);
+        let sql =
+            "SELECT count() AS mutations, toUInt64(sum(greatest(parts_to_do, 0))) AS parts_left,
+                          anyIf(latest_fail_reason, latest_fail_reason != '') AS failure
+                   FROM system.mutations
+                   WHERE database = currentDatabase() AND table = {table:String} AND NOT is_done
+                   SETTINGS output_format_json_quote_64bit_integers=0";
+        let json = execute_read(&self.client, &self.connection, sql, &params).await?;
+        let [row] = serde_json::from_str::<Rows>(&json)
+            .map_err(|_| Error::InvalidResponse)?
+            .data;
+        Ok((row.mutations > 0).then_some(Progress::Deleting {
+            parts_left: row.parts_left,
+            failure: row.failure,
+        }))
     }
 
     async fn verify(&self, preview: &Preview) -> Result<Progress, Error> {

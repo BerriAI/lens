@@ -264,6 +264,44 @@ async fn resumes_a_partially_applied_job_on_another_server(
 
 #[rstest]
 #[tokio::test]
+async fn reports_progress_while_a_table_delete_runs_in_the_background(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(true).await;
+    write(&server,"INSERT INTO otel_traces (Timestamp,TeamId,ApiKeyHash,TraceId,SpanId,ServiceName) VALUES (now64(),'a','one','same','1','worker')").await;
+    let preview = call(&server, "/preview", Some(json!({"scope":"all"}))).await;
+    let path = format!("/{}", preview["id"].as_str().unwrap());
+    write(&server, "SYSTEM STOP MERGES otel_traces").await;
+    call(&server, &path, Some(json!({}))).await;
+    let waiting = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let job = call(&server, &path, None).await;
+            if job.get("step_progress").is_some() {
+                break job;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(waiting["status"], "running", "{waiting}");
+    assert_eq!(waiting["step_label"], "Deleting trace spans");
+    assert_eq!(waiting["step_progress"], 0.0);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let still = call(&server, &path, None).await;
+    assert_eq!(still["status"], "running", "{still}");
+    assert_eq!(still["step_label"], "Deleting trace spans");
+    write(&server, "SYSTEM START MERGES otel_traces").await;
+    let done = wait_for_job(&server, &path).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(
+        count(&server, "SELECT toUInt32(count()) AS n FROM otel_traces").await,
+        0
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn resumes_after_partition_cleanup_before_completion_is_saved(
     #[future(awt)] database: Database,
 ) {
