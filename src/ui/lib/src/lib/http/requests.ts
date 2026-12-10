@@ -37,6 +37,7 @@ export const agentTraceListCall = async ({
   cursor,
   agent,
   includeInternal,
+  chatsOnly,
   sort,
   signal,
 }: {
@@ -46,6 +47,7 @@ export const agentTraceListCall = async ({
   cursor?: string | null;
   agent?: string;
   includeInternal?: boolean;
+  chatsOnly?: boolean;
   sort?: TraceListQuery["sort"];
   signal?: AbortSignal;
 }): Promise<TracePage> => {
@@ -57,7 +59,7 @@ export const agentTraceListCall = async ({
     include_internal: includeInternal || undefined,
     sort: sort === "last_activity" ? sort : undefined,
   } satisfies TraceListQuery;
-  return apiClient.get<TracePage>(`/v1/traces`, { accessToken, query, signal });
+  return apiClient.get<TracePage>(chatsOnly ? "/lens/traces/chats" : "/v1/traces", { accessToken, query, signal });
 };
 
 export const agentTraceCall = async (

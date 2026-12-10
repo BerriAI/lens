@@ -228,7 +228,7 @@ async fn agent_picker_query_preserves_scope_through_the_internal_read_route() {
         "last_seen_ms": "1791405060000", "frameworks": ["openai-agents"]
     }]});
     Mock::given(method("POST"))
-        .and(body_string_contains("FROM agent_traces_by_key"))
+        .and(body_string_contains("FROM lens_visible_runs"))
         .and(body_string_contains("o.AgentName"))
         .and(body_string_contains(
             "name=\"param_all_teams\"\r\n\r\n0\r\n",
@@ -280,7 +280,7 @@ async fn internal_reads_refresh_delayed_gateway_amounts(
     let store = MockServer::start().await;
     let start_ms = (unix_seconds() as i64 - 600) * 1000;
     let available = Arc::new(AtomicBool::new(false));
-    Mock::given(body_string_contains("FROM agent_traces_by_key"))
+    Mock::given(body_string_contains("FROM lens_visible_runs"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{
             "trace_id": "trace", "trace_ref": "ref", "team_id": "team",
             "api_key_hash": "key", "user_id": "owner", "name": "model call",
@@ -292,7 +292,7 @@ async fn internal_reads_refresh_delayed_gateway_amounts(
         }]})))
         .mount(&store)
         .await;
-    Mock::given(body_string_contains("FROM otel_traces"))
+    Mock::given(body_string_contains("FROM lens_visible_spans"))
         .and(body_string_contains(
             "name=\"param_trace_id\"\r\n\r\ntrace\r\n",
         ))
@@ -492,6 +492,65 @@ async fn owner_labels_are_taken_only_from_the_gateway(
     let row: serde_json::Value = serde_json::from_str(decoded.trim()).unwrap();
     assert_eq!(row["KeyAlias"], key_alias);
     assert_eq!(row["UserEmail"], user_email);
+}
+
+#[rstest]
+#[case::native(SERVICE_TOKEN, false, vec!["model", "application", "tool", "mixed-error", "failed-chat"])]
+#[case::forwarded_import(SERVICE_TOKEN, true, vec!["model", "application", "tool", "mixed-error", "failed-chat", "auth", "traces", "logs"])]
+#[case::import(KEY, false, vec!["model", "application", "tool", "mixed-error", "failed-chat", "auth", "traces", "logs"])]
+#[tokio::test]
+async fn gateway_capture_omits_transport_requests_and_unowned_auth_failures(
+    #[case] token: &str,
+    #[case] owned: bool,
+    #[case] expected: Vec<&str>,
+) {
+    let store = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&store)
+        .await;
+    let server = serve(&store.uri(), true).await;
+    let request = |trace: u8, id: u8, label: &str, name: &str, route: &str, failure: bool| {
+        json!({
+            "traceId":format!("{trace:032x}"),"spanId":format!("{id:016x}"),"name":name,
+            "startTimeUnixNano":"1791388800000000000","endTimeUnixNano":"1791388801000000000",
+            "status":{"code":if failure {2} else {1},"message":if failure {"Authentication Error, Malformed API Key passed in."} else {""}},
+            "attributes":[{"key":"http.route","value":{"stringValue":route}},{"key":"example.case","value":{"stringValue":label}}]
+        })
+    };
+    let spans = json!({"resourceSpans":[{"scopeSpans":[
+        {"scope":{"name":"litellm"},"spans":[
+            request(1,1,"traces","litellm_request","/v1/traces",false),
+            request(2,2,"logs","litellm_request","/v1/logs",false),
+            request(3,3,"auth","Failed Proxy Server Request","",true),
+            request(4,4,"model","litellm_request","/v1/responses",false),
+            request(4,5,"mixed-error","Failed Proxy Server Request","",true),
+            request(5,6,"tool","litellm_request","/mcp-rest/tools/call",false),
+            request(6,7,"failed-chat","Failed Proxy Server Request","/v1/messages",true)
+        ]},
+        {"scope":{"name":"example.agent"},"spans":[request(7,8,"application","litellm_request","/v1/traces",false)]}
+    ]}]});
+    let mut post = http_client()
+        .unwrap()
+        .post(format!("{}/v1/traces", server.url))
+        .bearer_auth(token);
+    if owned {
+        post = post.header("x-litellm-user-id", "owner");
+    }
+    assert_eq!(post.json(&spans).send().await.unwrap().status(), 200);
+    let writes = store.received_requests().await.unwrap();
+    let decoded = flate2::read::GzDecoder::new(writes[0].body.as_slice());
+    let stored: std::collections::BTreeSet<_> = serde_json::Deserializer::from_reader(decoded)
+        .into_iter::<serde_json::Value>()
+        .map(|r| {
+            r.unwrap()["SpanAttributes"]["example.case"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(stored, expected.into_iter().map(str::to_owned).collect());
 }
 
 #[rstest]

@@ -415,6 +415,62 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
 
 #[rstest]
 #[tokio::test]
+async fn work_excludes_later_lens_calls_after_a_scoped_reader_is_provisioned(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let started = format!("{day} 12:00:00");
+    let later = format!("{day} 12:10:00");
+    let model = json!({"ObservationType":"llm","InputTokens":12,"OutputTokens":4});
+    insert(
+        &database,
+        "otel_traces",
+        &[span(OWNED, "owner", &started, 0, model)],
+    )
+    .await;
+    let path = format!("/lens/company/dashboard?start={day}&end={day}&scope=user:owner");
+    let (status, before) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert_eq!(before["totals"]["sessions"], 1);
+    assert_eq!(before["totals"]["calls"], 1);
+    let internal = json!({"ObservationType":"llm","InputTokens":80,"SpanAttributes":{"metadata.user_agent":"lens-signals"}});
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &later, 1, internal.clone()),
+            span(UNBILLED, "owner", &later, 0, internal),
+        ],
+    )
+    .await;
+    let storage = &database.state.storage;
+    let config = storage.config.storage();
+    let readers = litellm_traces_clickhouse::QueryReaders::new(
+        config.writer().clone(),
+        config.database().into(),
+    );
+    let reader = readers
+        .connection(&storage.client, &litellm_traces::QueryScope::All, "fixture")
+        .await
+        .unwrap();
+    let raw = litellm_traces_clickhouse::query_sql(
+        &storage.client,
+        &reader,
+        "SELECT count() AS n FROM otel_traces",
+    )
+    .await
+    .unwrap();
+    let result: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(result["data"][0]["n"].to_string().trim_matches('"'), "1");
+    let (status, after) = read(&server, ADMIN, &path).await;
+    assert_eq!(status, 200);
+    assert_eq!(after["totals"], before["totals"]);
+    assert_eq!(after["groups"]["work"], before["groups"]["work"]);
+}
+
+#[rstest]
+#[tokio::test]
 async fn drilldowns_filter_before_paging_and_sort_by_the_requested_time(
     #[future(awt)] database: Database,
 ) {
@@ -437,6 +493,7 @@ async fn drilldowns_filter_before_paging_and_sort_by_the_requested_time(
             0,
             json!({
                 "AgentName":if i==2 {"other"} else {"support"},
+                "SpanAttributes":if i==0 {json!({"session.id":"chat"})} else {json!({})},
                 "ObservationType":if i<3 {"llm"} else {"chain"},
                 "Duration":if i==0 {240_000_000_000_u64} else {1_000_000_000},
                 "Model":"example-model",
@@ -477,6 +534,16 @@ async fn drilldowns_filter_before_paging_and_sort_by_the_requested_time(
             );
             assert!(page["next_cursor"].is_null());
         }
+        let (status, chats) = read(
+            &server,
+            ADMIN,
+            &format!("{path}&chats_only=true&include_internal=true"),
+        )
+        .await;
+        assert_eq!(status, 200, "{selection}: {chats}");
+        assert_eq!(chats["data"].as_array().unwrap().len(), 1);
+        assert_eq!(chats["data"][0]["trace_id"], format!("{:032x}", 0));
+        assert!(chats["next_cursor"].is_null());
         let (_, page) = read(&server, ADMIN, &format!("{path}&include_internal=true")).await;
         assert_eq!(page["next_cursor"], "50", "{selection}: {page}");
     }

@@ -56,6 +56,7 @@ async fn recent_with_scope<R>(
             scope.clone(),
             agent,
             false,
+            false,
             true,
             now - 14 * 86_400_000,
             now,

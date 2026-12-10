@@ -525,6 +525,8 @@ struct Filter {
     #[serde(default)]
     agent: String,
     include_internal: Option<bool>,
+    #[serde(default)]
+    chats_only: bool,
     sort: Option<litellm_traces::request::TraceSort>,
     #[serde(default)]
     refs: String,
@@ -704,6 +706,7 @@ async fn view(
                 offset: query.cursor.unwrap_or(0),
                 agent: &query.agent,
                 include_internal: query.include_internal.unwrap_or(true),
+                chats_only: query.chats_only,
                 last_activity: query.sort == Some(litellm_traces::request::TraceSort::LastActivity),
             };
             let mut page = dashboard::matches(state, &window, &config, kind, key, list).await?;
@@ -925,6 +928,7 @@ mod tests {
             cursor: None,
             agent: String::new(),
             include_internal: None,
+            chats_only: false,
             sort: None,
             refs: String::new(),
             search: String::new(),

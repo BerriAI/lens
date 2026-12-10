@@ -379,9 +379,10 @@ function demoTracesApi(data: LensDemoData, lens: Pick<LensApi, "signalConfig">):
         copied: spanId ? "Step copied" : "Trace copied",
       };
     },
-    list: async ({ startMs, endMs }, { agent, includeInternal }) => ({
+    list: async ({ startMs, endMs }, { agent, includeInternal, chatsOnly }) => ({
       data: summariesIn(data, startMs, endMs).filter(
         (trace) =>
+          (!chatsOnly || run(trace.trace_id)?.details.some((step) => step.attributes["session.id"]?.trim())) &&
           (!agent || traceAgentNames(trace).includes(agent)) &&
           (includeInternal || trace.llm_calls + trace.tool_calls > 0),
       ),

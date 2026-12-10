@@ -21,7 +21,7 @@ interface RunsToolbarProps {
 }
 
 export function RunsToolbar({ query, onQueryChange, runs, range, busy, children }: RunsToolbarProps) {
-  const { status, setStatus, includeInternal, setIncludeInternal } = useRunFilterRouting();
+  const { status, setStatus, includeInternal, setIncludeInternal, chatsOnly, setChatsOnly } = useRunFilterRouting();
   const statuses = [
     { value: "all", label: "All status" },
     { value: "ok", label: "No errors" },
@@ -54,6 +54,13 @@ export function RunsToolbar({ query, onQueryChange, runs, range, busy, children 
       >
         <Switch size="sm" checked={includeInternal} onCheckedChange={setIncludeInternal} />
         Internal traces
+      </label>
+      <label
+        className="flex h-10 shrink-0 cursor-pointer items-center gap-2 border-l border-border px-3 text-xs text-muted-foreground"
+        title="Show only traces with a recorded session ID"
+      >
+        <Switch size="sm" checked={chatsOnly} onCheckedChange={setChatsOnly} />
+        Chats only
       </label>
       {children && <div className="contents [&>*]:h-10">{children}</div>}
     </div>

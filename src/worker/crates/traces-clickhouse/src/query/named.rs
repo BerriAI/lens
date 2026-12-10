@@ -278,6 +278,7 @@ impl Query for ListTraces {
     type Row = ListTracesRow;
 
     const SQL: &'static str = concat!(
+        "WITH false AS chats_only, ",
         include_str!("../../query/list_traces.sql"),
         include_str!("../../query/list_trace_rows.sql")
     );

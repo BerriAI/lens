@@ -1,4 +1,4 @@
-WITH visible AS (
+visible AS (
     SELECT * FROM lens_visible_runs(merged=false)
     WHERE {all_teams:UInt8} = 1
        OR ({user_id:String} != '' AND UserIds = [{user_id:String}])
@@ -11,6 +11,11 @@ WHERE ({agent:String} = '' OR (TeamId, ApiKeyHash, TraceId) IN (
       WHERE AgentName = {agent:String}
         AND Timestamp >= fromUnixTimestamp64Milli({start_ms:Int64})
   ))
+  AND (NOT chats_only OR (TeamId, ApiKeyHash, TraceId) IN (
+      SELECT TeamId, ApiKeyHash, TraceId FROM lens_chat_spans
+      WHERE Timestamp >= fromUnixTimestamp64Milli({start_ms:Int64})
+        AND ({all_teams:UInt8} = 1 OR ({user_id:String} != '' AND UserId = {user_id:String})
+             OR has({team_ids:Array(String)}, TeamId))))
   AND (TeamId, ApiKeyHash, TraceId) NOT IN (SELECT TeamId, ApiKeyHash, TraceId FROM lens_eval_traces
       WHERE ({all_teams:UInt8} = 1
              OR ({user_id:String} != '' AND has(UserIds, {user_id:String}))

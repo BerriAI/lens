@@ -1,6 +1,7 @@
 import { parseAsBoolean, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { useCallback, useState } from "react";
 
+import { useLensView } from "../company/ViewSwitch";
 import { TIME_RANGE_PARSERS } from "../../shared/timeRange/routing";
 import type { SignalFlag, TraceSort, TraceSummary } from "./types";
 
@@ -80,6 +81,7 @@ export const RUN_FILTER_PARSERS = {
   agent: parseAsString.withDefault(""),
   status: parseAsStringLiteral(["all", "ok", "error"]).withDefault("all"),
   internal: parseAsBoolean,
+  chats_only: parseAsBoolean,
   match: parseAsString,
   sort: parseAsStringLiteral(["start", "last_activity"]).withDefault("start"),
   ...TIME_RANGE_PARSERS,
@@ -239,11 +241,14 @@ export function useLocalRunSelection(initialSpanId: string | null): RunSelection
 }
 
 export function useRunFilterRouting() {
-  const [{ q, agent, status, internal, match, sort }, setParams] = useQueryStates(RUN_FILTER_PARSERS);
+  const defaultChatsOnly = useLensView()?.current === "company";
+  const [{ q, agent, status, internal, chats_only, match, sort }, setParams] = useQueryStates(RUN_FILTER_PARSERS);
   return {
     query: q,
     agent: agent === ALL_AGENTS ? "" : agent,
     status,
+    chatsOnly: chats_only ?? defaultChatsOnly,
+    setChatsOnly: (on: boolean) => void setParams({ chats_only: on === defaultChatsOnly ? null : on }),
     includeInternal: internal ?? Boolean(match),
     sort,
     setQuery: (query: string) => void setParams({ q: query }),

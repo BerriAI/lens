@@ -45,7 +45,7 @@ struct Page;
 #[derive(Serialize)]
 struct PageParams {
     #[serde(flatten)]
-    list: crate::query::named::ListTracesParams,
+    list: crate::reads::RunListParams,
     resolution_version: u32,
 }
 
@@ -74,12 +74,13 @@ pub(crate) async fn page(
     client: &Client,
     connection: &Connection,
     params: &litellm_traces::query::named::ListTracesParams,
+    chats_only: bool,
 ) -> Result<Option<SummaryPage>, Error> {
     let rows = fetch::<Page>(
         client,
         connection,
         &PageParams {
-            list: params.clone().into(),
+            list: crate::reads::RunListParams::new(params, chats_only),
             resolution_version: RESOLUTION_VERSION,
         },
     )

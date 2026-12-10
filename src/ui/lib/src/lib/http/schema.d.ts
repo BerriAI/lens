@@ -23021,6 +23021,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/lens/traces/chats": paths["/v1/traces"];
     "/v1/traces": {
         parameters: {
             query?: never;

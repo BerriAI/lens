@@ -169,7 +169,7 @@ fn tools(admin: bool) -> Vec<Value> {
                 "agent":{"type":"string","maxLength":TRACE_AGENT_NAME_MAX_LENGTH,"description":"Only traces from this agent name, as returned by list_agents."},
                 "hours":hours,
                 "cursor":cursor,
-                "include_internal":{"type":"boolean","description":"Also return traces of Lens's own analysis calls."}
+                "include_internal":{"type":"boolean","description":"Also return traces with no model or tool calls."}
             },"additionalProperties":false},
             "annotations":{"readOnlyHint":true}
         }),
@@ -343,6 +343,7 @@ async fn call<R: SessionRepository, B: TraceReader>(
                     .list(
                         scope,
                         request.agent.unwrap_or_default(),
+                        false,
                         request.include_internal,
                         false,
                         window(request.hours),

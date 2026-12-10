@@ -49,6 +49,7 @@ pub trait TraceReader: Send + Sync {
         &self,
         scope: ReadAccessParams,
         agent: String,
+        chats_only: bool,
         include_internal: bool,
         by_last_activity: bool,
         start_ms: i64,
@@ -145,7 +146,7 @@ pub fn router<
 ) -> Router {
     let pages = |prefix: &str| {
         Router::new()
-            .public_route(&format!("{prefix}/v1/traces"), get(list::<R, B>))
+            .public_route(&format!("{prefix}/v1/traces"), get(list::<R, B, false>))
             .public_route(&format!("{prefix}/v1/logs"), get(logs::<R, B>))
             .public_route(&format!("{prefix}/v1/logs/{{record_id}}"), get(log::<R, B>))
             .public_route(&format!("{prefix}/v1/traces/agents"), get(agents::<R, B>))
@@ -182,6 +183,7 @@ pub fn router<
             post(mcp::handle_named::<R, B>)
                 .layer(DefaultBodyLimit::max(crate::routing::MAX_MCP_REQUEST_BYTES)),
         )
+        .public_route("/lens/traces/chats", get(list::<R, B, true>))
         .public_route(
             "/lens/traces/{trace_id}/conversation",
             get(conversation::<R, B>),
@@ -300,7 +302,7 @@ fn read_error(source: TraceReadError, config: TraceConfig) -> TraceHttpError {
     }
 }
 
-async fn list<R: SessionRepository, B: TraceReader>(
+async fn list<R: SessionRepository, B: TraceReader, const CHATS_ONLY: bool>(
     State(app): State<Arc<App<R, B>>>,
     headers: HeaderMap,
     method: Method,
@@ -314,6 +316,7 @@ async fn list<R: SessionRepository, B: TraceReader>(
         .list(
             selected_scope(&identity, &headers, query.as_deref())?,
             request.agent.unwrap_or_default(),
+            CHATS_ONLY,
             request.include_internal.unwrap_or(false),
             request.sort == Some(TraceSort::LastActivity),
             request.start_ms.unwrap_or(now - 86_400_000),

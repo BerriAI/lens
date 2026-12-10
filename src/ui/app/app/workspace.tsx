@@ -98,6 +98,7 @@ const shareableRoute = Object.fromEntries(
     "end",
     "group_by",
     "match",
+    "chats_only",
     "from",
     "to",
     "trace",

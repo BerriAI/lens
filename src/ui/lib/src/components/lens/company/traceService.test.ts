@@ -97,6 +97,19 @@ it("lists a filtered view from the server's matches and skips traces that can no
   expect(requested().some((url) => url.pathname.endsWith("/v1/traces"))).toBe(false);
 });
 
+it.each([
+  [null, "/lens/traces/chats"],
+  ["work:Research", "/lens/company/matches"],
+])("filters chats inside the selected scope before fetching the first page for %s", async (match, path) => {
+  network.mockResolvedValueOnce(reply({ data: [], summaries: [], next_cursor: null }));
+  const api = companyTraces(base, "token", { ...period, match }, null, defaultConfig);
+  await api.list(window, { chatsOnly: true, includeInternal: false, agent: "", sort: "start" });
+  const [url] = requested();
+  expect(url.pathname).toBe(path);
+  expect(url.searchParams.get(match ? "scope" : "company_scope")).toBe(period.scope);
+  if (match) expect(url.searchParams.get("chats_only")).toBe("true");
+});
+
 it("opens a Work drill-down from the summaries returned with its matches", async () => {
   const summary = { trace_id: "kept", trace_ref: "REF-KEPT", name: "Fix build", llm_calls: 3 };
   network.mockResolvedValueOnce(reply({
