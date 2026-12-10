@@ -263,20 +263,31 @@ async fn resumes_a_partially_applied_job_on_another_server(
 }
 
 #[rstest]
-#[case::idle_worker(false)]
-#[case::already_polling(true)]
+#[case::idle_worker(false, false)]
+#[case::already_polling(true, false)]
+#[case::overlapping_legacy_locations(false, true)]
 #[tokio::test]
 async fn resume_finishes_the_saved_selection_while_span_mutations_are_stalled(
     #[future(awt)] database: Database,
     #[case] already_polling: bool,
+    #[case] overlapping_locations: bool,
 ) {
     let server = database.serve(true).await;
+    write(&server, &format!("ALTER TABLE otel_traces MODIFY SETTING enable_block_number_column=0, enable_block_offset_column={}", u8::from(overlapping_locations))).await;
     write(
         &server,
         "INSERT INTO otel_traces (Timestamp, TraceId) VALUES (now64(),'selected')",
     )
     .await;
     let preview = call(&server, "/preview", Some(json!({"scope":"activity"}))).await;
+    write(&server, "INSERT INTO otel_traces (Timestamp, TraceId, ApiKeyHash) SELECT Timestamp, TraceId, 'other' FROM otel_traces").await;
+    write(&server, "OPTIMIZE TABLE otel_traces FINAL").await;
+    write(
+        &server,
+        &include_str!("../../traces-clickhouse/migrations/0056_span_patch_deletes.sql")
+            .replace("{database}", &database.name),
+    )
+    .await;
     let path = format!("/{}", preview["id"].as_str().unwrap());
     let id = preview["id"].as_str().unwrap();
     write(&server, &format!("ALTER TABLE lens_trace_deletion_previews MOVE PARTITION '{id}' TO TABLE lens_trace_deletion_targets")).await;
@@ -342,18 +353,46 @@ async fn resume_finishes_the_saved_selection_while_span_mutations_are_stalled(
     );
     assert_eq!(first["id"], preview["id"]);
     assert_eq!(again["id"], preview["id"]);
+    if overlapping_locations {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let job = call(&server, &path, None).await;
+                assert_eq!(job["status"], "running");
+                if job["step_label"]
+                    == "Waiting for ClickHouse to finish the original span deletion"
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            count(
+                &server,
+                "SELECT groupArraySorted(3)((TraceId, ApiKeyHash)) AS n FROM otel_traces"
+            )
+            .await,
+            json!([["later", ""], ["selected", ""], ["selected", "other"]])
+        );
+        call(&server, &path, Some(json!({}))).await;
+        write(&server, "SYSTEM START MERGES otel_traces").await;
+    }
     let done = wait_for_job(&server, &path).await;
     assert_eq!(done["status"], "completed");
     assert_eq!(done["id"], preview["id"]);
     assert_eq!(done["cutoff_ms"], preview["cutoff_ms"]);
-    assert_eq!(
-        count(&server, "SELECT toUInt32(count()) AS n FROM system.mutations WHERE database=currentDatabase() AND table='otel_traces' AND NOT is_done AND position(command,'unrelated') > 0").await,
-        1
-    );
+    if !overlapping_locations {
+        assert_eq!(
+            count(&server, "SELECT toUInt32(count()) AS n FROM system.mutations WHERE database=currentDatabase() AND table='otel_traces' AND NOT is_done AND position(command,'unrelated') > 0").await,
+            1
+        );
+    }
     assert_eq!(
         count(
             &server,
-            "SELECT toUInt32(count()) AS n FROM otel_traces WHERE TraceId='selected'"
+            "SELECT toUInt32(count()) AS n FROM otel_traces WHERE TraceId='selected' AND ApiKeyHash=''"
         )
         .await,
         0
@@ -365,6 +404,16 @@ async fn resume_finishes_the_saved_selection_while_span_mutations_are_stalled(
         )
         .await,
         1
+    );
+    write(&server, "SYSTEM START MERGES otel_traces").await;
+    write(&server, "OPTIMIZE TABLE otel_traces FINAL").await;
+    assert_eq!(
+        count(
+            &server,
+            "SELECT groupArraySorted(3)((TraceId, ApiKeyHash)) AS n FROM otel_traces"
+        )
+        .await,
+        json!([["later", ""], ["selected", "other"]])
     );
 }
 

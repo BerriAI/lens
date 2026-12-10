@@ -29,6 +29,7 @@ pub struct Activity {
 pub enum Progress {
     NextStep(usize),
     Deleting { parts_left: u64, failure: String },
+    WaitingForSpanMutation,
     ClearedAt(i64),
 }
 
@@ -261,13 +262,38 @@ impl Deletions {
     }
 
     pub async fn recover_spans(&self, preview: &Preview) -> Result<Progress, Error> {
+        #[derive(Deserialize)]
+        struct Matches {
+            data: Vec<serde::de::IgnoredAny>,
+        }
         let predicate = target_predicate("otel_traces");
+        let location = "(_partition_id, _block_number, _block_offset)";
+        let overlap = format!(
+            "EXISTS (SELECT 1 FROM otel_traces WHERE NOT ({predicate}) AND {location} IN
+             (SELECT {location} FROM otel_traces WHERE {predicate}))"
+        );
         self.write(
-            &format!("DELETE FROM otel_traces WHERE {predicate} SETTINGS lightweight_delete_mode='lightweight_update_force'"),
+            &format!(
+                "DELETE FROM otel_traces WHERE {predicate} AND NOT {overlap}
+                 SETTINGS lightweight_delete_mode='lightweight_update_force',
+                          enable_shared_storage_snapshot_in_query=1, set_overflow_mode='throw'"
+            ),
             &[("job", Parameter::Text(preview.id.clone()))],
         )
         .await?;
-        Ok(Progress::NextStep(TRACE_SPAN_STEP + 1))
+        let result = execute_read(
+            &self.client,
+            &self.connection,
+            &format!("SELECT 1 FROM otel_traces WHERE {predicate} LIMIT 1"),
+            &BTreeMap::from([("job".into(), Parameter::Text(preview.id.clone()))]),
+        )
+        .await?;
+        let matches: Matches = serde_json::from_str(&result).map_err(|_| Error::InvalidResponse)?;
+        Ok(if matches.data.is_empty() {
+            Progress::NextStep(TRACE_SPAN_STEP + 1)
+        } else {
+            Progress::WaitingForSpanMutation
+        })
     }
 
     pub async fn advance(

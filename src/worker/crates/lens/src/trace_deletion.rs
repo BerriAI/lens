@@ -66,6 +66,8 @@ struct Job {
     transport_failures: u32,
     #[serde(default)]
     mutation_retrying: bool,
+    #[serde(default)]
+    waiting_for_span_mutation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_progress_at_ms: Option<i64>,
 }
@@ -103,6 +105,8 @@ impl Job {
         let total = total_steps(&self.preview);
         let label = if self.status == Status::Completed {
             "Completed"
+        } else if self.waiting_for_span_mutation {
+            "Waiting for ClickHouse to finish the original span deletion"
         } else {
             step_label(&self.preview, self.step)
         };
@@ -129,6 +133,8 @@ impl Job {
             None
         } else if self.mutation_retrying || self.transport_failures > 0 {
             Some(WaitReason::StorageRetry)
+        } else if self.waiting_for_span_mutation {
+            None
         } else if self
             .last_progress_at_ms
             .or(self.step_started_at_ms)
@@ -346,7 +352,10 @@ impl App {
         let step_before = job.step;
         let tables = table_count(&job.preview);
         let mut delay = Duration::ZERO;
-        let recovery = if job.step == TRACE_SPAN_STEP && job.step_submitted {
+        let recovery = if job.step == TRACE_SPAN_STEP
+            && job.step_submitted
+            && !job.waiting_for_span_mutation
+        {
             let request = self
                 .store()
                 .read(&span_recovery_key(&job.preview.id))
@@ -377,6 +386,7 @@ impl App {
                 job.step = step;
                 job.last_progress_at_ms = Some(Utc::now().timestamp_millis());
                 job.mutation_retrying = false;
+                job.waiting_for_span_mutation = false;
                 job.step_started_at_ms = None;
                 job.step_submitted = false;
                 job.step_parts_total = 0;
@@ -396,6 +406,10 @@ impl App {
                 job.step_submitted = true;
                 job.step_parts_total = job.step_parts_total.max(parts_left);
                 job.step_parts_left = parts_left;
+                delay = Duration::from_secs(1);
+            }
+            Ok(Progress::WaitingForSpanMutation) => {
+                job.waiting_for_span_mutation = true;
                 delay = Duration::from_secs(1);
             }
             Ok(Progress::ClearedAt(at)) => {
@@ -433,7 +447,7 @@ impl App {
             changes.extend(self.prune_sample(&job.preview.id).await?);
         }
         if let Some(previous) = recovery
-            && job.step != TRACE_SPAN_STEP
+            && (job.step != TRACE_SPAN_STEP || job.waiting_for_span_mutation)
         {
             changes.push(Change {
                 previous,
@@ -498,6 +512,7 @@ async fn confirm(
         Some(mut job) if job.preview.id == id => {
             if job.step == TRACE_SPAN_STEP
                 && job.step_submitted
+                && !job.waiting_for_span_mutation
                 && (job.status == Status::Failed || job.wait_reason(now).is_some())
             {
                 app.store()
@@ -550,6 +565,7 @@ async fn confirm(
                 step_parts_left: 0,
                 transport_failures: 0,
                 mutation_retrying: false,
+                waiting_for_span_mutation: false,
                 last_progress_at_ms: None,
             }
         }
@@ -624,6 +640,7 @@ mod tests {
             step_parts_left: 0,
             transport_failures: 0,
             mutation_retrying: false,
+            waiting_for_span_mutation: false,
             last_progress_at_ms: None,
         }
     }
