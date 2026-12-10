@@ -241,8 +241,8 @@ export function useLocalRunSelection(initialSpanId: string | null): RunSelection
 }
 
 export function useRunFilterRouting() {
-  const defaultChatsOnly = useLensView()?.current === "company";
   const [{ q, agent, status, internal, chats_only, match, sort }, setParams] = useQueryStates(RUN_FILTER_PARSERS);
+  const defaultChatsOnly = useLensView()?.current === "company" && !match;
   return {
     query: q,
     agent: agent === ALL_AGENTS ? "" : agent,

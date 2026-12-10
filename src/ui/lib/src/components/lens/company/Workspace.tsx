@@ -294,7 +294,7 @@ export function CompanyWorkspace({
     route.setTab(tab);
     if (tab !== "traces") {
       trace.openTrace(null);
-      if (params.match) void setParams({ match: null, internal: null });
+      if (params.match) void setParams({ match: null, internal: null, chats_only: null });
     }
     host.navigation?.onNavigate();
   };
@@ -335,7 +335,7 @@ export function CompanyWorkspace({
   const openMatches = (kind: string, key: string) => {
     view?.openTraces("company");
     trace.openTrace(null);
-    void setParams({ match: kind + ":" + key, from: null, to: null, q: null, agent: null, status: null, internal: null });
+    void setParams({ match: kind + ":" + key, from: null, to: null, q: null, agent: null, status: null, internal: null, chats_only: null });
   };
   const openTrace = (id: string, ref: string) => {
     navigate("traces");
@@ -591,7 +591,7 @@ export function CompanyWorkspace({
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => void setParams({ match: null, internal: null })}
+                              onClick={() => void setParams({ match: null, internal: null, chats_only: null })}
                             >
                               {kind === "signal"
                                 ? (conf.signals.find((s) => s.id === filter)?.name ?? filter)

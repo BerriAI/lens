@@ -1842,13 +1842,14 @@ it("opens the traces behind an insight for the same person and date range", asyn
     }
     if (path === "/lens/company/matches") {
       matches.push(query);
-      return Response.json({ data: [], summaries: query.get("include_internal") === "true" ? summaries : [], next_cursor: null });
+      const showFailures = query.get("include_internal") === "true" && query.get("chats_only") !== "true";
+      return Response.json({ data: [], summaries: showFailures ? summaries : [], next_cursor: null });
     }
     if (path === "/v1/traces") return Response.json({ data: summaries, next_cursor: null });
     return defaultResponse(path, true);
   });
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
-    searchParams: "?tab=insights&company_scope=user%3Aanalyst&start=2024-04-03&end=2024-04-09&q=unrelated&agent=unrelated&status=ok&internal=false",
+    searchParams: "?tab=insights&company_scope=user%3Aanalyst&start=2024-04-03&end=2024-04-09&q=unrelated&agent=unrelated&status=ok&internal=false&chats_only=true",
   });
   await user.click(await screen.findByText("Review billed failures"));
   expect(screen.getByText("1 user · 2 traces")).toBeVisible();
@@ -1857,6 +1858,7 @@ it("opens the traces behind an insight for the same person and date range", asyn
   const clear = await screen.findByRole("button", { name: /Review billed failures · Clear filter/ });
   expect(await screen.findByText("Captured startup failure 1")).toBeVisible();
   expect(screen.getByText("Captured startup failure 2")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Chats only" })).not.toBeChecked();
   const toggle = screen.getByRole("switch", { name: "Internal traces" });
   expect(toggle).toBeChecked();
   await user.click(toggle);
@@ -1868,6 +1870,7 @@ it("opens the traces behind an insight for the same person and date range", asyn
   expect(await screen.findByText("Captured startup failure 1")).toBeVisible();
   await user.click(clear);
   expect(screen.getByRole("switch", { name: "Internal traces" })).not.toBeChecked();
+  expect(screen.getByRole("switch", { name: "Chats only" })).toBeChecked();
 });
 
 it("opens traces from the model breakdown while scoped totals are still preparing", async () => {
