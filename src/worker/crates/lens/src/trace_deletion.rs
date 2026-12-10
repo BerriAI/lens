@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 const CURRENT: &str = "trace-deletion/current";
 const MAX_TRANSPORT_FAILURES: u32 = 12;
+const NO_PROGRESS_MS: i64 = 60_000;
 
 fn is_transport(error: &litellm_traces_clickhouse::Error) -> bool {
     matches!(
@@ -63,6 +64,17 @@ struct Job {
     step_parts_left: u64,
     #[serde(default)]
     transport_failures: u32,
+    #[serde(default)]
+    mutation_retrying: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_progress_at_ms: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WaitReason {
+    StorageRetry,
+    NoProgress,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -73,6 +85,8 @@ struct JobView {
     step: usize,
     total_steps: usize,
     step_label: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wait_reason: Option<WaitReason>,
     lease_until_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     started_at_ms: Option<i64>,
@@ -94,12 +108,27 @@ impl Job {
         };
         let eta_ms = self.estimate_eta_ms(total, now_ms);
         let step_progress = self.step_progress();
+        let wait_reason = if self.status != Status::Running {
+            None
+        } else if self.mutation_retrying || self.transport_failures > 0 {
+            Some(WaitReason::StorageRetry)
+        } else if self
+            .last_progress_at_ms
+            .or(self.step_started_at_ms)
+            .or(self.started_at_ms)
+            .is_some_and(|at| now_ms.saturating_sub(at) >= NO_PROGRESS_MS)
+        {
+            Some(WaitReason::NoProgress)
+        } else {
+            None
+        };
         JobView {
             preview: self.preview,
             status: self.status,
             step: self.step,
             total_steps: total,
             step_label: label,
+            wait_reason,
             lease_until_ms: self.lease_until_ms,
             started_at_ms: self.started_at_ms,
             step_progress,
@@ -168,7 +197,7 @@ pub(crate) fn router(auth: Arc<Authentication<Sessions>>, state: Arc<crate::Stat
         state,
         worker: Mutex::new(()),
     });
-    app.resume();
+    app.resume(false);
     Router::new()
         .route("/lens/admin/trace-deletions", get(current))
         .route("/lens/admin/trace-deletions/services", get(services))
@@ -246,10 +275,17 @@ impl App {
         Ok(Some(Change { previous, value }))
     }
 
-    fn resume(self: &Arc<Self>) {
+    fn resume(self: &Arc<Self>, only_if_idle: bool) {
         let app = self.clone();
         tokio::spawn(async move {
-            let _worker = app.worker.lock().await;
+            let _worker = if only_if_idle {
+                let Ok(guard) = app.worker.try_lock() else {
+                    return;
+                };
+                guard
+            } else {
+                app.worker.lock().await
+            };
             loop {
                 match app.advance().await {
                     Ok(None) => return,
@@ -323,6 +359,8 @@ impl App {
                     job.table_steps_elapsed_ms = job.table_steps_elapsed_ms.saturating_add(elapsed);
                 }
                 job.step = step;
+                job.last_progress_at_ms = Some(Utc::now().timestamp_millis());
+                job.mutation_retrying = false;
                 job.step_started_at_ms = None;
                 job.step_submitted = false;
                 job.step_parts_total = 0;
@@ -335,6 +373,10 @@ impl App {
                 if !failure.is_empty() {
                     tracing::warn!(%failure, step=job.step, "Trace deletion mutation is retrying");
                 }
+                if !job.step_submitted || parts_left < job.step_parts_left {
+                    job.last_progress_at_ms = Some(Utc::now().timestamp_millis());
+                }
+                job.mutation_retrying = !failure.is_empty();
                 job.step_submitted = true;
                 job.step_parts_total = job.step_parts_total.max(parts_left);
                 job.step_parts_left = parts_left;
@@ -431,11 +473,16 @@ async fn confirm(
     let job = match current {
         Some(mut job) if job.preview.id == id => {
             if job.status != Status::Failed {
+                if job.status == Status::Running {
+                    app.resume(true);
+                }
                 return Ok((StatusCode::OK, Json(job.view(now))));
             }
             job.status = Status::Running;
             job.step_started_at_ms = None;
             job.transport_failures = 0;
+            job.mutation_retrying = false;
+            job.last_progress_at_ms = Some(now);
             if job.started_at_ms.is_none() {
                 job.started_at_ms = Some(now);
             }
@@ -470,11 +517,13 @@ async fn confirm(
                 step_parts_total: 0,
                 step_parts_left: 0,
                 transport_failures: 0,
+                mutation_retrying: false,
+                last_progress_at_ms: None,
             }
         }
     };
     app.save(previous, &job, vec![]).await?;
-    app.resume();
+    app.resume(false);
     Ok((StatusCode::ACCEPTED, Json(job.view(now))))
 }
 
@@ -538,7 +587,27 @@ mod tests {
             step_parts_total: 0,
             step_parts_left: 0,
             transport_failures: 0,
+            mutation_retrying: false,
+            last_progress_at_ms: None,
         }
+    }
+
+    #[rstest]
+    #[case::legacy_step(false, 0, None, Some(WaitReason::NoProgress))]
+    #[case::recent_table_progress(false, 0, Some(79_000), None)]
+    #[case::mutation_retry(true, 0, Some(79_000), Some(WaitReason::StorageRetry))]
+    #[case::connection_retry(false, 1, Some(79_000), Some(WaitReason::StorageRetry))]
+    fn reports_storage_waits_and_progress_in_the_current_step(
+        #[case] mutation_retrying: bool,
+        #[case] transport_failures: u32,
+        #[case] last_progress_at_ms: Option<i64>,
+        #[case] expected: Option<WaitReason>,
+    ) {
+        let mut job = sample_job(true, Status::Running, 1);
+        job.mutation_retrying = mutation_retrying;
+        job.transport_failures = transport_failures;
+        job.last_progress_at_ms = last_progress_at_ms;
+        assert_eq!(job.view(80_000).wait_reason, expected);
     }
 
     #[rstest]

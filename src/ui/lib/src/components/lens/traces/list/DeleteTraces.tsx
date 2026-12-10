@@ -42,6 +42,7 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
   const [service, setService] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [watch, setWatch] = useState("");
+  const [resumed, setResumed] = useState("");
   const listId = useId();
   const jobKey = ["traceDeletion", accessToken, watch];
   const job = useQuery({
@@ -51,7 +52,7 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
         watch ? endpoint + "/" + encodeURIComponent(watch) : endpoint,
         { accessToken },
       ),
-    enabled: open,
+    enabled: open || !!watch,
     refetchInterval: (q) => (q.state.data?.status === "running" ? 1000 : false),
     refetchIntervalInBackground: true,
   });
@@ -87,11 +88,11 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     },
   });
   useEffect(() => {
-    if (!watch && job.data?.status === "running") {
+    if (open && !watch && !job.isFetching && job.data?.status === "running") {
       cache.setQueryData(["traceDeletion", accessToken, job.data.id], job.data);
       setWatch(job.data.id);
     }
-  }, [accessToken, cache, job.data, watch]);
+  }, [accessToken, cache, job.data, job.isFetching, open, watch]);
   const refreshed = useRef("");
   const completed = job.data?.status === "completed" ? job.data : undefined;
   useEffect(() => {
@@ -104,6 +105,10 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
         ),
     });
   }, [completed, cache]);
+  useEffect(() => {
+    if (!open && watch && job.data && job.data.status !== "running") setWatch("");
+  }, [job.data, open, watch]);
+  const running = job.data?.status === "running" ? job.data : undefined;
   const deleting = submit.isPending || job.data?.status === "running";
   const progress = deleting ? deletionProgress(job.data) : null;
   const failed = job.data?.status === "failed" ? job.data : undefined;
@@ -119,10 +124,11 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     submit.reset();
   }
   function setDialogOpen(next: boolean) {
-    if (!next && (deleting || prepare.isPending)) return;
+    if (!next && (submit.isPending || prepare.isPending)) return;
     setOpen(next);
     if (!next) {
-      setWatch("");
+      if (!deleting) setWatch("");
+      setResumed("");
       changeScope("all");
       setService("");
     }
@@ -138,7 +144,7 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
             <DialogTitle>Delete Lens data</DialogTitle>
             <DialogDescription>
               {deleting
-                ? "Lens is checking that the selected records are removed."
+                ? "You can close this dialog while Lens deletes the selected records."
                 : finished
                   ? "Lens verified the deletion in storage."
                   : "Choose which records to permanently delete from this Lens workspace."}
@@ -279,6 +285,29 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
                 </Button>
               )}
             </p>
+          )}
+          {running?.wait_reason && (
+            <p role="status" className="text-sm">
+              {running.wait_reason === "storage_retry"
+                ? "Lens is waiting for ClickHouse to recover. It will continue from this step when storage is available."
+                : "Lens has seen no progress for at least a minute. You can resume this deletion from its saved step."}
+            </p>
+          )}
+          {running && resumed === running.id && (
+            <p role="status" className="text-sm">Resume requested for this deletion.</p>
+          )}
+          {running && (
+            <DialogFooter>
+              <Button variant="outline" disabled={submit.isPending} onClick={() => setDialogOpen(false)}>
+                Close
+              </Button>
+              <Button
+                disabled={submit.isPending}
+                onClick={() => submit.mutate(running.id, { onSuccess: () => setResumed(running.id) })}
+              >
+                Resume deletion
+              </Button>
+            </DialogFooter>
           )}
           {!deleting && (
             <DialogFooter>

@@ -2173,6 +2173,7 @@ it.each(["developer", "company"])("only offers trace deletion in Settings in the
         total_steps: activity ? 17 : 10,
         step_label: done ? "Completed" : "Deleting trace summaries",
         eta_ms: done ? undefined : 45_000,
+        wait_reason: done ? undefined : "storage_retry",
       });
     if (method === "POST" && path === base + "/preview-one") {
       confirmations.push(path);
@@ -2217,13 +2218,19 @@ it.each(["developer", "company"])("only offers trace deletion in Settings in the
   expect(dialog.getByRole("progressbar", { name: "Deletion progress" })).toHaveAttribute("aria-valuenow", "3");
   expect(dialog.getByText(activity ? "Deleting trace summaries (4 / 17)" : "Deleting trace summaries (4 / 10)")).toBeVisible();
   expect(dialog.getByText("~45s remaining")).toBeVisible();
-  await user.keyboard("{Escape}");
-  expect(dialog.queryByRole("button", { name: "Cancel" })).toBeNull();
+  await user.click(dialog.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog", { name: "Delete Lens data" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Delete Lens data" }));
+  const reopened = within(await screen.findByRole("dialog", { name: "Delete Lens data" }));
+  expect(await reopened.findByText(/Lens is waiting for ClickHouse/)).toBeVisible();
+  await user.click(reopened.getByRole("button", { name: "Resume deletion" }));
+  expect(await reopened.findByText("Resume requested for this deletion.")).toBeVisible();
   done = true;
-  expect(await dialog.findByText(/Deletion complete\./, {}, { timeout: 4000 })).toBeVisible();
-  await user.click(dialog.getByRole("button", { name: "Done" }));
+  expect(await reopened.findByText(/Deletion complete\./, {}, { timeout: 4000 })).toBeVisible();
+  await user.click(reopened.getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("dialog", { name: "Delete Lens data" })).toBeNull();
-  expect(confirmations).toEqual([base + "/preview-one"]);
+  expect(confirmations).toEqual([base + "/preview-one", base + "/preview-one"]);
+  expect(selections).toHaveLength(1);
 });
 
 it.each([
