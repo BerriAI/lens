@@ -13,7 +13,7 @@ use litellm_storage_clickhouse::{
     state::{Change, ClickHouseState, Snapshot},
 };
 use litellm_traces_clickhouse::deletion::{
-    Deletions, Preview, Progress, step_label, table_count, total_steps,
+    Deletions, Preview, Progress, TRACE_SPAN_STEP, step_label, table_count, total_steps,
 };
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
@@ -66,6 +66,8 @@ struct Job {
     transport_failures: u32,
     #[serde(default)]
     mutation_retrying: bool,
+    #[serde(default)]
+    waiting_for_span_mutation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_progress_at_ms: Option<i64>,
 }
@@ -103,25 +105,14 @@ impl Job {
         let total = total_steps(&self.preview);
         let label = if self.status == Status::Completed {
             "Completed"
+        } else if self.waiting_for_span_mutation {
+            "Waiting for ClickHouse to finish the original span deletion"
         } else {
             step_label(&self.preview, self.step)
         };
         let eta_ms = self.estimate_eta_ms(total, now_ms);
         let step_progress = self.step_progress();
-        let wait_reason = if self.status != Status::Running {
-            None
-        } else if self.mutation_retrying || self.transport_failures > 0 {
-            Some(WaitReason::StorageRetry)
-        } else if self
-            .last_progress_at_ms
-            .or(self.step_started_at_ms)
-            .or(self.started_at_ms)
-            .is_some_and(|at| now_ms.saturating_sub(at) >= NO_PROGRESS_MS)
-        {
-            Some(WaitReason::NoProgress)
-        } else {
-            None
-        };
+        let wait_reason = self.wait_reason(now_ms);
         JobView {
             preview: self.preview,
             status: self.status,
@@ -134,6 +125,25 @@ impl Job {
             step_progress,
             eta_ms,
             cleared_at_ms: self.cleared_at_ms,
+        }
+    }
+
+    fn wait_reason(&self, now_ms: i64) -> Option<WaitReason> {
+        if self.status != Status::Running {
+            None
+        } else if self.mutation_retrying || self.transport_failures > 0 {
+            Some(WaitReason::StorageRetry)
+        } else if self.waiting_for_span_mutation {
+            None
+        } else if self
+            .last_progress_at_ms
+            .or(self.step_started_at_ms)
+            .or(self.started_at_ms)
+            .is_some_and(|at| now_ms.saturating_sub(at) >= NO_PROGRESS_MS)
+        {
+            Some(WaitReason::NoProgress)
+        } else {
+            None
         }
     }
 
@@ -342,10 +352,25 @@ impl App {
         let step_before = job.step;
         let tables = table_count(&job.preview);
         let mut delay = Duration::ZERO;
-        let progress = self
-            .traces
-            .advance(&job.preview, job.step, job.step_submitted)
-            .await;
+        let recovery = if job.step == TRACE_SPAN_STEP
+            && job.step_submitted
+            && !job.waiting_for_span_mutation
+        {
+            let request = self
+                .store()
+                .read(&span_recovery_key(&job.preview.id))
+                .await?;
+            (request.value == true).then_some(request)
+        } else {
+            None
+        };
+        let progress = if recovery.is_some() {
+            self.traces.recover_spans(&job.preview).await
+        } else {
+            self.traces
+                .advance(&job.preview, job.step, job.step_submitted)
+                .await
+        };
         job.transport_failures = match &progress {
             Err(error) if is_transport(error) => job.transport_failures.saturating_add(1),
             _ => 0,
@@ -361,6 +386,7 @@ impl App {
                 job.step = step;
                 job.last_progress_at_ms = Some(Utc::now().timestamp_millis());
                 job.mutation_retrying = false;
+                job.waiting_for_span_mutation = false;
                 job.step_started_at_ms = None;
                 job.step_submitted = false;
                 job.step_parts_total = 0;
@@ -380,6 +406,10 @@ impl App {
                 job.step_submitted = true;
                 job.step_parts_total = job.step_parts_total.max(parts_left);
                 job.step_parts_left = parts_left;
+                delay = Duration::from_secs(1);
+            }
+            Ok(Progress::WaitingForSpanMutation) => {
+                job.waiting_for_span_mutation = true;
                 delay = Duration::from_secs(1);
             }
             Ok(Progress::ClearedAt(at)) => {
@@ -415,6 +445,14 @@ impl App {
         }
         if job.preview.activity.is_none() && job.status == Status::Completed {
             changes.extend(self.prune_sample(&job.preview.id).await?);
+        }
+        if let Some(previous) = recovery
+            && (job.step != TRACE_SPAN_STEP || job.waiting_for_span_mutation)
+        {
+            changes.push(Change {
+                previous,
+                value: serde_json::Value::Null,
+            });
         }
         self.save(claimed, &job, changes).await?;
         Ok(Some(delay))
@@ -472,6 +510,15 @@ async fn confirm(
     }
     let job = match current {
         Some(mut job) if job.preview.id == id => {
+            if job.step == TRACE_SPAN_STEP
+                && job.step_submitted
+                && !job.waiting_for_span_mutation
+                && (job.status == Status::Failed || job.wait_reason(now).is_some())
+            {
+                app.store()
+                    .update(&span_recovery_key(&id), |_| true.into(), 8)
+                    .await?;
+            }
             if job.status != Status::Failed {
                 if job.status == Status::Running {
                     app.resume(true);
@@ -518,6 +565,7 @@ async fn confirm(
                 step_parts_left: 0,
                 transport_failures: 0,
                 mutation_retrying: false,
+                waiting_for_span_mutation: false,
                 last_progress_at_ms: None,
             }
         }
@@ -533,6 +581,10 @@ async fn services(
 ) -> Result<Json<Vec<String>>, Error> {
     app.admin(&headers, Method::GET).await?;
     Ok(Json(app.traces.services().await?))
+}
+
+fn span_recovery_key(id: &str) -> String {
+    format!("trace-deletion/recover-spans/{id}")
 }
 
 fn receipt_key(id: &str) -> String {
@@ -588,6 +640,7 @@ mod tests {
             step_parts_left: 0,
             transport_failures: 0,
             mutation_retrying: false,
+            waiting_for_span_mutation: false,
             last_progress_at_ms: None,
         }
     }
