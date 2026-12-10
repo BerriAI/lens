@@ -47,6 +47,12 @@ struct Job {
     table_steps_elapsed_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cleared_at_ms: Option<i64>,
+    #[serde(default)]
+    step_submitted: bool,
+    #[serde(default)]
+    step_parts_total: u64,
+    #[serde(default)]
+    step_parts_left: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -60,6 +66,8 @@ struct JobView {
     lease_until_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     started_at_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_progress: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     eta_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,6 +83,7 @@ impl Job {
             step_label(&self.preview, self.step)
         };
         let eta_ms = self.estimate_eta_ms(total, now_ms);
+        let step_progress = self.step_progress();
         JobView {
             preview: self.preview,
             status: self.status,
@@ -83,9 +92,17 @@ impl Job {
             step_label: label,
             lease_until_ms: self.lease_until_ms,
             started_at_ms: self.started_at_ms,
+            step_progress,
             eta_ms,
             cleared_at_ms: self.cleared_at_ms,
         }
+    }
+
+    fn step_progress(&self) -> Option<f64> {
+        (self.status == Status::Running && self.step_parts_total > 0).then(|| {
+            let done = self.step_parts_total.saturating_sub(self.step_parts_left);
+            done as f64 / self.step_parts_total as f64
+        })
     }
 
     fn estimate_eta_ms(&self, total: usize, now_ms: i64) -> Option<u64> {
@@ -105,7 +122,12 @@ impl Job {
         let avg_with_current =
             self.table_steps_elapsed_ms.saturating_add(current_elapsed) / (completed + 1);
         let effective_avg = avg_completed.max(avg_with_current);
-        let remaining_current = effective_avg.saturating_sub(current_elapsed);
+        let remaining_current = match self.step_progress() {
+            Some(progress) if progress > 0.0 => {
+                (current_elapsed as f64 * (1.0 - progress) / progress) as u64
+            }
+            _ => effective_avg.saturating_sub(current_elapsed),
+        };
         let remaining_future = effective_avg.saturating_mul((remaining_steps - 1) as u64);
         Some(remaining_current.saturating_add(remaining_future))
     }
@@ -251,8 +273,9 @@ impl App {
                 (job.lease_until_ms - now) as u64,
             )));
         }
+        let step_started_at_ms = job.step_started_at_ms;
         job.lease_until_ms = now + 180_000;
-        job.step_started_at_ms = Some(now);
+        job.step_started_at_ms = Some(step_started_at_ms.unwrap_or(now));
         self.save(previous, &job, vec![]).await?;
         let claimed = self.store().read(CURRENT).await?;
         if claimed.value != serde_json::to_value(&job)? {
@@ -262,7 +285,7 @@ impl App {
             let Some(lease) = crate::company::deletion_lease(self.store(), &job.preview.id).await?
             else {
                 job.lease_until_ms = 0;
-                job.step_started_at_ms = None;
+                job.step_started_at_ms = step_started_at_ms;
                 self.save(claimed, &job, vec![]).await?;
                 return Ok(Some(Duration::from_secs(2)));
             };
@@ -272,27 +295,50 @@ impl App {
         };
         let step_before = job.step;
         let tables = table_count(&job.preview);
-        match self.traces.advance(&job.preview, job.step).await {
+        let mut delay = Duration::ZERO;
+        match self
+            .traces
+            .advance(&job.preview, job.step, job.step_submitted)
+            .await
+        {
             Ok(Progress::NextStep(step)) => {
                 if step_before >= 1 && step_before <= tables {
-                    let elapsed = (Utc::now().timestamp_millis() - now).max(0) as u64;
+                    let started = job.step_started_at_ms.unwrap_or(now);
+                    let elapsed = (Utc::now().timestamp_millis() - started).max(0) as u64;
                     job.completed_table_steps = job.completed_table_steps.saturating_add(1);
                     job.table_steps_elapsed_ms = job.table_steps_elapsed_ms.saturating_add(elapsed);
                 }
                 job.step = step;
+                job.step_started_at_ms = None;
+                job.step_submitted = false;
+                job.step_parts_total = 0;
+                job.step_parts_left = 0;
+            }
+            Ok(Progress::Deleting {
+                parts_left,
+                failure,
+            }) => {
+                if !failure.is_empty() {
+                    tracing::warn!(%failure, step=job.step, "Trace deletion mutation is retrying");
+                }
+                job.step_submitted = true;
+                job.step_parts_total = job.step_parts_total.max(parts_left);
+                job.step_parts_left = parts_left;
+                delay = Duration::from_secs(1);
             }
             Ok(Progress::ClearedAt(at)) => {
                 self.state.storage.invalidate_trace_cache();
                 job.cleared_at_ms = Some(at);
                 job.status = Status::Completed;
+                job.step_started_at_ms = None;
             }
             Err(error) => {
                 tracing::warn!(%error, step=job.step, "Trace deletion step failed");
                 job.status = Status::Failed;
+                job.step_started_at_ms = None;
             }
         }
         job.lease_until_ms = 0;
-        job.step_started_at_ms = None;
         let mut changes = Vec::new();
         if let Some(lease) = rollup
             && job.status != Status::Running
@@ -309,7 +355,7 @@ impl App {
             changes.extend(self.prune_sample(&job.preview.id).await?);
         }
         self.save(claimed, &job, changes).await?;
-        Ok(Some(Duration::ZERO))
+        Ok(Some(delay))
     }
 }
 
@@ -399,6 +445,9 @@ async fn confirm(
                 completed_table_steps: 0,
                 table_steps_elapsed_ms: 0,
                 cleared_at_ms: None,
+                step_submitted: false,
+                step_parts_total: 0,
+                step_parts_left: 0,
             }
         }
     };
@@ -463,6 +512,9 @@ mod tests {
             completed_table_steps: 0,
             table_steps_elapsed_ms: 0,
             cleared_at_ms: None,
+            step_submitted: false,
+            step_parts_total: 0,
+            step_parts_left: 0,
         }
     }
 
@@ -522,6 +574,39 @@ mod tests {
         job.table_steps_elapsed_ms = table_steps_elapsed_ms;
         job.step_started_at_ms = step_started_at_ms;
         assert_eq!(job.view(now_ms).eta_ms, expected_eta);
+    }
+
+    #[rstest]
+    #[case::not_submitted(Status::Running, 0, 0, None)]
+    #[case::parts_remaining(Status::Running, 4, 1, Some(0.75))]
+    #[case::all_parts_done(Status::Running, 4, 0, Some(1.0))]
+    #[case::failed_hides_progress(Status::Failed, 4, 1, None)]
+    fn job_view_reports_progress_within_the_step(
+        #[case] status: Status,
+        #[case] parts_total: u64,
+        #[case] parts_left: u64,
+        #[case] expected: Option<f64>,
+    ) {
+        let mut job = sample_job(false, status, 1);
+        job.step_parts_total = parts_total;
+        job.step_parts_left = parts_left;
+        assert_eq!(job.view(25_000).step_progress, expected);
+    }
+
+    #[rstest]
+    #[case::extrapolates_from_parts_done(4, 3, Some(90_000))]
+    #[case::falls_back_to_average_before_any_part_is_done(4, 4, Some(60_000))]
+    fn job_view_estimates_current_step_from_mutation_progress(
+        #[case] parts_total: u64,
+        #[case] parts_left: u64,
+        #[case] expected_eta: Option<u64>,
+    ) {
+        let mut job = sample_job(false, Status::Running, 3);
+        job.completed_table_steps = 2;
+        job.table_steps_elapsed_ms = 20_000;
+        job.step_parts_total = parts_total;
+        job.step_parts_left = parts_left;
+        assert_eq!(job.view(30_000).eta_ms, expected_eta);
     }
 
     #[test]

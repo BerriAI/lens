@@ -63,6 +63,39 @@ describe("deletionProgress", () => {
     });
   });
 
+  it.each([
+    [0, 6],
+    [0.5, 9],
+    [1, 12],
+    [1.7, 12],
+    [-0.3, 6],
+  ])(
+    "moves the bar within the current step at step_progress %s",
+    (stepProgress, percent) => {
+      expect(
+        deletionProgress({
+          status: "running",
+          step: 1,
+          total_steps: 17,
+          step_label: "Deleting trace spans",
+          step_progress: stepProgress,
+        })?.percent,
+      ).toBe(percent);
+    },
+  );
+
+  it("ignores step_progress once the job is no longer running", () => {
+    expect(
+      deletionProgress({
+        status: "failed",
+        step: 1,
+        total_steps: 17,
+        step_label: "Deleting trace spans",
+        step_progress: 0.5,
+      })?.percent,
+    ).toBe(6);
+  });
+
   it("reports 100% for a completed job", () => {
     expect(
       deletionProgress({

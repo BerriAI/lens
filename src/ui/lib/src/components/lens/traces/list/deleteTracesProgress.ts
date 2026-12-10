@@ -39,7 +39,15 @@ export function formatDeletionEta(etaMs: number | undefined): string {
 
 export function deletionProgress(
   job:
-    | Pick<Job, "status" | "step" | "total_steps" | "step_label" | "eta_ms">
+    | Pick<
+        Job,
+        | "status"
+        | "step"
+        | "total_steps"
+        | "step_label"
+        | "step_progress"
+        | "eta_ms"
+      >
     | null
     | undefined,
 ): DeletionProgress | null {
@@ -52,7 +60,13 @@ export function deletionProgress(
       ? totalSteps
       : Math.min(Math.max(job.step, 0), totalSteps);
   const currentStep = Math.min(completedSteps + 1, totalSteps);
-  const percent = Math.round((completedSteps / totalSteps) * 100);
+  const stepProgress =
+    job.status === "running" && completedSteps < totalSteps
+      ? Math.min(Math.max(job.step_progress ?? 0, 0), 1)
+      : 0;
+  const percent = Math.round(
+    ((completedSteps + stepProgress) / totalSteps) * 100,
+  );
   return {
     completedSteps,
     currentStep,
