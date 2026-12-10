@@ -181,6 +181,27 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
         &database,
         "otel_traces",
         &[
+            span(
+                "10000000000000000000000000000001",
+                "owner",
+                &at(0),
+                0,
+                json!({"SpanName":"litellm_request","Input":"gateway envelope"}),
+            ),
+            span(
+                "10000000000000000000000000000002",
+                "owner",
+                &at(0),
+                1,
+                json!({"SpanName":"Failed Proxy Server Request"}),
+            ),
+            span(
+                "10000000000000000000000000000003",
+                "owner",
+                &at(0),
+                0,
+                json!({"SpanName":"POST /example"}),
+            ),
             span(OWNED, "owner", &at(0), 0, json!({})),
             span(
                 OWNED,
@@ -970,6 +991,96 @@ fn steps(request: &wiremock::Request) -> Vec<String> {
         .iter()
         .map(|step| step["content"].as_str().unwrap().trim().to_owned())
         .collect()
+}
+
+#[rstest]
+#[tokio::test]
+async fn automatic_work_analysis_drains_history_and_new_sessions(
+    #[future(awt)] database: Database,
+) {
+    use litellm_storage_clickhouse::state::Change;
+    let (_provider, models) = judge(|_| debugging()).await;
+    judged_workspace(&database).await;
+    let cutoff = chrono::Utc::now() - chrono::Duration::minutes(3);
+    let previous = database.sessions.read(company::POLICY).await.unwrap();
+    database
+        .sessions
+        .commit(vec![Change {
+            previous,
+            value: json!({"mode":"company","company_since_ms":cutoff.timestamp_millis()}),
+        }])
+        .await
+        .unwrap();
+    let old = (cutoff - chrono::Duration::hours(2))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let active = (cutoff + chrono::Duration::minutes(1))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let history: Vec<_> = (1..=13)
+        .map(|n| {
+            span(
+                &format!("{n:032x}"),
+                "owner",
+                &old,
+                0,
+                json!({"Input":"Debug a test"}),
+            )
+        })
+        .collect();
+    insert(&database, "otel_traces", &history).await;
+    insert(
+        &database,
+        "otel_traces",
+        &[span(
+            OWNED,
+            "owner",
+            &active,
+            0,
+            json!({"Input":"Inspect the failing test"}),
+        )],
+    )
+    .await;
+    let server = database
+        .serve_with_gateway(false, vec![], models.clone())
+        .await;
+    let service = company::CompanyWorker {
+        wake: Default::default(),
+        models,
+        state: database.state.clone(),
+        store: database.sessions.clone(),
+    };
+    let task = tokio::spawn(service.clone().serve());
+    let wait_for = async |count| {
+        tokio::time::timeout(Duration::from_secs(40), async {
+            loop {
+                let work = analyzed(&database).await;
+                if work.len() == count {
+                    break work;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(wait_for(1).await[0]["TraceRef"], reference(OWNED));
+    let (_, settings) = read(&server, ADMIN, "/lens/company/config").await;
+    let mut config = settings["config"].clone();
+    config["include_past_sessions"] = json!(true);
+    let saved = server
+        .client
+        .put(server.url.join("/lens/company/config").unwrap())
+        .bearer_auth(ADMIN)
+        .json(&json!({"revision":settings["revision"],"config":config}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 204);
+    service.wake.notify();
+    assert_eq!(wait_for(14).await[0]["Category"], "Debugging");
+    task.abort();
+    let _ = task.await;
 }
 
 #[rstest]

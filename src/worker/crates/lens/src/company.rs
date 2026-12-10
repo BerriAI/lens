@@ -115,6 +115,8 @@ enum Field {
 struct Config {
     #[serde(default = "background_analysis_default")]
     background_analysis: bool,
+    #[serde(default)]
+    include_past_sessions: bool,
     categories: Vec<String>,
     #[serde(default)]
     disabled_categories: Vec<String>,
@@ -174,6 +176,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             background_analysis: background_analysis_default(),
+            include_past_sessions: false,
             categories: [
                 "Implementation",
                 "Debugging",

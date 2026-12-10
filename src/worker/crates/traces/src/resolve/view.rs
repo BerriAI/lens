@@ -64,7 +64,7 @@ fn span(resolution: &Resolution<'_>, index: usize, trace_start_ns: i64) -> Span 
     }
 }
 
-fn agents(resolution: &Resolution<'_>) -> Vec<AgentNode> {
+fn agents(resolution: &Resolution<'_>, tools: &[(usize, &str, &str)]) -> Vec<AgentNode> {
     let graph = &resolution.graph;
     let mut entries: IndexMap<&str, Vec<usize>> = IndexMap::new();
     for index in (0..graph.rows.len()).filter(|index| resolution.is_agent(*index)) {
@@ -90,7 +90,6 @@ fn agents(resolution: &Resolution<'_>) -> Vec<AgentNode> {
         .iter()
         .map(|call| (resolution.owner(*call), resolution.call_requests(*call)))
         .collect();
-    let tools = resolution.unique_tools();
     entries
         .into_iter()
         .map(|(name, spans)| {
@@ -111,7 +110,7 @@ fn agents(resolution: &Resolution<'_>) -> Vec<AgentNode> {
                 llm_calls: owned_calls.len() as u64,
                 tool_calls: tools
                     .iter()
-                    .filter(|tool| resolution.owner(**tool) == name)
+                    .filter(|(index, _, _)| resolution.owner(*index) == name)
                     .count() as u64,
                 duration_ms: spans
                     .iter()
@@ -212,7 +211,29 @@ pub fn resolve_trace(
     let root = (0..rows.len())
         .find(|index| resolution.graph.is_root(*index))
         .unwrap_or_default();
-    let agents = agents(&resolution);
+    let native = resolution.unique_tools();
+    let mut ids: HashSet<&str> = native
+        .iter()
+        .map(|index| rows[*index].tool_call_id.as_str())
+        .collect();
+    let mut tools: Vec<_> = native
+        .iter()
+        .map(|index| {
+            (
+                *index,
+                rows[*index].name.as_str(),
+                rows[*index].input_preview.as_str(),
+            )
+        })
+        .collect();
+    for index in &resolution.model_calls {
+        for (id, name, args) in &rows[*index].requested_tools {
+            if !id.is_empty() && !name.is_empty() && ids.insert(id) {
+                tools.push((*index, name, args));
+            }
+        }
+    }
+    let agents = agents(&resolution, &tools);
     let calls = &resolution.model_calls;
     let counted: Vec<&TraceSpansRow> = if calls.is_empty() {
         rows.iter().collect()
@@ -284,7 +305,6 @@ pub fn resolve_trace(
         })
         .map(|(_, row)| row.reply_preview.clone())
         .unwrap_or_default();
-    let tools = resolution.unique_tools();
     let summary = TraceSummary {
         resolution_limited: false,
         trace_id: trace_id.to_owned(),
@@ -316,7 +336,7 @@ pub fn resolve_trace(
             .unwrap_or(first_input),
         output_preview: last_reply,
         outcomes: super::outcomes::detect(rows),
-        task_types: super::task_types::detect(tools.iter().map(|index| &rows[*index])),
+        task_types: super::task_types::detect(tools.iter().map(|(_, name, input)| (*name, *input))),
         start_time: iso_time(trace_start_ns.div_euclid(1_000_000)),
         last_activity_time: iso_time(trace_end_ns.div_euclid(1_000_000) as i64),
         duration_ms: (trace_end_ns - i128::from(trace_start_ns)) as f64 / NANOS_PER_MS,

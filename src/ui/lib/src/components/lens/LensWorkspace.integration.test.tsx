@@ -1367,7 +1367,10 @@ it.each([true, false])("only offers recent session analysis when background anal
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
     searchParams: "?tab=overview&experience=company",
   });
-  expect(await screen.findByText("2 recorded sessions without a work category.")).toBeVisible();
+  expect(await screen.findByText(background_analysis ? "2 traces awaiting analysis" : "Work analysis paused")).toBeVisible();
+  expect(screen.queryByText("0 of 2 recorded traces categorized in this period")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText(background_analysis ? "2 traces awaiting analysis" : "Work analysis paused"));
+  expect(await screen.findByText("0 of 2 recorded traces categorized in this period")).toBeVisible();
   const action = screen.queryByRole("button", { name: "Analyze recent sessions" });
   if (background_analysis) expect(action).toBeVisible();
   else expect(action).not.toBeInTheDocument();

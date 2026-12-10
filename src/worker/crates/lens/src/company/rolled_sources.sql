@@ -2,7 +2,7 @@ WITH captures AS (
     SELECT TeamId AS team, ApiKeyHash AS owner_key, TraceId AS id,
            SHA256(concat(team,char(0),owner_key,char(0),id)) AS raw, hex(raw) AS ref,
            ifNull(RootName,'') AS title, UserIds AS owners, StartTs AS started, toUnixTimestamp64Milli(toDateTime64(StartTs,3)) AS started_ms, EndTs AS ended, RequestIds AS requests,
-           ToolCount AS tools,ErrorCount AS errors,InputTokens AS input, OutputTokens AS output, LlmCount AS calls, Models AS models
+           /*WORK_SESSION*/ AS work_session, ToolCount AS tools,ErrorCount AS errors,InputTokens AS input, OutputTokens AS output, LlmCount AS calls, Models AS models
     FROM agent_traces_by_key FINAL
     WHERE EndTs >= toDateTime({start:String},'UTC') AND StartTs < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
       AND (empty({team:String}) OR TeamId={team:String})

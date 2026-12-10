@@ -285,6 +285,15 @@ async fn select(
 async fn config(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>, Failure> {
     let who = identity(&app, &headers, Method::GET).await?;
     let (revision, config) = configuration(&app.auth.sessions.0).await?;
+    let policy = super::policy(&app.auth.sessions.0).await?;
+    let analysis_since_ms = policy
+        .mode
+        .company()
+        .then_some(if config.include_past_sessions {
+            0
+        } else {
+            policy.company_since_ms
+        });
     let recent_sample = if who.user_role == Role::ProxyAdmin {
         let stored = app.auth.sessions.0.read(RECENT_SAMPLE).await?;
         let sample: Option<Vec<String>> =
@@ -321,7 +330,7 @@ async fn config(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<
     };
     let analysis_pause = super::analysis::model_status(&app.auth.sessions.0, &config.model).await?;
     Ok(Json(
-        json!({ "revision":revision, "config":config, "analysis_pause":analysis_pause,"recent_sample":recent_sample, "sample_limit":SAMPLE_SIZE }),
+        json!({ "revision":revision, "config":config, "analysis_since_ms":analysis_since_ms,"analysis_pause":analysis_pause,"recent_sample":recent_sample, "sample_limit":SAMPLE_SIZE }),
     ))
 }
 #[derive(Deserialize)]
@@ -359,6 +368,7 @@ async fn save(
         "efficient_model",
         "smart_model",
         "background_analysis",
+        "include_past_sessions",
     ] {
         if let Some(saved) = previous.value.get(key) {
             fields.entry(key).or_insert_with(|| saved.clone());

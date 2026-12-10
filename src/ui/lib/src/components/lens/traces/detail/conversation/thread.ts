@@ -40,6 +40,7 @@ const isReply = (message: TraceMessage): boolean =>
   !message.tool_calls?.length;
 
 function itemSpanMs(item: ConversationItem): { start: number; end: number } {
+  if (item.fromHistory) return { start: Infinity, end: -Infinity };
   const start = item.time ?? item.span.start_offset_ms;
   return { start, end: Math.max(start, item.span.start_offset_ms + item.span.duration_ms) };
 }
@@ -68,7 +69,7 @@ function countWork(work: readonly ThreadWork[]): { llmCalls: number; toolCalls: 
     .flatMap((message) => message.tool_calls ?? [])
     .filter((call) => call.client);
   return {
-    llmCalls: items.filter((item) => item.span.type === "llm").length,
+    llmCalls: new Set(items.filter((item) => !item.fromHistory && item.span.type === "llm").map((item) => item.span.span_id)).size,
     toolCalls: items.filter((item) => item.toolResult !== undefined).length + requested.length,
     failed: items.some((item) => item.span.status === "error"),
   };

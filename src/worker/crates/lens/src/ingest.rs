@@ -273,7 +273,8 @@ fn gateway_owner(attributes: &BTreeMap<String, String>) -> Option<Tenant> {
             api_key_hash: stamp("litellm.api_key.hash"),
             org_id: stamp("litellm.metadata.user_api_key_org_id"),
             user_id: stamp("litellm.metadata.user_api_key_user_id"),
-            ..Tenant::default()
+            key_alias: stamp("metadata.user_api_key_alias"),
+            user_email: stamp("metadata.user_api_key_user_email"),
         })
 }
 

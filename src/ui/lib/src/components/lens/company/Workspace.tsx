@@ -174,6 +174,8 @@ export function CompanyWorkspace({
   const showsCharts = active === "overview" || active === "work";
   const needsDashboard = modeled && (showsCharts || active === "insights");
   const recentSample = route.demo ? undefined : settingsData?.recent_sample;
+  const supportsHistory = settingsData?.analysis_since_ms !== undefined;
+  const analysisSince = savedConfig?.include_past_sessions ? 0 : settingsData?.analysis_since_ms;
   const recentProcessed = recentSample?.processed;
   useEffect(() => {
     if (recentProcessed) {
@@ -464,7 +466,8 @@ export function CompanyWorkspace({
         config={config}
         models={catalog ?? noModels}
         catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
-        sampleLimit={background && !recentSample?.size ? settingsData?.sample_limit : undefined}
+        includeHistory={background && supportsHistory && analysisSince !== 0}
+        sampleLimit={background && !supportsHistory && !recentSample?.size ? settingsData?.sample_limit : undefined}
         save={async (next, analyzeRecent) => {
           await save(next, analyzeRecent);
           if (route.demo) await setDemoStatus("on");
@@ -635,8 +638,12 @@ export function CompanyWorkspace({
                             workModelsStatus={route.demo || workModels.data || Object.keys(data.work_top_models ?? {}).length > 0 ? undefined : workModels.isError ? "failed" : "loading"}
                             retryWorkModels={() => void workModels.refetch()}
                             analysisPause={settingsData?.analysis_pause}
-                            recentSample={scope === "all" ? recentSample : undefined}
-                            canSample={background && !!settingsData?.sample_limit && scope === "all" && experience.can_manage}
+                            background={background}
+                            analysisSince={analysisSince}
+                            recentSample={!supportsHistory && scope === "all" ? recentSample : undefined}
+                            includeHistory={background && supportsHistory && !!analysisSince && startMs < analysisSince && canManage && scope === "all" && savedConfig
+                              ? { run: () => saveBackground.mutate({ ...savedConfig, include_past_sessions: true }), busy: saveBackground.isPending, failed: saveBackground.isError } : undefined}
+                            canSample={background && !supportsHistory && !!settingsData?.sample_limit && scope === "all" && experience.can_manage}
                             workOnly={active === "work"}
                             days={days}
                             startMs={startMs}

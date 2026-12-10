@@ -502,6 +502,46 @@ fn gateway_background_title_keeps_its_step_without_becoming_the_trace_preview(sp
 }
 
 #[rstest]
+#[case::workspace_instructions(
+    "# AGENTS.md instructions for project\n<INSTRUCTIONS>Run tests</INSTRUCTIONS>",
+    "Find the issue"
+)]
+#[case::client_reminder(
+    "<system-reminder>Workspace details</system-reminder>",
+    "Find the issue"
+)]
+#[case::mixed_input(
+    "<system-reminder>Workspace details</system-reminder> Read the report",
+    "<system-reminder>Workspace details</system-reminder> Read the report"
+)]
+fn gateway_preview_preserves_the_first_human_prompt(
+    span: Span,
+    #[case] context: &str,
+    #[case] expected: &str,
+) {
+    let input =
+        json!([{"role":"user","content":context},{"role":"user","content":"Find the issue"}]);
+    let decoded = decode(
+        span,
+        "litellm",
+        &[
+            ("gen_ai.operation.name", "chat"),
+            ("lens.capture.source", "gateway"),
+            ("gen_ai.input.messages", &input.to_string()),
+        ],
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(decoded.normalized.input_preview, expected);
+    assert!(
+        decoded
+            .normalized
+            .input
+            .contains(context.lines().last().unwrap())
+    );
+}
+
+#[rstest]
 fn gateway_preview_uses_the_question_and_preserves_parallel_result_ids(span: Span) {
     let messages = json!([
         {"role":"user","parts":[{"type":"input_text","text":"<environment_context>workspace</environment_context>"}]},

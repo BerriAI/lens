@@ -28,6 +28,30 @@ const detail = (span_id: string, input: unknown, output: unknown): SpanDetail =>
 });
 
 describe("trace conversation", () => {
+  it.each([true, false])("restores earlier turns at first capture and after a gap (root call: %s)", (rootCall) => {
+    const ask = (content: string) => ({ role: "user", content });
+    const say = (content: string) => ({ role: "assistant", content });
+    const lookup = { ...say(""), tool_calls: [{ id: "color", name: "read", args: { file: "color" } }] };
+    const tool = { role: "tool", tool_call_id: "color", content: "marigold" };
+    const initial = [ask("hello"), say("hi"), ask("read the color"), lookup, tool];
+    const current = [...initial, say("marigold"), ask("another question"), say("another answer"), ask("again")];
+    const spans = ["first", "second", "retry"].map((id, index): Span => ({
+      ...root, type: "llm", span_id: id, parent_span_id: rootCall ? null : `wrapper-${id}`,
+      start_offset_ms: index * 10, duration_ms: 1,
+    }));
+    const details = new Map(spans.map((s, i) => [s.span_id, {
+      ...detail(s.span_id, i === 0 ? initial : current, i === 0 ? [say("marigold")] : i === 1 ? [] : [say("done")]),
+      attributes: { "lens.capture.source": "gateway" },
+    }]));
+    const turns = buildThread(groupConversation(buildConversation(spans, details, true), spans, details));
+    expect(turns.map((t) => [t.prompt.map((m) => m.content), t.reply?.content, t.toolCalls])).toEqual([
+      [["hello"], "hi", 0], [["read the color"], "marigold", 1],
+      [["another question"], "another answer", 0], [["again"], "done", 0],
+    ]);
+    const work = turns[1].work.flatMap((w) => w.kind === "step" ? w.item.messages : []);
+    expect(work.flatMap((m) => m.tool_calls ?? [])[0].client?.result).toBe("marigold");
+  });
+
   it.each(["absent", "identified", "unidentified"])(
     "pairs gateway reads by ID across turns with a %s native span",
     (native) => {

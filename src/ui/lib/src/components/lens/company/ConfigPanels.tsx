@@ -39,6 +39,7 @@ export function ModelSetup({
   canManage,
   refresh,
   sampleLimit,
+  includeHistory,
   catalogState,
 }: {
   config: Config;
@@ -49,6 +50,7 @@ export function ModelSetup({
   canManage: boolean;
   refresh: () => Promise<void>;
   sampleLimit?: number;
+  includeHistory?: boolean;
   catalogState: "loading" | "failed" | "ready";
 }) {
   const { GatewaySetup } = useLensHost();
@@ -71,7 +73,7 @@ export function ModelSetup({
     try {
       const next = { ...config };
       for (const { key, value } of fields) next[key] = value;
-      await save(next, complete && !!sampleLimit);
+      await save(complete && includeHistory ? { ...next, include_past_sessions: true } : next, complete && !!sampleLimit);
       close();
     } catch (e) {
       setError((e as Error).message);
@@ -123,12 +125,12 @@ export function ModelSetup({
               </div>
             )}
             <p className="text-xs text-muted-foreground">
-              {complete ? (sampleLimit ? `Lens will analyze up to ${sampleLimit} recent sessions and new work. Model calls are billed through your gateway.` : "Model calls for analysis and daily skills are billed through your gateway.") : "You can save your progress. Analysis starts when all four roles are set."}
+              {complete && includeHistory ? "Lens will classify existing and new sessions automatically. Analysis is billed through your gateway." : complete ? (sampleLimit ? `Lens will analyze up to ${sampleLimit} recent sessions and new work. Model calls are billed through your gateway.` : "Model calls for analysis and daily skills are billed through your gateway.") : "You can save your progress. Analysis starts when all four roles are set."}
             </p>
             {error && <p role="alert">{error}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
-              <Button disabled={busy || !canSave} onClick={submit}>{busy ? "Saving…" : !complete ? "Save progress" : sampleLimit ? "Save and analyze recent work" : "Save models"}</Button>
+              <Button disabled={busy || !canSave} onClick={submit}>{busy ? "Saving…" : !complete ? "Save progress" : includeHistory ? "Save and analyze all sessions" : sampleLimit ? "Save and analyze recent work" : "Save models"}</Button>
             </div>
           </>
         ) : <p className="text-sm">Ask your workspace administrator to set up the four model roles.</p>}
