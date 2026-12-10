@@ -282,7 +282,12 @@ impl Deletions {
                 .await?;
             return Ok(Progress::NextStep(step + 1));
         }
-        if let Some(deleting) = self.unfinished_mutations(table).await? {
+        let marker = if predicate.contains("{job:") {
+            preview.id.clone()
+        } else {
+            preview.cutoff_ms.to_string()
+        };
+        if let Some(deleting) = self.unfinished_mutations(table, &marker).await? {
             return Ok(deleting);
         }
         if submitted {
@@ -294,7 +299,7 @@ impl Deletions {
         )
         .await?;
         Ok(self
-            .unfinished_mutations(table)
+            .unfinished_mutations(table, &marker)
             .await?
             .unwrap_or(Progress::Deleting {
                 parts_left: 0,
@@ -302,7 +307,11 @@ impl Deletions {
             }))
     }
 
-    async fn unfinished_mutations(&self, table: &str) -> Result<Option<Progress>, Error> {
+    async fn unfinished_mutations(
+        &self,
+        table: &str,
+        marker: &str,
+    ) -> Result<Option<Progress>, Error> {
         #[derive(Deserialize)]
         struct Row {
             mutations: u64,
@@ -313,12 +322,16 @@ impl Deletions {
         struct Rows {
             data: [Row; 1],
         }
-        let params = BTreeMap::from([("table".into(), Parameter::Text(table.into()))]);
+        let params = BTreeMap::from([
+            ("table".into(), Parameter::Text(table.into())),
+            ("marker".into(), Parameter::Text(marker.into())),
+        ]);
         let sql =
             "SELECT count() AS mutations, toUInt64(sum(greatest(parts_to_do, 0))) AS parts_left,
                           anyIf(latest_fail_reason, latest_fail_reason != '') AS failure
                    FROM system.mutations
                    WHERE database = currentDatabase() AND table = {table:String} AND NOT is_done
+                     AND position(command, {marker:String}) > 0
                    SETTINGS output_format_json_quote_64bit_integers=0";
         let json = execute_read(&self.client, &self.connection, sql, &params).await?;
         let [row] = serde_json::from_str::<Rows>(&json)

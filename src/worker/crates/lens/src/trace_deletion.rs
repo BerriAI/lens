@@ -21,6 +21,14 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 const CURRENT: &str = "trace-deletion/current";
+const MAX_TRANSPORT_FAILURES: u32 = 12;
+
+fn is_transport(error: &litellm_traces_clickhouse::Error) -> bool {
+    matches!(
+        error,
+        litellm_traces_clickhouse::Error::Storage(litellm_storage_clickhouse::Error::Transport)
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +61,8 @@ struct Job {
     step_parts_total: u64,
     #[serde(default)]
     step_parts_left: u64,
+    #[serde(default)]
+    transport_failures: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -296,11 +306,15 @@ impl App {
         let step_before = job.step;
         let tables = table_count(&job.preview);
         let mut delay = Duration::ZERO;
-        match self
+        let progress = self
             .traces
             .advance(&job.preview, job.step, job.step_submitted)
-            .await
-        {
+            .await;
+        job.transport_failures = match &progress {
+            Err(error) if is_transport(error) => job.transport_failures.saturating_add(1),
+            _ => 0,
+        };
+        match progress {
             Ok(Progress::NextStep(step)) => {
                 if step_before >= 1 && step_before <= tables {
                     let started = job.step_started_at_ms.unwrap_or(now);
@@ -331,6 +345,12 @@ impl App {
                 job.cleared_at_ms = Some(at);
                 job.status = Status::Completed;
                 job.step_started_at_ms = None;
+            }
+            Err(error)
+                if is_transport(&error) && job.transport_failures < MAX_TRANSPORT_FAILURES =>
+            {
+                tracing::warn!(%error, step=job.step, attempt=job.transport_failures, "Trace deletion step will retry");
+                delay = Duration::from_secs(5);
             }
             Err(error) => {
                 tracing::warn!(%error, step=job.step, "Trace deletion step failed");
@@ -415,6 +435,7 @@ async fn confirm(
             }
             job.status = Status::Running;
             job.step_started_at_ms = None;
+            job.transport_failures = 0;
             if job.started_at_ms.is_none() {
                 job.started_at_ms = Some(now);
             }
@@ -448,6 +469,7 @@ async fn confirm(
                 step_submitted: false,
                 step_parts_total: 0,
                 step_parts_left: 0,
+                transport_failures: 0,
             }
         }
     };
@@ -515,6 +537,7 @@ mod tests {
             step_submitted: false,
             step_parts_total: 0,
             step_parts_left: 0,
+            transport_failures: 0,
         }
     }
 
