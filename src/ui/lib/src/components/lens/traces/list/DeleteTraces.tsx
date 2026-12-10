@@ -42,6 +42,7 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
   const [service, setService] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [watch, setWatch] = useState("");
+  const [resumed, setResumed] = useState("");
   const listId = useId();
   const jobKey = ["traceDeletion", accessToken, watch];
   const job = useQuery({
@@ -87,11 +88,11 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     },
   });
   useEffect(() => {
-    if (open && !watch && job.data?.status === "running") {
+    if (open && !watch && !job.isFetching && job.data?.status === "running") {
       cache.setQueryData(["traceDeletion", accessToken, job.data.id], job.data);
       setWatch(job.data.id);
     }
-  }, [accessToken, cache, job.data, open, watch]);
+  }, [accessToken, cache, job.data, job.isFetching, open, watch]);
   const refreshed = useRef("");
   const completed = job.data?.status === "completed" ? job.data : undefined;
   useEffect(() => {
@@ -107,6 +108,7 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
   useEffect(() => {
     if (!open && watch && job.data && job.data.status !== "running") setWatch("");
   }, [job.data, open, watch]);
+  const running = job.data?.status === "running" ? job.data : undefined;
   const deleting = submit.isPending || job.data?.status === "running";
   const progress = deleting ? deletionProgress(job.data) : null;
   const failed = job.data?.status === "failed" ? job.data : undefined;
@@ -126,6 +128,7 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
     setOpen(next);
     if (!next) {
       if (!deleting) setWatch("");
+      setResumed("");
       changeScope("all");
       setService("");
     }
@@ -283,10 +286,26 @@ export function DeleteTraces({ accessToken }: { accessToken: string }) {
               )}
             </p>
           )}
-          {job.data?.status === "running" && (
+          {running?.wait_reason && (
+            <p role="status" className="text-sm">
+              {running.wait_reason === "storage_retry"
+                ? "Lens is waiting for ClickHouse to recover. It will continue from this step when storage is available."
+                : "Lens has seen no progress for at least a minute. You can resume this deletion from its saved step."}
+            </p>
+          )}
+          {running && resumed === running.id && (
+            <p role="status" className="text-sm">Resume requested for this deletion.</p>
+          )}
+          {running && (
             <DialogFooter>
               <Button variant="outline" disabled={submit.isPending} onClick={() => setDialogOpen(false)}>
                 Close
+              </Button>
+              <Button
+                disabled={submit.isPending}
+                onClick={() => submit.mutate(running.id, { onSuccess: () => setResumed(running.id) })}
+              >
+                Resume deletion
               </Button>
             </DialogFooter>
           )}

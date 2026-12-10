@@ -264,6 +264,69 @@ async fn resumes_a_partially_applied_job_on_another_server(
 
 #[rstest]
 #[tokio::test]
+async fn resume_wakes_an_idle_worker_for_the_same_saved_selection(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(true).await;
+    write(
+        &server,
+        "INSERT INTO otel_traces (Timestamp, TraceId) VALUES (now64(),'selected')",
+    )
+    .await;
+    let preview = call(&server, "/preview", Some(json!({"scope":"all"}))).await;
+    let path = format!("/{}", preview["id"].as_str().unwrap());
+    let id = preview["id"].as_str().unwrap();
+    write(&server, &format!("ALTER TABLE lens_trace_deletion_previews MOVE PARTITION '{id}' TO TABLE lens_trace_deletion_targets")).await;
+    let mut saved = preview.clone();
+    saved["status"] = json!("running");
+    saved["step"] = json!(1);
+    saved["started_at_ms"] = json!(0);
+    saved["lease_until_ms"] = json!(0);
+    let current = server.store.read("trace-deletion/current").await.unwrap();
+    server
+        .store
+        .commit(vec![Change {
+            previous: current,
+            value: saved,
+        }])
+        .await
+        .unwrap();
+    write(
+        &server,
+        "INSERT INTO otel_traces (Timestamp, TraceId) VALUES (now64(),'later')",
+    )
+    .await;
+    assert_eq!(
+        call(&server, &path, None).await["wait_reason"],
+        "no_progress"
+    );
+    let (first, again) = tokio::join!(
+        call(&server, &path, Some(json!({}))),
+        call(&server, &path, Some(json!({}))),
+    );
+    assert_eq!(first["id"], preview["id"]);
+    assert_eq!(again["id"], preview["id"]);
+    assert_eq!(wait_for_job(&server, &path).await["status"], "completed");
+    assert_eq!(
+        count(
+            &server,
+            "SELECT toUInt32(count()) AS n FROM otel_traces WHERE TraceId='selected'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &server,
+            "SELECT toUInt32(count()) AS n FROM otel_traces WHERE TraceId='later'"
+        )
+        .await,
+        1
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn reports_progress_while_a_table_delete_runs_in_the_background(
     #[future(awt)] database: Database,
 ) {

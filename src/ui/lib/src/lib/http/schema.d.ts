@@ -25537,7 +25537,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         TraceDeletionPreview: {id: string; service: string; cutoff_ms: number; count: number; activity?: {usage_records: number; log_records: number}};
-        TraceDeletionJob: components["schemas"]["TraceDeletionPreview"] & {status: "running" | "completed" | "failed"; step: number; total_steps?: number; step_label?: string; lease_until_ms: number; started_at_ms?: number; step_progress?: number; eta_ms?: number; cleared_at_ms?: number};
+        TraceDeletionJob: components["schemas"]["TraceDeletionPreview"] & {status: "running" | "completed" | "failed"; step: number; total_steps?: number; step_label?: string; wait_reason?: "storage_retry" | "no_progress"; lease_until_ms: number; started_at_ms?: number; step_progress?: number; eta_ms?: number; cleared_at_ms?: number};
         /**
          * APIKeySecurityScheme
          * @description Defines a security scheme using an API key.
