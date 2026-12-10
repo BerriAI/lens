@@ -302,6 +302,42 @@ async fn reports_progress_while_a_table_delete_runs_in_the_background(
 
 #[rstest]
 #[tokio::test]
+async fn submits_its_own_delete_while_another_mutation_is_pending(
+    #[future(awt)] database: Database,
+) {
+    let server = database.serve(true).await;
+    write(&server,"INSERT INTO otel_traces (Timestamp,TeamId,ApiKeyHash,TraceId,SpanId,ServiceName) VALUES (now64(),'a','one','same','1','worker')").await;
+    let preview = call(&server, "/preview", Some(json!({"scope":"all"}))).await;
+    let id = preview["id"].as_str().unwrap();
+    let path = format!("/{id}");
+    write(&server, "SYSTEM STOP MERGES otel_traces").await;
+    write(
+        &server,
+        "ALTER TABLE otel_traces DELETE WHERE ServiceName = 'unrelated'",
+    )
+    .await;
+    call(&server, &path, Some(json!({}))).await;
+    let own = format!(
+        "SELECT toUInt32(count()) AS n FROM system.mutations WHERE database = currentDatabase() AND table = 'otel_traces' AND NOT is_done AND position(command, '{id}') > 0"
+    );
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while count(&server, &own).await == 0 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    write(&server, "SYSTEM START MERGES otel_traces").await;
+    let done = wait_for_job(&server, &path).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(
+        count(&server, "SELECT toUInt32(count()) AS n FROM otel_traces").await,
+        0
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn resumes_after_partition_cleanup_before_completion_is_saved(
     #[future(awt)] database: Database,
 ) {
