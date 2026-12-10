@@ -1,7 +1,7 @@
 page AS (
     SELECT hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) AS trace_ref,
            if({by_last_activity:UInt8} = 1, toUnixTimestamp64Milli(max(EndTs)), toUnixTimestamp64Milli(min(StartTs))) AS sort_ms
-    FROM lens_visible_runs
+    FROM lens_visible_runs(merged=false)
     WHERE ({all_teams:UInt8} = 1
            OR ({user_id:String} != '' AND UserIds = [{user_id:String}])
            OR has({team_ids:Array(String)}, TeamId))

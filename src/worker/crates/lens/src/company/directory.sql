@@ -19,7 +19,7 @@ WITH trace_emails AS (
     SELECT toString(t.TeamId) AS team, t.owner AS owner, e.email AS email, e.seen AS seen
     FROM (
         SELECT TeamId, if(length(arrayDistinct(UserIds)) = 1, UserIds[1], '') AS owner
-        FROM (SELECT * FROM lens_visible_runs SETTINGS final=1)
+        FROM lens_visible_runs(merged=true)
         WHERE EndTs >= toDateTime({start:String}, 'UTC') AND StartTs < toDateTime({end:String}, 'UTC') + INTERVAL 1 DAY
           AND ({started_only:UInt8} = 0 OR StartTs >= toDateTime({start:String}, 'UTC'))
           AND NOT arrayExists(x -> startsWith(x, 'litellm-lens'), AgentNames)

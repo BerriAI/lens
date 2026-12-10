@@ -251,7 +251,7 @@ impl App {
         {
             return Err(invalid("Select a recorded trace."));
         }
-        let sql = "SELECT TraceId AS id, TeamId AS team, toString(StartTs, 'UTC') AS started, toUnixTimestamp64Milli(toDateTime64(StartTs,3)) AS started_ms, toUnixTimestamp64Milli(toDateTime64(EndTs,3)) AS updated_ms FROM (SELECT * FROM lens_visible_runs SETTINGS final=1) WHERE TraceId={id:String} AND hex(SHA256(concat(TeamId,char(0),ApiKeyHash,char(0),TraceId)))={ref:String} LIMIT 1 SETTINGS output_format_json_quote_64bit_integers=0";
+        let sql = "SELECT TraceId AS id, TeamId AS team, toString(StartTs, 'UTC') AS started, toUnixTimestamp64Milli(toDateTime64(StartTs,3)) AS started_ms, toUnixTimestamp64Milli(toDateTime64(EndTs,3)) AS updated_ms FROM lens_visible_runs(merged=true) WHERE TraceId={id:String} AND hex(SHA256(concat(TeamId,char(0),ApiKeyHash,char(0),TraceId)))={ref:String} LIMIT 1 SETTINGS output_format_json_quote_64bit_integers=0";
         rows(
             &self.sources.0,
             sql,

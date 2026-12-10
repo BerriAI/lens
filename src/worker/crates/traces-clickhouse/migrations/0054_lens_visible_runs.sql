@@ -5,7 +5,11 @@ WITH internal AS (
 SELECT TeamId, ApiKeyHash, TraceId, UserIds, StartTs, EndTs, ServiceName, RootName, RootInput,
        RootStatus, SpanCount, AgentCount, LlmCount, IdentifiedLlmCount, ToolCount, ErrorCount,
        InputTokens, OutputTokens, Models, AgentNames, RequestIds
-FROM {database}.agent_traces_by_key
+FROM (
+    SELECT * FROM {database}.agent_traces_by_key WHERE NOT {merged:Bool}
+    UNION ALL
+    SELECT * FROM {database}.agent_traces_by_key FINAL WHERE {merged:Bool}
+)
 WHERE (TeamId, ApiKeyHash, TraceId) NOT IN (SELECT TeamId, ApiKeyHash, TraceId FROM internal)
 UNION ALL
 SELECT TeamId, ApiKeyHash, TraceId, groupUniqArray(UserId),

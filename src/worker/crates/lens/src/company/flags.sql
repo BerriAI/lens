@@ -2,7 +2,7 @@ SELECT c.ref AS ref, c.tools AS tools, c.errors AS errors, c.input AS trace_inpu
 FROM (
     SELECT hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) AS ref,
            ToolCount AS tools, ErrorCount AS errors, InputTokens AS input, OutputTokens AS output
-    FROM (SELECT * FROM lens_visible_runs SETTINGS final=1)
+    FROM lens_visible_runs(merged=true)
     WHERE EndTs >= toDateTime({start:String},'UTC') AND StartTs < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
       AND (empty({team:String}) OR TeamId={team:String})
       AND (empty({user:String}) OR arrayDistinct(UserIds)=[{user:String}])

@@ -5,7 +5,7 @@ WITH selected_keys AS (
 ), runs AS (
     SELECT TeamId, ApiKeyHash, TraceId, sum(SpanCount) AS source_span_count,
            toUnixTimestamp64Milli(min(StartTs)) AS start_ms
-    FROM lens_visible_runs
+    FROM lens_visible_runs(merged=false)
     WHERE (TeamId, ApiKeyHash, TraceId) IN (SELECT * FROM selected_keys)
       AND (TeamId, ApiKeyHash, TraceId) NOT IN (
           SELECT TeamId, ApiKeyHash, TraceId FROM lens_eval_traces

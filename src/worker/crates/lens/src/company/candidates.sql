@@ -4,7 +4,7 @@ SELECT reference, sampled,
     TraceId AS id, TeamId AS team, SpanCount AS spans,
     toUnixTimestamp64Milli(toDateTime64(StartTs,3)) AS started,
     toUnixTimestamp64Milli(toDateTime64(EndTs,3)) AS updated
-FROM (SELECT * FROM lens_visible_runs SETTINGS final=1)
+FROM lens_visible_runs(merged=true)
 WHERE (sampled OR EndTs >= fromUnixTimestamp64Milli({since:Int64}))
   AND (EndTs < now() - INTERVAL 30 MINUTE OR (({modeled:UInt8}=1 OR sampled) AND reference NOT IN (
       SELECT TraceRef FROM lens_company_work

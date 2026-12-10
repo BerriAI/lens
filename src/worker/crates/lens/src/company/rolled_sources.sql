@@ -3,7 +3,7 @@ WITH captures AS (
            SHA256(concat(team,char(0),owner_key,char(0),id)) AS raw, hex(raw) AS ref,
            ifNull(RootName,'') AS title, UserIds AS owners, StartTs AS started, toUnixTimestamp64Milli(toDateTime64(StartTs,3)) AS started_ms, EndTs AS ended, RequestIds AS requests,
            /*WORK_SESSION*/ AS work_session, ToolCount AS tools,ErrorCount AS errors,InputTokens AS input, OutputTokens AS output, LlmCount AS calls, Models AS models
-    FROM (SELECT * FROM lens_visible_runs SETTINGS final=1)
+    FROM lens_visible_runs(merged=true)
     WHERE EndTs >= toDateTime({start:String},'UTC') AND StartTs < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
       AND (empty({team:String}) OR TeamId={team:String})
       AND (empty({user:String}) OR arrayDistinct(UserIds)=[{user:String}])

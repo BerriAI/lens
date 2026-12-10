@@ -2,7 +2,7 @@ INSERT INTO {db}.lens_company_usage_rows
 WITH captures AS (
     SELECT TeamId AS team, ApiKeyHash AS owner_key, TraceId AS id,
            SHA256(concat(team,char(0),owner_key,char(0),id)) AS trace, RequestIds AS requests, arrayDistinct(UserIds) AS owners
-    FROM (SELECT * FROM {db}.lens_visible_runs SETTINGS final=1)
+    FROM {db}.lens_visible_runs(merged=true)
     WHERE EndTs >= toDateTime({day:String},'UTC') - INTERVAL 1 DAY AND StartTs < toDateTime({day:String},'UTC') + INTERVAL 2 DAY
       AND NOT arrayExists(x -> startsWith(x,'litellm-lens'),AgentNames)
 ), request_links AS (

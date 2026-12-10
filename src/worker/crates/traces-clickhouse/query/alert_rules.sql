@@ -3,7 +3,7 @@ WITH candidates AS (
         hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) AS trace_ref,
         toUnixTimestamp64Milli(min(StartTs)) AS start_ms,
         toUInt64(greatest(0, toUnixTimestamp64Milli(max(EndTs)) - start_ms)) AS duration_ms
-    FROM lens_visible_runs
+    FROM lens_visible_runs(merged=false)
     WHERE (TeamId, ApiKeyHash, TraceId) NOT IN (SELECT TeamId, ApiKeyHash, TraceId FROM lens_eval_traces)
     GROUP BY TeamId, ApiKeyHash, TraceId
     HAVING start_ms >= {since_ms:Int64} AND start_ms < {now_ms:Int64}

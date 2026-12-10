@@ -92,7 +92,7 @@ impl<'a> Query for MatchedRuns<'a> {
     const SQL: &'static str = concat!(
         "SELECT * EXCEPT (request_ids), [] AS request_ids FROM (",
         "WITH visible AS (
-            SELECT * FROM (SELECT * FROM lens_visible_runs SETTINGS final=1)
+            SELECT * FROM lens_visible_runs(merged=true)
             WHERE TraceId IN {ids:Array(String)}
               AND hex(SHA256(concat(TeamId,char(0),ApiKeyHash,char(0),TraceId))) IN {refs:Array(String)}
               AND ({all_teams:UInt8}=1 OR has({team_ids:Array(String)},TeamId)

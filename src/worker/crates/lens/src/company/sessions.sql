@@ -2,7 +2,7 @@ WITH sessions AS (
     SELECT TeamId AS team, ApiKeyHash AS owner_key, TraceId AS id,
            hex(SHA256(concat(team,char(0),owner_key,char(0),id))) AS reference,
            arraySort(arrayDistinct(UserIds)) AS users, StartTs AS started
-    FROM (SELECT * FROM lens_visible_runs SETTINGS final=1)
+    FROM lens_visible_runs(merged=true)
     WHERE StartTs >= toDateTime({start:String},'UTC') AND StartTs < toDateTime({end:String},'UTC')
       AND StartTs >= fromUnixTimestamp64Milli({since:Int64})
       AND (empty({team:String}) OR TeamId={team:String})

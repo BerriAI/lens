@@ -1,5 +1,5 @@
 WITH visible AS (
-    SELECT * FROM lens_visible_runs
+    SELECT * FROM lens_visible_runs(merged=false)
     WHERE {all_teams:UInt8} = 1
        OR ({user_id:String} != '' AND UserIds = [{user_id:String}])
        OR has({team_ids:Array(String)}, TeamId)
