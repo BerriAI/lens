@@ -110,6 +110,7 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
         .route("/lens/company/dashboard", get(usage))
         .route("/lens/company/breakdown", get(breakdown))
         .route("/lens/company/work-models", get(work_models))
+        .route("/lens/company/work-pending", get(work_pending))
         .route("/lens/admin/company/skills/audiences", get(skill_audiences))
         .route("/lens/admin/company/directory", get(directory))
         .route("/lens/company/matches", get(matched))
@@ -594,6 +595,7 @@ enum DashboardPart {
     Usage,
     Breakdown,
     WorkModels,
+    WorkPending,
 }
 
 async fn usage_dashboard(
@@ -620,6 +622,7 @@ async fn usage_dashboard(
             .map_err(|_| Failure::Http(StatusCode::SERVICE_UNAVAILABLE, "Lens is restarting"))?;
         let data = match part {
             DashboardPart::Breakdown => dashboard::breakdown(&app.worker, window, config).await?,
+            DashboardPart::WorkPending => dashboard::pending(&app.worker, window, config).await?,
             DashboardPart::WorkModels => {
                 dashboard::work_models(&app.worker, window, config).await?
             }
@@ -824,6 +827,19 @@ async fn breakdown(
         &headers,
         &query,
         View::Dashboard(DashboardPart::Breakdown),
+    )
+    .await
+}
+async fn work_pending(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Response, Failure> {
+    view(
+        &app,
+        &headers,
+        &query,
+        View::Dashboard(DashboardPart::WorkPending),
     )
     .await
 }

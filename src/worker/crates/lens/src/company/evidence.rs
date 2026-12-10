@@ -50,10 +50,17 @@ fn gathered(rows: Vec<Row>) -> HashMap<String, Evidence> {
     found
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Excerpts {
+    Skip,
+    Work,
+    Signal,
+}
+
 pub(crate) async fn read(
     state: &State,
     sessions: &[Session<'_>],
-    excerpts: bool,
+    excerpts: Excerpts,
 ) -> Result<HashMap<String, Evidence>, Error> {
     let (Some(from), Some(to)) = (
         sessions.iter().map(|s| s.started).min(),
@@ -74,9 +81,16 @@ pub(crate) async fn read(
             "refs".into(),
             texts(sessions.iter().map(|s| s.reference).collect()),
         ),
+        (
+            "work".into(),
+            Parameter::Unsigned(u64::from(matches!(excerpts, Excerpts::Work))),
+        ),
         ("from".into(), Parameter::Integer(from)),
         ("to".into(), Parameter::Integer(to)),
-        ("excerpts".into(), Parameter::Unsigned(u64::from(excerpts))),
+        (
+            "excerpts".into(),
+            Parameter::Unsigned(u64::from(!matches!(excerpts, Excerpts::Skip))),
+        ),
     ]);
     let reader = state.storage.config.storage().reader().for_span_content();
     Ok(gathered(

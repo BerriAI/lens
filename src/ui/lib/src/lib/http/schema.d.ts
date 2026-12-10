@@ -110,6 +110,9 @@ export interface paths {
     "/lens/company/breakdown": {
         get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": import("../../components/lens/company/types").Breakdown } } } };
     };
+    "/lens/company/work-pending": {
+        get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 503: LensReadUnavailable; 200: LensJson<{ sessions: number }> } };
+    };
     "/lens/company/work-models": {
         get: { parameters: { query?: { scope?: string; start?: string; end?: string } }; responses: { 503: LensReadUnavailable; 200: { content: { "application/json": Record<string,string> } } } };
     };

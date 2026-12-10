@@ -383,6 +383,29 @@ pub(super) async fn breakdown(
     Ok(json!({"rows": groups}))
 }
 
+pub(super) async fn pending(
+    state: &State,
+    window: &Window<'_>,
+    config: &super::Config,
+) -> Result<Value, Error> {
+    #[derive(Deserialize)]
+    struct Count {
+        sessions: u64,
+    }
+    let mut params = window_params(window, config);
+    params.insert(
+        "modeled".into(),
+        Parameter::Unsigned(u64::from(!config.model.is_empty())),
+    );
+    let sql = concat!(
+        include_str!("usage_sources.sql"),
+        include_str!("pending.sql")
+    );
+    let reader = state.storage.config.storage().reader().for_span_content();
+    let count = read_rows::<Count>(state, &reader, sql, &params).await?;
+    Ok(json!({"sessions": count.first().ok_or(Error::Unavailable)?.sessions}))
+}
+
 pub(super) async fn work_models(
     state: &State,
     window: &Window<'_>,
