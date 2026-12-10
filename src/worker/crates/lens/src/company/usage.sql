@@ -18,7 +18,7 @@
            if(length(models)=1,models[1],'') AS model, ref, ref AS session, calls, 0 AS priced,
            0.0 AS spend, input,output,0 AS cached,0.0 AS failed_cost,0 AS cache_candidate,0 AS page_candidate, 0 AS billed
     FROM captures
-    WHERE started >= toDateTime({start:String},'UTC') AND started < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
+    WHERE work_session AND started >= toDateTime({start:String},'UTC') AND started < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
 ), rows AS (
     SELECT * FROM (SELECT *, max(billed) OVER (PARTITION BY ref) AS has_spend FROM combined)
     WHERE billed=1 OR has_spend=0
@@ -33,13 +33,13 @@
            rows.failed_cost AS failed_cost, rows.cache_candidate AS cache_candidate, rows.page_candidate AS page_candidate,
            c.title AS title, c.id AS id, c.started_ms AS started_ms, c.input AS trace_input, c.output AS trace_output, c.tools AS tools, c.errors AS errors,
            w.Scores AS scores, w.Routine AS routine, w.Offline AS offline, w.Difficulty AS difficulty, toUnixTimestamp64Milli(w.AnalyzedAt) AS analyzed,
-           multiIf(notEmpty(w.Category), w.Category, empty(rows.ref), 'Gateway only',
+           multiIf(NOT c.work_session, 'Not classified', notEmpty(w.Category), w.Category, empty(rows.ref), 'Gateway only',
                    {modeled:UInt8}=1 AND analyzed>0, 'Not classified', 'Awaiting analysis') AS work,
            p.unit AS unit, p.cache_read AS cache_read, p.alt AS alt,
            rows.spend>0 AND notEmpty(rows.ref) AS eligible, eligible AND rows.priced=rows.calls AS exact,
            rows.input*p.batch_in + rows.output*p.batch_out AS batch_cost,
            greatest(toInt64(rows.input)-toInt64(rows.cached),0)*p.alt_in + rows.cached*if(rows.cached=0,p.alt_in,p.alt_cache) + rows.output*p.alt_out AS trial
-    FROM rows LEFT JOIN (SELECT ref, title, id, started_ms, input, output, tools, errors FROM captures) c ON rows.ref=c.ref
+    FROM rows LEFT JOIN (SELECT ref, title, id, started_ms, input, output, tools, errors, work_session FROM captures) c ON rows.ref=c.ref
     LEFT JOIN (SELECT * FROM lens_company_work FINAL WHERE Revision={revision:UInt64}) AS w ON rows.ref=w.TraceRef
     LEFT JOIN prices p ON toString(rows.model)=p.priced_model
 ), scored AS (

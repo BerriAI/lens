@@ -70,6 +70,340 @@ fn cost(user: &str) -> BTreeMap<String, Value> {
 }
 
 #[rstest]
+#[case::request(json!({"lens.capture.source":"gateway"}), "Read the file", "Read the file", 1)]
+#[case::repeated_greeting(json!({"lens.capture.source":"gateway"}), "hello", "hello", 1)]
+#[case::grouped_chat(json!({"lens.capture.source":"gateway","lens.original_trace_id":"request"}), "Read the file", "hello", 1)]
+#[case::application_trace(json!({}), "Read the file", "hello", 0)]
+#[tokio::test]
+async fn list_and_detail_title_the_gateway_request_from_its_current_question(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+    #[case] attributes: Value,
+    #[case] current: &str,
+    #[case] expected: &str,
+    #[case] tools: u64,
+) -> TestResult {
+    let fixture = migrated_database?;
+    let client = &fixture.database.client;
+    let config = Config::new(DATABASE.into(), &fixture.database.url, 7)?;
+    let input = json!([
+        {"role":"user","content":"hello"},
+        {"role":"assistant","content":"Hi"},
+        {"role":"user","content":current},
+        {"role":"assistant","content":"","tool_calls":[{"id":"read","name":"read_file"}]},
+        {"role":"tool","tool_call_id":"read","content":"Found it"}
+    ]);
+    let output = json!([{"role":"assistant","tool_calls":[{"id":"test","name":"functions.exec_command","arguments":{"cmd":"cargo test"}}]}]);
+    let row = span("owner", "call")
+        .into_iter()
+        .chain([
+            ("Input".into(), json!(input.to_string())),
+            ("InputPreview".into(), json!("hello")),
+            ("Output".into(), json!(output.to_string())),
+            ("SpanAttributes".into(), attributes),
+        ])
+        .collect();
+    insert_rows(
+        client,
+        config.storage().writer(),
+        DATABASE,
+        InsertTable::OtelTraces,
+        vec![row],
+    )
+    .await?;
+    let scope = access(true, "", &[]);
+    let store = ClickHouseTraces::new(client.clone(), config.storage().reader().clone());
+    summaries::project(client, &config, 16, &mut None).await?;
+    let page = store
+        .summary_page(&list_params(scope.clone()))
+        .await?
+        .unwrap();
+    assert_eq!(page.data[0].input_preview, expected);
+    let summary = &page.data[0];
+    assert_eq!(summary.tool_calls, tools);
+    assert_eq!(
+        summary.task_types.first().map(|t| t.kind),
+        (tools > 0).then_some(litellm_traces::TraceTaskKind::Testing)
+    );
+    let trace = TraceReader::new(usize::MAX)
+        .get_trace(&store, &scope, &summary.trace_id, &summary.trace_ref)
+        .await?
+        .unwrap();
+    assert_eq!(trace.summary.input_preview, expected);
+    Ok(())
+}
+
+#[rstest]
+#[case::cli("gateway", "claude-cli/1 (external, cli)", "", "provider", "model", ("claude-code", "provider/model"))]
+#[case::agent_sdk("gateway", "claude-cli/1 (external, sdk-py, agent-sdk/1)", "", "provider", "custom/model", ("claude-agent-sdk", "custom/model"))]
+#[case::plain_client("gateway", "client/1", "", "", "model", ("", "model"))]
+#[case::explicit_framework("gateway", "claude-cli/1", "openai-codex", "provider", "model", ("openai-codex", "provider/model"))]
+#[case::other_exporter("", "claude-cli/1", "", "provider", "model", ("", "model"))]
+#[tokio::test]
+async fn gateway_client_and_provider_labels_agree_on_stored_trace_reads(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+    #[case] source: &str,
+    #[case] client_name: &str,
+    #[case] framework: &str,
+    #[case] provider: &str,
+    #[case] model: &str,
+    #[case] expected: (&str, &str),
+) -> TestResult {
+    let (expected_framework, expected_model) = expected;
+    let fixture = migrated_database?;
+    let client = &fixture.database.client;
+    let config = Config::new(DATABASE.into(), &fixture.database.url, 7)?;
+    let row = span("owner", "call").into_iter().chain([
+        ("Model".into(), json!(model)), ("Framework".into(), json!(framework)),
+        ("SpanAttributes".into(), json!({"metadata.user_agent":client_name, "gen_ai.system":provider, "lens.capture.source":source})),
+    ]).collect();
+    insert_rows(
+        client,
+        config.storage().writer(),
+        DATABASE,
+        InsertTable::OtelTraces,
+        vec![row],
+    )
+    .await?;
+    let scope = access(true, "", &[]);
+    let store = ClickHouseTraces::new(client.clone(), config.storage().reader().clone());
+    summaries::project(client, &config, 16, &mut None).await?;
+    let page = store
+        .summary_page(&list_params(scope.clone()))
+        .await?
+        .unwrap();
+    let summary = &page.data[0];
+    let frameworks: Vec<_> = (!expected_framework.is_empty())
+        .then_some(expected_framework)
+        .into_iter()
+        .collect();
+    assert_eq!(summary.frameworks, frameworks);
+    assert_eq!(summary.models, [expected_model]);
+    let trace = TraceReader::new(usize::MAX)
+        .get_trace(&store, &scope, &summary.trace_id, &summary.trace_ref)
+        .await?
+        .unwrap();
+    assert_eq!(trace.summary.frameworks, frameworks);
+    assert_eq!(trace.spans[0].model.as_deref(), Some(expected_model));
+    Ok(())
+}
+
+#[rstest]
+#[case::span("litellm", json!({"session.id":"s"}), json!({}))]
+#[case::resource("sdk", json!({}), json!({"session.id":"s"}))]
+#[case::codex("codex_cli_rs", json!({"conversation.id":"s"}), json!({}))]
+#[case::custom("sdk", json!({"chat_id":"s"}), json!({"lens.session.attribute":"chat_id"}))]
+#[tokio::test]
+async fn chats_only_finds_an_older_chat_before_paging(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+    #[values(false, true)] projected: bool,
+    #[case] scope: &str,
+    #[case] attributes: Value,
+    #[case] resource: Value,
+) -> TestResult {
+    let fixture = migrated_database?;
+    let client = &fixture.database.client;
+    let config = Config::new(DATABASE.into(), &fixture.database.url, 7)?;
+    let row = |id: &str, timestamp: i64, scope: &str, attributes: Value, resource: Value| {
+        span("owner", id)
+            .into_iter()
+            .chain([
+                ("TraceId".into(), json!(id)),
+                ("Timestamp".into(), json!(timestamp)),
+                ("ScopeName".into(), json!(scope)),
+                ("SpanAttributes".into(), attributes),
+                ("ResourceAttributes".into(), resource),
+            ])
+            .collect()
+    };
+    let start = 1_790_000_000_000_000_000;
+    insert_rows(
+        client,
+        config.storage().writer(),
+        DATABASE,
+        InsertTable::OtelTraces,
+        vec![
+            row("chat", start, scope, attributes, resource),
+            row(
+                "request",
+                start + 1_000_000,
+                "sdk",
+                json!({"session.id":"  "}),
+                json!({}),
+            ),
+            row(
+                "hidden",
+                start + 2_000_000,
+                "litellm",
+                json!({"session.id":"hidden","metadata.user_agent":"lens-signals"}),
+                json!({}),
+            ),
+        ],
+    )
+    .await?;
+    if projected {
+        summaries::project(client, &config, 16, &mut None).await?;
+    }
+    let store = ClickHouseTraces::new(client.clone(), config.storage().reader().clone());
+    let params = ListTracesParams {
+        limit: 1,
+        ..list_params(access(true, "", &[]))
+    };
+    let reader = TraceReader::new(usize::MAX);
+    let all = reader
+        .list_traces(
+            &store,
+            &params.access,
+            "",
+            true,
+            false,
+            params.start_ms,
+            params.end_ms,
+            None,
+            1,
+        )
+        .await?;
+    assert_eq!(all.data[0].trace_id, "request");
+    let chats = store.with_chats_only(true);
+    assert_eq!(chats.summary_page(&params).await?.is_some(), projected);
+    let page = reader
+        .list_traces(
+            &chats,
+            &params.access,
+            "",
+            true,
+            false,
+            params.start_ms,
+            params.end_ms,
+            None,
+            1,
+        )
+        .await?;
+    assert_eq!(page.data[0].trace_id, "chat");
+    let next = reader
+        .list_traces(
+            &chats,
+            &params.access,
+            "",
+            true,
+            false,
+            params.start_ms,
+            params.end_ms,
+            page.next_cursor.as_deref(),
+            1,
+        )
+        .await?;
+    assert!(next.data.is_empty());
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test]
+async fn internal_lens_calls_stay_out_of_the_trace_list(
+    #[future(awt)] migrated_database: TestResult<SeededDatabase>,
+    #[values(false, true)] projected: bool,
+) -> TestResult {
+    let fixture = migrated_database?;
+    let client = &fixture.database.client;
+    let config = Config::new(DATABASE.into(), &fixture.database.url, 7)?;
+    let call = |trace: &str, id: &str, attributes: Value| {
+        span("owner", id)
+            .into_iter()
+            .chain([
+                ("TraceId".into(), json!(trace)),
+                ("ScopeName".into(), json!("litellm")),
+                ("SpanAttributes".into(), attributes),
+            ])
+            .collect()
+    };
+    insert_rows(
+        client,
+        config.storage().writer(),
+        DATABASE,
+        InsertTable::OtelTraces,
+        vec![
+            call(
+                "internal",
+                "a",
+                json!({"metadata.user_agent":"lens-signals", "http.route":"/v1/decisions"}),
+            ),
+            call(
+                "embedding",
+                "e",
+                json!({"user_agent.original":"lens-signals", "http.route":"/v1/embeddings"}),
+            ),
+            call(
+                "tagged",
+                "f",
+                json!({"metadata.tags":r#"["litellm-lens-profiles"]"#}),
+            ),
+            call(
+                "ordinary",
+                "b",
+                json!({"metadata.user_agent":"sdk", "http.route":"/v1/decisions"}),
+            ),
+            call(
+                "mixed",
+                "c",
+                json!({"metadata.user_agent":"lens-signals", "http.route":"/v1/chat/completions"}),
+            ),
+            call("mixed", "d", json!({"metadata.user_agent":"sdk"})),
+        ],
+    )
+    .await?;
+    let store = ClickHouseTraces::new(client.clone(), config.storage().reader().clone());
+    let params = list_params(access(true, "", &[]));
+    let runs = store.list_runs(&params).await?;
+    let mixed = runs.iter().find(|run| run.trace_id == "mixed").unwrap();
+    assert_eq!((mixed.span_count, mixed.llm_calls), (1, 1));
+    if projected {
+        summaries::project(client, &config, 16, &mut None).await?;
+    }
+    let page = TraceReader::new(usize::MAX)
+        .list_traces(
+            &store,
+            &params.access,
+            "",
+            true,
+            false,
+            params.start_ms,
+            params.end_ms,
+            None,
+            50,
+        )
+        .await?;
+    let mut ids: Vec<_> = page.data.iter().map(|r| r.trace_id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["mixed", "ordinary"]);
+    let mixed = page
+        .data
+        .iter()
+        .find(|row| row.trace_id == "mixed")
+        .unwrap();
+    assert_eq!(mixed.llm_calls, 1);
+    let reader = TraceReader::new(usize::MAX);
+    let trace = reader
+        .get_trace(&store, &params.access, "mixed", &mixed.trace_ref)
+        .await?
+        .unwrap();
+    assert_eq!(
+        trace
+            .spans
+            .iter()
+            .map(|s| s.span_id.as_str())
+            .collect::<Vec<_>>(),
+        ["d"]
+    );
+    assert_eq!(trace.summary.llm_calls, 1);
+    assert!(
+        reader
+            .get_trace(&store, &params.access, "internal", "")
+            .await?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[rstest]
 #[tokio::test]
 async fn a_late_evaluation_marker_excludes_an_existing_summary(
     #[future(awt)] migrated_database: TestResult<SeededDatabase>,
@@ -708,7 +1042,7 @@ async fn projection_advances_past_fresh_pages_and_revisits_late_updates(
         std::time::Duration::from_secs(10)).await?;
     litellm_storage_clickhouse::execute_statement(client, config.storage().writer(),
         "INSERT INTO trace_test.lens_trace_summaries (TeamId, ApiKeyHash, TraceId, TraceRef, ScopeUserId, SourceSpanCount, StartTs, ComputedAt, ResolutionVersion, SpendKeys, Summary)
-         SELECT TeamId, ApiKeyHash, TraceId, hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))), '', 1, now64(3), 1, 6, [], '{}' FROM trace_test.agent_traces_by_key",
+         SELECT TeamId, ApiKeyHash, TraceId, hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))), '', 1, now64(3), 1, 8, [], '{}' FROM trace_test.agent_traces_by_key",
         std::time::Duration::from_secs(10)).await?;
     let last = span("owner", "last")
         .into_iter()

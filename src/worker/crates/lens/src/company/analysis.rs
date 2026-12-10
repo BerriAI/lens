@@ -69,7 +69,8 @@ pub(super) async fn read_rows<T: serde::de::DeserializeOwned>(
     sql: &str,
     params: &BTreeMap<String, Parameter>,
 ) -> Result<Vec<T>, Error> {
-    let raw = execute_read(&state.storage.client, reader, sql, params).await?;
+    let sql = sql.replace("/*WORK_SESSION*/", include_str!("work_session.sql").trim());
+    let raw = execute_read(&state.storage.client, reader, &sql, params).await?;
     #[derive(Deserialize)]
     struct Records<T> {
         data: Vec<T>,
@@ -573,7 +574,18 @@ impl CompanyWorker {
                     sample
                 }),
             ),
-            ("since".into(), Parameter::Integer(setting.company_since_ms)),
+            (
+                "since".into(),
+                Parameter::Integer(if config.include_past_sessions {
+                    0
+                } else {
+                    setting.company_since_ms
+                }),
+            ),
+            (
+                "modeled".into(),
+                Parameter::Unsigned(u64::from(!config.model.is_empty())),
+            ),
             ("revision".into(), Parameter::Unsigned(revision)),
             ("after_ms".into(), Parameter::Integer(progress.cursor.0)),
             (

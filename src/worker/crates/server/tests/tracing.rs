@@ -82,6 +82,7 @@ impl TraceReader for Reader {
         &self,
         scope: ReadAccessParams,
         agent: String,
+        chats_only: bool,
         include_internal: bool,
         by_last_activity: bool,
         start_ms: i64,
@@ -91,7 +92,7 @@ impl TraceReader for Reader {
     ) -> Result<TracePage, TraceReadError> {
         self.record(
             scope,
-            json!({"start_ms":start_ms,"end_ms":end_ms,"cursor":cursor,"limit":limit,"agent":agent,"include_internal":include_internal,"by_last_activity":by_last_activity}),
+            json!({"start_ms":start_ms,"end_ms":end_ms,"cursor":cursor,"limit":limit,"agent":agent,"chats_only":chats_only,"include_internal":include_internal,"by_last_activity":by_last_activity}),
         )?;
         Ok(TracePage {
             data: Vec::new(),
@@ -556,7 +557,7 @@ async fn admin_reads_use_all_rows_and_preserve_supplied_request_parameters(
     assert!(calls[0].scope.team_ids.is_empty());
     assert_eq!(
         calls[0].parameters,
-        json!({"start_ms":1,"end_ms":2,"cursor":"opaque","limit":50,"agent":"A","include_internal":false,"by_last_activity":false})
+        json!({"start_ms":1,"end_ms":2,"cursor":"opaque","limit":50,"agent":"A","chats_only":false,"include_internal":false,"by_last_activity":false})
     );
 }
 
@@ -665,6 +666,8 @@ async fn invalid_query_never_reaches_reader(
 #[case::omitted("/v1/traces?start_ms=1&end_ms=2", false)]
 #[case::off("/v1/traces?start_ms=1&end_ms=2&include_internal=false", false)]
 #[case::on("/v1/traces?start_ms=1&end_ms=2&include_internal=true", true)]
+#[case::chats("/lens/traces/chats?start_ms=1&end_ms=2", false)]
+#[case::internal_chats("/lens/traces/chats?include_internal=true", true)]
 #[tokio::test]
 async fn list_shows_internal_traces_only_when_asked(
     #[future(awt)] database: Database,
@@ -683,6 +686,10 @@ async fn list_shows_internal_traces_only_when_asked(
     assert_eq!(response.status(), 200);
     let calls = reader.calls.lock().unwrap();
     assert_eq!(calls[0].parameters["include_internal"], include_internal);
+    assert_eq!(
+        calls[0].parameters["chats_only"],
+        path.starts_with("/lens/traces/chats")
+    );
 }
 
 #[rstest]
@@ -1228,4 +1235,50 @@ async fn mcp_answers_protocol_messages_without_reading(
         expected
     );
     assert!(reader.calls.lock().unwrap().is_empty());
+}
+
+#[rstest]
+#[case::user_scope(
+    "user%3Aowner-1",
+    ReadAccessParams { all_teams: false, user_id: "owner-1".into(), team_ids: Vec::new() }
+)]
+#[case::team_scope(
+    "team%3Aplatform",
+    ReadAccessParams { all_teams: false, user_id: String::new(), team_ids: vec!["platform".into()] }
+)]
+#[tokio::test]
+async fn trace_list_applies_company_scope_query_param_without_header(
+    #[future(awt)] database: Database,
+    #[case] query_scope: &str,
+    #[case] expected: ReadAccessParams,
+) {
+    let reader = Reader::default();
+    let server = serve(&database, reader.clone()).await;
+    let response = server
+        .client
+        .get(
+            server
+                .url
+                .join(&format!("/v1/traces?company_scope={query_scope}"))
+                .unwrap(),
+        )
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let calls = reader.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        (
+            calls[0].scope.all_teams,
+            calls[0].scope.user_id.as_str(),
+            calls[0].scope.team_ids.as_slice(),
+        ),
+        (
+            expected.all_teams,
+            expected.user_id.as_str(),
+            expected.team_ids.as_slice(),
+        )
+    );
 }

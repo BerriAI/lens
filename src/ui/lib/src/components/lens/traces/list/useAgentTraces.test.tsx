@@ -31,19 +31,19 @@ describe("useAgentTraces", () => {
     );
 
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
-    expect(list.mock.calls[0][1]).toEqual({ agent: "agent-a", includeInternal: false, sort: "start" });
+    expect(list.mock.calls[0][1]).toEqual({ chatsOnly: false, agent: "agent-a", includeInternal: false, sort: "start" });
 
     rerender({ agent: "agent-b", includeInternal: false, sort: "start" });
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-    expect(list.mock.calls[1][1]).toEqual({ agent: "agent-b", includeInternal: false, sort: "start" });
+    expect(list.mock.calls[1][1]).toEqual({ chatsOnly: false, agent: "agent-b", includeInternal: false, sort: "start" });
 
     rerender({ agent: "agent-b", includeInternal: true, sort: "start" });
     await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
-    expect(list.mock.calls[2][1]).toEqual({ agent: "agent-b", includeInternal: true, sort: "start" });
+    expect(list.mock.calls[2][1]).toEqual({ chatsOnly: false, agent: "agent-b", includeInternal: true, sort: "start" });
 
     rerender({ agent: "agent-b", includeInternal: true, sort: "last_activity" });
     await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
     expect(list.mock.calls[3][0]).not.toHaveProperty("cursor");
-    expect(list.mock.calls[3][1]).toEqual({ agent: "agent-b", includeInternal: true, sort: "last_activity" });
+    expect(list.mock.calls[3][1]).toEqual({ chatsOnly: false, agent: "agent-b", includeInternal: true, sort: "last_activity" });
   });
 });

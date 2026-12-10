@@ -7,7 +7,7 @@ import { Tabs, TabsList, TabsTrigger } from "../../ui/tabs";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { averageDifficulty, difficultyText } from "./autorouter";
-import { hasModelBreakdown, isWorkCategory } from "./types";
+import { hasModelBreakdown, isWorkCategory, teamDisplayName, userContext, userDisplayName } from "./types";
 import type { Breakdown, Configuration, Dashboard, Dimension, Metrics, TopSession } from "./types";
 export const usd = (n: number) =>
   n.toLocaleString("en-US", {
@@ -243,6 +243,9 @@ interface ChartProps {
   workModelsStatus?: "loading" | "failed";
   retryWorkModels: () => void;
   canSample: boolean;
+  background?: boolean;
+  analysisSince?: number | null;
+  includeHistory?: { run: () => void; busy: boolean; failed: boolean };
   modeled: boolean;
   days: number;
   startMs: number;
@@ -265,6 +268,9 @@ export function UsageCharts({
   workModelsStatus,
   retryWorkModels,
   canSample,
+  background = true,
+  analysisSince,
+  includeHistory,
   modeled,
   days,
   startMs,
@@ -325,9 +331,19 @@ export function UsageCharts({
         <p role="status">{recentSample.processed} of {recentSample.size} recent workspace sessions analyzed. Results update here.</p>
       )}
       {recentSample?.size === 0 && <p>No recent sessions to analyze. Send a trace, then try again.</p>}
-      {pending > 0 && <p>{counted(pending, "recorded session")} without a work category.</p>}
-      {noContent > 0 && <p>{counted(noContent, "session")} had no captured content to classify.</p>}
-      {withoutTrace > 0 && <p>Trace not available for {counted(withoutTrace, "session")}. Usage is included in the totals.</p>}
+      {pending > 0 && <>
+        <p role="status" className="font-medium text-foreground">{categorizedSessions.toLocaleString()} of {(categorizedSessions + noContent + pending).toLocaleString()} recorded traces categorized in this period</p>
+        <p>{!background ? "Background analysis is paused." : analysisPause ? null :
+          analysisSince && startMs < analysisSince ? `Automatic analysis covers sessions active since ${new Date(analysisSince).toLocaleString()}.` :
+          modeled ? "Your decision model classifies new sessions automatically." : null}</p>
+        {includeHistory && <div>
+          <Button size="sm" variant="outline" onClick={includeHistory.run} disabled={includeHistory.busy}>Include earlier sessions</Button>
+          <p>Applies to all workspace history. Model calls are billed through your gateway.</p>
+          {includeHistory.failed && <p role="alert">Could not include earlier sessions. Try again.</p>}
+        </div>}
+      </>}
+      {noContent > 0 && <p>{counted(noContent, "session")} had no captured conversation to classify.</p>}
+      {withoutTrace > 0 && <p>{counted(withoutTrace, "billing session")} {withoutTrace === 1 ? "has" : "have"} no matching trace. Gateway usage is included in the totals.</p>}
       {!modeled && pending > 0 && <p>A gateway model can identify work from captured session content.</p>}
       {(!modeled || (canSample && !recentSample?.size)) && pending > 0 && (
         <Button size="sm" variant="outline" onClick={openSetup}>{modeled ? "Analyze recent sessions" : "Configure analysis model"}</Button>
@@ -354,7 +370,11 @@ export function UsageCharts({
           })}
         </div>
       )}
-      {coverage}
+      {(pending > 0 || noContent > 0 || withoutTrace > 0 || analysisPause) && (
+        <LinkAction go={() => { void setWorkDim("work"); navigate("work"); }}>
+          {analysisPause || !background ? "Work analysis paused" : pending ? `${counted(pending, "trace")} awaiting analysis` : "View analysis details"}
+        </LinkAction>
+      )}
     </Panel>
   );
   const table = (dim: Dimension, full: boolean) => {
@@ -375,7 +395,27 @@ export function UsageCharts({
     const expanded = full || current !== undefined;
     const search = current?.search ?? "";
     const term = search.trim().toLowerCase();
-    const filtered = term ? rows.filter(([name]) => name.toLowerCase().includes(term)) : rows;
+    const displayName = (id: string) =>
+      id === "Unattributed"
+        ? id
+        : dim === "users"
+          ? userDisplayName(data, id)
+          : dim === "teams"
+            ? teamDisplayName(data, id)
+            : id;
+    const contextText = (id: string) =>
+      id === "Unattributed"
+        ? ""
+        : dim === "users"
+          ? userContext(data, id)
+          : dim === "teams"
+            ? (data.team_orgs?.[id] ?? "")
+            : "";
+    const filtered = term
+      ? rows.filter(([id]) =>
+          [id, displayName(id), contextText(id)].some((field) => field.toLowerCase().includes(term)),
+        )
+      : rows;
     const size = expanded ? 50 : 5;
     const last = Math.max(0, Math.floor((filtered.length - 1) / size) * size);
     const offset = Math.min(current?.offset ?? 0, last);
@@ -410,22 +450,25 @@ export function UsageCharts({
             </tr>
           </thead>
           <tbody>
-            {filtered.slice(offset, offset + size).map(([name, r], i) => (
+            {filtered.slice(offset, offset + size).map(([name, r], i) => {
+              const title = displayName(name);
+              const detail =
+                dim === "users" && name !== "Unattributed"
+                  ? userContext(data, name)
+                  : dim === "teams" && name !== "Unattributed"
+                    ? [data.team_orgs?.[name], counted(teamSizes.get(name) ?? 0, "user")].filter(Boolean).join(" · ")
+                    : "";
+              return (
               <tr key={name}>
                 <td>
                   {name === "Unattributed" || (dim === "work" && name === "Gateway only") || (dim === "models" && r.traces === 0) ? (
-                    dim === "work" && name === "Gateway only" ? "Trace not available" : name
+                    dim === "work" && name === "Gateway only" ? "Trace not available" : title
                   ) : (
                     <button className="text-left font-medium hover:underline" onClick={() => select(name)}>
-                      {name}
+                      {title}
                     </button>
                   )}
-                  {dim === "users" && <small>{data.user_teams?.[name]?.join(", ")}</small>}
-                  {dim === "teams" && name !== "Unattributed" && (
-                    <small>
-                      {counted(teamSizes.get(name) ?? 0, "user")}
-                    </small>
-                  )}
+                  {detail && <small>{detail}</small>}
                 </td>
                 {showTopModel && <td>{data.work_top_models?.[name] ?? "—"}</td>}
                 {showDifficulty && <td>{difficultyText(averageDifficulty(r))}</td>}
@@ -447,7 +490,8 @@ export function UsageCharts({
                 <td>{r.priced ? dollars(r.spend) : "—"}</td>
                 {full && <td>{percent(r.cached, r.input)}</td>}
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
         {rows.length === 0 && <p className="eff-muted p-4">No usage in this period.</p>}

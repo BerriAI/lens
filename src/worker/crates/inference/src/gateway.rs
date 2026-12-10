@@ -2,7 +2,7 @@ use url::Url;
 
 use crate::Error;
 
-pub const LENS_AGENT: &str = "lens-signals";
+pub use lens_contract::LENS_AGENT;
 
 #[derive(Clone)]
 pub struct GatewayBase(Url);

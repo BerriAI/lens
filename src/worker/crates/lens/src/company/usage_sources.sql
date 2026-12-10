@@ -2,8 +2,8 @@ WITH captures AS (
     SELECT TeamId AS team, ApiKeyHash AS owner_key, TraceId AS id,
            hex(SHA256(concat(team,char(0),owner_key,char(0),id))) AS ref,
            ifNull(RootName,'') AS title, UserIds AS owners, StartTs AS started, toUnixTimestamp64Milli(toDateTime64(StartTs,3)) AS started_ms, EndTs AS ended, RequestIds AS requests,
-           ToolCount AS tools,ErrorCount AS errors,InputTokens AS input, OutputTokens AS output, LlmCount AS calls, Models AS models
-    FROM agent_traces_by_key FINAL
+           /*WORK_SESSION*/ AS work_session, ToolCount AS tools,ErrorCount AS errors,InputTokens AS input, OutputTokens AS output, LlmCount AS calls, Models AS models
+    FROM lens_visible_runs(merged=true)
     WHERE EndTs >= toDateTime({start:String},'UTC') AND StartTs < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
       AND (empty({team:String}) OR TeamId={team:String})
       AND (empty({user:String}) OR arrayDistinct(UserIds)=[{user:String}])
@@ -15,7 +15,7 @@ WITH captures AS (
     SELECT * FROM spend_logs FINAL
           WHERE start_time >= toDateTime({start:String},'UTC') AND start_time < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
             AND (empty({team:String}) OR team_id={team:String}) AND (empty({user:String}) OR user={user:String})
-            AND NOT arrayExists(x -> startsWith(x,'litellm-lens'),request_tags)
+            AND NOT IsLensInternalCall
             /*SPEND_FILTER*/
 ), linked_spend AS (
     SELECT l.*, coalesce(nullIf(c.ref,''),nullIf(k.linked_ref,''),'') AS ref

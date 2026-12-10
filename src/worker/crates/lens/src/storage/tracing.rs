@@ -65,6 +65,7 @@ impl TraceReader for TraceApi {
         &self,
         scope: ReadAccessParams,
         agent: String,
+        chats_only: bool,
         include_internal: bool,
         by_last_activity: bool,
         start_ms: i64,
@@ -77,7 +78,7 @@ impl TraceReader for TraceApi {
             .storage
             .reader
             .list_traces(
-                &self.traces(),
+                &self.traces().with_chats_only(chats_only),
                 &scope,
                 &agent,
                 include_internal,

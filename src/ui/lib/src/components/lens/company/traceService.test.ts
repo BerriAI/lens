@@ -97,6 +97,19 @@ it("lists a filtered view from the server's matches and skips traces that can no
   expect(requested().some((url) => url.pathname.endsWith("/v1/traces"))).toBe(false);
 });
 
+it.each([
+  [null, "/lens/traces/chats"],
+  ["work:Research", "/lens/company/matches"],
+])("filters chats inside the selected scope before fetching the first page for %s", async (match, path) => {
+  network.mockResolvedValueOnce(reply({ data: [], summaries: [], next_cursor: null }));
+  const api = companyTraces(base, "token", { ...period, match }, null, defaultConfig);
+  await api.list(window, { chatsOnly: true, includeInternal: false, agent: "", sort: "start" });
+  const [url] = requested();
+  expect(url.pathname).toBe(path);
+  expect(url.searchParams.get(match ? "scope" : "company_scope")).toBe(period.scope);
+  if (match) expect(url.searchParams.get("chats_only")).toBe("true");
+});
+
 it("opens a Work drill-down from the summaries returned with its matches", async () => {
   const summary = { trace_id: "kept", trace_ref: "REF-KEPT", name: "Fix build", llm_calls: 3 };
   network.mockResolvedValueOnce(reply({
@@ -220,4 +233,21 @@ it("opens a busy company trace with unique steps and lists its recorded reply an
   const reply = details.findLast((s) => trace.spans.find((p) => p.span_id === s.span_id)?.type === "llm")!;
   expect(summary.output_preview).toBe(JSON.parse(reply.output)[0].content);
   expect(Date.parse(summary.last_activity_time!)).toBe(Date.parse(summary.start_time) + summary.duration_ms);
+});
+
+it("forwards company_scope as a query parameter on trace requests", async () => {
+  network.mockImplementation(async () => reply({ data: [], next_cursor: null, turns: [], spans: [], agents: [] }));
+  const api = companyTraces(base, "token", { ...period, scope: "user:owner-1", match: null }, null, defaultConfig);
+
+  await api.list(window, { sort: "start" });
+  await api.trace("trace-1", "ref-1");
+  await api.span("trace-1", "span-1", "ref-1");
+  await api.conversation("trace-1", "ref-1");
+
+  expect(requested().map((url) => [url.pathname, url.searchParams.get("company_scope")])).toEqual([
+    ["/v1/traces", "user:owner-1"],
+    ["/v1/traces/trace-1", "user:owner-1"],
+    ["/v1/traces/trace-1/spans/span-1", "user:owner-1"],
+    ["/lens/traces/trace-1/conversation", "user:owner-1"],
+  ]);
 });

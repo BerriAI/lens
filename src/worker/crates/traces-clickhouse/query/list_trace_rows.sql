@@ -18,7 +18,8 @@ FROM visible
 WHERE (TeamId, ApiKeyHash, TraceId) IN (SELECT TeamId, ApiKeyHash, TraceId FROM ranked)
 GROUP BY TeamId, ApiKeyHash, TraceId
 )
-SELECT page.*,
+SELECT page.* EXCEPT (models),
+       arrayDistinct(arrayConcat(arrayFilter(m -> NOT has(identities.qualified_models, m), page.models), identities.model_labels)) AS models,
        identities.agent_names AS agent_names, identities.agent_count AS agent_count,
        identities.frameworks AS frameworks,
        identities.key_alias AS key_alias,
@@ -27,12 +28,14 @@ FROM page
 LEFT JOIN (
     SELECT TeamId, ApiKeyHash, TraceId,
            arraySort(groupUniqArrayIf(AgentName, AgentName != '')) AS agent_names,
-           arraySort(groupUniqArrayIf(toString(Framework), Framework != '')) AS frameworks,
+           arraySort(groupUniqArrayIf(TraceFramework, TraceFramework != '')) AS frameworks,
+           groupUniqArrayIf(toString(Model), Model != TraceModelLabel) AS qualified_models,
+           groupUniqArrayIf(TraceModelLabel, Model != TraceModelLabel) AS model_labels,
            uniqExactIf(if(AgentName = '', SpanName, AgentName), ObservationType = 'agent') AS agent_count,
            argMaxIf(KeyAlias, tuple(Timestamp, KeyAlias), KeyAlias != '') AS key_alias,
            argMaxIf(UserEmail, tuple(Timestamp, UserEmail, UserId), UserEmail != '') AS user_email,
            argMaxIf(UserId, tuple(Timestamp, UserEmail, UserId), UserEmail != '') AS owner_user_id
-    FROM otel_traces
+    FROM lens_visible_spans
     WHERE Timestamp >= fromUnixTimestamp64Milli({start_ms:Int64})
       AND (TeamId, ApiKeyHash, TraceId) IN (SELECT TeamId, ApiKeyHash, TraceId FROM ranked)
       AND ({all_teams:UInt8} = 1 OR ({user_id:String} != '' AND UserId = {user_id:String})

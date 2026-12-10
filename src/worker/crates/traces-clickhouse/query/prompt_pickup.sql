@@ -1,6 +1,6 @@
 SELECT toUInt32OrZero(SpanAttributes['lens.config.version']) AS version,
        max(toUnixTimestamp64Milli(Timestamp)) AS last_seen_ms
-FROM otel_traces
+FROM lens_visible_spans
 WHERE Timestamp >= now() - INTERVAL 24 HOUR
   AND TeamId IN ({team:String}, '')
   AND SpanAttributes['lens.config.id'] = {config_id:String}

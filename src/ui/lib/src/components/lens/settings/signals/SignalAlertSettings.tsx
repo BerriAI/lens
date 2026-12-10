@@ -192,7 +192,7 @@ function AlertForm({
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
-            Uses each signal’s saved match threshold. Manage models, questions and thresholds in Configure alerts.
+            Uses each signal’s saved match threshold. Manage models, questions and thresholds in Configure signals.
           </p>
         </fieldset>
       )}
@@ -211,7 +211,7 @@ function AlertForm({
       )}
       {!ready && enabled && (
         <p className="text-xs text-muted-foreground">
-          Enable a rule or configure model signals in Configure alerts first.
+          Enable a rule or configure model signals in Configure signals first.
         </p>
       )}
       {(test.error || save.error) && (

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::{TraceTaskKind, TraceTaskType, query::named::TraceSpansRow};
+use crate::{TraceTaskKind, TraceTaskType};
 
 fn shell_task(input: &str) -> Option<TraceTaskKind> {
     let parsed = serde_json::from_str::<Value>(input).ok();
@@ -23,12 +23,12 @@ fn shell_task(input: &str) -> Option<TraceTaskKind> {
     }
 }
 
-fn task(row: &TraceSpansRow) -> Option<TraceTaskKind> {
-    match row.name.as_str() {
-        "Bash" | "exec_command" => shell_task(&row.input_preview),
+fn task(name: &str, input: &str) -> Option<TraceTaskKind> {
+    match name.strip_prefix("functions.").unwrap_or(name) {
+        "Bash" | "exec_command" => shell_task(input),
         "Edit" | "MultiEdit" | "Write" | "apply_patch" => {
             let documentation = [".md", ".mdx", ".rst"].into_iter().any(|suffix| {
-                row.input_preview
+                input
                     .split(['"', '\'', ' ', '\n', '\\'])
                     .any(|word| word.ends_with(suffix))
             });
@@ -44,9 +44,9 @@ fn task(row: &TraceSpansRow) -> Option<TraceTaskKind> {
     }
 }
 
-pub(super) fn detect<'a>(tools: impl Iterator<Item = &'a TraceSpansRow>) -> Vec<TraceTaskType> {
+pub(super) fn detect<'a>(tools: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<TraceTaskType> {
     let mut counts = BTreeMap::new();
-    for kind in tools.filter_map(task) {
+    for kind in tools.filter_map(|(name, input)| task(name, input)) {
         *counts.entry(kind).or_insert(0) += 1;
     }
     let mut types: Vec<_> = counts

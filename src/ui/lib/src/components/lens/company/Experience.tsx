@@ -1,4 +1,5 @@
 "use client";
+import { RUN_FILTER_PARSERS } from "../traces/routing";
 import { useCallback, useMemo, type ReactNode } from "react";
 import { parseAsStringLiteral, parseAsString, useQueryStates, useQueryState } from "nuqs";
 import { useQuery } from "@tanstack/react-query";
@@ -8,7 +9,7 @@ import { useLensAccessToken } from "../data/LensServices";
 import { tabsForView, useLensRoute } from "../route";
 import { CompanyWorkspace } from "./Workspace";
 import { accessDenied, WorkspaceReadError, workspaceRetryInterval } from "./WorkspaceReadError";
-import type { Experience, StorageCapacity } from "./types";
+import type { Experience, StorageCapacity, WorkspaceExperience } from "./types";
 import { LensViewContext } from "./ViewSwitch";
 
 type View = "company" | "developer";
@@ -17,12 +18,12 @@ const demoModes = parseAsStringLiteral(["company", "developer", "both", "unconfi
 export function ExperienceBoundary({
   developer,
   renderToggle,
-  readOnly,
+  canReadAdminSignals,
   admin,
 }: {
-  developer: (experience: Experience | null, onDemo: (next: boolean) => void) => ReactNode;
+  developer: (experience: WorkspaceExperience | null, onDemo: (next: boolean) => void) => ReactNode;
   renderToggle: (onChange: (next: boolean) => void) => ReactNode;
-  readOnly: boolean;
+  canReadAdminSignals: boolean;
   admin: boolean;
 }) {
   const token = useLensAccessToken();
@@ -59,7 +60,8 @@ export function ExperienceBoundary({
   const result = route.demo ? preview : live.data;
   const data = result && {
     ...result,
-    can_manage: result.can_manage && !readOnly,
+    can_manage: result.can_manage && admin,
+    canReadGlobalSignals: result.can_scope && canReadAdminSignals,
   };
   const prefKey = (route.demo ? "lens-demo-view:" : "lens-view:") + (data?.user_id ?? "");
   const stored = () => {
@@ -78,6 +80,7 @@ export function ExperienceBoundary({
     company_scope: parseAsString,
     match: parseAsString,
     agent: parseAsString,
+    chats_only: RUN_FILTER_PARSERS.chats_only,
     prompt: parseAsString,
     prompt_version: parseAsString,
     prompt_view: parseAsString,
@@ -92,19 +95,28 @@ export function ExperienceBoundary({
       }
       void (route.demo ? setDemoView : setView)(next);
       void clearContext({
-        company_scope: null,
+        ...(route.tab === "signals" ? {} : { company_scope: null }),
         match: null,
         agent: null,
+        chats_only: null,
         prompt: null,
         prompt_version: null,
         prompt_view: null,
         prompt_tab: null,
       });
-      route.setTab(tabsForView(next === "company" ? "executive" : "developer")[0] ?? "traces");
+      const home = tabsForView(next === "company" ? "internal" : "developer")[0] ?? "traces";
+      route.setTab(route.tab === "signals" ? "signals" : home);
     },
     [prefKey, route, setView, setDemoView, clearContext],
   );
-  const viewState = useMemo(() => ({ current, choose }), [current, choose]);
+  const openTraces = useCallback((next: View) => {
+    if (next !== current) {
+      void (route.demo ? setDemoView : setView)(next);
+      void clearContext({ agent: null, match: null, chats_only: null });
+    }
+    route.setTab("traces");
+  }, [current, route, setDemoView, setView, clearContext]);
+  const viewState = useMemo(() => ({ current, choose, openTraces }), [current, choose, openTraces]);
   const [, clearScope] = useQueryStates({
     company_scope: parseAsString,
     match: parseAsString,

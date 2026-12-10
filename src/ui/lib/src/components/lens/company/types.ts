@@ -13,6 +13,7 @@ export interface Experience {
   user_id: string;
   name: string;
 }
+export type WorkspaceExperience = Experience & { canReadGlobalSignals: boolean };
 export interface Models {
   status?: "loading" | "failed" | "ready";
   embedding: string[];
@@ -26,6 +27,7 @@ export type CompanySignal = { id: string; name: string } & (
 );
 export interface Config {
   background_analysis?: boolean;
+  include_past_sessions?: boolean;
   categories: string[];
   disabled_categories?: string[];
   embedding_model?: string;
@@ -35,6 +37,7 @@ export interface Config {
   model: string;
 }
 export interface Configuration {
+  analysis_since_ms?: number | null;
   analysis_pause?: { reason: "rate_limited" | "unavailable"; retry_at: string } | null;
   recent_sample?: { size: number; processed: number } | null;
   sample_limit?: number;
@@ -94,6 +97,10 @@ export interface Dashboard {
   exact?: { ready: true; as_of?: string | null; covered_from?: string | null };
   top_sessions: TopSession[];
   user_teams: Record<string, string[]>;
+  user_emails?: Record<string, string>;
+  team_names?: Record<string, string>;
+  team_orgs?: Record<string, string>;
+  user_orgs?: Record<string, string[]>;
   totals: Metrics;
   groups: Partial<Record<Dimension, Record<string, Metrics & { traces?: number }>>>;
   work_top_models: Record<string, string>;
@@ -102,6 +109,25 @@ export interface Dashboard {
   updated: number;
   savings: number;
   metadata_savings: number;
+}
+export function teamDisplayName(data: Pick<Dashboard, "team_names"> | undefined, teamId: string) {
+  return data?.team_names?.[teamId] || teamId;
+}
+export function userDisplayName(data: Pick<Dashboard, "user_emails"> | undefined, userId: string) {
+  return data?.user_emails?.[userId] || userId;
+}
+export function userContext(
+  data: Pick<Dashboard, "user_teams" | "team_names" | "team_orgs" | "user_orgs"> | undefined,
+  userId: string,
+) {
+  const teamIds = data?.user_teams?.[userId] ?? [];
+  const teams = teamIds.map((team) => teamDisplayName(data, team));
+  const orgs = new Set<string>(data?.user_orgs?.[userId] ?? []);
+  for (const team of teamIds) {
+    const org = data?.team_orgs?.[team];
+    if (org) orgs.add(org);
+  }
+  return [teams.join(", "), [...orgs].sort().join(", ")].filter(Boolean).join(" · ");
 }
 export function isWorkCategory(name: string) {
   return name !== "Gateway only" && name !== "Awaiting analysis" && name !== "Not classified";

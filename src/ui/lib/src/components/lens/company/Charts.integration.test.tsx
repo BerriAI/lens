@@ -112,3 +112,47 @@ it("opens gateway-only work on Model and lets an admin find a model outside the 
   await user.click(screen.getByRole("tab", { name: "Work type" }));
   expect(await screen.findByRole("cell", { name: "Trace not available" })).toBeVisible();
 });
+
+it("displays user email, team name, and org name in Usage by user and team while selecting canonical ids", async () => {
+  const row = { ...emptyMetrics(), calls: 4, sessions: 4, priced: 4, spend: 12 };
+  const onTeam = vi.fn();
+  renderWithProviders(
+    <UsageCharts
+      data={{
+        groups: {
+          users: { "user-uuid-1": row },
+          teams: { "team-uuid-1": row },
+        },
+        totals: row,
+        top_sessions: [],
+        user_teams: { "user-uuid-1": ["team-uuid-1"] },
+        user_emails: { "user-uuid-1": "owner@example.com" },
+        team_names: { "team-uuid-1": "Platform Engineering" },
+        team_orgs: { "team-uuid-1": "Core Org" },
+        user_orgs: { "user-uuid-1": ["Core Org"] },
+        work_top_models: {},
+        opportunities: {},
+        signals: {},
+        updated: 0,
+        savings: 0,
+        metadata_savings: 0,
+      }}
+      modeled days={7} startMs={0} canScope scope="all" canSample={false} workOnly={false}
+      retryWorkModels={vi.fn()} openSetup={vi.fn()} onTeam={onTeam} onWork={vi.fn()} onModel={vi.fn()}
+      navigate={vi.fn()} onTrace={vi.fn()}
+    />,
+  );
+  const user = userEvent.setup();
+  const teamButton = screen.getByRole("button", { name: "Platform Engineering" });
+  expect(teamButton).toBeVisible();
+  expect(screen.getByText("Core Org · 1 user")).toBeVisible();
+  await user.click(teamButton);
+  expect(onTeam).toHaveBeenCalledWith("team:team-uuid-1");
+
+  await user.click(screen.getByRole("tab", { name: "Users" }));
+  const userButton = screen.getByRole("button", { name: "owner@example.com" });
+  expect(userButton).toBeVisible();
+  expect(screen.getByText("Platform Engineering · Core Org")).toBeVisible();
+  await user.click(userButton);
+  expect(onTeam).toHaveBeenCalledWith("user:user-uuid-1");
+});

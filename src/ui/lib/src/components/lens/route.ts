@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  createParser,
   parseAsBoolean,
   parseAsInteger,
   parseAsNumberLiteral,
@@ -25,7 +26,6 @@ export const LENS_TABS = {
   agents: "Agents",
   prompts: agentConfigLabel,
   traces: "Traces",
-  alerts: "Signals",
   profiles: "Profiles",
   reports: "Reports",
   findings: "Findings",
@@ -38,14 +38,19 @@ export const LENS_TABS = {
 } as const;
 export type LensTab = keyof typeof LENS_TABS;
 const lensTabs = Object.keys(LENS_TABS) as LensTab[];
-const validPlacements = new Set(["developer", "executive", "both", null]);
+const tabLiteral = parseAsStringLiteral(lensTabs);
+export const lensTabParser = createParser<LensTab>({
+  parse: (value) => value === "alerts" ? "signals" : tabLiteral.parse(value),
+  serialize: (tab) => tab,
+});
+const validPlacements = new Set(["developer", "internal", "both", null]);
 
 if (lensTabs.some((tab) => !Object.hasOwn(views, tab) || !validPlacements.has(views[tab])) ||
     Object.keys(views).some((tab) => !Object.hasOwn(LENS_TABS, tab))) {
   throw new Error("Lens view placements must match the registered tabs");
 }
 
-export function tabsForView(view: "developer" | "executive"): LensTab[] {
+export function tabsForView(view: "developer" | "internal"): LensTab[] {
   return (Object.keys(views) as LensTab[]).filter((tab) => views[tab] === "both" || views[tab] === view);
 }
 
@@ -56,7 +61,7 @@ export const LENS_DIALOGS = ["new", "edit", "duplicate", "run_now", "monitoring"
 export type LensDialog = (typeof LENS_DIALOGS)[number];
 
 const LENS_PARSERS = {
-  tab: parseAsStringLiteral(lensTabs),
+  tab: lensTabParser,
   lens: parseAsString,
   demo: parseAsBoolean.withDefault(false),
   setup: parseAsStringLiteral(["lens"]),
@@ -100,10 +105,10 @@ const FINDINGS_VIEW_PARSERS = {
   findings_view: parseAsStringLiteral(["investigations"]),
 };
 const INVESTIGATION_HISTORY_PARSERS = { investigation_history: parseAsString };
-export const SETTINGS_SECTIONS = ["general", "analysis", "signals", "categories", "integrations", "access"] as const;
+export const SETTINGS_SECTIONS = ["analysis", "signals", "categories", "integrations", "access"] as const;
 export type SettingsSection = typeof SETTINGS_SECTIONS[number];
 const SETTINGS_PARSERS = {
-  settings_section: parseAsStringLiteral([...SETTINGS_SECTIONS, "tracing"]).withDefault("general"),
+  settings_section: parseAsStringLiteral([...SETTINGS_SECTIONS, "tracing", "general"]).withDefault("analysis"),
   slack_settings: parseAsStringLiteral(["connection", "findings"]),
 };
 
@@ -343,12 +348,18 @@ export function useAgentSearchRoute(): [string, (search: string) => void] {
 
 export function useSettingsRoute() {
   const [{ settings_section, slack_settings }, setParams] = useQueryStates(SETTINGS_PARSERS, { history: "push" });
+  const section: SettingsSection =
+    settings_section === "tracing"
+      ? "access"
+      : settings_section === "general"
+        ? "analysis"
+        : settings_section;
   return {
-    section: settings_section === "tracing" ? "access" : settings_section,
+    section,
     slack: slack_settings,
-    select: (section: SettingsSection) =>
-      void setParams({ settings_section: section, slack_settings: null }),
-    configureSlack: (section: "connection" | "findings" | null) => void setParams({ slack_settings: section }),
+    select: (next: SettingsSection) =>
+      void setParams({ settings_section: next, slack_settings: null }),
+    configureSlack: (next: "connection" | "findings" | null) => void setParams({ slack_settings: next }),
   };
 }
 

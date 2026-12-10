@@ -175,7 +175,7 @@ it("publishes the view and the open prompt to the gateway so a refresh restores 
     prompt_version: "1",
     prompt_tab: "config",
   });
-  fireEvent.click(screen.getByRole("radio", { name: "Executive" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Internal" }));
   await waitFor(() => expect(published()).toEqual({ tab: "overview", demo: "true", demo_view: "company" }));
 });
 

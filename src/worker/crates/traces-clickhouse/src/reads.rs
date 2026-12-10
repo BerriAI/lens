@@ -17,6 +17,23 @@ use crate::{
 
 struct RunCandidates;
 
+#[derive(Serialize)]
+pub(crate) struct RunListParams {
+    #[serde(flatten)]
+    list: ListTracesParams,
+    #[serde(serialize_with = "litellm_traces::wire::serialize_flag")]
+    chats_only: bool,
+}
+
+impl RunListParams {
+    pub(crate) fn new(list: &contracts::ListTracesParams, chats_only: bool) -> Self {
+        Self {
+            list: list.clone().into(),
+            chats_only,
+        }
+    }
+}
+
 const SESSION_CACHE_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 #[derive(Serialize)]
@@ -64,10 +81,10 @@ impl<'a> Query for GatewayCache<'a> {
 }
 
 impl Query for RunCandidates {
-    type Params = ListTracesParams;
+    type Params = RunListParams;
     type Row = ListTracesRow;
     const SQL: &'static str = concat!(
-        "SELECT * EXCEPT (request_ids), [] AS request_ids FROM (",
+        "SELECT * EXCEPT (request_ids), [] AS request_ids FROM (WITH {chats_only:Bool} AS chats_only, ",
         include_str!("../query/list_traces.sql"),
         include_str!("../query/list_trace_rows.sql"),
         ") ORDER BY if({by_last_activity:UInt8} = 1, start_ms + duration_ms, start_ms) DESC, trace_ref DESC"
@@ -92,7 +109,7 @@ impl<'a> Query for MatchedRuns<'a> {
     const SQL: &'static str = concat!(
         "SELECT * EXCEPT (request_ids), [] AS request_ids FROM (",
         "WITH visible AS (
-            SELECT * FROM agent_traces_by_key FINAL
+            SELECT * FROM lens_visible_runs(merged=true)
             WHERE TraceId IN {ids:Array(String)}
               AND hex(SHA256(concat(TeamId,char(0),ApiKeyHash,char(0),TraceId))) IN {refs:Array(String)}
               AND ({all_teams:UInt8}=1 OR has({team_ids:Array(String)},TeamId)
@@ -106,11 +123,20 @@ impl<'a> Query for MatchedRuns<'a> {
 pub struct ClickHouseTraces {
     client: Client,
     connection: Connection,
+    chats_only: bool,
 }
 
 impl ClickHouseTraces {
     pub fn new(client: Client, connection: Connection) -> Self {
-        Self { client, connection }
+        Self {
+            client,
+            connection,
+            chats_only: false,
+        }
+    }
+
+    pub fn with_chats_only(self, chats_only: bool) -> Self {
+        Self { chats_only, ..self }
     }
 
     pub async fn matched_runs(
@@ -147,7 +173,7 @@ impl TraceStore for ClickHouseTraces {
         &self,
         params: &contracts::ListTracesParams,
     ) -> Result<Option<litellm_traces_cache::SummaryPage>, StoreError<Self::Error>> {
-        crate::summaries::page(&self.client, &self.connection, params)
+        crate::summaries::page(&self.client, &self.connection, params, self.chats_only)
             .await
             .map_err(StoreError::Failed)
     }
@@ -176,7 +202,7 @@ impl TraceStore for ClickHouseTraces {
         &self,
         params: &contracts::ListTracesParams,
     ) -> Result<Vec<contracts::ListTracesRow>, StoreError<Self::Error>> {
-        let storage_params = ListTracesParams::from(params.clone());
+        let storage_params = RunListParams::new(params, self.chats_only);
         match fetch::<RunCandidates>(&self.client, &self.connection, &storage_params).await {
             Ok(rows) => Ok(rows.into_iter().map(|row| row.0).collect()),
             Err(StorageError::ResponseTooLarge) => Err(StoreError::TooLarge),

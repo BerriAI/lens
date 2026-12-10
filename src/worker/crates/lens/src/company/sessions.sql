@@ -2,7 +2,7 @@ WITH sessions AS (
     SELECT TeamId AS team, ApiKeyHash AS owner_key, TraceId AS id,
            hex(SHA256(concat(team,char(0),owner_key,char(0),id))) AS reference,
            arraySort(arrayDistinct(UserIds)) AS users, StartTs AS started
-    FROM agent_traces_by_key FINAL
+    FROM lens_visible_runs(merged=true)
     WHERE StartTs >= toDateTime({start:String},'UTC') AND StartTs < toDateTime({end:String},'UTC')
       AND StartTs >= fromUnixTimestamp64Milli({since:Int64})
       AND (empty({team:String}) OR TeamId={team:String})
@@ -26,7 +26,7 @@ WITH sessions AS (
                            arrayFilter(part -> JSONExtractString(part,'type') IN ('text','input_text'),
                                JSONExtractArrayRaw(m,'content')))),typed))) AS passages,
                substringUTF8(arrayStringConcat(arrayFilter(passage -> notEmpty(trimBoth(passage)),passages),'\n'),1,{characters:UInt64}) AS said
-        FROM otel_traces
+        FROM lens_visible_spans
         WHERE Timestamp >= toDateTime({start:String},'UTC') AND Timestamp < toDateTime({end:String},'UTC') + INTERVAL 1 DAY
           AND ObservationType IN ('llm','agent')
           AND (TeamId,ApiKeyHash,TraceId) IN (SELECT team,owner_key,id FROM sessions)

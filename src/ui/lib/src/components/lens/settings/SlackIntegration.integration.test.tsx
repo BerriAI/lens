@@ -21,8 +21,8 @@ it("connects Slack without enabling delivery and reveals both configuration path
   const gateway = stubGateway();
   gateway.get.mockReturnValue(saved);
   gateway.put.mockReturnValue({ ...saved, revision: 4, connected: true });
-  const openAlerts = vi.fn();
-  renderWithLens(<SlackIntegration onOpenAlerts={openAlerts} />);
+  const onUrlUpdate = vi.fn();
+  renderWithLens(<SlackIntegration />, { onUrlUpdate });
   await user.click(
     await screen.findByRole("button", { name: "Connect Slack" }),
   );
@@ -49,8 +49,10 @@ it("connects Slack without enabling delivery and reveals both configuration path
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
-  await user.click(screen.getByRole("button", { name: "Configure alerts" }));
-  expect(openAlerts).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("button", { name: "Configure signal notifications" }));
+  await waitFor(() => expect(Object.fromEntries(onUrlUpdate.mock.lastCall?.[0].searchParams)).toMatchObject({
+    tab: "signals", alert_settings: "slack",
+  }));
   expect(gateway.post).not.toHaveBeenCalled();
 });
 

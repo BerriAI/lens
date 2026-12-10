@@ -26,7 +26,14 @@ export function companyTraces(
     path: string,
     query: Record<string, string | number | boolean | undefined>,
     signal?: AbortSignal,
-  ) => apiClient.get<T>(path, { accessToken: token, headers, query, signal, timeoutMs: 30_000 });
+  ) =>
+    apiClient.get<T>(path, {
+      accessToken: token,
+      headers,
+      query: path.startsWith("/lens/company/") ? query : { ...query, company_scope: scope },
+      signal,
+      timeoutMs: 30_000,
+    });
   const scoped = rows?.filter((e) => includesOwner(e, scope));
   const byId = new Map(scoped?.map((e) => [e.id, e]));
   const lookup = (id: string) => {
@@ -74,6 +81,7 @@ export function companyTraces(
             cursor: w.cursor ?? undefined,
             agent: f.agent || undefined,
             include_internal: f.includeInternal,
+            chats_only: f.chatsOnly || undefined,
             sort: f.sort === "last_activity" ? f.sort : undefined,
           },
           abort,
@@ -91,7 +99,7 @@ export function companyTraces(
         return { data, next_cursor: next };
       }
       return request<TracePage>(
-        "/v1/traces",
+        f.chatsOnly ? "/lens/traces/chats" : "/v1/traces",
         {
           start_ms: w.startMs,
           end_ms: w.endMs,

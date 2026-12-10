@@ -110,6 +110,7 @@ impl Models {
         };
         let config = litellm_http::Resolution::from(&litellm_http::HttpSettings::default()).config;
         let client = reqwest::ClientBuilder::try_from(&config)?
+            .user_agent(lens_inference::LENS_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .timeout(Duration::from_secs(10))

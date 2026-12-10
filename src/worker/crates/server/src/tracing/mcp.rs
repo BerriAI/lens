@@ -169,7 +169,7 @@ fn tools(admin: bool) -> Vec<Value> {
                 "agent":{"type":"string","maxLength":TRACE_AGENT_NAME_MAX_LENGTH,"description":"Only traces from this agent name, as returned by list_agents."},
                 "hours":hours,
                 "cursor":cursor,
-                "include_internal":{"type":"boolean","description":"Also return traces of Lens's own analysis calls."}
+                "include_internal":{"type":"boolean","description":"Also return traces with no model or tool calls."}
             },"additionalProperties":false},
             "annotations":{"readOnlyHint":true}
         }),
@@ -343,6 +343,7 @@ async fn call<R: SessionRepository, B: TraceReader>(
                     .list(
                         scope,
                         request.agent.unwrap_or_default(),
+                        false,
                         request.include_internal,
                         false,
                         window(request.hours),
@@ -698,7 +699,7 @@ async fn handle_request<R: SessionRepository + McpRepository, B: TraceReader>(
     let admin = admin
         .as_ref()
         .filter(|_| admin_tools_allowed(&identity, connection.as_ref()));
-    let scope = match selected_scope(&identity, &headers) {
+    let scope = match selected_scope(&identity, &headers, None) {
         Ok(scope) => scope,
         Err(error) => {
             let mut record = metadata(

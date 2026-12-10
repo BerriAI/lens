@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Activity, ArrowUpRight } from "lucide-react";
+import { Activity, ArrowUpRight, Trash2 } from "lucide-react";
 import { Button } from "../../ui/button";
 import { StatusDot } from "../../shared/StatusDot";
 import { SettingsCard, SettingsSection } from "./SettingsSection";
@@ -17,7 +17,6 @@ import { useLensAccessToken } from "../data/LensServices";
 
 const TRACING_DOCS = "https://docs.litellm.ai/docs/proxy/lens";
 const labels: Record<Section, string> = {
-  general: "General",
   analysis: "Models & analysis",
   signals: "Signals & Slack",
   categories: "Categories",
@@ -113,17 +112,38 @@ export function LensSettings({
   const route = useSettingsRoute();
   const token = useLensAccessToken();
   const sections: Record<Section, ReactNode> = {
-    general: (
-      <SettingsSection heading="Workspace" description="Settings apply to both the Developer and Executive views.">
-        {canDeleteTraces && <DeleteTraces key={token} accessToken={token} />}
-      </SettingsSection>
-    ),
     analysis: models,
     signals,
     categories,
     integrations: <McpConnection />,
-    access: canManageAccess ? <TracingSection enabled={tracingEnabled} onConnectProject={onConnectProject} onSetup={onSetup} /> : null,
+    access: canManageAccess || canDeleteTraces ? (
+      <div className="divide-y divide-border">
+        {canManageAccess && (
+          <TracingSection
+            enabled={tracingEnabled}
+            onConnectProject={onConnectProject}
+            onSetup={onSetup}
+          />
+        )}
+        {canDeleteTraces && (
+          <SettingsSection
+            heading="Workspace data"
+            icon={<Trash2 aria-hidden="true" className="size-4" />}
+            description="Permanently delete traces and activity stored in this Lens workspace."
+          >
+            <SettingsCard className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground">
+                Delete traces for one service or all Lens activity. Gateway billing and settings are kept.
+              </p>
+              <DeleteTraces key={token} accessToken={token} />
+            </SettingsCard>
+          </SettingsSection>
+        )}
+      </div>
+    ) : null,
   };
+  const available = SETTINGS_SECTIONS.filter((section) => sections[section]);
+  const active = sections[route.section] ? route.section : (available[0] ?? "integrations");
   return (
     <div aria-label="Settings" role="region" className="flex w-full flex-col">
       <LensPageHeader
@@ -132,19 +152,19 @@ export function LensSettings({
         description="Manage settings for your Lens workspace"
       />
       <Tabs
-        value={sections[route.section] ? route.section : "general"}
+        value={active}
         onValueChange={(value: Section) => route.select(value)}
         className="min-w-0 gap-0"
       >
         <div className="shrink-0 overflow-x-auto border-b px-[var(--lens-page-gutter)]">
           <TabsList variant="line" aria-label="Settings sections">
-            {SETTINGS_SECTIONS.filter((section) => sections[section]).map((section) =>
+            {available.map((section) =>
               <TabsTrigger key={section} value={section}>{labels[section]}</TabsTrigger>
             )}
           </TabsList>
         </div>
-        {SETTINGS_SECTIONS.filter((section) => sections[section]).map((section) =>
-          <TabsContent key={section} value={section} keepMounted={section === "general"} className="lens-page-body max-w-5xl space-y-4">
+        {available.map((section) =>
+          <TabsContent key={section} value={section} keepMounted={section === "access"} className="lens-page-body max-w-5xl space-y-4">
             {sections[section]}
           </TabsContent>
         )}

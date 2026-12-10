@@ -43,6 +43,8 @@ fn row(span_id: &str, parent: &str, name: &str, kind: &str, agent: &str) -> Trac
         input_preview: format!("input of {name}"),
         reply_preview: String::new(),
         tool_output: String::new(),
+        requested_tools: Vec::new(),
+        model_label: String::new(),
         model: String::new(),
         input_tokens: 0,
         output_tokens: 0,
@@ -219,6 +221,44 @@ fn spend(request_id: &str, response_id: &str, cost: f64) -> SpendByResponseIdsRo
         spend: Some(cost),
         start_ms: T0 / MS,
     }
+}
+
+#[rstest]
+fn gateway_tool_requests_share_counts_with_native_executions_and_retries() {
+    let mut model = llm("call", "", "agent", "response");
+    model.requested_tools = vec![
+        (
+            "first".into(),
+            "functions.exec_command".into(),
+            r#"{"cmd":"cargo test"}"#.into(),
+        ),
+        (
+            "second".into(),
+            "Write".into(),
+            r#"{"file_path":"notes.md"}"#.into(),
+        ),
+    ];
+    let native = TraceSpansRow {
+        tool_call_id: "second".into(),
+        input_preview: r#"{"file_path":"notes.md"}"#.into(),
+        ..row("native", "", "Write", "tool", "agent")
+    };
+    let retry = TraceSpansRow {
+        span_id: "retry".into(),
+        ..model.clone()
+    };
+    let trace = resolve_trace("trace", "", &[model, native, retry], &[]).unwrap();
+    assert_eq!(trace.summary.tool_calls, 2);
+    assert_eq!(trace.summary.task_types.len(), 2);
+    assert_eq!(
+        trace
+            .summary
+            .task_types
+            .iter()
+            .map(|kind| kind.count)
+            .sum::<u64>(),
+        2
+    );
 }
 
 #[rstest]

@@ -8,7 +8,7 @@ summaries AS (
       AND ResolutionVersion = {resolution_version:UInt32}
 ), source_counts AS (
     SELECT TeamId, ApiKeyHash, TraceId, sum(SpanCount) AS source_span_count
-    FROM agent_traces_by_key
+    FROM lens_visible_runs(merged=false)
     WHERE (TeamId, ApiKeyHash, TraceId) IN (SELECT TeamId, ApiKeyHash, TraceId FROM summaries)
     GROUP BY TeamId, ApiKeyHash, TraceId
 ), expanded AS (

@@ -1,13 +1,11 @@
 "use client";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
-  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
-} from "../../ui/dropdown-menu";
+import { DropdownMenuItem } from "../../ui/dropdown-menu";
+import { AlertRuleSettings } from "../alerts/AlertRuleSettings";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../ui/dialog";
 import { GatewayConnection } from "../settings/GatewayConnection";
 import { TuneSignalDialog } from "../settings/signals/TuneSignalDialog";
@@ -17,13 +15,11 @@ import { SignalGuardrailExport } from "../settings/signals/SignalGuardrailExport
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { useLensHost } from "../../../host/LensHost";
 import { defaultConfig } from "./types";
-import { DEFAULT_SIGNAL_THRESHOLD, SIGNAL_LIBRARY } from "../model/signals";
+import { SIGNAL_LIBRARY } from "../model/signals";
 import { modelRoles, recommendedModel, type ModelRole, type ModelSelection } from "./modelSetup";
 import type { CompanySignal, Config, Field, Models } from "./types";
 export type Save = (config: Config, analyzeRecent?: boolean) => Promise<void>;
 const signalPresets: readonly CompanySignal[] = [
-  ...SIGNAL_LIBRARY.filter(({ id }) => ["user_frustration", "missing_capability", "repeated_request"].includes(id))
-    .map(({ id, name, question }) => ({ id, name, question, kind: "decision" as const, threshold: DEFAULT_SIGNAL_THRESHOLD })),
   { id: "step-errors", name: "Multiple step errors", kind: "metadata", field: "tool_errors", minimum: 2 },
   { id: "tool-heavy", name: "Tool-heavy run", kind: "metadata", field: "tool_calls", minimum: 100 },
 ];
@@ -43,6 +39,7 @@ export function ModelSetup({
   canManage,
   refresh,
   sampleLimit,
+  includeHistory,
   catalogState,
 }: {
   config: Config;
@@ -53,6 +50,7 @@ export function ModelSetup({
   canManage: boolean;
   refresh: () => Promise<void>;
   sampleLimit?: number;
+  includeHistory?: boolean;
   catalogState: "loading" | "failed" | "ready";
 }) {
   const { GatewaySetup } = useLensHost();
@@ -75,7 +73,7 @@ export function ModelSetup({
     try {
       const next = { ...config };
       for (const { key, value } of fields) next[key] = value;
-      await save(next, complete && !!sampleLimit);
+      await save(complete && includeHistory ? { ...next, include_past_sessions: true } : next, complete && !!sampleLimit);
       close();
     } catch (e) {
       setError((e as Error).message);
@@ -127,12 +125,12 @@ export function ModelSetup({
               </div>
             )}
             <p className="text-xs text-muted-foreground">
-              {complete ? (sampleLimit ? `Lens will analyze up to ${sampleLimit} recent sessions and new work. Model calls are billed through your gateway.` : "Model calls for analysis and daily skills are billed through your gateway.") : "You can save your progress. Analysis starts when all four roles are set."}
+              {complete && includeHistory ? "Lens will classify existing and new sessions automatically. Analysis is billed through your gateway." : complete ? (sampleLimit ? `Lens will analyze up to ${sampleLimit} recent sessions and new work. Model calls are billed through your gateway.` : "Model calls for analysis and daily skills are billed through your gateway.") : "You can save your progress. Analysis starts when all four roles are set."}
             </p>
             {error && <p role="alert">{error}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
-              <Button disabled={busy || !canSave} onClick={submit}>{busy ? "Saving…" : !complete ? "Save progress" : sampleLimit ? "Save and analyze recent work" : "Save models"}</Button>
+              <Button disabled={busy || !canSave} onClick={submit}>{busy ? "Saving…" : !complete ? "Save progress" : includeHistory ? "Save and analyze all sessions" : sampleLimit ? "Save and analyze recent work" : "Save models"}</Button>
             </div>
           </>
         ) : <p className="text-sm">Ask your workspace administrator to set up the four model roles.</p>}
@@ -222,6 +220,7 @@ export function Signals({
   manage,
   demo,
   openTraces,
+  kind,
 }: {
   config: Config;
   counts?: Record<string, number>;
@@ -231,6 +230,7 @@ export function Signals({
   manage: boolean;
   demo: boolean;
   openTraces?: (key: string) => void;
+  kind?: CompanySignal["kind"];
 }) {
   const [tuning, setTuning] = useState<SignalRow | null>(null);
   const [editing, setEditing] = useState<CompanySignal | null>(null);
@@ -253,51 +253,18 @@ export function Signals({
   };
   return (
     <div className="space-y-4">
-      <div className="flex justify-between gap-4">
-        <h2 className="text-lg font-semibold">Trace signals</h2>
-        {manage && (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                const row = newRow(crypto.randomUUID());
-                setTuning({ ...row, id: row.key });
-              }}
-            >
-              Tune from traces
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
-                <Plus /> Add signal
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                {(["decision", "metadata"] as const).map((kind) => (
-                  <DropdownMenuGroup key={kind}>
-                    <DropdownMenuLabel>{kind === "decision" ? "Model questions" : "Metadata rules"}</DropdownMenuLabel>
-                    {signalPresets.filter((preset) => preset.kind === kind).map((preset) => (
-                      <DropdownMenuItem
-                        key={preset.id}
-                        disabled={config.signals.some((signal) => signal.id === preset.id)}
-                        onClick={() => setEditing(preset)}
-                      >
-                        {preset.name}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuGroup>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => setEditing({
-                  id: crypto.randomUUID(), name: "", kind: "decision", question: "",
-                })}>
-                  Custom signal
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )}
-      </div>
-      {config.signals.some((signal) => signal.kind === "decision") && !config.model && (
+      {kind === "metadata" && manage && (
+        <AlertRuleSettings
+          hasSavedThresholds={config.signals.some((s) => s.kind === "metadata")}
+          options={signalPresets.map((preset) => (
+            <DropdownMenuItem key={preset.id} disabled={config.signals.some((s) => s.id === preset.id)}
+              onClick={() => setEditing(preset)}>
+              {preset.name}
+            </DropdownMenuItem>
+          ))}
+        />
+      )}
+      {kind !== "metadata" && config.signals.some((signal) => signal.kind === "decision") && !config.model && (
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <p>Connect a decision model to start evaluating these questions.</p>
           {manage && (
@@ -307,10 +274,9 @@ export function Signals({
           )}
         </div>
       )}
-      {config.signals.length === 0 && <p className="text-sm text-muted-foreground">No trace signals configured.</p>}
-      <div className={config.signals.length ? "divide-y rounded-lg border" : undefined}>
-        {config.signals.map((s) => (
-          <div className="flex items-center gap-3 px-4 py-3" key={s.id}>
+      <div className="divide-y">
+        {config.signals.filter((s) => !kind || s.kind === kind).map((s) => (
+          <div className="flex flex-wrap items-center gap-2 px-4 py-3 sm:gap-3" key={s.id}>
             <button
               className="min-w-0 flex-1 text-left"
               aria-label={`${manage ? "Edit" : "View"} ${s.name}`}
@@ -415,7 +381,7 @@ function SignalEditor({
   demo: boolean;
   close: () => void;
 }) {
-  const [kind, setKind] = useState(initial.kind);
+  const kind = initial.kind;
   const [row, setRow] = useState(() =>
     initial.kind === "decision"
       ? draftFrom({ model: config.model, threshold: 0.9, signals: [initial] }).rows[0]
@@ -451,17 +417,6 @@ function SignalEditor({
           </DialogDescription>
         </DialogHeader>
         <fieldset disabled={!manage || mutation.isPending} className="min-w-0 space-y-4">
-          <label className="block space-y-1 text-sm">
-            <span>Evaluate with</span>
-            <select
-              className={control}
-              value={kind}
-              onChange={(e) => setKind(e.target.value === "metadata" ? "metadata" : "decision")}
-            >
-              <option value="decision">Decision model</option>
-              <option value="metadata">Metadata rule</option>
-            </select>
-          </label>
           {kind === "decision" ? (
             <DecisionFields
               row={row}

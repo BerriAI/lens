@@ -14,7 +14,7 @@ FROM (
            (SpanAttributes['session.id'] != '' AND ResourceAttributes['session.id'] != ''
             AND SpanAttributes['session.id'] != ResourceAttributes['session.id']) AS ambiguous_session,
            toUnixTimestamp64Nano(Timestamp) AS start_ns
-    FROM otel_traces
+    FROM lens_visible_spans
     WHERE TraceId = {trace_id:String}
       AND EngineReceivedMs <= {snapshot_ms:UInt64}
       AND ({all_teams:UInt8} = 1

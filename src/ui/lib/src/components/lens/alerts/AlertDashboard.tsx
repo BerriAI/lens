@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight, ChevronRight, RefreshCw, Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../../ui/sheet";
@@ -11,7 +11,7 @@ import { agoLabel } from "../model/format";
 import type { AlertRuleOverview, SignalConfig, SignalOverview } from "../model/types";
 import { useAlertsRoute } from "../route";
 import type { OpenTraceRouting } from "../traces/routing";
-import { alertActivity, alertAnswer, ruleDetail, type AlertActivity } from "./alertActivity";
+import { alertAnswer, ruleDetail, type AlertActivity } from "./alertActivity";
 import { AlertEvidence } from "./AlertEvidence";
 import styles from "./Alerts.module.css";
 
@@ -38,9 +38,9 @@ function ActivityChart({
 }) {
   const peak = Math.max(1, ...activity.buckets.map((bucket) => bucket.count));
   return (
-    <section aria-label="Alerts over time" className={styles.panel}>
+    <section aria-label="Matches over time" className={styles.panel}>
       <div className={styles.sectionHeading}>
-        <h2>Alerts over time</h2>
+        <h2>Matches over time</h2>
         <span>Hourly</span>
       </div>
       <div className={styles.chart}>
@@ -54,9 +54,9 @@ function ActivityChart({
               key={bucket.index}
               type="button"
               className={styles.bar}
-              aria-label={`${period(bucket)}: ${bucket.count} ${bucket.count === 1 ? "alert" : "alerts"}`}
+              aria-label={`${period(bucket)}: ${bucket.count} ${bucket.count === 1 ? "match" : "matches"}`}
               aria-pressed={selected === bucket.index}
-              title={`${period(bucket)}: ${bucket.count} alerts`}
+              title={`${period(bucket)}: ${bucket.count} matches`}
               onClick={() => onSelect(selected === bucket.index ? null : bucket.index)}
               style={{
                 opacity: selected !== null && selected !== bucket.index ? 0.3 : 1,
@@ -90,7 +90,7 @@ function ActivityChart({
       </div>
       {activity.unplotted > 0 && (
         <p className="mt-3 text-xs text-muted-foreground">
-          {activity.unplotted} alerts have no timestamp in this window
+          {activity.unplotted} matches have no timestamp in this window
         </p>
       )}
     </section>
@@ -100,6 +100,7 @@ function ActivityChart({
 export function AlertDashboard({
   accessToken,
   data,
+  activity,
   signalConfig,
   rules,
   onOpenTrace,
@@ -110,6 +111,7 @@ export function AlertDashboard({
 }: {
   accessToken: string;
   data: SignalOverview;
+  activity: AlertActivity;
   signalConfig?: SignalConfig;
   rules?: AlertRuleOverview;
   onOpenTrace: OpenTraceRouting["openTrace"];
@@ -121,7 +123,6 @@ export function AlertDashboard({
   const route = useAlertsRoute();
   const [selected, setSelected] = useState<AlertActivity["hits"][number] | null>(null);
   const now = useNow(30_000);
-  const activity = useMemo(() => alertActivity(data, rules), [data, rules]);
   const { hits, signals } = activity;
   const hour = activity.buckets.find((bucket) => bucket.index === route.hour);
   const filterKey = JSON.stringify([route.signal, route.search, route.hour]);
@@ -133,7 +134,7 @@ export function AlertDashboard({
   const mostCommon = signals[0];
   const tied = signals.filter((signal) => signal.count === mostCommon?.count).length - 1;
   const items = [
-    { value: "", label: "All alerts" },
+    { value: "", label: "All signals" },
     ...signals.map((signal) => ({ value: signal.id, label: signal.name })),
     ...(route.signal && !signals.some((signal) => signal.id === route.signal)
       ? [{ value: route.signal, label: "Selected signal" }]
@@ -153,12 +154,12 @@ export function AlertDashboard({
       <div className={`lens-page-body ${styles.dashboard}`}>
         <section aria-label="Last 24 hours">
           <div className={styles.window}>
-            <p>Last 24 hours</p>
+            <h2 className="text-base font-semibold text-foreground">Last 24 hours</h2>
             <Button
               variant="ghost"
               size="icon-xs"
               aria-label="Refresh"
-              title="Refresh alerts"
+              title="Refresh signal activity"
               disabled={refreshing}
               onClick={onRefresh}
             >
@@ -167,7 +168,7 @@ export function AlertDashboard({
           </div>
           <dl className={styles.metrics}>
             <div>
-              <dt>Alerts raised</dt>
+              <dt>Signal matches</dt>
               <dd>{hits.length.toLocaleString()}</dd>
               <small>
                 Across {activity.traces.toLocaleString()} {activity.traces === 1 ? "trace" : "traces"}
@@ -178,20 +179,20 @@ export function AlertDashboard({
               <dd>{data.evaluated.toLocaleString()}</dd>
             </div>
             <div>
-              <dt>Most common alert</dt>
+              <dt>Most common signal</dt>
               <dd className={styles.common}>{mostCommon?.name ?? "None yet"}</dd>
               <small>
                 {mostCommon ? (
                   <>
                     <span>
-                      {mostCommon.count} of {hits.length} alerts
+                      {mostCommon.count} of {hits.length} matches
                     </span>
                     {tied > 0
                       ? ` · Tied with ${tied} ${tied === 1 ? "other" : "others"}`
                       : ` · ${score.format(mostCommon.count / hits.length)}`}
                   </>
                 ) : (
-                  "Waiting for alerts"
+                  "Waiting for matches"
                 )}
               </small>
             </div>
@@ -202,55 +203,20 @@ export function AlertDashboard({
                 <p role="status">Model signal counts cover only the latest {data.limit} results in this window.</p>
               )}
               {rules?.truncated && (
-                <p role="status">Rule counts cover only the latest {rules.limit} alerts in this window.</p>
+                <p role="status">Rule counts cover only the latest {rules.limit} matches in this window.</p>
               )}
               {(data.failed > 0 || data.partial > 0) && (
-                <p>Some traces could not be fully evaluated. Alerts may be incomplete.</p>
+                <p>Some traces could not be fully evaluated. Match counts may be incomplete.</p>
               )}
             </div>
           )}
         </section>
         {hits.length > 0 && (
-          <div className={styles.chartGrid}>
-            <ActivityChart activity={activity} selected={hour?.index ?? null} onSelect={route.setHour} />
-            <section aria-label="Alerts by type" className={styles.panel}>
-              <div className={styles.sectionHeading}>
-                <h2>By alert</h2>
-                <span>{hits.length} alerts</span>
-              </div>
-              <div className={styles.ranking}>
-                {signals.map((signal) => (
-                  <button
-                    key={signal.id}
-                    type="button"
-                    aria-label={`Filter ${signal.name}, ${signal.count} alerts`}
-                    aria-pressed={route.signal === signal.id}
-                    onClick={() => route.setSignal(route.signal === signal.id ? "" : signal.id)}
-                  >
-                    <span>
-                      <span>
-                        <i style={{ background: signal.color }} />
-                        {signal.name}
-                      </span>
-                      <strong>{signal.count}</strong>
-                    </span>
-                    <span className={styles.rankTrack}>
-                      <span
-                        style={{
-                          width: `${(signal.count / mostCommon.count) * 100}%`,
-                          background: signal.color,
-                        }}
-                      />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          </div>
+          <ActivityChart activity={activity} selected={hour?.index ?? null} onSelect={route.setHour} />
         )}
-        <section aria-label="Alert matches" className={styles.panel}>
+        <section aria-label="Signal matches" className={styles.panel}>
           <div className={styles.sectionHeading}>
-            <h2>Recent alerts</h2>
+            <h2>Recent matches</h2>
             <span>Most recent first</span>
           </div>
           <div className={styles.filters}>
@@ -258,7 +224,7 @@ export function AlertDashboard({
               <Search aria-hidden="true" size={14} />
               <Input
                 aria-label="Search matches"
-                placeholder="Search alerts"
+                placeholder="Search matches"
                 value={route.search}
                 onChange={(event) => route.setSearch(event.target.value)}
               />
@@ -268,7 +234,7 @@ export function AlertDashboard({
               value={route.signal}
               onValueChange={(value) => value !== null && route.setSignal(value)}
             >
-              <SelectTrigger aria-label="Filter by alert" size="sm" className="w-44">
+              <SelectTrigger aria-label="Filter by signal" size="sm" className="w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -329,28 +295,28 @@ export function AlertDashboard({
           ) : (
             <div className={styles.empty}>
               <p className="text-sm font-medium">
-                {filtered ? "No matches for these filters" : "No alerts in this window"}
+                {filtered ? "No matches for these filters" : "No matches in this window"}
               </p>
               <p className="mt-2 text-sm text-muted-foreground">
                 {filtered
-                  ? "Try another alert or trace ID."
-                  : "Alerts appear when a new run matches an enabled rule or model signal. To start, choose a condition such as a run taking too long, then run your agent."}
+                  ? "Try another signal or trace ID."
+                  : "New runs appear here when they match an enabled rule or model signal."}
               </p>
               {!filtered && onConfigure && (
                 <Button size="sm" variant="outline" className="mt-3" onClick={onConfigure}>
-                  Set up an alert rule
+                  Set up a rule
                 </Button>
               )}
               {!filtered && !onConfigure && (
                 <p className="mt-2 text-xs text-muted-foreground">
-                  Ask your Lens administrator to check the alert configuration if you expect matches here.
+                  Ask your Lens administrator to check the configured signals and rules if you expect matches here.
                 </p>
               )}
             </div>
           )}
           <footer className={styles.footer}>
             <span>
-              {Math.min(shown, visible.length)} of {visible.length} {visible.length === 1 ? "alert" : "alerts"}
+              {Math.min(shown, visible.length)} of {visible.length} {visible.length === 1 ? "match" : "matches"}
             </span>
             {shown < visible.length && (
               <Button
@@ -368,7 +334,7 @@ export function AlertDashboard({
       <Sheet open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
         <SheetContent className="lens-shell-overlay w-full! gap-0 sm:max-w-xl!">
           <SheetHeader className="border-b px-6 py-5 pr-14">
-            <SheetTitle>Alert evidence</SheetTitle>
+            <SheetTitle>Signal evidence</SheetTitle>
             <SheetDescription>{selected?.flag.name}</SheetDescription>
           </SheetHeader>
           {selected && (

@@ -103,8 +103,14 @@ async fn frozen_preview_deletes_whole_traces_and_preserves_new_arrivals(
     let path = format!("/{}", preview["id"].as_str().unwrap());
     let job = call(&server, &path, Some(json!({}))).await;
     assert_eq!(job["status"], "running");
+    assert_eq!(job["total_steps"], 10);
+    assert_eq!(job["step_label"], "Preparing deletion");
+    assert!(job["started_at_ms"].is_i64());
     let done = wait_for_job(&server, &path).await;
     assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(done["total_steps"], 10);
+    assert_eq!(done["step_label"], "Completed");
+    assert!(done.get("eta_ms").is_none());
     assert_eq!(
         count(&server, "SELECT toUInt32(count()) AS n FROM otel_traces").await,
         remaining
@@ -427,9 +433,13 @@ async fn clears_only_lens_activity_through_the_preview_cutoff(
     let later = preview["cutoff_ms"].as_i64().unwrap() + 1;
     write(&server, &format!("INSERT INTO spend_logs (request_id, start_time, spend, EngineReceivedMs) VALUES ('new',now64(),0.05,{later})")).await;
     let path = format!("/{}", preview["id"].as_str().unwrap());
-    call(&server, &path, Some(json!({}))).await;
+    let started = call(&server, &path, Some(json!({}))).await;
+    assert_eq!(started["total_steps"], 17);
+    assert_eq!(started["step_label"], "Preparing deletion");
     let done = wait_for_job(&server, &path).await;
     assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(done["total_steps"], 17);
+    assert_eq!(done["step_label"], "Completed");
     let after = dashboard().await;
     assert_eq!(after["totals"]["spend"], 0.05);
     assert_eq!(after["top_sessions"], json!([]));

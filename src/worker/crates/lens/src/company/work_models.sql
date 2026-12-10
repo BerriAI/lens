@@ -10,7 +10,7 @@
            s.SpanAttributes['gen_ai.openai.response.service_tier'] AS served_tier,
            coalesce(nullIf(s.SpanAttributes['gen_ai.openai.request.service_tier'],''),
                     JSONExtractString(invocation,'service_tier')) AS requested_tier
-    FROM otel_traces s
+    FROM lens_visible_spans s
     INNER JOIN (SELECT team, owner_key, id, ref, started FROM captures) c
       ON s.TeamId=c.team AND s.ApiKeyHash=c.owner_key AND s.TraceId=c.id
     WHERE s.Timestamp >= toDateTime({start:String},'UTC') AND s.Timestamp < toDateTime({end:String},'UTC') + INTERVAL 1 DAY

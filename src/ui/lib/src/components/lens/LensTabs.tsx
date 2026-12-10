@@ -35,7 +35,7 @@ interface LensTabsProps {
   readonly onNavigate: (tab: LensTab) => void;
   readonly orientation: "horizontal" | "vertical";
   readonly collapsed?: boolean;
-  readonly canViewAlerts: boolean;
+  readonly canViewSignals: boolean;
   readonly canViewInvestigations: boolean;
 }
 
@@ -43,7 +43,6 @@ const icons: Partial<Record<LensTab, LucideIcon>> = {
   overview: LayoutDashboard,
   traces: Activity,
   agents: Bot,
-  alerts: Flag,
   prompts: FileText,
   datasets: Database,
   evals: FlaskConical,
@@ -55,10 +54,10 @@ const icons: Partial<Record<LensTab, LucideIcon>> = {
   connectors: Plug,
 };
 
-export function visibleNavigationItems(canViewAlerts: boolean, company = false) {
-  return tabsForView(company ? "executive" : "developer").flatMap((value) => {
+export function visibleNavigationItems(canViewSignals: boolean, canViewInvestigations: boolean, company = false) {
+  return tabsForView(company ? "internal" : "developer").flatMap((value) => {
     const icon = icons[value];
-    if (!icon || ((value === "alerts" || value === "prompts") && !canViewAlerts)) return [];
+    if (!icon || (value === "signals" && !canViewSignals) || (value === "prompts" && !canViewInvestigations)) return [];
     return [{ value, label: LENS_TABS[value], icon, group: "" }];
   });
 }
@@ -68,7 +67,8 @@ export function LensTabs({
   workers,
   onNavigate,
   orientation,
-  canViewAlerts,
+  canViewSignals,
+  canViewInvestigations,
   company,
   modelsLocked,
   showSettings,
@@ -77,7 +77,7 @@ export function LensTabs({
 }: LensTabsProps) {
   const connected = useWorkerConnected(workers);
   const vertical = orientation === "vertical";
-  const items = visibleNavigationItems(canViewAlerts, company);
+  const items = visibleNavigationItems(canViewSignals, canViewInvestigations, company);
   const item = (
     value: LensTab,
     label: string,
@@ -178,7 +178,7 @@ export function LensTabs({
           {item(value, label, icon)}
         </Fragment>
       ))}
-      {tabsForView(company ? "executive" : "developer").includes("settings") &&
+      {tabsForView(company ? "internal" : "developer").includes("settings") &&
         (workers || showSettings || company) &&
         item(
           "settings",

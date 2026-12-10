@@ -168,7 +168,7 @@ export function demoRun(e: DemoEntry): { trace: Trace; details: SpanDetail[] } {
   const [rootDetail, toolDetail, modelDetail] = run.details;
   const firstChildId = Number.parseInt(root.span_id, 16) + 1;
   const spans = [{ ...root, duration_ms: summary.duration_ms }];
-  const details = [rootDetail];
+  const details: SpanDetail[] = [{ ...rootDetail, attributes: { ...rootDetail.attributes, "session.id": e.id } }];
   const portion = (n: number, index: number) =>
     Math.floor(((index + 1) * n) / e.metrics.calls) - Math.floor((index * n) / e.metrics.calls);
   for (let i = 0; i < e.metrics.calls; i++) {

@@ -4,7 +4,7 @@ use litellm_storage_clickhouse::Parameter;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, OnceLock},
 };
 
@@ -428,6 +428,87 @@ pub(super) async fn work_models(
         .collect();
     Ok(json!(models))
 }
+#[derive(Deserialize)]
+struct DisplayName {
+    kind: String,
+    id: String,
+    label: String,
+    seen: i64,
+}
+
+#[derive(Default)]
+struct ResolvedNames {
+    user_emails: BTreeMap<String, String>,
+    team_names: BTreeMap<String, String>,
+    team_orgs: BTreeMap<String, String>,
+    user_orgs: BTreeMap<String, Vec<String>>,
+}
+
+async fn resolve_names(
+    state: &State,
+    reader: &litellm_storage_clickhouse::Connection,
+    window: &Window<'_>,
+    users: Vec<String>,
+    teams: Vec<String>,
+    user_teams: &BTreeMap<String, Vec<String>>,
+) -> Result<ResolvedNames, Error> {
+    let mut resolved = ResolvedNames::default();
+    if users.is_empty() && teams.is_empty() {
+        return Ok(resolved);
+    }
+    let params = BTreeMap::from([
+        ("start".into(), Parameter::Text(window.start.to_string())),
+        ("end".into(), Parameter::Text(window.end.to_string())),
+        ("users".into(), Parameter::Strings(users)),
+        ("teams".into(), Parameter::Strings(teams)),
+    ]);
+    let mut latest_emails: HashMap<String, (i64, String)> = HashMap::new();
+    let mut user_orgs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for row in read_rows::<DisplayName>(state, reader, include_str!("names.sql"), &params).await? {
+        if row.id.is_empty() || row.label.is_empty() {
+            continue;
+        }
+        match row.kind.as_str() {
+            "user_email" => {
+                let candidate = (row.seen, row.label);
+                match latest_emails.get(&row.id) {
+                    Some(current) if current >= &candidate => {}
+                    _ => {
+                        latest_emails.insert(row.id, candidate);
+                    }
+                }
+            }
+            "team_name" => {
+                resolved.team_names.insert(row.id, row.label);
+            }
+            "team_org" => {
+                resolved.team_orgs.insert(row.id, row.label);
+            }
+            "user_org" => {
+                user_orgs.entry(row.id).or_default().insert(row.label);
+            }
+            _ => {}
+        }
+    }
+    for (id, (_, email)) in latest_emails {
+        resolved.user_emails.insert(id, email);
+    }
+    for (user, teams) in user_teams {
+        for team in teams {
+            if let Some(org) = resolved.team_orgs.get(team) {
+                user_orgs
+                    .entry(user.clone())
+                    .or_default()
+                    .insert(org.clone());
+            }
+        }
+    }
+    for (user, orgs) in user_orgs {
+        resolved.user_orgs.insert(user, orgs.into_iter().collect());
+    }
+    Ok(resolved)
+}
+
 pub(super) async fn read(
     state: &State,
     window: &Window<'_>,
@@ -542,18 +623,64 @@ pub(super) async fn read(
             }
         }
     }
+    let mut user_ids = BTreeSet::new();
+    if let Some(users) = groups.get("users") {
+        user_ids.extend(
+            users
+                .keys()
+                .filter(|id| id.as_str() != "Unattributed")
+                .cloned(),
+        );
+    }
+    let mut team_ids = BTreeSet::new();
+    if let Some(teams) = groups.get("teams") {
+        team_ids.extend(
+            teams
+                .keys()
+                .filter(|id| id.as_str() != "Unattributed")
+                .cloned(),
+        );
+    }
+    for teams in user_teams.values() {
+        team_ids.extend(
+            teams
+                .iter()
+                .filter(|id| id.as_str() != "Unattributed")
+                .cloned(),
+        );
+    }
+    for opportunity in opportunities.values() {
+        if let Some(teams) = opportunity.get("teams").and_then(Value::as_object) {
+            team_ids.extend(
+                teams
+                    .keys()
+                    .filter(|id| !id.is_empty() && id.as_str() != "Unattributed")
+                    .cloned(),
+            );
+        }
+    }
+    let names = resolve_names(
+        state,
+        &reader,
+        window,
+        user_ids.into_iter().collect(),
+        team_ids.into_iter().collect(),
+        &user_teams,
+    )
+    .await?;
     let top_sessions: Vec<_> = top
         .into_iter()
         .map(|t| json!({"id":t.id,"ref":t.trace_ref,"title":t.title,"work":t.work,"model":t.model,"metrics":t.metrics}))
         .collect();
     Ok(
-        json!({"top_sessions":top_sessions,"user_teams":user_teams,"totals":totals,"groups":groups,"work_top_models":work_top_models,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings,"exact":{"ready":true,"source":if window.rolled.is_some() {"rollup"} else {"direct"},"as_of":window.rolled.and_then(chrono::DateTime::from_timestamp_millis).map(|at| at.to_rfc3339())}}),
+        json!({"top_sessions":top_sessions,"user_teams":user_teams,"user_emails":names.user_emails,"team_names":names.team_names,"team_orgs":names.team_orgs,"user_orgs":names.user_orgs,"totals":totals,"groups":groups,"work_top_models":work_top_models,"opportunities":opportunities,"signals":signals,"updated":updated,"savings":savings,"metadata_savings":metadata_savings,"exact":{"ready":true,"source":if window.rolled.is_some() {"rollup"} else {"direct"},"as_of":window.rolled.and_then(chrono::DateTime::from_timestamp_millis).map(|at| at.to_rfc3339())}}),
     )
 }
 pub(super) struct MatchList<'a> {
     pub offset: u64,
     pub agent: &'a str,
     pub include_internal: bool,
+    pub chats_only: bool,
     pub last_activity: bool,
 }
 
@@ -575,6 +702,10 @@ pub(super) async fn matches(
     params.insert(
         "last_activity".into(),
         Parameter::Unsigned(u64::from(list.last_activity)),
+    );
+    params.insert(
+        "chats_only".into(),
+        Parameter::Unsigned(u64::from(list.chats_only)),
     );
     params.insert("kind".into(), Parameter::Text(kind.into()));
     params.insert("key".into(), Parameter::Text(key.into()));

@@ -1,7 +1,7 @@
 WITH (
     SELECT (countIf((ObservationType = 'agent' OR SpanName = 'session_task.turn') AND (Input = '' OR Output = '')) > 0,
             countIf(SpanName = 'claude_code.llm_request') > 0)
-    FROM otel_traces
+    FROM lens_visible_spans
     WHERE TraceId = {trace_id:String} AND SpanId = {span_id:String}
       AND ({all_teams:UInt8} = 1
            OR ({user_id:String} != '' AND UserId = {user_id:String})
@@ -20,7 +20,7 @@ SELECT o.SpanId AS span_id,
        arrayMap(time -> toString(toUnixTimestamp64Nano(time)), o.`Events.Timestamp`) AS event_timestamps_ns,
        o.`Events.Name` AS event_names,
        o.`Events.Attributes` AS event_attributes
-FROM otel_traces AS o
+FROM lens_visible_spans AS o
 LEFT JOIN (
     SELECT TeamId, ApiKeyHash, TraceId,
            argMinIf(
@@ -39,7 +39,7 @@ LEFT JOIN (
                SpanAttributes, Timestamp,
                uniqExactIf(SpanId, ParentSpanId IN ('', '0000000000000000'))
                       OVER (PARTITION BY TeamId, ApiKeyHash, TraceId) AS roots
-        FROM otel_traces
+        FROM lens_visible_spans
         WHERE TraceId = {trace_id:String} AND borrows.1
     )
     WHERE ((ObservationType IN ('agent', 'llm') AND Input != '')
@@ -60,14 +60,14 @@ LEFT JOIN (
         SELECT TeamId, ApiKeyHash, TraceId, Output,
                SpanAttributes['request_id'] AS request_id,
                SpanAttributes['request_body_id'] AS request_body_id
-        FROM otel_traces
+        FROM lens_visible_spans
         WHERE TraceId = {trace_id:String} AND SpanName = 'claude_code.api_response_body'
           AND SpanAttributes['request_id'] != '' AND borrows.2
     ) AS response
     LEFT JOIN (
         SELECT TeamId, ApiKeyHash, TraceId, Input,
                SpanAttributes['request_body_id'] AS request_body_id
-        FROM otel_traces
+        FROM lens_visible_spans
         WHERE TraceId = {trace_id:String} AND SpanName = 'claude_code.api_request_body'
           AND SpanAttributes['request_body_id'] != '' AND borrows.2
     ) AS request ON request.TeamId = response.TeamId AND request.ApiKeyHash = response.ApiKeyHash
