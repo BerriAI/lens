@@ -263,9 +263,12 @@ async fn resumes_a_partially_applied_job_on_another_server(
 }
 
 #[rstest]
+#[case::idle_worker(false)]
+#[case::already_polling(true)]
 #[tokio::test]
 async fn resume_finishes_the_saved_selection_while_span_mutations_are_stalled(
     #[future(awt)] database: Database,
+    #[case] already_polling: bool,
 ) {
     let server = database.serve(true).await;
     write(
@@ -307,23 +310,28 @@ async fn resume_finishes_the_saved_selection_while_span_mutations_are_stalled(
         "INSERT INTO otel_traces (Timestamp, TraceId) VALUES (now64(),'later')",
     )
     .await;
-    let server = database.serve(true).await;
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            let state = server
-                .store
-                .read("trace-deletion/current")
-                .await
-                .unwrap()
-                .value;
-            if state["step_started_at_ms"].is_i64() && state["lease_until_ms"] == 0 {
-                break;
+    let server = if already_polling {
+        let server = database.serve(true).await;
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let state = server
+                    .store
+                    .read("trace-deletion/current")
+                    .await
+                    .unwrap()
+                    .value;
+                if state["step_started_at_ms"].is_i64() && state["lease_until_ms"] == 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .unwrap();
+        })
+        .await
+        .unwrap();
+        server
+    } else {
+        server
+    };
     assert_eq!(
         call(&server, &path, None).await["wait_reason"],
         "no_progress"
