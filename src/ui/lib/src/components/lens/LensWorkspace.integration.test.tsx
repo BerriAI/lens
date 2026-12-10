@@ -1939,6 +1939,8 @@ it("updates an open overview from a model sample to complete gateway billing whi
 it("keeps the breakdown usable during backfill and shows exact totals when ready", async () => {
   setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();
+  const preview = Promise.withResolvers<void>();
+  const dashboard = Promise.withResolvers<void>();
   let rolled = false;
   const totals = { ...emptyMetrics(), sessions: 12, calls: 120, priced: 120, spend: 1200 };
   network.mockImplementation(async (input) => {
@@ -1951,21 +1953,32 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
     }, config: {
       ...defaultConfig, model: "decision", embedding_model: "embedding", efficient_model: "chat", smart_model: "chat",
     } });
-    if (path === "/lens/company/breakdown") return Response.json({ rows:
-      ["Prepare a handoff", "Debugging", "Testing", "Documentation", "Review", "Planning", "Research"]
-        .map((name) => ({ kind: "work", name, traces: 5, responses: 0, priced: 0, spend: 0 })),
-    });
-    if (path === "/lens/company/dashboard") return Response.json(rolled ? {
-      exact: { ready: true }, totals, groups: { work: { "Prepare a handoff": totals } },
-      top_sessions: [], user_teams: {}, work_top_models: {}, opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0,
-    } : { exact: { ready: false, progress: { processed: 3, total: 7 } } });
+    if (path === "/lens/company/breakdown") {
+      await preview.promise;
+      return Response.json({
+        rows: ["Prepare a handoff", "Debugging", "Testing", "Documentation", "Review", "Planning", "Research"]
+          .map((name) => ({ kind: "work", name, traces: 5, responses: 0, priced: 0, spend: 0 })),
+      });
+    }
+    if (path === "/lens/company/dashboard") {
+      await dashboard.promise;
+      return Response.json(rolled ? {
+        exact: { ready: true }, totals, groups: { work: { "Prepare a handoff": totals } },
+        top_sessions: [], user_teams: {}, work_top_models: {}, opportunities: {}, signals: {}, updated: 0, savings: 0, metadata_savings: 0,
+      } : { exact: { ready: false, progress: { processed: 3, total: 7 } } });
+    }
     return defaultResponse(path, true);
   });
   renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />);
+  expect(await screen.findByRole("heading", { name: "Usage over time" })).toBeVisible();
+  expect(screen.queryByRole("img", { name: "spend by day, UTC" })).not.toBeInTheDocument();
+  await act(async () => preview.resolve());
+  expect(await screen.findByRole("button", { name: "Prepare a handoff" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Usage over time" })).toBeVisible();
+  await act(async () => dashboard.resolve());
   expect(await screen.findByText("Preparing usage totals. 3 of 7 days processed.")).toBeVisible();
   expect(screen.getByText("Decision model rate limit reached. Lens will retry automatically.")).toBeVisible();
-  expect(await screen.findByRole("button", { name: "Prepare a handoff" })).toBeVisible();
-  expect(screen.getByText("35 classified traces")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "35 classified traces" })).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "Classified traces" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Research" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "View all 7 work types" }));
@@ -1975,6 +1988,7 @@ it("keeps the breakdown usable during backfill and shows exact totals when ready
   expect(screen.queryByText("Recorded spend")).toBeNull();
   rolled = true;
   expect(await screen.findByText("Recorded spend", {}, { timeout: 8000 })).toBeVisible();
+  expect(screen.getByRole("img", { name: "spend by day, UTC" })).toBeVisible();
   expect(screen.queryByText("Preparing usage totals. 3 of 7 days processed.")).toBeNull();
 }, 12000);
 

@@ -366,6 +366,9 @@ export function CompanyWorkspace({
   useEffect(() => () => traceCache.clear(), [traceCache]);
   const loading = !conf || (needsDashboard && !data);
   const failed = !route.demo && ((!conf && liveConfig.errorUpdatedAt > 0) || (needsDashboard && !data && live.errorUpdatedAt > 0 && !live.isSuccess));
+  const loadingOverview = active === "overview" && needsDashboard && loading && !failed
+    ? { progress: preparationStatus(dashboard), pause: settingsData?.analysis_pause }
+    : undefined;
   const canManage = experience.can_manage;
   const configStatus = liveConfig.isError
     ? <WorkspaceReadError title="Lens couldn’t load analysis settings" error={liveConfig.error} admin={canManage} retry={refresh} />
@@ -549,13 +552,13 @@ export function CompanyWorkspace({
                   className="ml-auto flex max-w-full flex-wrap items-center gap-2" />
               </div>
               <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-card">
-                {(failed || loading) && !usageDenied && showsCharts && first.data?.rows?.length ? (
-                  <div className="mx-auto w-full max-w-[1500px] px-[var(--lens-page-gutter)] pt-5">
+                {(failed || loading) && !usageDenied && showsCharts && (loadingOverview || first.data?.rows?.length) ? (
+                  <div className="mx-auto w-full max-w-[1500px] space-y-4 px-[var(--lens-page-gutter)] pt-5">
                     <FirstBreakdown data={first.data} workPage={active === "work"} viewWork={() => navigate("work")}
-                      openMatches={openMatches} openTrace={openTrace} />
+                      openMatches={openMatches} openTrace={openTrace} loadingOverview={loadingOverview} />
                   </div>
                 ) : null}
-                {(failed || loading) && needsDashboard && settingsData?.analysis_pause && (
+                {!loadingOverview && (failed || loading) && needsDashboard && settingsData?.analysis_pause && (
                   <div className="px-[var(--lens-page-gutter)] pt-3 text-sm text-muted-foreground">
                     <DecisionModelPause pause={settingsData.analysis_pause} />
                   </div>
@@ -577,7 +580,7 @@ export function CompanyWorkspace({
                     </WorkspaceReadError>
                   </div>
                 ) : loading ? (
-                  <p role="status" className="p-5 text-sm text-muted-foreground">
+                  !loadingOverview && <p role="status" className="p-5 text-sm text-muted-foreground">
                     {!conf ? "Loading workspace settings…" : preparationStatus(dashboard) ?? (first.data?.rows?.length && needsDashboard ? "Loading usage details…" : "Loading company usage…")}
                   </p>
                 ) : (

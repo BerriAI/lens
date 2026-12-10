@@ -55,6 +55,15 @@
 .eff-panelbody {
   padding: 10px 16px 15px;
 }
+.eff-panelbody:has(> .org-table) {
+  overflow-x: auto;
+}
+.eff-grid .org-table {
+  min-width: 0;
+}
+.eff-grid .org-table :is(th, td) {
+  padding: 0.25rem 0.5rem;
+}
 .eff-tools {
   display: flex;
   flex-wrap: wrap;

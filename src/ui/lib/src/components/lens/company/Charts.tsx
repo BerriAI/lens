@@ -6,6 +6,7 @@ import { ArrowRight } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/tabs";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
+import { Skeleton } from "../../ui/skeleton";
 import { averageDifficulty, difficultyText } from "./autorouter";
 import { hasModelBreakdown, isWorkCategory, teamDisplayName, userContext, userDisplayName } from "./types";
 import type { Breakdown, Configuration, Dashboard, Dimension, Metrics, TopSession } from "./types";
@@ -76,6 +77,58 @@ function Panel({ title, action, children }: { title: string; action?: ReactNode;
     </section>
   );
 }
+
+function OverviewCharts({ breakdown, measure, children }: { breakdown: ReactNode; measure: ReactNode; children: ReactNode }) {
+  return (
+    <div className="eff-grid">
+      {breakdown}
+      <Panel title="Usage over time" action={measure}>{children}</Panel>
+    </div>
+  );
+}
+
+function OverviewLoading({ breakdown, headline, detail, action, progress, pause }: {
+  breakdown: ReactNode;
+  headline?: string;
+  detail: ReactNode;
+  action: ReactNode;
+  progress?: string;
+  pause?: Configuration["analysis_pause"];
+}) {
+  return (
+    <>
+      <section className="lens-panel space-y-2 p-5 max-sm:min-h-44">
+        {headline ? <h2 className="text-xl font-semibold tracking-tight">{headline}</h2> : <Skeleton className="h-7 w-2/3 max-w-lg" />}
+        {detail ?? <Skeleton className="h-5 w-1/2 max-w-sm" />}
+        {action ?? <div className="flex h-8 items-center"><Skeleton className="h-3 w-28" /></div>}
+      </section>
+      <OverviewCharts
+        breakdown={breakdown ?? (
+          <section aria-hidden="true" className="lens-panel space-y-4 p-4 max-sm:min-h-64">
+            <Skeleton className="h-5 w-32" />
+            {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-3 w-full" />)}
+          </section>
+        )}
+        measure={<Skeleton className="h-8 w-36" />}
+      >
+        <Skeleton className="h-[154px] w-full" />
+        <Skeleton className="mt-2 h-3 w-20" />
+      </OverviewCharts>
+      <div aria-hidden="true" className="lens-panel eff-kpis">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="space-y-2">
+            <Skeleton className="h-3 w-20 max-w-full" />
+            <Skeleton className="h-7 w-24 max-w-full" />
+            <Skeleton className="h-3 w-28 max-w-full" />
+          </div>
+        ))}
+      </div>
+      <p role="status" className={progress ? "text-sm text-muted-foreground" : "sr-only"}>{progress ?? "Loading overview…"}</p>
+      <DecisionModelPause pause={pause} />
+    </>
+  );
+}
+
 export function DecisionModelPause({ pause }: { pause: Configuration["analysis_pause"] }) {
   if (!pause) return null;
   return (
@@ -85,50 +138,43 @@ export function DecisionModelPause({ pause }: { pause: Configuration["analysis_p
   );
 }
 
-export function FirstBreakdown({ data, workPage, viewWork, openMatches, openTrace }: {
-  data: Breakdown;
+export function FirstBreakdown({ data, workPage, loadingOverview, viewWork, openMatches, openTrace }: {
+  data?: Breakdown;
   workPage: boolean;
+  loadingOverview?: { progress?: string; pause?: Configuration["analysis_pause"] };
   viewWork: () => void;
   openMatches: (kind: "work" | "model", name: string) => void;
   openTrace: (id: string, ref: string) => void;
 }) {
-  const work = data.rows.filter((row) => row.kind === "work");
-  const rows = work.length ? (workPage ? work : work.slice(0, 6)) : data.rows.filter((row) => row.kind === "model");
-  if (!rows.length) return null;
+  const previewRows = data?.rows ?? [];
+  const work = previewRows.filter((row) => row.kind === "work");
+  const rows = work.length ? (workPage ? work : work.slice(0, 6)) : previewRows.filter((row) => row.kind === "model");
   const latest = work[0]?.latest;
-  if (!workPage && work.length) {
-    const classified = work.reduce((sum, row) => sum + row.traces, 0);
-    return (
-      <Panel title="Work breakdown" action={<LinkAction go={viewWork}>View all {counted(work.length, "work type")}</LinkAction>}>
-        <p className="mb-3 text-sm">{counted(classified, "classified trace")}</p>
-        <ul className="space-y-2">
-          {rows.map((row) => (
-            <li key={row.name}>
-              <button className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 text-left text-sm"
-                onClick={() => openMatches(row.kind, row.name)} aria-label={row.name}
-                aria-description={counted(row.traces, "classified trace")}>
-                <span className="truncate group-hover:underline">{row.name}</span>
-                <span className="tabular-nums">{row.traces.toLocaleString()}</span>
-                <span aria-hidden className="col-span-2 mt-1 h-1 overflow-hidden rounded bg-muted">
-                  <span className="block h-full bg-primary" style={{ width: barWidth(row.traces, classified) }} />
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {latest && <LinkAction go={() => openTrace(...latest)}>Open latest {work[0].name} trace</LinkAction>}
-        {data.billing && data.billing.responses > 0 && <BillingPreview billing={data.billing} />}
-      </Panel>
-    );
-  }
-  return (
-    <Panel title={work.length ? "Work breakdown" : data.sample_size ? "Sample of gateway usage" : "Usage by model"} action={latest && (
-      <LinkAction go={() => openTrace(...latest)}>Open latest {work[0].name} trace</LinkAction>
-    )}>
-      {data.billing && data.billing.responses > 0 && (
-        <BillingPreview billing={data.billing} />
-      )}
-      {data.sample_size && <p className="mb-2 text-xs text-muted-foreground">Based on {counted(data.sample_size, "gateway response")} in this date range.</p>}
+  const latestLink = latest && <LinkAction go={() => openTrace(...latest)}>Open latest {work[0].name} trace</LinkAction>;
+  const billing = data?.billing && data.billing.responses > 0 ? <BillingPreview billing={data.billing} /> : null;
+  const classified = work.reduce((sum, row) => sum + row.traces, 0);
+  const count = counted(classified, "classified trace");
+  const breakdown = !rows.length ? null : !workPage && work.length ? (
+    <Panel title="Work breakdown" action={<LinkAction go={viewWork}>View all {counted(work.length, "work type")}</LinkAction>}>
+      {!loadingOverview && <p className="mb-3 text-sm">{count}</p>}
+      <ul className="eff-bars">
+        {rows.map((row, i) => (
+          <li key={row.name}>
+            <button className="eff-bar-row" onClick={() => openMatches(row.kind, row.name)}
+              aria-label={row.name} aria-description={counted(row.traces, "classified trace")}>
+              <span>{row.name}</span>
+              <span aria-hidden className="eff-bar"><i style={{ width: barWidth(row.traces, classified), background: palette[i] }} /></span>
+              <b>{row.traces.toLocaleString()}</b>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!loadingOverview && <>{latestLink}{billing}</>}
+    </Panel>
+  ) : (
+    <Panel title={work.length ? "Work breakdown" : data?.sample_size ? "Sample of gateway usage" : "Usage by model"} action={latestLink}>
+      {!loadingOverview && billing}
+      {data?.sample_size && <p className="mb-2 text-xs text-muted-foreground">Based on {counted(data.sample_size, "gateway response")} in this date range.</p>}
       <table className="org-table">
         <thead><tr><th>{work.length ? "Work type" : "Model"}</th><th>{work.length ? "Classified traces" : "Gateway responses"}</th>{!work.length && <th>Recorded spend</th>}</tr></thead>
         <tbody>{rows.map((row) => (
@@ -141,11 +187,14 @@ export function FirstBreakdown({ data, workPage, viewWork, openMatches, openTrac
       </table>
     </Panel>
   );
+  return loadingOverview ? (
+    <OverviewLoading {...loadingOverview} breakdown={breakdown} headline={work.length ? count : undefined} detail={billing} action={latestLink} />
+  ) : breakdown;
 }
 
 function BillingPreview({ billing }: { billing: NonNullable<Breakdown["billing"]> }) {
   return (
-    <p className="my-3 text-sm text-muted-foreground">
+    <p className="text-sm text-muted-foreground">
       {counted(billing.responses, "gateway response")} · {compact(billing.tokens)} tokens
       {billing.priced > 0 && ` · ${dollars(billing.spend)} recorded spend`}
     </p>
@@ -585,12 +634,9 @@ export function UsageCharts({
           <Button variant="link" size="sm" className="px-0" onClick={insight.go}>{insight.action}<ArrowRight /></Button>
         </section>
       )}
-      <div className="eff-grid">
-        {breakdown}
-        <Panel title="Usage over time" action={measure}>
-          <Trend {...{ data, metric, days, startMs }} />
-        </Panel>
-      </div>
+      <OverviewCharts breakdown={breakdown} measure={measure}>
+        <Trend {...{ data, metric, days, startMs }} />
+      </OverviewCharts>
       <div className={`lens-panel eff-kpis${stats.length > 4 ? " eff-kpis-5" : ""}`}>
         {stats.map(([label, num, detail]) => (
           <div key={label}>
