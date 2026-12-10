@@ -202,6 +202,11 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
                 0,
                 json!({"SpanName":"POST /example"}),
             ),
+            span(
+                "10000000000000000000000000000004",
+                "owner", &at(0), 0,
+                json!({"ScopeName":"litellm", "SpanAttributes":{"gen_ai.operation.name":"chat","metadata.user_agent":"lens-signals"}}),
+            ),
             span(OWNED, "owner", &at(0), 0, json!({})),
             span(
                 OWNED,
@@ -241,10 +246,19 @@ async fn company_analysis_feeds_scoped_usage_matches_and_flags(#[future(awt)] da
                "trace_id":trace,"start_time":at(1),"end_time":at(2),"spend":amount,
                "model":if trace==OWNED || request==PAGED_RESPONSE {"example-ultra-fast"} else {"example-small"},"status":status})
     };
+    let mut lens_spend = spend(
+        "analysis",
+        "owner",
+        "10000000000000000000000000000004",
+        2.0,
+        "success",
+    );
+    lens_spend["metadata"] = json!(json!({"litellm_lens_internal": true}).to_string());
     insert(
         &database,
         "spend_logs",
         &[
+            lens_spend,
             spend("first-response", "owner", OWNED, 0.5, "failure"),
             spend(PAGED_RESPONSE, "owner", "", 0.25, "success"),
             spend("gateway-only", "colleague", "", 1.0, "success"),

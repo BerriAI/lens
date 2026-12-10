@@ -163,6 +163,8 @@ pub struct TraceSpansRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requested_tools: Vec<(String, String, String)>,
     pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_label: String,
     pub input_tokens: u32,
     pub output_tokens: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]

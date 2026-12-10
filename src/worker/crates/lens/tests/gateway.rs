@@ -45,6 +45,7 @@ fn models(server: &MockServer) -> Models {
 async fn catalog(server: &MockServer, body: Value) {
     Mock::given(method("GET"))
         .and(path("/gateway/model_group/info"))
+        .and(header("user-agent", lens_inference::LENS_AGENT))
         .and(header("authorization", format!("Bearer {KEY}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(body))
         .mount(server)
@@ -64,12 +65,13 @@ async fn discovered_models_are_the_models_used_for_actual_inference(decision: De
     let decisions = json!({"answers":[{"type":"predicate","name":"quality","probability":0.9}]});
     Mock::given(method("POST"))
         .and(path("/gateway/v1/decisions"))
+        .and(header("user-agent", lens_inference::LENS_AGENT))
         .and(header("authorization", format!("Bearer {KEY}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(&decisions))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST")).and(path("/gateway/v1/chat/completions")).and(header("authorization", format!("Bearer {KEY}")))
+    Mock::given(method("POST")).and(path("/gateway/v1/chat/completions")).and(header("user-agent", lens_inference::LENS_AGENT)).and(header("authorization", format!("Bearer {KEY}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":"completion", "object":"chat.completion", "created":1,"model":"team/analysis","choices":[{"index":0,"message":{"role":"assistant","content":"Result"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}})))
         .expect(1).mount(&server).await;
     let models = models(&server);

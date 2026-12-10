@@ -9,7 +9,7 @@ WITH spans AS (
            cityHash64(prefix) AS prefix_hash, lengthUTF8(prefix) AS chars,
            arraySum(m -> if(JSONExtractString(m,'role')='tool',
                greatest(toInt64(lengthUTF8(JSONExtractString(m,'content')))-4096,0),0),messages) AS excess_chars
-    FROM otel_traces
+    FROM lens_visible_spans
     WHERE TraceId IN {ids:Array(String)} AND TeamId IN {teams:Array(String)}
       AND Timestamp >= fromUnixTimestamp64Milli({from:Int64}) AND Timestamp < fromUnixTimestamp64Milli({to:Int64}+1)
       AND reference IN {refs:Array(String)}

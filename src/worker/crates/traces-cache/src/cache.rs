@@ -321,6 +321,7 @@ mod tests {
             reply_preview: String::new(),
             tool_output: String::new(),
             requested_tools: Vec::new(),
+            model_label: String::new(),
             model: String::new(),
             input_tokens: 0,
             output_tokens: 0,

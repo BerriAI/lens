@@ -466,7 +466,7 @@ export function CompanyWorkspace({
         config={config}
         models={catalog ?? noModels}
         catalogState={catalog?.status ?? (catalog ? "ready" : models.isError ? "failed" : "loading")}
-        includeHistory={background && supportsHistory && analysisSince !== 0}
+        includeHistory={background && !!analysisSince}
         sampleLimit={background && !supportsHistory && !recentSample?.size ? settingsData?.sample_limit : undefined}
         save={async (next, analyzeRecent) => {
           await save(next, analyzeRecent);

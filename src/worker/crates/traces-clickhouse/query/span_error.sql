@@ -2,7 +2,7 @@ SELECT SpanId AS span_id,
        substringUTF8(StatusMessage, {error_offset:UInt64} + 1, 16384) AS message,
        lengthUTF8(StatusMessage) AS total_chars,
        hex(SHA256(StatusMessage)) AS version
-FROM otel_traces
+FROM lens_visible_spans
 WHERE TraceId = {trace_id:String} AND SpanId = {span_id:String}
   AND ({all_teams:UInt8} = 1
        OR ({user_id:String} != '' AND UserId = {user_id:String})

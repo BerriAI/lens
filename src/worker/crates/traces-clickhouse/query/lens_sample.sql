@@ -10,7 +10,7 @@ sample_candidates AS (
         groupUniqArrayIf(toString(AgentName), AgentName != '') AS agent_names,
         arrayZip(mapKeys(argMin(mapConcat(ResourceAttributes, SpanAttributes), tuple(ParentSpanId!='',Timestamp))),
             mapValues(argMin(mapConcat(ResourceAttributes, SpanAttributes), tuple(ParentSpanId!='',Timestamp)))) AS attributes
-    FROM otel_traces
+    FROM lens_visible_spans
     WHERE {source:String} IN ('traces','both')
       AND ({all_teams:UInt8}=1 OR TeamId={team:String})
       AND ({key_hash:String}='' OR ApiKeyHash={key_hash:String})
@@ -20,7 +20,7 @@ sample_candidates AS (
       -- The 7 day slack covers spans that started before the window and late ingestion
       AND Timestamp >= fromUnixTimestamp64Milli(toInt64({start:UInt64})) - INTERVAL 7 DAY
       AND (TeamId,ApiKeyHash,TraceId) IN (
-          SELECT TeamId,ApiKeyHash,TraceId FROM otel_traces
+          SELECT TeamId,ApiKeyHash,TraceId FROM lens_visible_spans
           WHERE ({all_teams:UInt8}=1 OR TeamId={team:String})
             AND ({key_hash:String}='' OR ApiKeyHash={key_hash:String})
             AND Timestamp >= fromUnixTimestamp64Milli(toInt64({start:UInt64})) - INTERVAL 7 DAY
@@ -39,7 +39,6 @@ sample_candidates AS (
        AND max(toUnixTimestamp64Milli(Timestamp)+toInt64(intDiv(Duration,1000000))) < {end:UInt64}
        AND ({exclude_internal:UInt8} = 0 OR countIf(ObservationType IN ('llm','tool')) > 0)
        AND ({agent_name:String}='' OR countIf(AgentName={agent_name:String}) > 0)
-       AND countIf(AgentName='lens-signals') = 0
        AND countIf((empty({filter_keys:Array(String)}) OR arrayAll((k,v) -> ResourceAttributes[k]=v OR SpanAttributes[k]=v,
            {filter_keys:Array(String)},{filter_values:Array(String)}))
            AND ({service:String}='' OR ServiceName={service:String})) > 0

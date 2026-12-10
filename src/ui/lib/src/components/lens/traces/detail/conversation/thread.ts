@@ -71,7 +71,7 @@ function countWork(work: readonly ThreadWork[]): { llmCalls: number; toolCalls: 
   return {
     llmCalls: new Set(items.filter((item) => !item.fromHistory && item.span.type === "llm").map((item) => item.span.span_id)).size,
     toolCalls: items.filter((item) => item.toolResult !== undefined).length + requested.length,
-    failed: items.some((item) => item.span.status === "error"),
+    failed: items.some((item) => !item.fromHistory && item.span.status === "error"),
   };
 }
 

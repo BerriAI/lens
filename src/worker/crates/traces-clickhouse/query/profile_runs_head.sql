@@ -2,7 +2,7 @@ WITH runs AS (
 SELECT TeamId, ApiKeyHash, TraceId,
        toUnixTimestamp64Milli(min(StartTs)) AS start_ms,
        min(StartTs) AS trace_start, max(EndTs) AS trace_end
-FROM agent_traces_by_key
+FROM lens_visible_runs
 WHERE ({all_teams:UInt8} = 1
        OR ({user_id:String} != '' AND UserIds = [{user_id:String}])
        OR has({team_ids:Array(String)}, TeamId))
@@ -21,7 +21,7 @@ SELECT TeamId, ApiKeyHash, TraceId,
        argMinIf(InputPreview, tuple(if(ParentSpanId = '', 0, 1), Timestamp, SpanId),
                 InputPreview != '') AS input_preview,
        groupUniqArrayIf(AgentName, AgentName != '') AS agents
-FROM otel_traces
+FROM lens_visible_spans
 WHERE Timestamp >= (SELECT min(trace_start) FROM runs)
   AND Timestamp <= (SELECT max(trace_end) FROM runs)
   AND (TeamId, ApiKeyHash, TraceId) IN (SELECT TeamId, ApiKeyHash, TraceId FROM runs)

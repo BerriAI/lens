@@ -134,6 +134,8 @@ struct TraceSpansRowEncoding {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requested_tools: Vec<(String, String, String)>,
     pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_label: String,
     #[serde(deserialize_with = "super::number::deserialize")]
     pub input_tokens: u32,
     #[serde(deserialize_with = "super::number::deserialize")]

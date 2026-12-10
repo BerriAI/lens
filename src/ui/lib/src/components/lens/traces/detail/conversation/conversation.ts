@@ -336,23 +336,33 @@ interface GatewaySnapshot {
 }
 
 function gatewayRequest(
-  input: TraceMessage[], output: TraceMessage[], previous: GatewaySnapshot | undefined,
-): { snapshot: GatewaySnapshot; messages: TraceMessage[] } {
+  input: TraceMessage[], output: TraceMessage[], snapshots: GatewaySnapshot[],
+): TraceMessage[] {
   const gatewayKey = (message: TraceMessage) => JSON.stringify([message.tool_call_id, messageKey(message)]);
-  const keys = input.map(gatewayKey);
+  const positions = input.flatMap((message, index) => message.role === "system" ? [] : [index]);
+  const keys = positions.map((index) => gatewayKey(input[index]));
   const snapshot = { input: keys, output: output.map(gatewayKey) };
-  if (!previous) return { snapshot, messages: input };
-  if (!previous.input.length || !previous.input.every((key, i) => key === keys[i]))
-    return { snapshot, messages: newRequestMessages(input) };
-  let offset = previous.input.length;
-  let echoed = 0;
-  while (offset < input.length && input[offset].role === "assistant") {
-    const match = previous.output.indexOf(keys[offset], echoed);
-    if (match < 0) break;
-    echoed = match + 1;
-    offset++;
+  let shared = 0;
+  let extended = -1;
+  for (const [index, previous] of snapshots.entries()) {
+    let offset = 0;
+    while (offset < previous.input.length && previous.input[offset] === keys[offset]) offset++;
+    if (offset === previous.input.length) {
+      let echoed = 0;
+      while (offset < keys.length && input[positions[offset]].role === "assistant") {
+        const match = previous.output.indexOf(keys[offset], echoed);
+        if (match < 0) break;
+        echoed = match + 1;
+        offset++;
+      }
+      if (offset >= shared && (echoed > 0 || !previous.output.length ||
+          (offset === keys.length && previous.output.every((key, i) => key === snapshot.output[i])))) extended = index;
+    }
+    shared = Math.max(shared, offset);
   }
-  return { snapshot, messages: input.slice(offset) };
+  if (extended === -1) snapshots.push(snapshot);
+  else snapshots[extended] = snapshot;
+  return input.slice(shared ? positions[shared - 1] + 1 : 0);
 }
 
 function replayGatewayHistory(messages: TraceMessage[], span: Span, items: ConversationItem[]): TraceMessage[] {
@@ -397,7 +407,7 @@ export function buildConversation(
   );
   const byId = new Map(spans.map((span) => [span.span_id, span]));
   const histories = new Map<string, TraceMessage[]>();
-  const gatewaySnapshots = new Map<string, GatewaySnapshot>();
+  const gatewaySnapshots = new Map<string, GatewaySnapshot[]>();
   const completedOutputs = new Map<string, TraceMessage[]>();
   const pendingCalls = new Map<string, TraceToolCall[]>();
   const items: ConversationItem[] = [];
@@ -447,12 +457,13 @@ export function buildConversation(
       const thread = owner?.type === "agent" || (owner && isNativeAgent(owner)) ? key : "";
       const firstPrompt = input.find((message) => message.role === "user")?.content;
       const snapshotKey = JSON.stringify([thread, firstPrompt]);
-      const previous = gatewaySnapshots.get(snapshotKey);
-      const update = gatewayRequest(input, output, previous);
-      gatewaySnapshots.set(snapshotKey, update.snapshot);
-      if (summary || (!previous && history.length)) fresh = requestUpdate(input, summary);
+      const snapshots = gatewaySnapshots.get(snapshotKey) ?? [];
+      const first = snapshots.length === 0;
+      const messages = gatewayRequest(input, output, snapshots);
+      gatewaySnapshots.set(snapshotKey, snapshots);
+      if (summary || (first && history.length)) fresh = requestUpdate(input, summary);
       else {
-        const replay = update.messages.map((message, index, messages) => {
+        const replay = messages.map((message, index, messages) => {
           if (message.role !== "assistant" || message.tool_calls?.length) return message;
           const next = messages.slice(index + 1).find((other) => other.role !== "system");
           return next?.role === "user" ? { ...message, intermediate: false } : message;

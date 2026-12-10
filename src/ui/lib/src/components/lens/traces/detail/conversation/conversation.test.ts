@@ -52,6 +52,38 @@ describe("trace conversation", () => {
     expect(work.flatMap((m) => m.tool_calls ?? [])[0].client?.result).toBe("marigold");
   });
 
+  it("restores unseen turns when two gateway requests diverge after the same greeting", () => {
+    const ask = (content: string) => ({ role: "user", content });
+    const say = (content: string) => ({ role: "assistant", content });
+    const start = [ask("hello"), say("hi")];
+    const original = [...start, ask("first branch")];
+    const fork = [...start, ask("other branch"), say("other answer"), ask("follow up")];
+    const spans = ["a", "b", "c"].map((id, i): Span => ({
+      ...root, span_id: id, parent_span_id: null, type: "llm", start_offset_ms: i * 10, duration_ms: 1,
+    }));
+    const requests = [original, [{ role: "system", content: "Updated client context" }, ...fork],
+      [...original, say("first answer"), ask("back again")]];
+    const outputs = ["first answer", "follow up answer", "done"];
+    const details = new Map(spans.map((span, i) => [span.span_id, {
+      ...detail(span.span_id, requests[i], [say(outputs[i])]), attributes: { "lens.capture.source": "gateway" },
+    }]));
+    const turns = buildThread(groupConversation(buildConversation(spans, details, true), spans, details));
+    expect(turns.map(t => [t.prompt.map(m => m.content), t.reply?.content])).toEqual([
+      [["hello"], "hi"], [["first branch"], "first answer"], [["other branch"], "other answer"],
+      [["follow up"], "follow up answer"], [["back again"], "done"],
+    ]);
+  });
+
+  it("applies a failed model call to the current turn only", () => {
+    const failed: Span = { ...root, span_id: "failed", parent_span_id: null, type: "llm", status: "error" };
+    const details = new Map([[failed.span_id, {
+      ...detail(failed.span_id, [user, call, result, answer, { role: "user", content: "Try again" }], []),
+      attributes: { "lens.capture.source": "gateway" },
+    }]]);
+    const turns = buildThread(groupConversation(buildConversation([failed], details, true), [failed], details));
+    expect(turns.map(t => t.failed)).toEqual([false, true]);
+  });
+
   it.each(["absent", "identified", "unidentified"])(
     "pairs gateway reads by ID across turns with a %s native span",
     (native) => {

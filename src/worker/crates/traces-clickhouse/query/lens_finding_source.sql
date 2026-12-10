@@ -1,5 +1,5 @@
 SELECT TeamId AS team_id, concat(replaceOne(toString(toDateTime64(min(Timestamp), 3, 'UTC')), ' ', 'T'), 'Z') AS start_time
-FROM otel_traces
+FROM lens_visible_spans
 WHERE ({all_teams:UInt8}=1 OR TeamId={team:String})
   AND ({key_hash:String}='' OR ApiKeyHash={key_hash:String})
   AND ({selected_team:String}='' OR TeamId={selected_team:String})

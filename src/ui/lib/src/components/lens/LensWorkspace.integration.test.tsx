@@ -1693,7 +1693,7 @@ it("preserves a configured model missing from the catalog when saving the other 
   })]));
 });
 
-it.each(["acknowledged", "response lost"] as const)(
+it.each(["acknowledged", "response lost", "inactive analysis"] as const)(
   "unlocks Work after adding a gateway model and saving (%s)", async (outcome) => {
   const user = userEvent.setup();
   let refreshed = false;
@@ -1704,7 +1704,9 @@ it.each(["acknowledged", "response lost"] as const)(
     const { path, method, body } = await readRequest(input, init);
     if (path === "/lens/workspace/experience") return Response.json({ mode: "unconfigured", revision: 1, can_manage: true, can_scope: true });
     if (path === "/lens/company/config" && method === "PUT") {
-      expect(body).toMatchObject({ config: confirmed.config, analyze_recent: true });
+      if (outcome === "inactive analysis") {
+        expect(body).toEqual({ config: confirmed.config, revision: 1, return_config: true });
+      } else expect(body).toMatchObject({ config: confirmed.config, analyze_recent: true });
       saved = true;
       if (outcome === "response lost") throw new TypeError("Connection interrupted");
       return Response.json(confirmed);
@@ -1713,7 +1715,7 @@ it.each(["acknowledged", "response lost"] as const)(
       if (outcome === "response lost") return Response.json({ ...confirmed, recent_sample: { size: 3, processed: 0 } });
       return progress.promise;
     }
-    if (path === "/lens/company/config") return Response.json({ revision: 1, config: defaultConfig, sample_limit: 3 });
+    if (path === "/lens/company/config") return Response.json({ revision: 1, config: defaultConfig, sample_limit: 3, ...(outcome === "inactive analysis" && { analysis_since_ms: null }) });
     if (path === "/lens/admin/gateway/refresh" && method === "POST") {
       refreshed = true;
       return Response.json({ configured: true, connected: true });
@@ -1729,7 +1731,7 @@ it.each(["acknowledged", "response lost"] as const)(
   expect(dialog.getByRole("combobox", { name: "Embedding model" })).toBeDisabled();
   await user.click(dialog.getByRole("button", { name: "Refresh models" }));
   await waitFor(() => expect(dialog.getByRole("combobox", { name: "Embedding model" })).toHaveTextContent("vectors"));
-  await user.click(dialog.getByRole("button", { name: "Save and analyze recent work" }));
+  await user.click(dialog.getByRole("button", { name: outcome === "inactive analysis" ? "Save models" : "Save and analyze recent work" }));
   try {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("tab", { name: "Work" })).not.toHaveAttribute("aria-disabled", "true");

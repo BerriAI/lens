@@ -307,7 +307,10 @@ impl QueryReaders {
             format!("ALTER USER {user} IDENTIFIED WITH sha256_hash BY '{password_hash}' SETTINGS {settings}"),
         )
         .await?;
-        Ok(())
+        self.execute(
+            client,
+            format!("CREATE ROW POLICY IF NOT EXISTS {user}_visible_calls ON `{}`.otel_traces AS RESTRICTIVE USING NOT IsLensInternalCall TO {user}", self.database),
+        ).await
     }
 
     fn validate_database(&self) -> Result<(), Error> {

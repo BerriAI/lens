@@ -306,7 +306,11 @@ impl Executor {
                 "Agent requests must remain on the configured origin",
             ));
         }
-        let request = self.http.request(method, url).headers(self.headers.clone());
+        let request = self
+            .http
+            .request(method, url)
+            .headers(self.headers.clone())
+            .header(http::header::USER_AGENT, lens_contract::LENS_AGENT);
         let request = match request_id {
             Some(key) if self.registered => request.header("Idempotency-Key", key),
             _ => request,

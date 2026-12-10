@@ -1,6 +1,6 @@
 WITH trace_emails AS (
     SELECT TeamId, UserId, argMax(UserEmail, (Timestamp, UserEmail)) AS email, max(Timestamp) AS seen
-    FROM otel_traces
+    FROM lens_visible_spans
     WHERE Timestamp >= toDateTime({start:String}, 'UTC') AND Timestamp < toDateTime({end:String}, 'UTC') + INTERVAL 1 DAY
       AND notEmpty(UserId) AND notEmpty(UserEmail)
     GROUP BY TeamId, UserId
@@ -11,7 +11,7 @@ WITH trace_emails AS (
     FROM (
         SELECT team_id, team_alias, start_time, JSONExtractString(metadata, 'user_api_key_org_alias') AS org
         FROM spend_logs
-        WHERE notEmpty(team_id)
+        WHERE NOT IsLensInternalCall AND notEmpty(team_id)
           AND toDate(start_time, 'UTC') BETWEEN toDate({start:String}) AND toDate({end:String})
     )
     GROUP BY team_id
@@ -19,7 +19,7 @@ WITH trace_emails AS (
     SELECT toString(t.TeamId) AS team, t.owner AS owner, e.email AS email, e.seen AS seen
     FROM (
         SELECT TeamId, if(length(arrayDistinct(UserIds)) = 1, UserIds[1], '') AS owner
-        FROM agent_traces_by_key FINAL
+        FROM (SELECT * FROM lens_visible_runs SETTINGS final=1)
         WHERE EndTs >= toDateTime({start:String}, 'UTC') AND StartTs < toDateTime({end:String}, 'UTC') + INTERVAL 1 DAY
           AND ({started_only:UInt8} = 0 OR StartTs >= toDateTime({start:String}, 'UTC'))
           AND NOT arrayExists(x -> startsWith(x, 'litellm-lens'), AgentNames)
@@ -34,7 +34,7 @@ WITH trace_emails AS (
         FROM spend_logs
         WHERE {gateway:UInt8} = 1
           AND toDate(start_time, 'UTC') BETWEEN toDate({start:String}) AND toDate({end:String})
-          AND NOT position(concat('\n', arrayStringConcat(request_tags, '\n')), '\nlitellm-lens') > 0
+          AND NOT IsLensInternalCall
     )
     GROUP BY team_id, user
 ), named AS (

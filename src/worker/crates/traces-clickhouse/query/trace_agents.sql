@@ -3,7 +3,7 @@ SELECT TeamId, ApiKeyHash, TraceId,
        toUnixTimestamp64Milli(min(StartTs)) AS start_ms,
        min(StartTs) AS trace_start, max(EndTs) AS trace_end,
        sum(ErrorCount) > 0 AS failed
-FROM agent_traces_by_key
+FROM lens_visible_runs
 WHERE ({all_teams:UInt8} = 1
        OR ({user_id:String} != '' AND UserIds = [{user_id:String}])
        OR has({team_ids:Array(String)}, TeamId))
@@ -20,8 +20,8 @@ HAVING min(StartTs) >= fromUnixTimestamp64Milli({start_ms:Int64})
 ),
 named AS (
 SELECT DISTINCT o.TeamId AS TeamId, o.ApiKeyHash AS ApiKeyHash, o.TraceId AS TraceId,
-       o.AgentName AS agent_name, toString(o.Framework) AS framework
-FROM otel_traces AS o
+       o.AgentName AS agent_name, o.TraceFramework AS framework
+FROM lens_visible_spans AS o
 WHERE o.AgentName != ''
   AND o.Timestamp >= (SELECT min(trace_start) FROM runs)
   AND o.Timestamp <= (SELECT max(trace_end) FROM runs)

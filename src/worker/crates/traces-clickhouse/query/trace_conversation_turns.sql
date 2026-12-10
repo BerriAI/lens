@@ -1,6 +1,6 @@
 WITH conversation_candidates AS (
     SELECT DISTINCT TraceId, SpanId
-    FROM otel_traces
+    FROM lens_visible_spans
     WHERE TeamId = {team_id:String} AND ApiKeyHash = {api_key_hash:String}
       AND TraceId != {current_trace_id:String}
       AND EngineReceivedMs <= {snapshot_ms:UInt64}
@@ -26,7 +26,7 @@ FROM (
            (SpanAttributes['session.id'] != '' AND ResourceAttributes['session.id'] != ''
             AND SpanAttributes['session.id'] != ResourceAttributes['session.id']) AS ambiguous_session,
            toUnixTimestamp64Nano(Timestamp) AS start_ns
-    FROM otel_traces
+    FROM lens_visible_spans
     WHERE TeamId = {team_id:String} AND ApiKeyHash = {api_key_hash:String}
       AND TraceId != {current_trace_id:String}
       AND EngineReceivedMs <= {snapshot_ms:UInt64}

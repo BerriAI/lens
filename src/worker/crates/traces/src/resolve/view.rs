@@ -25,6 +25,14 @@ fn optional(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
+fn model_label(row: &TraceSpansRow) -> &str {
+    if row.model_label.is_empty() {
+        &row.model
+    } else {
+        &row.model_label
+    }
+}
+
 fn span(resolution: &Resolution<'_>, index: usize, trace_start_ns: i64) -> Span {
     let row = resolution.row(index);
     let status = resolution.status_source(index);
@@ -54,7 +62,7 @@ fn span(resolution: &Resolution<'_>, index: usize, trace_start_ns: i64) -> Span 
         error: optional(&status.status_message),
         error_truncated: status.error_truncated,
         input_preview: row.input_preview.clone(),
-        model: optional(&row.model),
+        model: optional(model_label(row)),
         input_tokens: row.input_tokens,
         output_tokens: row.output_tokens,
         litellm_request_id: optional(&row.litellm_request_id),
@@ -360,7 +368,7 @@ pub fn resolve_trace(
             .len() as u64,
         input_tokens: counted.iter().map(|row| u64::from(row.input_tokens)).sum(),
         output_tokens: counted.iter().map(|row| u64::from(row.output_tokens)).sum(),
-        models: sorted_unique(calls.iter().map(|call| rows[*call].model.as_str())),
+        models: sorted_unique(calls.iter().map(|call| model_label(&rows[*call]))),
         spend: priced.spend,
         priced_calls: priced.priced_calls,
         source: source(&rows[root]).or_else(|| {
