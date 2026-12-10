@@ -32,6 +32,8 @@ pub enum Progress {
     ClearedAt(i64),
 }
 
+pub const TRACE_SPAN_STEP: usize = 1;
+
 const TRACE_TABLES: &[(&str, &str)] = &[
     ("otel_traces", "Deleting trace spans"),
     ("agent_traces_by_key", "Deleting trace index"),
@@ -256,6 +258,16 @@ impl Deletions {
             return Err(Error::InvalidResponse);
         }
         Ok(())
+    }
+
+    pub async fn recover_spans(&self, preview: &Preview) -> Result<Progress, Error> {
+        let predicate = target_predicate("otel_traces");
+        self.write(
+            &format!("DELETE FROM otel_traces WHERE {predicate} SETTINGS lightweight_delete_mode='lightweight_update_force'"),
+            &[("job", Parameter::Text(preview.id.clone()))],
+        )
+        .await?;
+        Ok(Progress::NextStep(TRACE_SPAN_STEP + 1))
     }
 
     pub async fn advance(

@@ -264,7 +264,7 @@ async fn resumes_a_partially_applied_job_on_another_server(
 
 #[rstest]
 #[tokio::test]
-async fn resume_wakes_an_idle_worker_for_the_same_saved_selection(
+async fn resume_finishes_the_saved_selection_while_span_mutations_are_stalled(
     #[future(awt)] database: Database,
 ) {
     let server = database.serve(true).await;
@@ -273,13 +273,24 @@ async fn resume_wakes_an_idle_worker_for_the_same_saved_selection(
         "INSERT INTO otel_traces (Timestamp, TraceId) VALUES (now64(),'selected')",
     )
     .await;
-    let preview = call(&server, "/preview", Some(json!({"scope":"all"}))).await;
+    let preview = call(&server, "/preview", Some(json!({"scope":"activity"}))).await;
     let path = format!("/{}", preview["id"].as_str().unwrap());
     let id = preview["id"].as_str().unwrap();
     write(&server, &format!("ALTER TABLE lens_trace_deletion_previews MOVE PARTITION '{id}' TO TABLE lens_trace_deletion_targets")).await;
+    write(&server, "SYSTEM STOP MERGES otel_traces").await;
+    write(
+        &server,
+        "ALTER TABLE otel_traces DELETE WHERE ServiceName='unrelated'",
+    )
+    .await;
+    write(&server, &format!("ALTER TABLE otel_traces DELETE WHERE (TeamId, ApiKeyHash, TraceId) IN (SELECT TeamId, ApiKeyHash, TraceId FROM lens_trace_deletion_targets WHERE JobId=toUUID('{id}'))")).await;
     let mut saved = preview.clone();
     saved["status"] = json!("running");
     saved["step"] = json!(1);
+    saved["step_submitted"] = json!(true);
+    saved["step_parts_total"] = json!(1);
+    saved["step_parts_left"] = json!(1);
+    saved["last_progress_at_ms"] = json!(0);
     saved["started_at_ms"] = json!(0);
     saved["lease_until_ms"] = json!(0);
     let current = server.store.read("trace-deletion/current").await.unwrap();
@@ -296,6 +307,23 @@ async fn resume_wakes_an_idle_worker_for_the_same_saved_selection(
         "INSERT INTO otel_traces (Timestamp, TraceId) VALUES (now64(),'later')",
     )
     .await;
+    let server = database.serve(true).await;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let state = server
+                .store
+                .read("trace-deletion/current")
+                .await
+                .unwrap()
+                .value;
+            if state["step_started_at_ms"].is_i64() && state["lease_until_ms"] == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(
         call(&server, &path, None).await["wait_reason"],
         "no_progress"
@@ -306,7 +334,14 @@ async fn resume_wakes_an_idle_worker_for_the_same_saved_selection(
     );
     assert_eq!(first["id"], preview["id"]);
     assert_eq!(again["id"], preview["id"]);
-    assert_eq!(wait_for_job(&server, &path).await["status"], "completed");
+    let done = wait_for_job(&server, &path).await;
+    assert_eq!(done["status"], "completed");
+    assert_eq!(done["id"], preview["id"]);
+    assert_eq!(done["cutoff_ms"], preview["cutoff_ms"]);
+    assert_eq!(
+        count(&server, "SELECT toUInt32(count()) AS n FROM system.mutations WHERE database=currentDatabase() AND table='otel_traces' AND NOT is_done AND position(command,'unrelated') > 0").await,
+        1
+    );
     assert_eq!(
         count(
             &server,

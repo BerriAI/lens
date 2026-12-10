@@ -13,7 +13,7 @@ use litellm_storage_clickhouse::{
     state::{Change, ClickHouseState, Snapshot},
 };
 use litellm_traces_clickhouse::deletion::{
-    Deletions, Preview, Progress, step_label, table_count, total_steps,
+    Deletions, Preview, Progress, TRACE_SPAN_STEP, step_label, table_count, total_steps,
 };
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
@@ -108,20 +108,7 @@ impl Job {
         };
         let eta_ms = self.estimate_eta_ms(total, now_ms);
         let step_progress = self.step_progress();
-        let wait_reason = if self.status != Status::Running {
-            None
-        } else if self.mutation_retrying || self.transport_failures > 0 {
-            Some(WaitReason::StorageRetry)
-        } else if self
-            .last_progress_at_ms
-            .or(self.step_started_at_ms)
-            .or(self.started_at_ms)
-            .is_some_and(|at| now_ms.saturating_sub(at) >= NO_PROGRESS_MS)
-        {
-            Some(WaitReason::NoProgress)
-        } else {
-            None
-        };
+        let wait_reason = self.wait_reason(now_ms);
         JobView {
             preview: self.preview,
             status: self.status,
@@ -134,6 +121,23 @@ impl Job {
             step_progress,
             eta_ms,
             cleared_at_ms: self.cleared_at_ms,
+        }
+    }
+
+    fn wait_reason(&self, now_ms: i64) -> Option<WaitReason> {
+        if self.status != Status::Running {
+            None
+        } else if self.mutation_retrying || self.transport_failures > 0 {
+            Some(WaitReason::StorageRetry)
+        } else if self
+            .last_progress_at_ms
+            .or(self.step_started_at_ms)
+            .or(self.started_at_ms)
+            .is_some_and(|at| now_ms.saturating_sub(at) >= NO_PROGRESS_MS)
+        {
+            Some(WaitReason::NoProgress)
+        } else {
+            None
         }
     }
 
@@ -342,10 +346,22 @@ impl App {
         let step_before = job.step;
         let tables = table_count(&job.preview);
         let mut delay = Duration::ZERO;
-        let progress = self
-            .traces
-            .advance(&job.preview, job.step, job.step_submitted)
-            .await;
+        let recovery = if job.step == TRACE_SPAN_STEP && job.step_submitted {
+            let request = self
+                .store()
+                .read(&span_recovery_key(&job.preview.id))
+                .await?;
+            (request.value == true).then_some(request)
+        } else {
+            None
+        };
+        let progress = if recovery.is_some() {
+            self.traces.recover_spans(&job.preview).await
+        } else {
+            self.traces
+                .advance(&job.preview, job.step, job.step_submitted)
+                .await
+        };
         job.transport_failures = match &progress {
             Err(error) if is_transport(error) => job.transport_failures.saturating_add(1),
             _ => 0,
@@ -416,6 +432,14 @@ impl App {
         if job.preview.activity.is_none() && job.status == Status::Completed {
             changes.extend(self.prune_sample(&job.preview.id).await?);
         }
+        if let Some(previous) = recovery
+            && job.step != TRACE_SPAN_STEP
+        {
+            changes.push(Change {
+                previous,
+                value: serde_json::Value::Null,
+            });
+        }
         self.save(claimed, &job, changes).await?;
         Ok(Some(delay))
     }
@@ -472,6 +496,14 @@ async fn confirm(
     }
     let job = match current {
         Some(mut job) if job.preview.id == id => {
+            if job.step == TRACE_SPAN_STEP
+                && job.step_submitted
+                && (job.status == Status::Failed || job.wait_reason(now).is_some())
+            {
+                app.store()
+                    .update(&span_recovery_key(&id), |_| true.into(), 8)
+                    .await?;
+            }
             if job.status != Status::Failed {
                 if job.status == Status::Running {
                     app.resume(true);
@@ -533,6 +565,10 @@ async fn services(
 ) -> Result<Json<Vec<String>>, Error> {
     app.admin(&headers, Method::GET).await?;
     Ok(Json(app.traces.services().await?))
+}
+
+fn span_recovery_key(id: &str) -> String {
+    format!("trace-deletion/recover-spans/{id}")
 }
 
 fn receipt_key(id: &str) -> String {
