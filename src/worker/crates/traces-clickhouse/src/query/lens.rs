@@ -395,7 +395,10 @@ impl Query for LensContent {
     type Params = LensContentParams;
     type Row = LensContentRow;
 
-    const SQL: &'static str = include_str!("../../query/lens_content.sql");
+    const SQL: &'static str = concat!(
+        include_str!("../../query/lens_claude_tools.sql"),
+        include_str!("../../query/lens_content.sql")
+    );
 }
 
 pub struct LensFindingSource;
@@ -472,7 +475,10 @@ impl Query for LensEvidence {
     type Params = LensEvidenceParams;
     type Row = LensEvidenceRow;
 
-    const SQL: &'static str = include_str!("../../query/lens_evidence.sql");
+    const SQL: &'static str = concat!(
+        include_str!("../../query/lens_claude_tools.sql"),
+        include_str!("../../query/lens_evidence.sql")
+    );
 }
 
 pub struct LensFeedbackTarget;

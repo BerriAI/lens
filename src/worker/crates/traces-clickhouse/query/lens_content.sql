@@ -1,4 +1,4 @@
-WITH greatest(toInt64({offset:UInt32})-1,1) AS content_offset,
+, greatest(toInt64({offset:UInt32})-1,1) AS content_offset,
 (value, budget) -> if(lengthUTF8(value) <= budget, value,
     concat(substringUTF8(value, 1, intDiv(budget, 3)), '\n[... content omitted ...]\n',
         substringUTF8(value, -(budget - intDiv(budget, 3))))) AS excerpt
@@ -15,7 +15,7 @@ SELECT * FROM (
                 content_offset,8000)) AS content,
         {offset:UInt32}!=0 AND lengthUTF8(concat('Input: ',Input,'\nOutput: ',Output,'\nStatus: ',StatusCode,' ',StatusMessage))
             >= content_offset+8000 AS truncated
-    FROM lens_visible_spans WHERE {source:String}='traces'
+    FROM content_spans WHERE {source:String}='traces'
       AND ({all_teams:UInt8}=1 OR TeamId={team:String})
       AND ({key_hash:String}='' OR ApiKeyHash={key_hash:String})
       AND Timestamp >= parseDateTime64BestEffortOrZero({start_time:String}, 9) - INTERVAL 7 DAY

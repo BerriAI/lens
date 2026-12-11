@@ -2985,3 +2985,139 @@ async fn gateway_id_upgrade_preserves_legacy_rows_and_accepts_new_ids(
     );
     Ok(())
 }
+
+const UNCAPTURED: &str = "[not captured: Claude Code did not export this tool's output]";
+
+#[rstest]
+#[case::search_takes_arguments_and_result_from_its_exports(
+    "grep",
+    "alpha",
+    "pattern one",
+    "match one"
+)]
+#[case::search_that_matched_nothing_stays_empty("glob", "alpha", "pattern two", "")]
+#[case::result_never_exported_is_marked_not_captured("lost", "alpha", "pattern three", UNCAPTURED)]
+#[case::recorded_content_wins_over_exports("read", "alpha", "own input", "own output")]
+#[case::tool_that_exported_an_empty_output_stays_empty("bash", "alpha", "own input", "")]
+#[case::another_team_reusing_the_call_id("grep", "beta", "", UNCAPTURED)]
+#[case::other_frameworks_never_take_claude_exports("codex", "alpha", "", "")]
+#[tokio::test]
+async fn claude_tool_reads_the_arguments_and_result_its_exports_recorded(
+    #[future(awt)] database: TestResult<ClickHouseDatabase>,
+    #[case] span: &str,
+    #[case] team: &str,
+    #[case] input: &str,
+    #[case] output: &str,
+) -> TestResult {
+    use litellm_traces_clickhouse::query::named::{ReadAccessParams, SpanDetail, SpanDetailParams};
+
+    let database = database?;
+    let writer = Connection::writer(&database.url)?;
+    ensure_schema(&database.client, &writer, "trace_test", 7).await?;
+    let timestamp = time::OffsetDateTime::now_utc().unix_timestamp_nanos() as i64;
+    let claude = "claude-code";
+    let results = serde_json::json!({"tool_results": [
+        {"id": "call-grep", "content": "match one", "is_error": false},
+        {"id": "call-glob", "content": "", "is_error": false},
+        {"id": "call-read", "content": "exported output", "is_error": false},
+    ]})
+    .to_string();
+    let rows = [
+        ("alpha", "grep", "Grep", claude, "tool", "call-grep", "", "", false),
+        ("alpha", "glob", "Glob", claude, "tool", "call-glob", "", "", false),
+        ("alpha", "lost", "Grep", claude, "tool", "call-lost", "", "", false),
+        ("alpha", "read", "Read", claude, "tool", "call-read", "own input", "own output", true),
+        ("alpha", "bash", "Bash", claude, "tool", "call-bash", "own input", "", true),
+        ("beta", "grep", "Grep", claude, "tool", "call-grep", "", "", false),
+        ("alpha", "codex", "search", "openai-codex", "tool", "call-grep", "", "", false),
+        ("alpha", "grep-arguments", "claude_code.tool_result", claude, "framework", "call-grep", "pattern one", "", false),
+        ("alpha", "glob-arguments", "claude_code.tool_result", claude, "framework", "call-glob", "pattern two", "", false),
+        ("alpha", "lost-arguments", "claude_code.tool_result", claude, "framework", "call-lost", "pattern three", "", false),
+        ("alpha", "read-arguments", "claude_code.tool_result", claude, "framework", "call-read", "exported input", "", false),
+        ("alpha", "request", "claude_code.api_request_body", claude, "framework", "", "conversation", results.as_str(), false),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(
+        |(index, (team, span, name, framework, kind, call, input, output, exported))| {
+            let events = usize::from(exported);
+            serde_json::from_value(serde_json::json!({
+                "Timestamp": timestamp + index as i64, "TraceId": "session", "SpanId": span,
+                "ParentSpanId": "root", "TeamId": team, "ApiKeyHash": "one", "UserId": "owner",
+                "SpanName": name, "Framework": framework, "ObservationType": kind, "ToolCallId": call,
+                "Input": input, "Output": output, "StatusCode": "OK",
+                "Events.Timestamp": vec![timestamp; events],
+                "Events.Name": vec!["tool.output"; events],
+                "Events.Attributes": vec![serde_json::json!({}); events],
+            }))
+        },
+    )
+    .collect::<Result<Vec<_>, _>>()?;
+    insert_rows(&database, "otel_traces", rows).await?;
+    let reader = Connection::reader(&database.url, "trace_test")?;
+    let details = litellm_storage_clickhouse::fetch::<SpanDetail>(
+        &database.client,
+        &reader,
+        &SpanDetailParams {
+            access: ReadAccessParams {
+                all_teams: false,
+                user_id: String::new(),
+                team_ids: vec![team.to_owned()],
+            },
+            trace_id: "session".into(),
+            trace_ref: String::new(),
+            span_id: span.into(),
+        },
+    )
+    .await?;
+    assert_eq!(details.len(), 1);
+    assert_eq!(details[0].input, input);
+    assert_eq!(details[0].output, output);
+
+    let connection = Connection::configured(&database.url, "trace_test", "default", "")?;
+    let shared = || {
+        [
+            ("all_teams", Parameter::Integer(0)),
+            ("team", Parameter::Text(team.into())),
+            ("key_hash", Parameter::Text(String::new())),
+            ("source", Parameter::Text("traces".into())),
+            ("id", Parameter::Text("session".into())),
+            ("record_team", Parameter::Text(team.into())),
+            ("start_time", Parameter::Text(String::new())),
+            ("trace_ref", Parameter::Text(String::new())),
+        ]
+        .map(|(name, value)| (name.to_owned(), value))
+    };
+    let analysed = format!("Input: {input}\nOutput: {output}\nStatus: OK ");
+    let content: serde_json::Value = serde_json::from_str(
+        &execute_named_read(
+            &database.client,
+            &connection,
+            ReadQuery::Content,
+            &BTreeMap::from_iter(shared().into_iter().chain([
+                ("cursor".to_owned(), Parameter::Text(String::new())),
+                ("offset".to_owned(), Parameter::Integer(1)),
+            ])),
+        )
+        .await?,
+    )?;
+    let recorded = content["data"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["span_id"] == span))
+        .ok_or("span content missing")?;
+    assert_eq!(recorded["content"], analysed);
+    let evidence: serde_json::Value = serde_json::from_str(
+        &execute_named_read(
+            &database.client,
+            &connection,
+            ReadQuery::Evidence,
+            &BTreeMap::from_iter(shared().into_iter().chain([
+                ("span".to_owned(), Parameter::Text(span.into())),
+                ("quote".to_owned(), Parameter::Text(analysed)),
+            ])),
+        )
+        .await?,
+    )?;
+    assert_eq!(evidence["data"][0]["count"], 1);
+    Ok(())
+}
