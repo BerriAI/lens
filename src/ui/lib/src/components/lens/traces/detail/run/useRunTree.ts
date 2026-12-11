@@ -23,10 +23,11 @@ const INITIAL_STATE: SpanTreeState = {
 export function initialRunSelection(
   trace: Trace,
   initialSpanId?: string,
+  focusedSpanId?: string,
 ): { selectedId: string; state: SpanTreeState } {
   if (initialSpanId && trace.spans.some((span) => span.span_id === initialSpanId)) {
     const selectedId = nearestVisibleSpanId(trace.spans, initialSpanId, false);
-    const state = revealSpanInState(trace.spans, { ...INITIAL_STATE, hideFramework: false }, selectedId);
+    const state = revealSpanInState(trace.spans, { ...INITIAL_STATE, hideFramework: false }, selectedId, focusedSpanId);
     return { selectedId, state };
   }
   const root = trace.spans.find((span) => span.parent_span_id === null);
@@ -49,12 +50,13 @@ const toggle = (set: ReadonlySet<string>, id: string): Set<string> => {
 /** Fold state, filtering and selection for one run's step tree. */
 export function useRunTree(trace: Trace, selection: RunSelection) {
   const { selectSpan, stepQuery: query, errorsOnly } = selection;
-  const [initial] = useState(() => initialRunSelection(trace, selection.spanId ?? undefined));
+  const focusedSpanId = selection.signalId ? selection.spanId ?? undefined : undefined;
+  const [initial] = useState(() => initialRunSelection(trace, selection.spanId ?? undefined, focusedSpanId));
   const [state, setState] = useState<SpanTreeState>(initial.state);
   const selectedId = selection.spanId ?? initial.selectedId;
   const filtering = Boolean(query.trim()) || errorsOnly;
 
-  const treeRows = useMemo(() => buildTreeRows(trace.spans, state), [trace, state]);
+  const treeRows = useMemo(() => buildTreeRows(trace.spans, state, focusedSpanId), [trace, state, focusedSpanId]);
   const rows = useMemo<TreeRow[]>(
     () =>
       filtering

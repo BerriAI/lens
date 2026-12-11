@@ -1,3 +1,5 @@
+import { MapPin } from "lucide-react";
+
 import { cn } from "../../../../lib/cva.config";
 import { answerLabel } from "../../model/signals";
 import type { SignalConfig } from "../../model/types";
@@ -19,16 +21,20 @@ function SignalPill({
   score,
   flagged,
   onSelect,
+  hasEvidence = false,
 }: {
   name: string;
   detail?: string;
   score?: number;
   flagged: boolean;
   onSelect?: () => void;
+  hasEvidence?: boolean;
 }) {
   const content = (
     <>
-      {flagged && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-destructive" />}
+      {hasEvidence && onSelect ? (
+        <MapPin aria-hidden="true" className="size-3 shrink-0" />
+      ) : flagged && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-destructive" />}
       <span className="truncate">{detail ? `${name}: ${detail}` : name}</span>
       {score !== undefined && <span className="shrink-0 font-normal tabular-nums opacity-80">{percent(score)}</span>}
     </>
@@ -42,6 +48,7 @@ function SignalPill({
       <button
         type="button"
         aria-label={`View ${name} evidence`}
+        title={hasEvidence ? "Go to the flagged step" : "View signal details"}
         onClick={(event) => {
           event.stopPropagation();
           onSelect();
@@ -96,6 +103,7 @@ export function SignalPills({
             detail={detail}
             flagged
             score={showScore && !detail ? flag.score : undefined}
+            hasEvidence={Boolean(flag.evidence)}
             onSelect={onSelect && !detail ? () => onSelect(flag) : undefined}
           />
         </span>
