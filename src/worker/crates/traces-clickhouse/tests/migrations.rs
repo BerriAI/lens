@@ -3074,7 +3074,6 @@ async fn claude_tool_reads_the_arguments_and_result_its_exports_recorded(
     assert_eq!(details[0].input, input);
     assert_eq!(details[0].output, output);
 
-    let connection = Connection::configured(&database.url, "trace_test", "default", "")?;
     let shared = || {
         [
             ("all_teams", Parameter::Integer(0)),
@@ -3092,7 +3091,7 @@ async fn claude_tool_reads_the_arguments_and_result_its_exports_recorded(
     let content: serde_json::Value = serde_json::from_str(
         &execute_named_read(
             &database.client,
-            &connection,
+            &reader,
             ReadQuery::Content,
             &BTreeMap::from_iter(shared().into_iter().chain([
                 ("cursor".to_owned(), Parameter::Text(String::new())),
@@ -3109,7 +3108,7 @@ async fn claude_tool_reads_the_arguments_and_result_its_exports_recorded(
     let evidence: serde_json::Value = serde_json::from_str(
         &execute_named_read(
             &database.client,
-            &connection,
+            &reader,
             ReadQuery::Evidence,
             &BTreeMap::from_iter(shared().into_iter().chain([
                 ("span".to_owned(), Parameter::Text(span.into())),
