@@ -1,6 +1,8 @@
 WITH (
     SELECT (countIf((ObservationType = 'agent' OR SpanName = 'session_task.turn') AND (Input = '' OR Output = '')) > 0,
-            countIf(SpanName = 'claude_code.llm_request') > 0)
+            countIf(SpanName = 'claude_code.llm_request') > 0,
+            countIf(Framework = 'claude-code' AND ObservationType = 'tool' AND ToolCallId != ''
+                    AND (Input = '' OR Output = '')) > 0)
     FROM lens_visible_spans
     WHERE TraceId = {trace_id:String} AND SpanId = {span_id:String}
       AND ({all_teams:UInt8} = 1
@@ -12,9 +14,14 @@ WITH (
 SELECT o.SpanId AS span_id,
        multiIf(body.input != '', body.input,
                o.Input = '' AND (o.ObservationType = 'agent' OR o.SpanName = 'session_task.turn'), answer.input,
+               o.Input = '', tool.input,
                o.Input) AS input,
        multiIf(body.output != '', body.output,
                o.Output = '' AND (o.ObservationType = 'agent' OR o.SpanName = 'session_task.turn'), answer.output,
+               o.Output = '' AND tool.recorded, tool.output,
+               o.Output = '' AND o.Framework = 'claude-code' AND o.ObservationType = 'tool'
+                   AND NOT has(o.`Events.Name`, 'tool.output'),
+               '[not captured: Claude Code did not export this tool''s output]',
                o.Output) AS output,
        o.SpanAttributes AS attributes,
        arrayMap(time -> toString(toUnixTimestamp64Nano(time)), o.`Events.Timestamp`) AS event_timestamps_ns,
@@ -76,6 +83,27 @@ LEFT JOIN (
 ) AS body ON o.SpanName = 'claude_code.llm_request'
     AND body.TraceId = o.TraceId AND body.TeamId = o.TeamId AND body.ApiKeyHash = o.ApiKeyHash
     AND body.request_id = o.SpanAttributes['request_id']
+LEFT JOIN (
+    SELECT TeamId, ApiKeyHash, TraceId, id,
+           anyIf(arguments, arguments != '') AS input,
+           anyIf(result, has_result) AS output,
+           max(has_result) AS recorded
+    FROM (
+        SELECT TeamId, ApiKeyHash, TraceId, ToolCallId AS id, Input AS arguments, '' AS result, false AS has_result
+        FROM lens_visible_spans
+        WHERE TraceId = {trace_id:String} AND SpanName = 'claude_code.tool_result' AND ToolCallId != '' AND borrows.3
+        UNION ALL
+        SELECT TeamId, ApiKeyHash, TraceId, JSONExtractString(entry, 'id') AS id, '' AS arguments,
+               JSONExtractString(entry, 'content') AS result, true AS has_result
+        FROM lens_visible_spans
+        ARRAY JOIN JSONExtractArrayRaw(Output, 'tool_results') AS entry
+        WHERE TraceId = {trace_id:String} AND SpanName = 'claude_code.api_request_body' AND borrows.3
+    )
+    WHERE id != ''
+    GROUP BY TeamId, ApiKeyHash, TraceId, id
+) AS tool ON o.Framework = 'claude-code' AND o.ObservationType = 'tool' AND o.ToolCallId != ''
+    AND tool.id = o.ToolCallId
+    AND tool.TraceId = o.TraceId AND tool.TeamId = o.TeamId AND tool.ApiKeyHash = o.ApiKeyHash
 WHERE o.TraceId = {trace_id:String} AND o.SpanId = {span_id:String}
   AND ({all_teams:UInt8} = 1
        OR ({user_id:String} != '' AND o.UserId = {user_id:String})

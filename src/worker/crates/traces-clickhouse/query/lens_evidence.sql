@@ -1,5 +1,5 @@
 SELECT sum(matches) AS count FROM (
-    SELECT count() AS matches FROM lens_visible_spans WHERE {source:String}='traces'
+    SELECT count() AS matches FROM content_spans WHERE {source:String}='traces'
       AND ({all_teams:UInt8}=1 OR TeamId={team:String})
       AND ({key_hash:String}='' OR ApiKeyHash={key_hash:String})
       AND Timestamp >= parseDateTime64BestEffortOrZero({start_time:String}, 9) - INTERVAL 7 DAY
