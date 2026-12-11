@@ -8,7 +8,7 @@ use crate::{
     query::named::{ListTracesRow, SpendByResponseIdsRow as SpendRow, TraceSpansRow},
     view::{
         AgentNode, PromptCacheUsage, RunSource, RunSourceType, Span, SpanStatus, SpendMatch, Trace,
-        TraceOwner, TracePromptCache, TracePromptConfig, TraceSummary,
+        TraceGit, TraceOwner, TracePromptCache, TracePromptConfig, TraceSummary,
     },
 };
 
@@ -320,6 +320,7 @@ pub fn resolve_trace(
         name: spans[root].name.clone(),
         service: first.service.clone(),
         owner: resolved_owner(rows),
+        git: resolved_git(rows),
         agent_names: agents
             .iter()
             .map(|agent| agent.name.clone())
@@ -437,6 +438,22 @@ fn resolved_owner(rows: &[TraceSpansRow]) -> Option<TraceOwner> {
     )
 }
 
+fn resolved_git(rows: &[TraceSpansRow]) -> Option<TraceGit> {
+    let latest = |field: fn(&TraceSpansRow) -> &str| {
+        rows.iter()
+            .filter(|row| !field(row).is_empty())
+            .max_by_key(|row| (row.start_ns, field(row)))
+            .map_or_else(String::new, |row| field(row).to_owned())
+    };
+    let git = TraceGit {
+        repo_url: latest(|row| &row.git_repo_url),
+        branch: latest(|row| &row.git_branch),
+        commit_sha: latest(|row| &row.git_commit_sha),
+    };
+    (!git.repo_url.is_empty() || !git.branch.is_empty() || !git.commit_sha.is_empty())
+        .then_some(git)
+}
+
 pub fn listed_owner(row: &ListTracesRow) -> Option<TraceOwner> {
     trace_owner(
         &row.user_id,
@@ -455,6 +472,7 @@ pub fn listed_summary(row: &ListTracesRow) -> TraceSummary {
         name: row.name.clone(),
         service: row.service.clone(),
         owner: listed_owner(row),
+        git: None,
         agent_names: row.agent_names.clone(),
         frameworks: row.frameworks.clone(),
         prompt_configs: Vec::new(),

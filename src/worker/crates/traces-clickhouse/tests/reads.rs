@@ -707,6 +707,102 @@ async fn cursor_pages_keep_a_tenant_scoped_snapshot_when_more_spans_arrive(
 }
 
 #[rstest]
+#[case::repo_and_branch(
+    json!({"git_repo_url": "https://github.com/example/app", "git_branch": "fix-login"}),
+    Some(("https://github.com/example/app", "fix-login", "")),
+)]
+#[case::commit_only(json!({"git_commit_sha": "0a1b2c3"}), Some(("", "", "0a1b2c3")))]
+#[case::other_metadata(json!({"thread_id": "thread-1"}), None)]
+#[tokio::test]
+async fn the_run_list_and_trace_report_the_checkout_a_span_recorded(
+    #[future(awt)] seeded_database: TestResult<SeededDatabase>,
+    #[case] metadata: serde_json::Value,
+    #[case] expected: Option<(&str, &str, &str)>,
+) -> TestResult {
+    let fixture = seeded_database?;
+    let client = &fixture.database.client;
+    let connection = Connection::reader(&fixture.database.url, DATABASE)?;
+    let access = ReadAccessParams {
+        all_teams: true,
+        user_id: String::new(),
+        team_ids: Vec::new(),
+    };
+    let (reader, store) = make_reader(client, connection.clone());
+    let before = reader
+        .list_traces(
+            &store,
+            &access,
+            "",
+            true,
+            false,
+            0,
+            2_000_000_000_000,
+            None,
+            50,
+        )
+        .await?;
+    let run = before
+        .data
+        .iter()
+        .find(|run| run.span_count == 3)
+        .ok_or("missing fixture")?;
+    assert_eq!(run.git, None);
+    insert_rows(
+        client,
+        &Connection::writer(&fixture.database.url)?,
+        DATABASE,
+        InsertTable::OtelTraces,
+        vec![BTreeMap::from([
+            ("Timestamp".into(), json!(1_790_000_000_000_000_000_i64)),
+            ("TraceId".into(), json!(run.trace_id)),
+            ("SpanId".into(), json!("checkout")),
+            ("ParentSpanId".into(), json!("0101010101010101")),
+            ("SpanName".into(), json!("Bash")),
+            ("ObservationType".into(), json!("tool")),
+            ("AgentMetadata".into(), json!(metadata.to_string())),
+            ("TeamId".into(), json!("team-a")),
+            ("ApiKeyHash".into(), json!("key-a")),
+        ])],
+    )
+    .await?;
+    let (reader, store) = make_reader(client, connection);
+    let listed = reader
+        .list_traces(
+            &store,
+            &access,
+            "",
+            true,
+            false,
+            0,
+            2_000_000_000_000,
+            None,
+            50,
+        )
+        .await?;
+    let checkout = |summary: &litellm_traces::TraceSummary| {
+        summary
+            .git
+            .clone()
+            .map(|git| (git.repo_url, git.branch, git.commit_sha))
+    };
+    let expected = expected
+        .map(|(repo, branch, commit)| (repo.to_owned(), branch.to_owned(), commit.to_owned()));
+    let updated = listed
+        .data
+        .iter()
+        .find(|item| item.trace_ref == run.trace_ref)
+        .ok_or("missing run")?;
+    assert_eq!(updated.span_count, 4);
+    assert_eq!(checkout(updated), expected);
+    let trace = reader
+        .get_trace_page(&store, &access, &run.trace_id, &run.trace_ref, None, 200)
+        .await?
+        .ok_or("missing trace")?;
+    assert_eq!(checkout(&trace.summary), expected);
+    Ok(())
+}
+
+#[rstest]
 #[tokio::test]
 async fn a_large_span_keeps_the_run_list_and_trace_complete(
     #[future(awt)] seeded_database: TestResult<SeededDatabase>,

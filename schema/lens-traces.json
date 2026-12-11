@@ -812,6 +812,26 @@
       }
     }
   },
+  "TraceGit": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "TraceGit",
+    "description": "Where the run's work was checked out, from the latest span that reported each field.",
+    "type": "object",
+    "properties": {
+      "repo_url": {
+        "type": "string",
+        "x-python-optional": true
+      },
+      "branch": {
+        "type": "string",
+        "x-python-optional": true
+      },
+      "commit_sha": {
+        "type": "string",
+        "x-python-optional": true
+      }
+    }
+  },
   "TraceOwner": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "TraceOwner",

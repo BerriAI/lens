@@ -167,6 +167,12 @@ struct TraceSpansRowEncoding {
     pub source_title: String,
     #[serde(default)]
     pub source_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub git_repo_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub git_branch: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub git_commit_sha: String,
     pub team_id: String,
     pub api_key_hash: String,
     pub user_id: String,
