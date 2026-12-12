@@ -183,6 +183,7 @@ async fn run() -> Result<(), litellm_lens::Error> {
     tasks.spawn(provision(state.clone()));
     tasks.spawn(litellm_lens::capacity::monitor(state.clone()));
     tasks.spawn(litellm_lens::project_trace_summaries(state.clone()));
+    tasks.spawn(litellm_lens::sweep_state(state.clone()));
     let routes = router(state).merge(application.router);
     let routes = if let Some(directory) = config.ui_directory {
         if !std::fs::metadata(directory.join("index.html"))?.is_file() {
