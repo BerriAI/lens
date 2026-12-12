@@ -279,6 +279,14 @@ impl Error {
         )
     }
 
+    pub(crate) fn save_can_be_repeated(&self) -> bool {
+        matches!(
+            self,
+            Self::InvestigationStorage(_)
+                | Self::Checkpoint(lens_investigations::CheckpointError::Store(_))
+        ) || self.storage_temporarily_unavailable()
+    }
+
     pub fn is_control_failure(&self) -> bool {
         matches!(
             self,

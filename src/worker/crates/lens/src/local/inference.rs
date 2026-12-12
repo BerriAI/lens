@@ -11,7 +11,7 @@ use lens_inference::{
     reserve_attempt, settle_amount,
 };
 
-use super::{LocalControl, job::LocalJob, rejected};
+use super::{LocalControl, job::LocalJob, rejected, saved};
 use crate::Error;
 
 trait Settlement: Clone + Send + Sync + 'static {
@@ -53,9 +53,11 @@ struct Reservation<S: Settlement> {
 
 impl<S: Settlement> Reservation<S> {
     async fn settle(&mut self) -> Result<(), Error> {
-        self.control
-            .settle(&self.lens_id, &self.id, self.cost, self.step.as_ref())
-            .await?;
+        saved(|| {
+            self.control
+                .settle(&self.lens_id, &self.id, self.cost, self.step.as_ref())
+        })
+        .await?;
         self.armed = false;
         Ok(())
     }
@@ -151,13 +153,12 @@ impl LocalJob {
         };
         let wait = async {
             loop {
-                let hold_id = id.clone();
-                let job = job.clone();
-                let worker_id = self.worker_id.clone();
                 let amount = prepared.estimate;
-                let reserved = self
-                    .control
-                    .update(&self.lens_id, move |lens| {
+                let reserved = saved(|| {
+                    let hold_id = id.clone();
+                    let job = job.clone();
+                    let worker_id = self.worker_id.clone();
+                    self.control.update(&self.lens_id, move |lens| {
                         let now = Utc::now();
                         let hold = BudgetReservation {
                             id: hold_id.clone(),
@@ -168,7 +169,8 @@ impl LocalJob {
                         };
                         reserve_attempt(lens, &job, &worker_id, &hold, now).map_err(policy_error)
                     })
-                    .await?;
+                })
+                .await?;
                 if reserved.reservations.iter().any(|held| held.id == id) {
                     return Ok::<_, Error>(());
                 }
@@ -198,17 +200,16 @@ impl LocalJob {
                 .await
                 {
                     Ok(Ok(_)) => {}
-                    Ok(Err(error)) => return Err(error),
-                    Err(_) => {
-                        return Err(rejected(
-                            503,
-                            "Analysis budget reservation renewal timed out",
-                        ));
-                    }
+                    Ok(Err(error)) if !error.save_can_be_repeated() => return Err(error),
+                    _ => tracing::warn!("Lens budget renewal failed; retrying"),
                 }
             }
         };
-        if !crate::company::developer(&self.control.repository.0).await {
+        if !crate::company::policy(&self.control.repository.0)
+            .await?
+            .mode
+            .developer()
+        {
             reservation.release().await;
             return Err(rejected(409, "Developer analysis is paused"));
         }
@@ -295,7 +296,7 @@ fn provider_error(error: lens_analysis::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::local::fixtures::{StoredJob, stored_job};
+    use crate::local::fixtures::{FailedSave, StoredJob, stored_job};
     use lens_contract::{investigations::Lens, worker::Step};
     use lens_investigations::LensRepository;
     use rstest::{fixture, rstest};
@@ -695,6 +696,102 @@ mod tests {
         assert_eq!(result.finish_reason, Some(ModelResultFinishReason::Length));
         assert_eq!(requested_allowances(&stored_job).await, [1024]);
         assert!(stored_job.job.lens().await.unwrap().reservations.is_empty());
+    }
+
+    #[rstest]
+    #[case::reservation(0)]
+    #[case::settlement(1)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_budget_save_neither_repeats_nor_double_bills_the_model_call(
+        #[future(awt)] stored_job: StoredJob,
+        #[case] failing: usize,
+        #[values(false, true)] written: bool,
+    ) {
+        serve_replies(&stored_job, vec![("stop", "{}"), ("stop", "{}")]).await;
+        let saves = AtomicUsize::new(0);
+        let (_server, job) = stored_job
+            .with_failing_saves(move || {
+                (saves.fetch_add(1, Ordering::SeqCst) == failing).then_some(FailedSave {
+                    written,
+                    answered_after: std::time::Duration::ZERO,
+                })
+            })
+            .await;
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let client = crate::control::JobClient::local(Arc::new(job), 1, slots);
+        let result = client.model(&review_request()).await.unwrap();
+        assert_eq!(requested_allowances(&stored_job).await, [1024]);
+        let lens = stored_job.job.lens().await.unwrap();
+        assert!(lens.reservations.is_empty());
+        assert_eq!(lens.jobs[0].steps.len(), 1);
+        assert_eq!(lens.spent, result.cost);
+    }
+
+    #[rstest]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_model_call_waits_out_a_stall_longer_than_the_reservation_write_window(
+        #[future(awt)] stored_job: StoredJob,
+    ) {
+        serve_replies(&stored_job, vec![("stop", "{}"), ("stop", "{}")]).await;
+        let recovers = std::time::Instant::now() + std::time::Duration::from_secs(35);
+        let (_server, job) = stored_job
+            .with_failing_saves(move || {
+                (std::time::Instant::now() < recovers).then_some(FailedSave {
+                    written: false,
+                    answered_after: std::time::Duration::from_secs(60),
+                })
+            })
+            .await;
+        job.analyze(&review_request(), None).await.unwrap();
+        assert!(std::time::Instant::now() >= recovers);
+        assert_eq!(requested_allowances(&stored_job).await, [1024]);
+        assert!(stored_job.job.lens().await.unwrap().reservations.is_empty());
+    }
+
+    #[rstest]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_policy_read_does_not_pause_the_model_call(
+        #[future(awt)] stored_job: StoredJob,
+    ) {
+        serve_replies(&stored_job, vec![("stop", "{}"), ("stop", "{}")]).await;
+        let (_server, job) = stored_job.with_one_failed_policy_read().await;
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let client = crate::control::JobClient::local(Arc::new(job), 1, slots);
+        client.model(&review_request()).await.unwrap();
+        assert_eq!(requested_allowances(&stored_job).await, [1024]);
+        assert!(stored_job.job.lens().await.unwrap().reservations.is_empty());
+    }
+
+    #[rstest]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_budget_renewal_leaves_the_model_call_running(
+        #[future(awt)] stored_job: StoredJob,
+    ) {
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_delay(BUDGET_RENEW_INTERVAL + std::time::Duration::from_secs(5))
+                    .set_body_json(json!({
+                        "model": "gpt-4o-mini",
+                        "choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                    })),
+            )
+            .mount(&stored_job.provider)
+            .await;
+        let saves = Arc::new(AtomicUsize::new(0));
+        let counted = saves.clone();
+        let (_server, job) = stored_job
+            .with_failing_saves(move || {
+                (counted.fetch_add(1, Ordering::SeqCst) == 1).then_some(FailedSave {
+                    written: false,
+                    answered_after: std::time::Duration::ZERO,
+                })
+            })
+            .await;
+        job.analyze(&review_request(), None).await.unwrap();
+        assert_eq!(saves.load(Ordering::SeqCst), 3);
+        assert_eq!(requested_allowances(&stored_job).await, [1024]);
     }
 
     #[rstest]

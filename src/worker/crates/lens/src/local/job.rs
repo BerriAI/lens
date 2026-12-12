@@ -8,7 +8,7 @@ use lens_investigations::{
     LensRepository, WorkerRepository, analysis_checks, can_access, current_job, replace_job,
 };
 
-use super::{LocalControl, automatic::is_automatic, rejected};
+use super::{LocalControl, automatic::is_automatic, rejected, saved};
 use crate::{Error, SampleRequest, control::JobBackend, wire};
 
 #[derive(Clone)]
@@ -222,18 +222,18 @@ impl JobBackend for LocalJob {
         key: &'a str,
         checkpoint: &'a lens_investigations::AnalysisCheckpoint,
     ) -> BoxFuture<'a, Result<lens_investigations::AnalysisCheckpoint, Error>> {
-        response(async move {
+        response(saved(move || async move {
             let (_, job) = self.assigned().await?;
             Ok(self
                 .control
                 .repository
                 .save_analysis_checkpoint(&self.lens_id, &job, key, checkpoint)
                 .await?)
-        })
+        }))
     }
 
     fn sample(&self) -> BoxFuture<'_, Result<Sample, Error>> {
-        response(self.read_sample())
+        response(saved(|| self.read_sample()))
     }
     fn reviews(&self) -> BoxFuture<'_, Result<Vec<wire::Review>, Error>> {
         response(async move {
@@ -278,7 +278,7 @@ impl JobBackend for LocalJob {
         response(self.analyze(body, schema))
     }
     fn progress<'a>(&'a self, body: &'a Progress) -> BoxFuture<'a, Result<(), Error>> {
-        response(self.save_progress(body))
+        response(saved(|| self.save_progress(body)))
     }
     fn heartbeat(&self) -> BoxFuture<'_, Result<(), Error>> {
         Box::pin(async move {
@@ -288,7 +288,7 @@ impl JobBackend for LocalJob {
         })
     }
     fn finish<'a>(&'a self, result: &'a wire::Result) -> BoxFuture<'a, Result<(), Error>> {
-        response(self.save_result(result))
+        response(saved(|| self.save_result(result)))
     }
 }
 
@@ -296,4 +296,291 @@ fn response<'a, T: Send + 'a>(
     future: impl std::future::Future<Output = Result<T, Error>> + Send + 'a,
 ) -> BoxFuture<'a, Result<T, Error>> {
     Box::pin(async move { future.await.map_err(super::backend_error) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        control::JobClient,
+        local::fixtures::{FailedSave, StoredJob, stored_job},
+        worker::Execution,
+    };
+    use lens_investigations::{AnalysisCheckpoint, TerminalStatus, end_job};
+    use rstest::{fixture, rstest};
+    use serde_json::json;
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    use tokio::{sync::Notify, time::Instant};
+
+    const CHECKPOINT: &str = "candidate";
+
+    fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[fixture]
+    async fn sampled_job(#[future(awt)] stored_job: StoredJob) -> StoredJob {
+        let state = &stored_job.job.control.sources.0;
+        let storage = &state.storage;
+        storage.ensure_schema().await.unwrap();
+        state.schema_ready.store(true, Ordering::Release);
+        litellm_traces_clickhouse::insert_rows(
+            &storage.client,
+            storage.config.storage().writer(),
+            storage.config.storage().database(),
+            litellm_traces_clickhouse::InsertTable::OtelTraces,
+            vec![decode(json!({
+                "Timestamp": Utc::now().timestamp_nanos_opt().unwrap(), "TraceId": "trace-test",
+                "SpanId": "span-test", "TeamId": "team-test", "Output": "Refund failed"
+            }))],
+        )
+        .await
+        .unwrap();
+        change_job(&stored_job.job, |job| Job {
+            sample: Some(
+                serde_json::from_str(include_str!("../../tests/fixtures/sample.json")).unwrap(),
+            ),
+            ..job.clone()
+        })
+        .await;
+        stored_job
+    }
+
+    async fn change_job(job: &LocalJob, change: fn(&Job) -> Job) -> Lens {
+        job.control
+            .update(&job.lens_id, move |lens| {
+                Ok(replace_job(lens, change(current_job(lens).unwrap())))
+            })
+            .await
+            .unwrap()
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Save {
+        Progress,
+        Checkpoint,
+        Result,
+    }
+
+    async fn save(job: &LocalJob, kind: Save) -> Result<(), Error> {
+        match kind {
+            Save::Progress => {
+                let progress = Progress {
+                    stage: Some("Reading executions".into()),
+                    review: Some(decode(json!({
+                        "execution_id": "run-test", "trace_id": "trace-test",
+                        "agent": "Refund agent", "name": "Refund review",
+                        "model": "test-analysis", "duration_ms": 1, "at": "2026-01-01T01:00:00Z",
+                        "content_version": "current-content", "extraction": {}
+                    }))),
+                    ..Progress::default()
+                };
+                JobBackend::progress(job, &progress).await
+            }
+            Save::Checkpoint => {
+                JobBackend::save_checkpoint(job, CHECKPOINT, &checkpoint()).await?;
+                Ok(())
+            }
+            Save::Result => {
+                let result = decode(json!({
+                    "coverage": {"eligible": 1, "selected": 1, "screened": 1},
+                    "findings": [{
+                        "title": "Refund outcome", "description": "The refund did not complete",
+                        "check_id": "correct", "kind": "issue",
+                        "evidence": [{"execution_id": "run-test", "span_id": "span-test", "quote": "Refund failed"}]
+                    }],
+                    "assessments": [], "review_versions": [], "error": ""
+                }));
+                JobBackend::finish(job, &result).await
+            }
+        }
+    }
+
+    fn checkpoint() -> AnalysisCheckpoint {
+        decode(json!({"stage": "checking", "result": {"findings": []}}))
+    }
+
+    async fn assert_saved_once(job: &LocalJob, kind: Save) {
+        let lens = job.lens().await.unwrap();
+        let saved = &lens.jobs[0];
+        match kind {
+            Save::Progress => {
+                assert_eq!((saved.reviewed, saved.reviews.len()), (1, 1));
+                assert_eq!(saved.steps.len(), 1);
+            }
+            Save::Checkpoint => {
+                let stored = job
+                    .control
+                    .repository
+                    .analysis_checkpoint(&job.lens_id, CHECKPOINT)
+                    .await
+                    .unwrap();
+                assert_eq!(json!(stored), json!(checkpoint()));
+            }
+            Save::Result => {
+                assert_eq!(saved.status, JobStatus::Completed);
+                assert_eq!(lens.findings.len(), 1);
+            }
+        }
+    }
+
+    #[rstest]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_save_is_repeated_and_takes_effect_once(
+        #[future(awt)] sampled_job: StoredJob,
+        #[values(Save::Progress, Save::Checkpoint, Save::Result)] kind: Save,
+        #[values(false, true)] written: bool,
+    ) {
+        let saves = Arc::new(AtomicUsize::new(0));
+        let counted = saves.clone();
+        let (_server, job) = sampled_job
+            .with_failing_saves(move || {
+                (counted.fetch_add(1, Ordering::SeqCst) == 0).then_some(FailedSave {
+                    written,
+                    answered_after: Duration::ZERO,
+                })
+            })
+            .await;
+        save(&job, kind).await.unwrap();
+        assert!(saves.load(Ordering::SeqCst) >= 1);
+        assert_saved_once(&sampled_job.job, kind).await;
+    }
+
+    #[rstest]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_sample_is_frozen_after_a_failed_save(
+        #[future(awt)] sampled_job: StoredJob,
+        #[values(false, true)] written: bool,
+    ) {
+        change_job(&sampled_job.job, |job| Job {
+            sample: None,
+            ..job.clone()
+        })
+        .await;
+        let saves = Arc::new(AtomicUsize::new(0));
+        let (_server, job) = sampled_job
+            .with_failing_saves(move || {
+                (saves.fetch_add(1, Ordering::SeqCst) == 0).then_some(FailedSave {
+                    written,
+                    answered_after: Duration::ZERO,
+                })
+            })
+            .await;
+        let sample = JobBackend::sample(&job).await.unwrap();
+        let lens = sampled_job.job.lens().await.unwrap();
+        assert_eq!(json!(lens.jobs[0].sample), json!(sample));
+    }
+
+    #[rstest]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_policy_read_does_not_drop_the_result(#[future(awt)] sampled_job: StoredJob) {
+        let (_server, job) = sampled_job.with_one_failed_policy_read().await;
+        save(&job, Save::Result).await.unwrap();
+        assert_saved_once(&sampled_job.job, Save::Result).await;
+    }
+
+    #[rstest]
+    #[case::never_written(false)]
+    #[case::written_without_an_answer(true)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_save_outlasts_a_stall_longer_than_its_write_window(
+        #[future(awt)] sampled_job: StoredJob,
+        #[case] written: bool,
+    ) {
+        let recovers = Instant::now() + Duration::from_secs(35);
+        let (_server, job) = sampled_job
+            .with_failing_saves(move || {
+                (Instant::now() < recovers).then_some(FailedSave {
+                    written,
+                    answered_after: Duration::from_secs(60),
+                })
+            })
+            .await;
+        save(&job, Save::Progress).await.unwrap();
+        assert!(Instant::now() >= recovers);
+        assert_saved_once(&sampled_job.job, Save::Progress).await;
+    }
+
+    #[rstest]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn repeating_a_save_never_takes_back_a_job_the_worker_lost(
+        #[future(awt)] sampled_job: StoredJob,
+        #[values(Save::Progress, Save::Checkpoint, Save::Result)] kind: Save,
+        #[values(
+            |job: &Job| Job { worker_id: Some("other-worker".into()), attempts: job.attempts + 1, ..job.clone() },
+            |job: &Job| Job { lease_until: Some(Utc::now()), ..job.clone() },
+            |job: &Job| end_job(job, TerminalStatus::Cancelled, Utc::now())
+        )]
+        lose: fn(&Job) -> Job,
+    ) {
+        let lost = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(Notify::new());
+        let (recovered, first) = (lost.clone(), failed.clone());
+        let (_server, job) = sampled_job
+            .with_failing_saves(move || {
+                first.notify_one();
+                (!recovered.load(Ordering::SeqCst)).then_some(FailedSave {
+                    written: false,
+                    answered_after: Duration::ZERO,
+                })
+            })
+            .await;
+        let losing = async {
+            failed.notified().await;
+            let lens =
+                tokio::time::timeout(Duration::from_secs(10), change_job(&sampled_job.job, lose))
+                    .await
+                    .expect("the repeated save blocked another write");
+            lost.store(true, Ordering::SeqCst);
+            lens
+        };
+        let (result, lens) = tokio::join!(save(&job, kind), losing);
+        assert!(matches!(result, Err(Error::JobOwnershipLost)), "{result:?}");
+        assert_eq!(json!(sampled_job.job.lens().await.unwrap()), json!(lens));
+    }
+
+    #[rstest]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn stopping_the_worker_does_not_wait_for_a_repeated_save(
+        #[future(awt)] sampled_job: StoredJob,
+    ) {
+        let failures = Arc::new(AtomicUsize::new(0));
+        let third = Arc::new(Notify::new());
+        let (counted, reached) = (failures.clone(), third.clone());
+        let (_server, job) = sampled_job
+            .with_failing_saves(move || {
+                if counted.fetch_add(1, Ordering::SeqCst) == 2 {
+                    reached.notify_one();
+                }
+                Some(FailedSave {
+                    written: false,
+                    answered_after: Duration::ZERO,
+                })
+            })
+            .await;
+        let (_, assigned) = sampled_job.job.assigned().await.unwrap();
+        let claim = wire::Claim {
+            lens_id: job.lens_id.clone(),
+            job: assigned,
+            findings: vec![],
+            reviews: None,
+        };
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let client = JobClient::local(Arc::new(job), 1, slots);
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(20),
+            crate::worker::execute_until(claim, client, third.notified()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(outcome, Execution::Interrupted);
+        assert_eq!(failures.load(Ordering::SeqCst), 3);
+    }
 }
