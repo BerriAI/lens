@@ -28,7 +28,11 @@ impl LocalJob {
             }
             return Ok(());
         }
-        if !crate::company::developer(&self.control.repository.0).await {
+        if !crate::company::policy(&self.control.repository.0)
+            .await?
+            .mode
+            .developer()
+        {
             return Err(Error::JobOwnershipLost);
         }
         let job = self.active(&lens, Utc::now())?.clone();

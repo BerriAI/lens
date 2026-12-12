@@ -4,7 +4,7 @@ mod investigator;
 mod job;
 mod results;
 
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
 #[cfg(test)]
@@ -20,11 +20,17 @@ use lens_investigations::{
 use litellm_storage_clickhouse::investigations::Investigations;
 use tokio::sync::{Mutex, Semaphore, watch};
 
-use crate::{Error, SourceReader, control::JobClient, wake::Wake, worker::Execution};
+use crate::{
+    Error, SourceReader,
+    control::{JobClient, retrying},
+    wake::Wake,
+    worker::Execution,
+};
 use job::LocalJob;
 
 const SHUTDOWN_DRAIN: Duration = Duration::from_secs(8);
 const RECOVERY_CHECK: Duration = Duration::from_secs(60);
+const SAVE_ATTEMPTS: u32 = 7;
 
 #[derive(Clone)]
 pub struct LocalControl {
@@ -511,6 +517,19 @@ impl lens_server::investigations::InvestigationAccess for LocalControl {
     }
 }
 
+async fn saved<T, F: Future<Output = Result<T, Error>>>(
+    save: impl FnMut() -> F,
+) -> Result<T, Error> {
+    let retryable = |error: &Error| {
+        let retryable = error.save_can_be_repeated();
+        if retryable {
+            tracing::warn!("Lens could not save analysis state; retrying");
+        }
+        retryable
+    };
+    retrying(SAVE_ATTEMPTS, retryable, save).await
+}
+
 fn rejected(status: u16, message: &str) -> Error {
     Error::Control {
         status,
@@ -578,6 +597,110 @@ mod fixtures {
         container: Option<ContainerAsync<ClickHouse>>,
         connection: Connection,
         database: String,
+    }
+
+    pub(super) struct FailedSave {
+        pub written: bool,
+        pub answered_after: Duration,
+    }
+
+    impl StoredJob {
+        pub(super) async fn with_failing_saves(
+            &self,
+            failure: impl Fn() -> Option<FailedSave> + Send + Sync + 'static,
+        ) -> (wiremock::MockServer, LocalJob) {
+            self.with_failing_storage(move |request| {
+                let body = String::from_utf8_lossy(&request.body);
+                let saves_the_run = request.url.query_pairs().any(|(name, query)| {
+                    name == "query" && query.starts_with("ALTER TABLE lens_state_heads")
+                }) && (body.contains("\"lens/")
+                    || body.contains("\"analysis-checkpoint/"));
+                saves_the_run.then(&failure).flatten()
+            })
+            .await
+        }
+
+        pub(super) async fn with_one_failed_policy_read(&self) -> (wiremock::MockServer, LocalJob) {
+            let failed = std::sync::atomic::AtomicBool::new(false);
+            self.with_failing_storage(move |request| {
+                let reads_the_policy =
+                    String::from_utf8_lossy(&request.body).contains(crate::company::POLICY);
+                (reads_the_policy && !failed.swap(true, std::sync::atomic::Ordering::SeqCst))
+                    .then_some(FailedSave {
+                        written: false,
+                        answered_after: Duration::ZERO,
+                    })
+            })
+            .await
+        }
+
+        async fn with_failing_storage(
+            &self,
+            failure: impl Fn(&wiremock::Request) -> Option<FailedSave> + Send + Sync + 'static,
+        ) -> (wiremock::MockServer, LocalJob) {
+            let server = wiremock::MockServer::start().await;
+            let storage = &self.job.control.sources.0.storage;
+            let destination = storage.config.storage().reader().url().clone();
+            wiremock::Mock::given(wiremock::matchers::method("POST"))
+                .respond_with(move |request: &wiremock::Request| {
+                    let failed = failure(request);
+                    if failed.as_ref().is_none_or(|failed| failed.written) {
+                        let answer = forward(&destination, request);
+                        if failed.is_none() {
+                            return answer;
+                        }
+                    }
+                    wiremock::ResponseTemplate::new(503)
+                        .set_delay(failed.map_or(Duration::ZERO, |failed| failed.answered_after))
+                })
+                .mount(&server)
+                .await;
+            let job = LocalJob {
+                control: LocalControl {
+                    repository: Investigations(ClickHouseState::new(
+                        litellm_http::Client::no_redirect_for_test(),
+                        Connection::parse(&server.uri()).unwrap(),
+                    )),
+                    ..self.job.control.clone()
+                },
+                ..self.job.clone()
+            };
+            (server, job)
+        }
+    }
+
+    fn forward(destination: &url::Url, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+        let mut target = destination.clone();
+        target
+            .query_pairs_mut()
+            .extend_pairs(request.url.query_pairs());
+        let body = request.body.clone();
+        let content_type = request
+            .headers
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        let (status, text) = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let response = litellm_http::Client::no_redirect_for_test()
+                        .post(target)
+                        .header("Content-Type", content_type)
+                        .header("Content-Length", body.len().to_string())
+                        .body(body)
+                        .send()
+                        .await
+                        .unwrap();
+                    (response.status().as_u16(), response.text().await.unwrap())
+                })
+        })
+        .join()
+        .unwrap();
+        wiremock::ResponseTemplate::new(status).set_body_string(text)
     }
 
     impl Drop for StoredJob {
@@ -790,7 +913,7 @@ mod fixtures {
 
 #[cfg(test)]
 mod tests {
-    use super::fixtures::{ReadinessQueue, StoredJob, readiness_queue, stored_job};
+    use super::fixtures::{FailedSave, ReadinessQueue, StoredJob, readiness_queue, stored_job};
     use super::*;
     use crate::{control::JobBackend, wire};
     use futures_util::future::BoxFuture;
@@ -798,7 +921,7 @@ mod tests {
     use rstest::{fixture, rstest};
     use std::sync::{
         Mutex,
-        atomic::{AtomicI64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
     };
     use tokio::sync::Notify;
 
@@ -1274,6 +1397,7 @@ mod tests {
         model_error: Mutex<Option<Error>>,
         model_calls: AtomicUsize,
         finish_error: Mutex<Option<Error>>,
+        finish_stalled: AtomicBool,
         results: Mutex<Vec<wire::Result>>,
     }
 
@@ -1295,6 +1419,7 @@ mod tests {
             model_error: Mutex::new(None),
             model_calls: AtomicUsize::new(0),
             finish_error: Mutex::new(None),
+            finish_stalled: AtomicBool::new(false),
             results: Mutex::new(vec![]),
         })
     }
@@ -1362,6 +1487,9 @@ mod tests {
         fn finish<'a>(&'a self, result: &'a wire::Result) -> BoxFuture<'a, Result<(), Error>> {
             Box::pin(async move {
                 self.results.lock().unwrap().push(result.clone());
+                if self.finish_stalled.load(Ordering::SeqCst) {
+                    std::future::pending::<()>().await;
+                }
                 self.finish_error
                     .lock()
                     .unwrap()
@@ -1570,6 +1698,55 @@ mod tests {
     }
 
     #[rstest]
+    #[tokio::test(start_paused = true)]
+    async fn drain_deadline_cancels_recording_a_failed_analysis(waiting_job: Arc<WaitingJob>) {
+        *waiting_job.sample.lock().unwrap() =
+            serde_json::from_str(include_str!("../tests/fixtures/sample.json")).unwrap();
+        *waiting_job.progress_error.lock().unwrap() = Some(rejected(422, "Invalid progress"));
+        waiting_job.finish_stalled.store(true, Ordering::SeqCst);
+        waiting_job.sample_ready.notify_one();
+        let client = JobClient::local(waiting_job.clone(), 1, Arc::new(Semaphore::new(1)));
+        let claim = serde_json::from_str(include_str!("../tests/fixtures/claim.json")).unwrap();
+        let (_stop, stopping) = watch::channel(true);
+        let outcome = tokio::time::timeout(
+            SHUTDOWN_DRAIN * 2,
+            crate::worker::execute_until(claim, client, drained(stopping)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(outcome, Execution::Interrupted);
+        assert_eq!(waiting_job.results.lock().unwrap().len(), 1);
+    }
+
+    #[rstest]
+    #[case::conflict(|| RepositoryError::Conflict.into(), 7, 63)]
+    #[case::unconfirmed(|| RepositoryError::WriteUnconfirmed.into(), 7, 63)]
+    #[case::checkpoint_outage(unavailable, 7, 63)]
+    #[case::state_outage(|| Error::StateStorage(litellm_storage_clickhouse::Error::Transport), 7, 63)]
+    #[case::ownership_lost(|| CheckpointError::Ownership.into(), 1, 0)]
+    #[case::reassigned(|| Error::JobOwnershipLost, 1, 0)]
+    #[case::invalid_progress(|| CheckpointError::Invalid(lens_investigations::Error::ReviewCount).into(), 1, 0)]
+    #[case::rejected(|| rejected(422, "Review references a trace outside this job"), 1, 0)]
+    #[tokio::test(start_paused = true)]
+    async fn only_storage_failures_are_repeated_and_the_last_one_is_returned(
+        #[case] error: fn() -> Error,
+        #[case] attempts: usize,
+        #[case] seconds: u64,
+    ) {
+        let calls = AtomicUsize::new(0);
+        let started = tokio::time::Instant::now();
+        let result: Result<(), Error> = saved(|| async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err(error())
+        })
+        .await;
+        assert_eq!(result.unwrap_err().to_string(), error().to_string());
+        assert_eq!(calls.load(Ordering::SeqCst), attempts);
+        assert_eq!(started.elapsed(), Duration::from_secs(seconds));
+    }
+
+    #[rstest]
     #[tokio::test]
     async fn released_claims_are_reclaimed_at_once_and_the_old_attempt_cannot_release_the_new_one(
         #[future(awt)] stored_job: StoredJob,
@@ -1716,71 +1893,16 @@ mod tests {
     async fn concurrent_worker_progress_recovers_after_a_committed_write_times_out(
         #[future(awt)] stored_job: StoredJob,
     ) {
-        use litellm_storage_clickhouse::{Connection, state::ClickHouseState};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use wiremock::{Mock, MockServer, Request, ResponseTemplate};
-        let server = MockServer::start().await;
-        let destination = stored_job
-            .job
-            .control
-            .sources
-            .0
-            .storage
-            .config
-            .storage()
-            .reader()
-            .url()
-            .clone();
         let count = Arc::new(AtomicUsize::new(0));
         let publications = count.clone();
-        Mock::given(wiremock::matchers::method("POST"))
-            .respond_with(move |request: &Request| {
-                let mut target = destination.clone();
-                target
-                    .query_pairs_mut()
-                    .extend_pairs(request.url.query_pairs());
-                let body = request.body.clone();
-                let content_type = request
-                    .headers
-                    .get("content-type")
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or("application/octet-stream")
-                    .to_owned();
-                let response = std::thread::spawn(move || {
-                    tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .unwrap()
-                        .block_on(async {
-                            let response = litellm_http::Client::no_redirect_for_test()
-                                .post(target)
-                                .header("Content-Type", content_type)
-                                .header("Content-Length", body.len().to_string())
-                                .body(body)
-                                .send()
-                                .await
-                                .unwrap();
-                            (response.status().as_u16(), response.text().await.unwrap())
-                        })
+        let (_server, job) = stored_job
+            .with_failing_saves(move || {
+                (publications.fetch_add(1, Ordering::SeqCst) == 0).then_some(FailedSave {
+                    written: true,
+                    answered_after: Duration::from_secs(15),
                 })
-                .join()
-                .unwrap();
-                let publication = request.url.query_pairs().any(|(name, query)| {
-                    name == "query" && query.starts_with("ALTER TABLE lens_state_heads")
-                }) && String::from_utf8_lossy(&request.body).contains("lens/");
-                let template = ResponseTemplate::new(response.0).set_body_string(response.1);
-                if publication && publications.fetch_add(1, Ordering::SeqCst) == 0 {
-                    return template.set_delay(Duration::from_secs(15));
-                }
-                template
             })
-            .mount(&server)
             .await;
-        let mut job = stored_job.job.clone();
-        job.control.repository = Investigations(ClickHouseState::new(
-            litellm_http::Client::no_redirect_for_test(),
-            Connection::parse(&server.uri()).unwrap(),
-        ));
         let client = JobClient::local(Arc::new(job), 4, Arc::new(Semaphore::new(4)));
         let tasks = (0..4).map(|index| {
             let client = client.clone();
