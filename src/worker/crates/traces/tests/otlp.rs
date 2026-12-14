@@ -3788,9 +3788,42 @@ fn openai_agents_run_exported_with_its_root_joins_the_root_session() {
 }
 
 #[rstest]
-fn spans_outside_an_openai_agents_run_keep_their_trace(span: Span) {
-    use opentelemetry_proto::tonic::common::v1::{
-        AnyValue, InstrumentationScope, KeyValue, any_value::Value,
+#[case::child_of_the_session_root("other.instrumentation", "other.instrumentation", &[], 1, true)]
+#[case::child_from_another_instrumentation(
+    "other.instrumentation",
+    "opentelemetry.instrumentation.httpx",
+    &[],
+    1,
+    true
+)]
+#[case::span_of_another_trace("other.instrumentation", "other.instrumentation", &[], 9, false)]
+#[case::session_named_by_the_resource(
+    "other.instrumentation",
+    "other.instrumentation",
+    &[("lens.session.attribute", "gen_ai.conversation.id")],
+    1,
+    false
+)]
+#[case::opencode_child("other.instrumentation", "opencode", &[], 1, false)]
+fn a_span_without_a_session_follows_the_session_of_its_trace(
+    span: Span,
+    #[case] session_scope: &str,
+    #[case] other_scope: &str,
+    #[case] resource: &[(&str, &str)],
+    #[case] other_trace: u8,
+    #[case] follows: bool,
+) {
+    use opentelemetry_proto::tonic::{
+        common::v1::{AnyValue, InstrumentationScope, KeyValue, any_value::Value},
+        resource::v1::Resource,
+    };
+    use prost::Message;
+    let text = |(key, value): &(&str, &str)| KeyValue {
+        key: (*key).to_owned(),
+        value: Some(AnyValue {
+            value: Some(Value::StringValue((*value).to_owned())),
+        }),
+        ..Default::default()
     };
     let scoped = |name: &str, span: Span| opentelemetry_proto::tonic::trace::v1::ScopeSpans {
         scope: Some(InstrumentationScope {
@@ -3800,34 +3833,53 @@ fn spans_outside_an_openai_agents_run_keep_their_trace(span: Span) {
         spans: vec![span],
         ..Default::default()
     };
-    let mut request = request_with(Span {
-        attributes: vec![KeyValue {
-            key: "session.id".to_owned(),
-            value: Some(AnyValue {
-                value: Some(Value::StringValue("session-one".to_owned())),
-            }),
-            ..Default::default()
-        }],
-        ..span.clone()
+    let session_key = resource.first().map_or("session.id", |(_, key)| key);
+    let mut request = request_with(span.clone());
+    request.resource_spans[0].resource = Some(Resource {
+        attributes: resource.iter().map(text).collect(),
+        ..Default::default()
     });
     request.resource_spans[0].scope_spans = vec![
         scoped(
-            "other.instrumentation",
-            request.resource_spans[0].scope_spans[0].spans[0].clone(),
+            other_scope,
+            Span {
+                trace_id: vec![other_trace; 16],
+                span_id: vec![3; 8],
+                parent_span_id: span.span_id.clone(),
+                ..span.clone()
+            },
         ),
         scoped(
-            "opentelemetry.instrumentation.httpx",
+            session_scope,
             Span {
-                span_id: vec![3; 8],
+                attributes: vec![text(&(session_key, "session-one"))],
                 ..span
             },
         ),
     ];
-    let spans = decode_otlp(
+    let json = decode_otlp(
         &serde_json::to_vec(&request).unwrap(),
         Some("application/json"),
     )
     .unwrap();
-    assert_ne!(spans[0].trace_id, spans[1].trace_id);
-    assert_eq!(spans[1].trace_id, "01".repeat(16));
+    let spans = decode_otlp(&request.encode_to_vec(), None).unwrap();
+    assert_eq!(
+        serde_json::to_value(&spans).unwrap(),
+        serde_json::to_value(&json).unwrap()
+    );
+    let own_trace = format!("{other_trace:02x}").repeat(16);
+    assert_eq!(spans[1].trace_id, "5fddf060372c8501dca4f331b9da882b");
+    assert_eq!(
+        spans[0].trace_id,
+        if follows {
+            spans[1].trace_id.as_str()
+        } else {
+            own_trace.as_str()
+        }
+    );
+    assert_eq!(spans[0].parent_span_id, "02".repeat(8));
+    assert_eq!(
+        spans[0].attributes.get("lens.original_trace_id"),
+        follows.then_some(&own_trace)
+    );
 }
