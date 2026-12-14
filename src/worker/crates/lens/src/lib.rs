@@ -72,6 +72,7 @@ pub struct State {
     pub schema_ready: AtomicBool,
     capacity: tokio::sync::watch::Sender<capacity::Capacity>,
     pub wake: wake::Wake,
+    pub summary_wake: wake::Wake,
     service_token: Option<String>,
     connected_service_token: OnceLock<ConnectedServiceToken>,
     ingest_slots: Arc<Semaphore>,
@@ -95,6 +96,7 @@ impl State {
             schema_ready: AtomicBool::new(false),
             capacity: tokio::sync::watch::channel(capacity::Capacity::default()).0,
             wake: wake::Wake::default(),
+            summary_wake: wake::Wake::default(),
             service_token,
             connected_service_token: OnceLock::new(),
             ingest_slots: Arc::new(Semaphore::new(2)),
@@ -356,6 +358,7 @@ async fn insert(
         let _permit = permit;
         let rows: Vec<BTreeMap<String, Value>> =
             serde_json::from_slice(&body).map_err(|_| Error::InvalidRequest)?;
+        let changes_summaries = matches!(table, InsertTable::SpendLogs) && !rows.is_empty();
         litellm_traces_clickhouse::insert_rows(
             &state.storage.client,
             state.storage.config.storage().writer(),
@@ -364,6 +367,9 @@ async fn insert(
             rows,
         )
         .await?;
+        if changes_summaries {
+            state.summary_wake.notify();
+        }
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -389,44 +395,101 @@ pub async fn provision(state: Arc<State>) {
     }
 }
 
+const SUMMARY_SETTLE: Duration = Duration::from_secs(1);
+const SUMMARY_RETRY: Duration = Duration::from_secs(90);
+const SUMMARY_SWEEP: Duration = Duration::from_secs(3600);
+const SUMMARY_BATCH: u32 = 16;
+
+#[derive(Clone, Copy)]
+enum SummaryStep {
+    NotReady,
+    Failed,
+    Projected { count: usize, pass_finished: bool },
+}
+
 pub async fn project_trace_summaries(state: Arc<State>) {
-    let mut cursor = None;
-    let mut failures = 0_u32;
-    loop {
-        let delay = if state.schema_ready.load(Ordering::Acquire) {
-            let background = Arc::clone(&state);
-            let runtime = tokio::runtime::Handle::current();
-            let mut next_cursor = cursor.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                runtime
-                    .block_on(litellm_traces_clickhouse::summaries::project(
-                        &background.storage.client,
-                        &background.storage.config,
-                        16,
-                        &mut next_cursor,
-                    ))
-                    .map(|count| (count, next_cursor))
+    let wake = state.summary_wake.listen();
+    let cursor = Arc::new(std::sync::Mutex::new(None));
+    keep_summaries_fresh(wake, move || {
+        project_summary_batch(Arc::clone(&state), Arc::clone(&cursor))
+    })
+    .await;
+}
+
+type SummaryCursor =
+    Arc<std::sync::Mutex<Option<litellm_traces_clickhouse::summaries::ProjectionCursor>>>;
+
+async fn project_summary_batch(state: Arc<State>, cursor: SummaryCursor) -> SummaryStep {
+    if !state.schema_ready.load(Ordering::Acquire) {
+        return SummaryStep::NotReady;
+    }
+    let runtime = tokio::runtime::Handle::current();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut next = cursor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        runtime
+            .block_on(litellm_traces_clickhouse::summaries::project(
+                &state.storage.client,
+                &state.storage.config,
+                SUMMARY_BATCH,
+                &mut next,
+            ))
+            .map(|count| SummaryStep::Projected {
+                count,
+                pass_finished: next.is_none(),
             })
-            .await
-            .unwrap_or(Err(litellm_traces_clickhouse::Error::Task));
-            match result {
-                Ok((count, next)) => {
-                    cursor = next;
-                    failures = 0;
-                    if count == 16 {
-                        Duration::from_millis(250)
+    })
+    .await
+    .unwrap_or(Err(litellm_traces_clickhouse::Error::Task));
+    result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "trace summary projection unavailable");
+        SummaryStep::Failed
+    })
+}
+
+async fn keep_summaries_fresh<Step>(
+    mut wake: tokio::sync::watch::Receiver<u64>,
+    mut step: impl FnMut() -> Step,
+) where
+    Step: Future<Output = SummaryStep>,
+{
+    let mut failures = 0_u32;
+    let mut pass_projected = false;
+    let mut retry_pending = false;
+    loop {
+        let delay = match step().await {
+            SummaryStep::NotReady => Duration::from_secs(1),
+            SummaryStep::Failed => {
+                failures = failures.saturating_add(1);
+                Duration::from_secs(5 * (1_u64 << failures.saturating_sub(1).min(4)))
+            }
+            SummaryStep::Projected {
+                count,
+                pass_finished,
+            } => {
+                failures = 0;
+                pass_projected |= count > 0;
+                if pass_finished && !pass_projected {
+                    let fallback = if retry_pending {
+                        SUMMARY_RETRY
                     } else {
-                        Duration::from_secs(1)
-                    }
+                        SUMMARY_SWEEP
+                    };
+                    retry_pending = false;
+                    wake::arrival(&mut wake, SUMMARY_SETTLE, fallback).await;
+                    continue;
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "trace summary projection unavailable");
-                    failures = failures.saturating_add(1);
-                    Duration::from_secs(5 * (1_u64 << failures.saturating_sub(1).min(4)))
+                if pass_finished {
+                    retry_pending = true;
+                    pass_projected = false;
+                }
+                if count == SUMMARY_BATCH as usize {
+                    Duration::from_millis(250)
+                } else {
+                    Duration::from_secs(1)
                 }
             }
-        } else {
-            Duration::from_secs(1)
         };
         tokio::time::sleep(delay).await;
     }
@@ -434,8 +497,14 @@ pub async fn project_trace_summaries(state: Arc<State>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, READ_QUEUE_WAIT, wait_for_read_slot};
+    use super::{
+        Error, READ_QUEUE_WAIT, SUMMARY_RETRY, SUMMARY_SWEEP, SummaryStep, keep_summaries_fresh,
+        wait_for_read_slot, wake::Wake,
+    };
+    use rstest::rstest;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
     use tokio::sync::Semaphore;
 
     #[tokio::test]
@@ -465,5 +534,65 @@ mod tests {
             waiting.await.expect("joined read"),
             Err(Error::Unavailable)
         ));
+    }
+
+    const CLEAN: SummaryStep = SummaryStep::Projected {
+        count: 0,
+        pass_finished: true,
+    };
+    const WORKED: SummaryStep = SummaryStep::Projected {
+        count: 3,
+        pass_finished: true,
+    };
+    const MID_PASS: SummaryStep = SummaryStep::Projected {
+        count: 0,
+        pass_finished: false,
+    };
+
+    async fn steps_run(script: &[SummaryStep], wake: &Wake, elapsed: Duration) -> usize {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        let script = script.to_vec();
+        let worker = tokio::spawn(keep_summaries_fresh(wake.listen(), move || {
+            let step = counter.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(script.get(step).copied().unwrap_or(CLEAN))
+        }));
+        tokio::time::sleep(elapsed).await;
+        worker.abort();
+        steps.load(Ordering::SeqCst)
+    }
+
+    #[rstest]
+    #[case::idle_pass_waits_for_the_sweep(&[], SUMMARY_SWEEP - Duration::from_secs(1), 1)]
+    #[case::sweep_runs_one_more_pass(&[], SUMMARY_SWEEP + Duration::from_secs(1), 2)]
+    #[case::pages_of_one_pass_keep_their_pace(&[MID_PASS, MID_PASS], Duration::from_secs(600), 3)]
+    #[case::pass_with_work_is_checked_again(&[WORKED], Duration::from_secs(30), 2)]
+    #[case::deferred_work_is_retried(&[WORKED], SUMMARY_RETRY + Duration::from_secs(5), 3)]
+    #[case::retry_then_sweep(&[WORKED], SUMMARY_SWEEP, 3)]
+    #[case::failure_backs_off_and_retries(&[SummaryStep::Failed], Duration::from_secs(6), 2)]
+    #[tokio::test(start_paused = true)]
+    async fn idle_summary_worker_stops_scanning(
+        #[case] script: &[SummaryStep],
+        #[case] elapsed: Duration,
+        #[case] steps: usize,
+    ) {
+        assert_eq!(steps_run(script, &Wake::default(), elapsed).await, steps);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn arriving_data_wakes_the_idle_summary_worker() {
+        let wake = Wake::default();
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        let worker = tokio::spawn(keep_summaries_fresh(wake.listen(), move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(CLEAN)
+        }));
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(steps.load(Ordering::SeqCst), 1);
+        wake.notify();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        worker.abort();
+        assert_eq!(steps.load(Ordering::SeqCst), 2);
     }
 }

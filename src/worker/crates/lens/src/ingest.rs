@@ -211,6 +211,7 @@ async fn store(
     .await
     .map_err(|_| Error::Unavailable)??;
     let arrived = !logs.is_empty() || !spans.is_empty();
+    let spans_arrived = !spans.is_empty();
     insert_shared_rows(
         &state.storage.client,
         state.storage.config.storage().writer(),
@@ -229,6 +230,9 @@ async fn store(
     .await?;
     if arrived {
         state.wake.notify();
+    }
+    if spans_arrived {
+        state.summary_wake.notify();
     }
     Ok(())
 }
