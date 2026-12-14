@@ -60,6 +60,10 @@ impl Database {
         self.connection.url().clone()
     }
 
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     pub async fn sql(&self, sql: &str) -> String {
         let response = Client::no_redirect_for_test()
             .post(self.connection.url().clone())

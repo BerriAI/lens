@@ -8,10 +8,10 @@ use crate::state::Head;
 const PARENTS: &str = "SELECT s.key AS key, s.revision AS revision, s.digest AS digest, s.version AS version
     FROM (SELECT * FROM lens_schedule FINAL) AS s
     INNER JOIN (SELECT key, revision, digest FROM lens_state_heads WHERE key IN (SELECT parent_key FROM lens_jobs
-        WHERE hasAny(trace_ids, JSONExtract({trace_ids:String}, 'Array(String)')))
+        PREWHERE status='completed' AND hasAny(trace_ids, JSONExtract({trace_ids:String}, 'Array(String)')))
     ) AS h USING (key, revision, digest)
     WHERE s.key IN (SELECT parent_key FROM lens_jobs
-        WHERE hasAny(trace_ids, JSONExtract({trace_ids:String}, 'Array(String)'))) FORMAT JSONEachRow";
+        PREWHERE status='completed' AND hasAny(trace_ids, JSONExtract({trace_ids:String}, 'Array(String)'))) FORMAT JSONEachRow";
 
 const COUNTS: &str = "WITH
     targets AS (SELECT arrayJoin(JSONExtract({traces:String}, 'Array(Tuple(String, String))')) AS target),
@@ -21,16 +21,18 @@ const COUNTS: &str = "WITH
     ),
     jobs AS (
         SELECT j.job AS job
-        FROM (SELECT * FROM lens_jobs FINAL
-            WHERE status='completed' AND hasAny(trace_ids, JSONExtract({trace_ids:String}, 'Array(String)'))) AS j
+        FROM (SELECT key, revision, digest, parent_key, archived_version, job FROM lens_jobs
+            PREWHERE status='completed' AND hasAny(trace_ids, JSONExtract({trace_ids:String}, 'Array(String)'))
+                AND ((key, revision, toString(digest)) IN (
+                    SELECT key, revision, digest FROM lens_state_heads WHERE key IN (
+                        SELECT key FROM lens_jobs
+                        PREWHERE status='completed' AND hasAny(trace_ids, JSONExtract({trace_ids:String}, 'Array(String)'))
+                    ))
+                    OR (key, revision, toString(digest)) IN (SELECT parent_key, revision, digest FROM parents))
+            LIMIT 1 BY id, key, revision, digest) AS j
         INNER JOIN parents AS p ON j.parent_key=p.parent_key
-        LEFT JOIN (SELECT key, revision, digest FROM lens_state_heads WHERE key IN (
-            SELECT key FROM lens_jobs
-            WHERE status='completed' AND hasAny(trace_ids, JSONExtract({trace_ids:String}, 'Array(String)'))
-        )) AS h ON j.key=h.key AND j.revision=h.revision AND j.digest=h.digest
         WHERE (j.key=p.parent_key AND j.revision=p.revision AND j.digest=p.digest)
-            OR (j.key != p.parent_key AND j.archived_version <= p.version
-                AND h.key=j.key AND h.revision=j.revision AND h.digest=j.digest)
+            OR (j.key != p.parent_key AND j.archived_version <= p.version)
     ),
     assessed AS (
         SELECT JSONExtractString(execution, 'trace_id') AS trace_id,

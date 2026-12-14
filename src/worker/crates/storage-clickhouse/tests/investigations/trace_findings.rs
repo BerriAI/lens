@@ -375,6 +375,65 @@ async fn trace_counts_ignore_unpublished_and_obsolete_parent_snapshots(
 
 #[rstest]
 #[tokio::test]
+async fn trace_counts_read_job_payloads_only_from_current_revisions(
+    #[future(awt)] database: Database,
+    lens: Lens,
+    assessed: Job,
+    execution: Execution,
+) {
+    const PAYLOAD: usize = 200_000;
+    let repository = database.repository();
+    let created = repository
+        .create(&Lens {
+            jobs: vec![Job {
+                stage: "x".repeat(PAYLOAD),
+                ..assessed
+            }],
+            ..lens
+        })
+        .await
+        .unwrap();
+    repository
+        .replace(
+            &created,
+            &Lens {
+                next_run_at: created.next_run_at + chrono::Duration::seconds(1),
+                ..created.clone()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        database.sql("SELECT count() FROM lens_jobs").await.trim(),
+        "2"
+    );
+    assert_eq!(
+        repository
+            .trace_findings(&[identity(&execution)])
+            .await
+            .unwrap()[0]
+            .finding_count,
+        Some(1)
+    );
+    database.sql("SYSTEM FLUSH LOGS").await;
+    let read: usize = database
+        .sql(&format!(
+            "SELECT max(read_bytes) FROM system.query_log WHERE type='QueryFinish' \
+             AND current_database='{}' AND query LIKE '%assessed AS (%'",
+            database.name()
+        ))
+        .await
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        (PAYLOAD..2 * PAYLOAD).contains(&read),
+        "findings read {read} bytes for one {PAYLOAD} byte job"
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn trace_counts_report_empty_targets_and_unavailable_storage(
     #[future(awt)] database: Database,
     execution: Execution,
