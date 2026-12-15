@@ -72,7 +72,7 @@ async fn execute_sql(
     let mut response = client
         .post(url)
         .timeout(timeout)
-        .body(sql.to_owned())
+        .body(connection.statement(sql).into_owned())
         .send()
         .await
         .map_err(|_| Error::Transport)?;
@@ -199,6 +199,22 @@ where
     ) -> MigrateFuture<'e, Result<(), MigrateError>> {
         Box::pin(async move {
             let database = format!("`{}`", self.database);
+            if let Some(count) = self.connection.replicas {
+                let name = self.database;
+                let check = format!(
+                    "SELECT (SELECT engine FROM system.databases WHERE name = '{name}') = 'Replicated'
+                     AND (SELECT count() = {count} AND uniqExact(shard_num) = 1 FROM system.clusters WHERE cluster = '{name}')
+                     AND NOT EXISTS (SELECT 1 FROM system.tables WHERE database = '{name}'
+                         AND engine NOT IN ('KeeperMap', 'View', 'MaterializedView') AND NOT startsWith(engine, 'Replicated'))
+                     FORMAT TabSeparated"
+                );
+                let result = execute_sql(self.client, self.connection, &check, &[], self.timeout)
+                    .await
+                    .map_err(migrate_error)?;
+                if result.trim() != "1" {
+                    return Err(migrate_error(Error::InvalidReplication));
+                }
+            }
             execute_statement(
                 self.client,
                 self.connection,

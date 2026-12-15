@@ -11,6 +11,7 @@ pub mod investigations;
 mod mcp;
 mod migrate;
 mod read;
+mod replication;
 pub mod sessions;
 pub mod signal_alerts;
 pub mod signals;
@@ -32,6 +33,7 @@ use url::Url;
 pub struct Connection {
     url: Url,
     restricted_reader: bool,
+    replicas: Option<u32>,
 }
 
 impl Connection {
@@ -40,8 +42,10 @@ impl Connection {
         if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
             return Err(Error::InvalidUrl);
         }
+        let (url, replicas) = replication::configure(url)?;
         Ok(Self {
             url,
+            replicas,
             restricted_reader: false,
         })
     }

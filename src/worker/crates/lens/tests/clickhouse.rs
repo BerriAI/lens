@@ -93,7 +93,7 @@ async fn traces_round_trip_through_real_clickhouse_with_scoped_reads(
         receipt.json::<serde_json::Value>().await.unwrap(),
         json!({"received": expected})
     );
-    let read = json!({"operation":"list","scope":{"all_teams":0,"user_id":"user-a","team_ids":[]},"start_ms":now/1_000_000-1000,"end_ms":now/1_000_000+1000,"cursor":null,"limit":50});
+    let read = json!({"operation":"list","include_internal":true,"scope":{"all_teams":0,"user_id":"user-a","team_ids":[]},"start_ms":now/1_000_000-1000,"end_ms":now/1_000_000+1000,"cursor":null,"limit":50});
     let found = client
         .post(format!("{endpoint}/internal/read"))
         .bearer_auth("isolated-test-internal-secret-32-bytes")
@@ -135,4 +135,69 @@ async fn traces_round_trip_through_real_clickhouse_with_scoped_reads(
     )
     .await
     .unwrap();
+}
+
+#[rstest]
+#[tokio::test]
+#[ignore = "requires two isolated ClickHouse servers sharing Keeper with distinct replica macros"]
+async fn a_second_replica_can_read_published_state_and_trace_rows()
+-> Result<(), Box<dyn std::error::Error>> {
+    use litellm_storage_clickhouse::{
+        Connection, execute_statement,
+        state::{Change, ClickHouseState, Snapshot},
+    };
+    use litellm_traces_clickhouse::ensure_schema;
+    use std::time::Duration;
+
+    let client = http_client()?;
+    let database = format!("lens_pair_{}", uuid::Uuid::new_v4().simple());
+    let first = std::env::var("LENS_TEST_CLICKHOUSE_URL")?;
+    let second = std::env::var("LENS_TEST_CLICKHOUSE_SECOND_URL")?;
+    let create =
+        format!("CREATE DATABASE {database} ENGINE=Replicated('/{database}', '01', '{{replica}}')");
+    let timeout = Duration::from_secs(30);
+    execute_statement(&client, &Connection::writer(&first)?, &create, timeout).await?;
+    execute_statement(&client, &Connection::writer(&second)?, &create, timeout).await?;
+    let connect = |url: &str, count: u32| {
+        let mut url = url::Url::parse(url).unwrap();
+        url.query_pairs_mut()
+            .append_pair("lens_replicas", &count.to_string());
+        Config::new(database.clone(), url.as_str(), 14).unwrap()
+    };
+    let invalid = connect(&first, 3);
+    assert!(
+        ensure_schema(&client, invalid.storage().writer(), &database, 14)
+            .await
+            .is_err()
+    );
+    let a = connect(&first, 2);
+    let b = connect(&second, 2);
+    ensure_schema(&client, a.storage().writer(), &database, 14).await?;
+    let writer = ClickHouseState::new(client.clone(), a.storage().reader().clone());
+    let reader = ClickHouseState::new(client.clone(), b.storage().reader().clone());
+    writer.initialize(&format!("/{database}/heads")).await?;
+    writer
+        .commit(vec![Change {
+            previous: Snapshot::empty("example"),
+            value: json!("published"),
+        }])
+        .await?;
+    assert_eq!(reader.read("example").await?.value, json!("published"));
+    execute_statement(
+        &client,
+        a.storage().reader(),
+        "INSERT INTO otel_traces (Timestamp, TraceId) VALUES (now(), 'example')",
+        timeout,
+    )
+    .await?;
+    let result = client
+        .post(b.storage().reader().url().clone())
+        .body("SELECT TraceId FROM otel_traces")
+        .send()
+        .await?
+        .text()
+        .await?;
+    assert_eq!(result.trim(), "example");
+    ensure_schema(&client, b.storage().writer(), &database, 14).await?;
+    Ok(())
 }
