@@ -315,6 +315,12 @@ async fn internal_lens_calls_stay_out_of_the_trace_list(
             ])
             .collect()
     };
+    let child = |trace: &str, id: &str, parent: &str| {
+        let row: BTreeMap<String, Value> = call(trace, id, json!({"gen_ai.operation.name":"chat"}));
+        row.into_iter()
+            .chain([("ParentSpanId".into(), json!(parent))])
+            .collect()
+    };
     insert_rows(
         client,
         config.storage().writer(),
@@ -347,12 +353,20 @@ async fn internal_lens_calls_stay_out_of_the_trace_list(
                 json!({"metadata.user_agent":"lens-signals", "http.route":"/v1/chat/completions"}),
             ),
             call("mixed", "d", json!({"metadata.user_agent":"sdk"})),
+            call(
+                "gateway",
+                "g",
+                json!({"http.user_agent":"lens-signals", "http.route":"/v1/decisions"}),
+            ),
+            child("gateway", "h", "g"),
+            child("gateway", "i", "h"),
         ],
     )
     .await?;
     let store = ClickHouseTraces::new(client.clone(), config.storage().reader().clone());
     let params = list_params(access(true, "", &[]));
     let runs = store.list_runs(&params).await?;
+    assert!(runs.iter().all(|run| run.trace_id != "gateway"));
     let mixed = runs.iter().find(|run| run.trace_id == "mixed").unwrap();
     assert_eq!((mixed.span_count, mixed.llm_calls), (1, 1));
     if projected {
@@ -397,6 +411,12 @@ async fn internal_lens_calls_stay_out_of_the_trace_list(
     assert!(
         reader
             .get_trace(&store, &params.access, "internal", "")
+            .await?
+            .is_none()
+    );
+    assert!(
+        reader
+            .get_trace(&store, &params.access, "gateway", "")
             .await?
             .is_none()
     );

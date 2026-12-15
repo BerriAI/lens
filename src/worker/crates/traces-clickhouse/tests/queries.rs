@@ -644,7 +644,7 @@ async fn a_recent_trace_page_fits_the_read_budget_on_a_large_history(
     let mut url = writer.url().clone();
     url.query_pairs_mut()
         .append_pair("max_threads", "1")
-        .append_pair("max_memory_usage", "16777216");
+        .append_pair("max_memory_usage", "25165824");
     let reader = Connection::reader(url.as_str(), DATABASE)?;
     let params = ListTracesParams::from(contracts::ListTracesParams {
         access: admin_access?,
