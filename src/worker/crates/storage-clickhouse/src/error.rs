@@ -34,6 +34,10 @@ pub enum Error {
     InvalidUrl,
     #[error("database must be a nonempty SQL identifier and retention must be positive")]
     InvalidSchema,
+    #[error(
+        "Lens requires a dedicated Replicated database with one shard, the configured replica count, and replicated tables"
+    )]
+    InvalidReplication,
     #[error("SQL query must not be empty")]
     EmptySql,
     #[error("invalid ClickHouse query parameters")]

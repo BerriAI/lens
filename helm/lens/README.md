@@ -20,15 +20,15 @@ The bundled ClickHouse deployment includes an ingress NetworkPolicy that permits
 
 ## Use existing ClickHouse
 
-Skip this section when using the bundled database. Supported external storage is a ClickHouse Cloud service or one self-managed ClickHouse server, reached through a stable HTTP(S) endpoint. For ClickHouse Cloud, follow [Managed ClickHouse](https://docs.litellm.ai/docs/proxy/lens/deployment/managed-clickhouse); the rest of this section describes a server you operate. Several Lens replicas can share that endpoint and database. Every request must reach the same ClickHouse server; a load balancer that distributes requests across ClickHouse nodes, a distributed table deployment, and automatic failover to another ClickHouse server are unsupported
+Skip this section when using the bundled database. Use [Managed ClickHouse](https://docs.litellm.ai/docs/proxy/lens/deployment/managed-clickhouse) for ClickHouse Cloud or [self-managed replicas](#self-managed-clickhouse-replicas) for a replicated cluster. For a single server, point every Lens instance at that server through a stable HTTP(S) endpoint
 
-Lens stores record payloads and indexes in local `ReplacingMergeTree` tables. Keeper coordinates publication of their current revisions; sharing Keeper across ClickHouse nodes does not replicate those payloads. This boundary applies to standalone Lens and Lens connected to a LiteLLM gateway
+By default, Lens stores record payloads and indexes in local `ReplacingMergeTree` tables. Keeper coordinates publication of their current revisions; sharing Keeper across ClickHouse nodes does not replicate those payloads. This boundary applies to standalone Lens and Lens connected to a LiteLLM gateway
 
 Create a Kubernetes Secret containing the authenticated ClickHouse URL and set `clickhouseSecret.name` and `clickhouseSecret.key`. This suppresses the bundled ClickHouse resources. The server must support KeeperMap and have Keeper configured, including `keeper_map_path_prefix`; the bundled [Keeper configuration](../../deploy/clickhouse/keeper.xml) is the single-server example. Use `clickhouseDatabase` for a database dedicated to Lens. The database credential must allow Lens to create its database, tables and materialized views, read and insert rows, and alter tables for publication and cleanup. A dedicated user with `ALL ON <lens_database>.*` was qualified against ClickHouse 26.9.6.6
 
 ClickHouse Cloud needs no Keeper configuration. Lens 0.8.0 was qualified on a ClickHouse Cloud service running ClickHouse 26.6 with three replicas, where its tables use the Shared engines and KeeperMap is available. Cloud rejects `GRANT ALL ON <lens_database>.*`, so grant a dedicated user `CURRENT GRANTS ON <lens_database>.*` instead
 
-Startup initializes the schema and writes initial application state before opening the HTTP listener. Missing Keeper configuration or insufficient database permissions causes startup to fail. Check `kubectl --namespace lens logs deployment/lens` and the ClickHouse server logs, correct the configuration or grants, then repeat the installation check. Startup does not detect whether an endpoint distributes requests across servers; the operator must establish the topology above
+Startup initializes the schema and writes initial application state before opening the HTTP listener. Missing Keeper configuration or insufficient database permissions causes startup to fail. Check `kubectl --namespace lens logs deployment/lens` and the ClickHouse server logs, correct the configuration or grants, then repeat the installation check. For a single server, make sure the endpoint always reaches that server
 
 The external-storage qualification on ClickHouse 26.9.6.6 observed these startup failures:
 
@@ -38,6 +38,22 @@ The external-storage qualification on ClickHouse 26.9.6.6 observed these startup
 | `Storage(Storage(SchemaFailed(403)))` with a SELECT-only database user | Have the database administrator grant the Lens user the database creation, schema and write permissions listed above. Use a database dedicated to Lens |
 
 Payloads and Keeper metadata must be backed up and restored together. An external database is never deleted by this chart. Existing installations need the documented writer handoff and data migration before changing their runtime, not just a Helm image update
+
+## Self-managed ClickHouse replicas
+
+Use a Lens build with replica support on every writer. This mode supports one shard with two or more fixed replicas. Keep the existing settings for ClickHouse Cloud and single servers. The bundled chart still deploys one server
+
+Configure the same Keeper service, KeeperMap prefix, and shard macro on each ClickHouse server, with a unique replica macro per server. Use a dedicated database name and a fresh Keeper path. Run this on each server before starting Lens
+
+```sql
+CREATE DATABASE lens ENGINE = Replicated('/clickhouse/databases/lens', '01', '{replica}')
+```
+
+Set `CLICKHOUSE_DATABASE=lens` and add `lens_replicas=2` to the authenticated `CLICKHOUSE_URL` in the external storage secret, for example `https://clickhouse.example.org:8443/?lens_replicas=2`. Use the actual number of replicas. Give Lens access to the database and read access to `system.databases`, `system.clusters`, and `system.tables`. Point each Lens instance at a fixed replica. If using a balanced endpoint, configure replicated access control for users, grants, and row policies across all backends before enabling scoped SQL readers
+
+Lens checks the database engine, shard count, replica count, and existing tables at startup. It creates replicated tables and waits for every replica to acknowledge inserts before publishing revisions through KeeperMap. If a replica is down, writes can fail until it returns. Keep membership fixed while Lens runs. This mode does not support multiple shards, automatic failover during an outage, or in-place conversion of local tables
+
+Verify both replicas with `SELECT name, engine FROM system.tables WHERE database = 'lens'`. The storage tables should use ReplicatedMergeTree engines and the revision table should use KeeperMap. Create a dataset and ingest a trace through one Lens instance, then read both through the other. A new ingestion key can return HTTP 429 on another Lens instance until its next 30-second credential refresh
 
 ## When ClickHouse is low on memory
 

@@ -66,3 +66,13 @@ fn backfill_queries_respect_both_server_and_worker_deadlines(
             .any(|(key, value)| key == "max_threads" && value == "2")
     );
 }
+
+#[rstest]
+#[case::missing("lens_replicas=")]
+#[case::one("lens_replicas=1")]
+#[case::duplicate("lens_replicas=2&lens_replicas=3")]
+#[case::partial_quorum("insert_quorum=1&lens_replicas=2")]
+#[case::ignore_failures("lens_replicas=2&distributed_ddl_output_mode=never_throw")]
+fn rejects_unsafe_replication_settings(#[case] query: &str) {
+    assert!(Connection::writer(&format!("http://localhost:8123/?{query}")).is_err());
+}

@@ -33,7 +33,7 @@ pub(super) async fn command(
     url.query_pairs_mut()
         .clear()
         .extend_pairs(pairs)
-        .append_pair("query", query)
+        .append_pair("query", &connection.statement(query))
         .append_pair("keeper_map_strict_mode", "1")
         .append_pair("insert_keeper_max_retries", "0")
         .append_pair("async_insert", "0")
