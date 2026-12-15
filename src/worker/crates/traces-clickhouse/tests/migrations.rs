@@ -432,6 +432,101 @@ async fn upgrading_past_unpartitioned_assignments_keeps_their_rows_readable_with
 
 #[rstest]
 #[tokio::test]
+async fn spans_written_before_derived_columns_existed_merge_and_store_them_after_upgrade(
+    #[future(awt)] database: TestResult<ClickHouseDatabase>,
+) -> TestResult {
+    let database = database?;
+    let writer = Connection::writer(&database.url)?;
+    let statements = schema_statements("trace_test", 7)?;
+    let derived = statements
+        .iter()
+        .position(|statement| statement.contains("ADD COLUMN IF NOT EXISTS GatewayRequestedTools"))
+        .expect("0048 adds the first derived gateway column");
+    for statement in &statements[..derived] {
+        execute_write(&database, statement).await?;
+    }
+    let timestamp = time::OffsetDateTime::now_utc().unix_timestamp_nanos() as i64;
+    let input = serde_json::json!([
+        {"role": "user", "content": "first question"},
+        {"role": "assistant", "content": "an answer"},
+        {"role": "user", "content": "second question"},
+        {"role": "user", "content": "  "}
+    ]);
+    insert_rows(
+        &database,
+        "otel_traces",
+        vec![BTreeMap::from([
+            ("Timestamp".into(), timestamp.into()),
+            ("TraceId".into(), "gateway".into()),
+            ("SpanId".into(), "span-1".into()),
+            ("ObservationType".into(), "llm".into()),
+            ("InputPreview".into(), "preview".into()),
+            ("Input".into(), input.to_string().into()),
+            (
+                "SpanAttributes".into(),
+                serde_json::json!({"lens.capture.source": "gateway"}),
+            ),
+        ])],
+    )
+    .await?;
+    insert_rows(
+        &database,
+        "otel_traces",
+        vec![BTreeMap::from([
+            ("Timestamp".into(), timestamp.into()),
+            ("TraceId".into(), "internal".into()),
+            ("SpanId".into(), "span-2".into()),
+            (
+                "SpanAttributes".into(),
+                serde_json::json!({"user_agent.original": "lens-signals"}),
+            ),
+        ])],
+    )
+    .await?;
+
+    ensure_schema(&database.client, &writer, "trace_test", 7).await?;
+    execute_write(
+        &database,
+        "ALTER TABLE trace_test.otel_traces DELETE WHERE 0 SETTINGS mutations_sync = 1",
+    )
+    .await?;
+    let stored = read_json(
+        &database,
+        "SELECT count() AS parts, countIf(has(columns, 'IsLensInternalCall')) AS stored FROM (
+             SELECT groupArray(column) AS columns FROM system.parts_columns
+             WHERE database = 'trace_test' AND table = 'otel_traces' AND active GROUP BY name)",
+    )
+    .await?;
+    execute_write(&database, "OPTIMIZE TABLE trace_test.otel_traces FINAL").await?;
+    let merged = read_json(
+        &database,
+        "SELECT count() AS parts FROM system.parts
+         WHERE database = 'trace_test' AND table = 'otel_traces' AND active",
+    )
+    .await?;
+    let spans = read_json(
+        &database,
+        "SELECT TraceId, GatewayRequestPreview, IsLensInternalCall FROM trace_test.otel_traces ORDER BY TraceId",
+    )
+    .await?;
+
+    assert_eq!(
+        stored["data"],
+        serde_json::json!([{"parts": 2, "stored": 2}])
+    );
+    assert_eq!(merged["data"], serde_json::json!([{"parts": 1}]));
+    assert_eq!(
+        spans["data"],
+        serde_json::json!([
+            {"TraceId": "gateway", "GatewayRequestPreview": "second question", "IsLensInternalCall": false},
+            {"TraceId": "internal", "GatewayRequestPreview": "", "IsLensInternalCall": true}
+        ])
+    );
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test]
 async fn normalized_fields_match_clickhouse_catalog(
     #[future(awt)] database: TestResult<ClickHouseDatabase>,
 ) -> TestResult {
