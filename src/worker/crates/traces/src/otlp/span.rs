@@ -28,9 +28,21 @@ pub(super) fn flatten(
 }
 
 pub(super) fn flatten_with_budget(
-    request: ExportTraceServiceRequest,
+    mut request: ExportTraceServiceRequest,
     limits: DecodeLimits,
 ) -> Result<(Vec<DecodedSpan>, Budget), Error> {
+    request
+        .resource_spans
+        .iter_mut()
+        .filter(|resource| {
+            !resource.resource.as_ref().is_some_and(|resource| {
+                resource
+                    .attributes
+                    .iter()
+                    .any(|attribute| attribute.key == "lens.session.attribute")
+            })
+        })
+        .for_each(|resource| stamp_trace_sessions(&mut resource.scope_spans));
     flatten_with_existing_budget(request, Budget::new(limits))
 }
 
@@ -46,7 +58,7 @@ pub(super) fn flatten_with_existing_budget(
 }
 
 fn append_resource(
-    mut resource: ResourceSpans,
+    resource: ResourceSpans,
     budget: &mut Budget,
     spans: &mut Vec<DecodedSpan>,
 ) -> Result<(), Error> {
@@ -57,7 +69,6 @@ fn append_resource(
             .unwrap_or_default(),
         budget,
     )?);
-    stamp_openai_agents_sessions(&mut resource.scope_spans);
     for scope in resource.scope_spans {
         append_scope(scope, &attributes, budget, spans)?;
     }
@@ -133,7 +144,6 @@ fn has_attr(span: &Span, key: &str) -> bool {
     span.attributes.iter().any(|entry| entry.key == key)
 }
 
-const OPENAI_AGENTS_SCOPE: &str = "openinference.instrumentation.openai_agents";
 const SESSION: &str = "session.id";
 const CODEX_SPAN_SCOPES: [&str; 3] = ["codex_cli_rs", "codex-app-server", "codex_exec"];
 const CODEX_LOG_SCOPE: &str = "codex_otel.log_only";
@@ -174,18 +184,18 @@ fn stamp_codex_conversations(spans: &mut [Span]) {
     }
 }
 
-/// The OpenAI Agents SDK's `group_id` reaches only the root span of a run, and the HTTP client
-/// spans below a model call never name a session, so every span of a run takes the session its
-/// trace recorded.
-fn stamp_openai_agents_sessions(scopes: &mut [ScopeSpans]) {
+/// Instrumentations often name the session on one span of a trace only, usually the root, so
+/// every span of a trace takes the session a span of that trace recorded. Clients with their own
+/// session rule are left alone.
+fn stamp_trace_sessions(scopes: &mut [ScopeSpans]) {
+    let follows_trace = |scope: &ScopeSpans| {
+        scope.scope.as_ref().is_none_or(|scope| {
+            client_session_attribute(&scope.name).is_none() && scope.name != OPENCODE_SCOPE
+        })
+    };
     let sessions: BTreeMap<Vec<u8>, String> = scopes
         .iter()
-        .filter(|scope| {
-            scope
-                .scope
-                .as_ref()
-                .is_some_and(|scope| scope.name == OPENAI_AGENTS_SCOPE)
-        })
+        .filter(|scope| follows_trace(scope))
         .flat_map(|scope| scope.spans.iter().rev())
         .filter_map(|span| {
             raw_attr(span, SESSION)
@@ -196,7 +206,11 @@ fn stamp_openai_agents_sessions(scopes: &mut [ScopeSpans]) {
     if sessions.is_empty() {
         return;
     }
-    for span in scopes.iter_mut().flat_map(|scope| scope.spans.iter_mut()) {
+    for span in scopes
+        .iter_mut()
+        .filter(|scope| follows_trace(scope))
+        .flat_map(|scope| scope.spans.iter_mut())
+    {
         if !has_attr(span, SESSION)
             && let Some(session) = sessions.get(&span.trace_id)
         {

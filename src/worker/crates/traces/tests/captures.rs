@@ -178,7 +178,11 @@ fn trace_span(span: DecodedSpan) -> TraceSpansRow {
         .unwrap_or_default();
     TraceSpansRow {
         trace_id: span.trace_id,
-        original_trace_id: String::new(),
+        original_trace_id: span
+            .attributes
+            .get("lens.original_trace_id")
+            .cloned()
+            .unwrap_or_default(),
         span_id: span.span_id,
         parent_span_id: span.parent_span_id,
         name: span.name,
