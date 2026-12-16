@@ -97,4 +97,5 @@ impl Control {
 }
 
 mod job;
+pub(crate) use job::retrying;
 pub use job::{JobBackend, JobClient};

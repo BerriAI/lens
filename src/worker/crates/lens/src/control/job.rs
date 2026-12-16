@@ -2,7 +2,7 @@ use crate::{Error, wire};
 use futures_util::future::BoxFuture;
 use lens_analysis::ResponseSchema;
 use lens_investigations::AnalysisCheckpoint;
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 pub trait JobBackend: Send + Sync {
@@ -51,6 +51,29 @@ pub trait JobBackend: Send + Sync {
         Box::pin(async move { self.progress(&wire::Progress::default()).await })
     }
     fn finish<'a>(&'a self, result: &'a wire::Result) -> BoxFuture<'a, Result<(), Error>>;
+}
+
+pub(crate) async fn retrying<T, F: Future<Output = Result<T, Error>>>(
+    attempts: u32,
+    retryable: impl Fn(&Error) -> bool,
+    mut call: impl FnMut() -> F,
+) -> Result<T, Error> {
+    for attempt in 1..attempts {
+        match call().await {
+            Err(ref error) if retryable(error) => {
+                let requested = match error {
+                    Error::Control { retry_after, .. } => retry_after.unwrap_or_default(),
+                    _ => 0,
+                };
+                tokio::time::sleep(Duration::from_secs(
+                    requested.max(1 << (attempt - 1)).min(60),
+                ))
+                .await;
+            }
+            result => return result,
+        }
+    }
+    call().await
 }
 
 #[derive(Clone)]
@@ -142,19 +165,6 @@ impl JobClient {
             .acquire()
             .await
             .map_err(|_| Error::Unavailable)?;
-        for attempt in 0..=4 {
-            match self.backend.model(body, schema).await {
-                Err(ref error) if error.retryable() && attempt < 4 => {
-                    let requested = match error {
-                        Error::Control { retry_after, .. } => retry_after.unwrap_or_default(),
-                        _ => 0,
-                    };
-                    tokio::time::sleep(Duration::from_secs(requested.max(1 << attempt).min(60)))
-                        .await;
-                }
-                result => return result,
-            }
-        }
-        Err(Error::Unavailable)
+        retrying(5, Error::retryable, || self.backend.model(body, schema)).await
     }
 }

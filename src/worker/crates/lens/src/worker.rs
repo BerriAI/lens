@@ -39,10 +39,11 @@ pub async fn execute_until(
             }
         }
     };
+    tokio::pin!(deadline);
     let outcome = tokio::select! {
         result = work => result,
         result = pulse => result,
-        () = deadline => return Ok(Execution::Interrupted),
+        () = &mut deadline => return Ok(Execution::Interrupted),
     };
     match outcome {
         Ok(()) => {}
@@ -51,7 +52,11 @@ pub async fn execute_until(
         }
         Err(error) => {
             tracing::warn!(job_id = %claim.job.id, category = "analysis_failed", "Lens analysis failed; recording the failure");
-            failure(&client, &claim.job.id, &error.to_string()).await?;
+            let message = error.to_string();
+            tokio::select! {
+                recorded = failure(&client, &claim.job.id, &message) => recorded?,
+                () = deadline => return Ok(Execution::Interrupted),
+            }
         }
     }
     Ok(Execution::Finished)
