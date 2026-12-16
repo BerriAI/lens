@@ -1,16 +1,21 @@
 import { X } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Button } from "../../../ui/button";
 
 export function SignalEvidence({
   name,
   quote,
+  stepName,
   message,
+  action,
   onDismiss,
 }: {
   name: string;
   quote?: string;
+  stepName?: string;
   message?: string;
+  action?: ReactNode;
   onDismiss: () => void;
 }) {
   return (
@@ -23,6 +28,7 @@ export function SignalEvidence({
       </div>
       {quote ? (
         <>
+          {stepName && <p className="mb-1.5 break-words text-xs text-muted-foreground">Flagged step: {stepName}</p>}
           <p className="mb-1.5 text-xs text-muted-foreground">Flagged excerpt</p>
           <pre className="max-h-48 overflow-auto rounded-md border border-l-2 border-l-cyan-400/60 bg-muted/60 p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap">
             <mark className="rounded-sm bg-finding-quote px-0.5 text-inherit">{quote}</mark>
@@ -33,6 +39,7 @@ export function SignalEvidence({
           {message}
         </p>
       )}
+      {action && <div className="mt-2">{action}</div>}
     </section>
   );
 }

@@ -33,6 +33,7 @@ import { traceSpans } from "../../utils";
 import { PagingBanner } from "./PagingBanner";
 import { RunBody } from "./RunBody";
 import { RunHeader } from "./RunHeader";
+import { TraceSignalGuardrail } from "./TraceSignalGuardrail";
 import { FeedbackPanel } from "../feedback/FeedbackPanel";
 import { flaggedSignals, useTraceSignalState, typedSignalAnswers } from "../../list/useTraceSignals";
 import type { SignalConfig } from "../../../model/types";
@@ -270,6 +271,7 @@ function LoadedRun({
   const signalFocusKey = selection.signalId
     ? `${selection.signalId}:${selection.signalFocus}:${focusedSelection.spanId ?? ""}`
     : "";
+  const signalAction = selectedSignal && <TraceSignalGuardrail flag={selectedSignal} config={signalConfig} />;
 
   return (
     <Tabs
@@ -319,6 +321,7 @@ function LoadedRun({
         <SignalEvidence
           name={selectedSignal?.name ?? "Signal evidence"}
           message={evidenceMessage}
+          action={signalAction}
           onDismiss={() => selection.selectSignal(null)}
         />
       )}
@@ -362,6 +365,8 @@ function LoadedRun({
         logRange={logRange}
         live={live}
         signal={!seekingSpan ? selectedSignal : undefined}
+        signals={signals}
+        signalAction={signalAction}
         embedded={embedded}
         stale={switching}
         earlierConversation={earlierConversation}

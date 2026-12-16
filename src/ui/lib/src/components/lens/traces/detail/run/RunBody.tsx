@@ -1,6 +1,6 @@
 "use client";
 
-import { type RefObject, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
 import { List } from "lucide-react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { useResizeObserver } from "usehooks-ts";
@@ -41,6 +41,8 @@ interface RunBodyProps {
   logRange?: { startMs: number; endMs: number };
   live: boolean;
   signal?: SignalFlag;
+  signals: readonly SignalFlag[];
+  signalAction?: ReactNode;
   earlierConversation: ReturnType<typeof useEarlierConversation>;
 }
 
@@ -55,6 +57,8 @@ export function RunBody({
   logRange,
   live,
   signal,
+  signals,
+  signalAction,
   earlierConversation,
 }: RunBodyProps) {
   const { view, setView, stepQuery, setStepQuery, errorsOnly, setErrorsOnly } =
@@ -169,6 +173,7 @@ export function RunBody({
             rows={tree.rows}
             summary={trace.summary}
             selectedId={tree.selectedId}
+            signals={signals}
             layout={layout}
             onLayoutChange={setLayout}
             hideFramework={tree.hideFramework}
@@ -201,28 +206,26 @@ export function RunBody({
               minSize={orientation === "horizontal" ? 360 : 200}
               className="min-w-0"
             >
-              <div className="flex h-full min-h-0 flex-col">
-                {signal &&
-                  evidence &&
-                  evidence.span_id === tree.selectedRow?.id && (
+              <DetailPane
+                trace={trace}
+                row={tree.selectedRow}
+                accessToken={accessToken}
+                spanTab={selection.spanTab}
+                onSpanTabChange={selection.setSpanTab}
+                onOpenStep={select}
+                onClose={() => setDetailOpen(false)}
+                signalEvidence={
+                  signal && evidence && tree.selectedRow?.kind === "span" && evidence.span_id === tree.selectedRow.id ? (
                     <SignalEvidence
                       name={signal.name}
                       quote={evidence.quote}
+                      stepName={tree.selectedRow.span.name}
+                      action={signalAction}
                       onDismiss={() => selection.selectSpan(evidence.span_id)}
                     />
-                  )}
-                <div className="min-h-0 flex-1">
-                  <DetailPane
-                    trace={trace}
-                    row={tree.selectedRow}
-                    accessToken={accessToken}
-                    spanTab={selection.spanTab}
-                    onSpanTabChange={selection.setSpanTab}
-                    onOpenStep={select}
-                    onClose={() => setDetailOpen(false)}
-                  />
-                </div>
-              </div>
+                  ) : undefined
+                }
+              />
             </ResizablePanel>
           </>
         )}

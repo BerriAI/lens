@@ -100,9 +100,11 @@ const pushChild = (children: ChildrenMap, key: string, span: Span): void => {
 export function buildVisibleTree(
   spans: readonly Span[],
   showFramework: boolean,
+  focusedSpanId?: string,
 ): VisibleTree {
   const byId = indexSpans(spans);
-  const hidden = (span: Span) => isClaudeBodyExport(span) || (!showFramework && isFrameworkSpan(span));
+  const hidden = (span: Span) =>
+    span.span_id !== focusedSpanId && (isClaudeBodyExport(span) || (!showFramework && isFrameworkSpan(span)));
   const visibleParentKey = (span: Span): string => {
     let parent = span.parent_span_id
       ? byId.get(span.parent_span_id)
@@ -190,9 +192,9 @@ interface RunTree {
 }
 
 /** The visible tree, with what Claude Code recorded under each typed message filed under that turn. */
-function buildRunTree(spans: readonly Span[], showFramework: boolean): RunTree {
-  const { children } = buildVisibleTree(spans, showFramework);
-  const turns = sessionTurns(spans);
+function buildRunTree(spans: readonly Span[], showFramework: boolean, focusedSpanId?: string): RunTree {
+  const { children } = buildVisibleTree(spans, showFramework, focusedSpanId);
+  const turns = sessionTurns(spans).filter((turn) => turn.root.span_id !== focusedSpanId);
   const roots = new Set(turns.map((turn) => turn.root.span_id));
   for (const turn of turns) {
     children.set(turn.id, children.get(turn.root.span_id) ?? []);
@@ -281,8 +283,9 @@ function pushLevel(ctx: RowContext, parentKey: string, depth: number): void {
 export function buildTreeRows(
   spans: readonly Span[],
   state: SpanTreeState,
+  focusedSpanId?: string,
 ): TreeRow[] {
-  const { children, turns } = buildRunTree(spans, !state.hideFramework);
+  const { children, turns } = buildRunTree(spans, !state.hideFramework, focusedSpanId);
   const ctx: RowContext = { children, state, rows: [] };
   for (const turn of turns) {
     const collapsed = state.collapsedSpanIds.has(turn.id);
@@ -331,8 +334,9 @@ export function revealSpanInState(
   spans: readonly Span[],
   state: SpanTreeState,
   spanId: string,
+  focusedSpanId?: string,
 ): SpanTreeState {
-  const { children } = buildRunTree(spans, !state.hideFramework);
+  const { children } = buildRunTree(spans, !state.hideFramework, focusedSpanId);
   const parentOf = new Map<string, string>();
   children.forEach((list, key) =>
     list.forEach((s) => parentOf.set(s.span_id, key)),

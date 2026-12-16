@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import type { TreeRow } from "../../tree";
 import type { Trace } from "../../types";
 import { GroupPane } from "./GroupPane";
@@ -12,6 +14,7 @@ interface DetailPaneProps extends SpanTabProps {
   accessToken: string;
   onOpenStep: (id: string) => void;
   onClose: () => void;
+  signalEvidence?: ReactNode;
 }
 
 /** Right pane of the run view: switches on the selected tree row. */
@@ -23,6 +26,7 @@ export function DetailPane({
   onSpanTabChange,
   onOpenStep,
   onClose,
+  signalEvidence,
 }: DetailPaneProps) {
   if (!row || row.kind === "load-more") {
     return (
@@ -53,6 +57,7 @@ export function DetailPane({
       spanTab={spanTab}
       onSpanTabChange={onSpanTabChange}
       onClose={onClose}
+      signalEvidence={signalEvidence}
     />
   );
 }

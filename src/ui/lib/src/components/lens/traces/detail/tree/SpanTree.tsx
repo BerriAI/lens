@@ -16,7 +16,7 @@ import { Input } from "../../../../ui/input";
 import { cn } from "../../../../../lib/cva.config";
 
 import type { TreeRow } from "../../tree";
-import type { TraceSummary } from "../../types";
+import type { SignalFlag, TraceSummary } from "../../types";
 import { treeGuides } from "../../utils";
 import { BAR_TRACK, tickLabel, timeTicks } from "./timeline";
 import { GroupRow, LoadMoreRow, type RowContext, SpanRow, type TreeLayout, TurnRow } from "./TreeRows";
@@ -26,6 +26,7 @@ interface SpanTreeProps {
   rows: TreeRow[];
   summary: TraceSummary;
   selectedId: string;
+  signals?: readonly SignalFlag[];
   layout: TreeLayout;
   onLayoutChange: (layout: TreeLayout) => void;
   hideFramework: boolean;
@@ -120,6 +121,7 @@ export function SpanTree({
   rows,
   summary,
   selectedId,
+  signals,
   layout,
   onLayoutChange,
   hideFramework,
@@ -139,6 +141,15 @@ export function SpanTree({
 }: SpanTreeProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const guides = useMemo(() => treeGuides(rows.map((row) => row.depth)), [rows]);
+  const signalsBySpan = useMemo(() => {
+    const bySpan = new Map<string, string[]>();
+    for (const flag of signals ?? []) {
+      if (!flag.evidence) continue;
+      const spanId = flag.evidence.span_id;
+      bySpan.set(spanId, [...(bySpan.get(spanId) ?? []), flag.name]);
+    }
+    return bySpan;
+  }, [signals]);
   const traceStartMs = Date.parse(summary.start_time);
 
   useEffect(() => {
@@ -243,6 +254,7 @@ export function SpanTree({
               traceStartMs,
               totalMs: summary.duration_ms,
               filtering,
+              signals: signalsBySpan.get(row.kind === "turn" ? row.root.span_id : row.id),
               onSelect,
               onToggleSpan,
               onToggleGroup,

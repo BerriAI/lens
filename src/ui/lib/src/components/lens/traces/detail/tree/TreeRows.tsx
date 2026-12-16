@@ -1,6 +1,6 @@
 "use client";
 
-import { MoreHorizontal } from "lucide-react";
+import { MapPin, MoreHorizontal } from "lucide-react";
 
 import { cn } from "../../../../../lib/cva.config";
 
@@ -132,9 +132,21 @@ export interface RowContext {
   traceStartMs: number;
   totalMs: number;
   filtering: boolean;
+  signals?: readonly string[];
   onSelect: (id: string) => void;
   onToggleSpan: (id: string) => void;
   onToggleGroup: (id: string) => void;
+}
+
+function StepSignals({ names }: { names?: readonly string[] }) {
+  if (!names?.length) return null;
+  const title = names.join(", ");
+  return (
+    <span title={title} className="inline-flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-full bg-destructive/10 px-1.5 text-xs text-destructive">
+      <MapPin aria-hidden="true" className="size-3 shrink-0" />
+      <span className="truncate">{names.length === 1 ? title : `${names.length} signals`}</span>
+    </span>
+  );
 }
 
 const readablePreview = (preview: string): string => {
@@ -168,6 +180,7 @@ export function SpanRow({ row, ctx }: { row: SpanRowData; ctx: RowContext }) {
         <SpanIcon type={span.type} model={span.model} error={failed} size="md" />
         <Label>
           <span className={cn(NAME, failed ? "font-medium text-destructive" : "text-foreground")}>{span.name}</span>
+          <StepSignals names={ctx.signals} />
           {modelChip && (
             <span className="min-w-0 shrink truncate rounded-sm border border-border px-1 font-mono text-xs leading-4 text-muted-foreground">
               {modelChip}
@@ -262,6 +275,7 @@ export function TurnRow({ row, ctx }: { row: TurnRowData; ctx: RowContext }) {
           <span className={cn("shrink-0 text-sm font-medium", facts.failed ? "text-destructive" : "text-foreground")}>
             {facts.name}
           </span>
+          <StepSignals names={ctx.signals} />
           <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground" title={row.root.input_preview || undefined}>
             {row.root.input_preview || steps}
           </span>

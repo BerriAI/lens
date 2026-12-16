@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import CopyButton from "../../../../shared/CopyButton";
 
 import { AddToDatasetButton } from "../../../datasets/AddToDatasetDialog";
@@ -44,7 +46,8 @@ export function SpanPane({
   spanTab: tab,
   onSpanTabChange,
   onClose,
-}: SpanTabProps & { trace: Trace; span: Span; accessToken: string; onClose: () => void }) {
+  signalEvidence,
+}: SpanTabProps & { trace: Trace; span: Span; accessToken: string; onClose: () => void; signalEvidence?: ReactNode }) {
   const { trace_id: traceId, trace_ref: traceRef } = trace.summary;
   const handoff = useTracesApi(accessToken).handoff(traceId, span.span_id, traceRef);
   const detailQuery = useSpanDetail(accessToken, traceId, tab === "attributes" ? span.span_id : null, traceRef);
@@ -84,6 +87,7 @@ export function SpanPane({
           </TabsList>
         </div>
         <TabsContent value="content" className="min-h-0 overflow-auto">
+          {signalEvidence}
           <ContentTab accessToken={accessToken} traceId={traceId} traceRef={traceRef} span={span} />
         </TabsContent>
         <TabsContent value="request" className="min-h-0 overflow-auto">
