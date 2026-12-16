@@ -52,7 +52,19 @@ API clients can post `{"scope":"service","service":"example-worker"}`, `{"scope"
 
 ## Reclaim old state versions
 
-Lens retains the current value of each state record and a revision fence that prevents stale workers from publishing old work. Compaction removes superseded or abandoned payload versions and their derived indexes. It preserves current investigations, datasets, sessions, keys and settings. It does not delete historical product records or change trace retention.
+Lens saves a complete new version of a state record on every change. Once an hour, one running Lens instance removes the versions that have been replaced, together with their derived indexes in `lens_schedule`, `lens_jobs` and `lens_workers`. It notes the current revision of each record, waits five minutes so requests that already looked up an older version can finish, and then deletes everything below the noted revision. The current version of a record is never deleted, however old it is
+
+Each pass covers up to 10,000 records, those with the most old versions first, and submits one background mutation per table for every 500 of them. ClickHouse rewrites the affected parts, so the first pass after an upgrade needs free disk space for the largest part of `lens_state_blobs`. A pass removes nothing while a mutation of an earlier pass is unfinished. If old versions keep growing, look for a failing mutation:
+
+```sql
+SELECT table, create_time, parts_to_do, latest_fail_reason
+FROM system.mutations
+WHERE database = 'lens' AND NOT is_done;
+```
+
+### Compact while Lens is stopped
+
+`compact-state` does the same cleanup at once, without the five minutes, and also removes abandoned versions that were written but never published. You only need it to reclaim space before Lens starts. It retains the current value of each state record and a revision fence that prevents stale workers from publishing old work. It preserves current investigations, datasets, sessions, keys and settings. It does not delete historical product records or change trace retention.
 
 For the bundled Compose deployment, take a backup first, then stop Lens while ClickHouse remains running:
 
@@ -79,7 +91,7 @@ GROUP BY prefix
 ORDER BY payload_versions DESC;
 ```
 
-Compare the two counts before and after the compaction procedure above. A large gap indicates old versions that compaction can reclaim. `lens-writer/` records belong to a lens and `worker/` records belong to a worker identity; row counts alone do not establish one key per historical job
+A large gap that remains after Lens has been running for a few hours means the hourly cleanup is not finishing. `lens-writer/` records belong to a lens and `worker/` records belong to a worker identity; row counts alone do not establish one key per historical job
 
 There is no supported automatic deletion of obsolete coordination keys. Keep their revision fences: deleting rows directly from `lens_state_heads`, or adding a TTL to coordination records, can allow a stale worker to publish against a reused revision. Compaction preserves these fences and current product data
 

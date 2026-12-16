@@ -45,6 +45,7 @@ use axum::{
     routing::{get, post},
 };
 pub use error::Error;
+use litellm_storage_clickhouse::state::ClickHouseState;
 use litellm_traces_clickhouse::InsertTable;
 use serde_json::Value;
 use std::{
@@ -63,6 +64,9 @@ pub use lens_contract::worker as wire;
 pub use storage::FeedbackApi;
 
 const READ_QUEUE_WAIT: Duration = Duration::from_secs(10);
+const STATE_SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
+const STATE_SWEEP_GRACE: Duration = Duration::from_secs(300);
+const STATE_SWEEP_POLL: Duration = Duration::from_secs(60);
 
 type ConnectedServiceToken = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
@@ -386,6 +390,23 @@ pub async fn provision(state: Arc<State>) {
             tracing::warn!("Lens storage unavailable; retrying");
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
+    }
+}
+
+pub async fn sweep_state(state: Arc<State>) {
+    let store = ClickHouseState::new(
+        state.storage.client.clone(),
+        state.storage.config.storage().reader().clone(),
+    );
+    loop {
+        match store.sweep(STATE_SWEEP_INTERVAL, STATE_SWEEP_GRACE).await {
+            Ok(0) => {}
+            Ok(records) => tracing::info!(records, "Lens is removing superseded state versions"),
+            Err(error) => {
+                tracing::warn!(%error, "Superseded state versions were not removed; will retry");
+            }
+        }
+        tokio::time::sleep(STATE_SWEEP_POLL).await;
     }
 }
 
