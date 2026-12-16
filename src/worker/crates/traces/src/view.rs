@@ -104,6 +104,21 @@ pub struct TraceOwner {
     pub team_id: String,
 }
 
+/// Where the run's work was checked out, from the latest span that reported each field.
+#[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct TraceGit {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
+    pub repo_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
+    pub branch: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
+    pub commit_sha: String,
+}
+
 #[macro_rules_attribute::apply(crate::wire_type)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -159,6 +174,9 @@ pub struct TraceSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
     pub owner: Option<TraceOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
+    pub git: Option<TraceGit>,
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]
     pub agent_names: Vec<String>,
     #[cfg_attr(feature = "schema", schemars(extend("x-python-optional" = true)))]

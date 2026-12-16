@@ -60,6 +60,9 @@ fn row(span_id: &str, parent: &str, name: &str, kind: &str, agent: &str) -> Trac
         config_version: String::new(),
         source_title: String::new(),
         source_user: String::new(),
+        git_repo_url: String::new(),
+        git_branch: String::new(),
+        git_commit_sha: String::new(),
         team_id: "team".into(),
         api_key_hash: "key".into(),
         user_id: String::new(),
@@ -1131,6 +1134,63 @@ fn resolved_owner_email_requires_a_shared_nonempty_user_id(
     };
     let trace = resolve_trace("trace", "ref", &[first, second], &[]).unwrap();
     assert_eq!(trace.summary.owner.unwrap().user_email, expected_email);
+}
+
+fn checked_out(mut span: TraceSpansRow, repo: &str, branch: &str, commit: &str) -> TraceSpansRow {
+    span.git_repo_url = repo.into();
+    span.git_branch = branch.into();
+    span.git_commit_sha = commit.into();
+    span
+}
+
+const REPO: &str = "https://github.com/example/app";
+
+#[rstest]
+#[case::one_span(
+    vec![checked_out(row("root", "", "agent", "agent", "agent"), REPO, "main", "aaa")],
+    Some((REPO, "main", "aaa")),
+)]
+#[case::latest_span_wins_per_field(
+    vec![checked_out(at(row("root", "", "agent", "agent", "agent"), 0, 10), REPO, "main", "aaa"),
+         checked_out(at(row("late", "root", "tool", "tool", "agent"), 5, 1), "", "fix-login", "bbb"),
+         checked_out(at(row("early", "root", "tool", "tool", "agent"), 2, 1), "", "main", "ccc")],
+    Some((REPO, "fix-login", "bbb")),
+)]
+#[case::branch_only(
+    vec![checked_out(row("root", "", "agent", "agent", "agent"), "", "main", "")],
+    Some(("", "main", "")),
+)]
+#[case::absent(vec![row("root", "", "agent", "agent", "agent")], None)]
+fn summary_git_is_the_latest_checkout_the_run_reported(
+    #[case] rows: Vec<TraceSpansRow>,
+    #[case] expected: Option<(&str, &str, &str)>,
+) {
+    let git = resolve_trace("t", "", &rows, &[]).unwrap().summary.git;
+    assert_eq!(
+        git.as_ref().map(|git| (
+            git.repo_url.as_str(),
+            git.branch.as_str(),
+            git.commit_sha.as_str()
+        )),
+        expected
+    );
+}
+
+#[rstest]
+#[case::reported(
+    checked_out(row("root", "", "agent", "agent", "agent"), REPO, "main", ""),
+    Some(serde_json::json!({"repo_url": REPO, "branch": "main"})),
+)]
+#[case::absent(row("root", "", "agent", "agent", "agent"), None)]
+fn summary_git_serializes_only_reported_fields(
+    #[case] span: TraceSpansRow,
+    #[case] expected: Option<serde_json::Value>,
+) {
+    let summary = resolve_trace("t", "", &[span], &[]).unwrap().summary;
+    let body = serde_json::to_value(&summary).unwrap();
+    assert_eq!(body.get("git").cloned(), expected);
+    let read_back: litellm_traces::TraceSummary = serde_json::from_value(body).unwrap();
+    assert_eq!(read_back.git, summary.git);
 }
 
 #[rstest]

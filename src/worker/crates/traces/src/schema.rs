@@ -133,6 +133,7 @@ pub fn conversation_schemas() -> BTreeMap<&'static str, Schema> {
 
 pub fn ui_schemas() -> BTreeMap<&'static str, Schema> {
     BTreeMap::from([
+        ("TraceGit", emitted::<crate::view::TraceGit>()),
         ("TraceOwner", emitted::<crate::view::TraceOwner>()),
         (
             "TraceConversationPage",

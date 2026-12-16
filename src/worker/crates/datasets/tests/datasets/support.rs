@@ -106,6 +106,7 @@ pub fn trace(spans: Vec<Span>) -> Trace {
             priced_calls: 0,
             source: None,
             owner: None,
+            git: None,
         },
         agents: vec![],
         spans,

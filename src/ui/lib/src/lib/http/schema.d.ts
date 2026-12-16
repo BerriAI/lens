@@ -48799,6 +48799,7 @@ export interface components {
         /** TraceSummary */
         TraceSummary: {
             owner?: import("./traces").TraceOwner | null;
+            git?: import("./traces").TraceGit | null;
             prompt_configs?: { id: string; version: number }[];
             /** Agent Count */
             agent_count: number;
