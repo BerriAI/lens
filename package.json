@@ -36,7 +36,7 @@
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.8",
     "@testing-library/jest-dom": "7.0.1",
-    "vite": "8.3.5",
+    "vite": "8.4.4",
     "json-schema-to-typescript": "16.0.0"
   },
   "overrides": {
