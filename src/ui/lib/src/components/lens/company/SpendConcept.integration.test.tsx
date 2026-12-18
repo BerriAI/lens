@@ -60,6 +60,10 @@ it("carries an individual budget request through review into a draft decision, w
   expect(text).toContain(
     "Draft budget decision: Discuss the savings opportunities first",
   );
+  const reviewUrl = new URL(text.split("Review: ")[1]);
+  expect(reviewUrl.searchParams.get("insight_decision")).toBe("discuss");
+  expect(reviewUrl.searchParams.get("journey")).toBe("v2");
+  expect(reviewUrl.searchParams.get("step")).toBe("2");
   expect(screen.getByRole("status")).toHaveTextContent(
     "No approval or gateway change was applied",
   );

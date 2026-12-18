@@ -18,6 +18,7 @@ import {
   Terminal,
 } from "lucide-react";
 import {
+  createSerializer,
   parseAsNumberLiteral,
   parseAsStringLiteral,
   useQueryStates,
@@ -118,6 +119,8 @@ const parsers = {
     "approve",
   ),
 };
+const urlKeys = { finding: "insight_finding", decision: "insight_decision" };
+const serialize = createSerializer(parsers, { urlKeys });
 
 function Label({ children }: { children: ReactNode }) {
   return <p className="jr-label">{children}</p>;
@@ -184,7 +187,7 @@ function Mix({
 export function SpendConcept({ exit }: { exit?: () => void }) {
   const [state, setState] = useQueryStates(parsers, {
     history: "push",
-    urlKeys: { finding: "insight_finding", decision: "insight_decision" },
+    urlKeys,
   });
   const [feedback, setFeedback] = useState("");
   const decision =
@@ -242,9 +245,8 @@ export function SpendConcept({ exit }: { exit?: () => void }) {
   };
   const copy = async () => {
     try {
-      if (state.journey === "v2") await setState({ decision: state.decision });
       await navigator.clipboard.writeText(
-        `${report}\n\nReview: ${window.location.href}`,
+        `${report}\n\nReview: ${serialize(window.location.href, state)}`,
       );
       setFeedback("Brief copied. No approval or gateway change was applied.");
     } catch {
