@@ -1,6 +1,6 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { renderWithProviders } from "../../../../tests/test-utils";
 import { SpendConcept } from "./SpendConcept";
 import {
@@ -53,6 +53,7 @@ it("carries an individual budget request through review into a draft decision, w
   await user.click(
     screen.getByRole("button", { name: /Copy decision context/ }),
   );
+  await screen.findByRole("status");
   const text = await navigator.clipboard.readText();
   expect(text).toContain("Maya Chen");
   expect(text).toContain(conceptMoney(summary.cents));
@@ -115,4 +116,41 @@ it("resets the journey when changing version rather than carrying a decision scr
   ).toBeVisible();
   expect(screen.getByRole("button", { name: /Inspect savings/ })).toBeVisible();
   expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+});
+
+it("restores a shared budget draft instead of changing its selected response", async () => {
+  renderWithProviders(<SpendConcept />, {
+    searchParams: "?journey=v2&step=2&insight_decision=discuss",
+  });
+  expect(
+    screen.getByRole("radio", {
+      name: "Discuss the savings opportunities first",
+    }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole("radio", { name: "Approve the additional $200" }),
+  ).not.toBeChecked();
+});
+
+it("keeps concept evidence separate from an existing Lens finding", async () => {
+  const onUrlUpdate = vi.fn();
+  renderWithProviders(<SpendConcept />, {
+    searchParams: "?finding=existing-finding",
+    onUrlUpdate,
+  });
+  const user = userEvent.setup();
+  await user.click(
+    within(
+      screen.getByRole("region", { name: "Task spend breakdown" }),
+    ).getByRole("button", { name: /^Coding/ }),
+  );
+  await screen.findByRole("region", { name: "Session evidence" });
+  await waitFor(() =>
+    expect(
+      onUrlUpdate.mock.lastCall?.[0].searchParams.get("insight_finding"),
+    ).toBe("Coding"),
+  );
+  expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("finding")).toBe(
+    "existing-finding",
+  );
 });

@@ -114,6 +114,9 @@ const parsers = {
   insight_scope: parseAsStringLiteral(conceptScopes).withDefault("company"),
   insight_days: parseAsNumberLiteral([7, 30] as const).withDefault(30),
   finding: parseAsStringLiteral([...workKinds, ...opportunityKinds] as const),
+  decision: parseAsStringLiteral(["approve", "discuss"] as const).withDefault(
+    "approve",
+  ),
 };
 
 function Label({ children }: { children: ReactNode }) {
@@ -179,9 +182,15 @@ function Mix({
 }
 
 export function SpendConcept({ exit }: { exit?: () => void }) {
-  const [state, setState] = useQueryStates(parsers, { history: "push" });
+  const [state, setState] = useQueryStates(parsers, {
+    history: "push",
+    urlKeys: { finding: "insight_finding", decision: "insight_decision" },
+  });
   const [feedback, setFeedback] = useState("");
-  const [decision, setDecision] = useState("Approve the additional $200");
+  const decision =
+    state.decision === "approve"
+      ? "Approve the additional $200"
+      : "Discuss the savings opportunities first";
   const edition = editions[state.journey];
   const scope =
     state.journey === "v2"
@@ -233,6 +242,7 @@ export function SpendConcept({ exit }: { exit?: () => void }) {
   };
   const copy = async () => {
     try {
+      if (state.journey === "v2") await setState({ decision: state.decision });
       await navigator.clipboard.writeText(
         `${report}\n\nReview: ${window.location.href}`,
       );
@@ -597,7 +607,7 @@ export function SpendConcept({ exit }: { exit?: () => void }) {
                   <div className="jr-mini-stats">
                     <div>
                       <strong>{money(summary.cents)}</strong>
-                      <span>spent this month</span>
+                      <span>spent in the last 30 days</span>
                     </div>
                     <div>
                       <strong>{percent(beyondCoding, summary.cents)}</strong>
@@ -658,7 +668,12 @@ export function SpendConcept({ exit }: { exit?: () => void }) {
                           checked={decision === d}
                           onChange={() => {
                             setFeedback("");
-                            setDecision(d);
+                            void setState({
+                              decision:
+                                d === "Approve the additional $200"
+                                  ? "approve"
+                                  : "discuss",
+                            });
                           }}
                         />
                         <span>{d}</span>

@@ -92,7 +92,6 @@ export function CompanyWorkspace({
   const host = useLensHost();
   const route = useLensRoute();
   const [spendConcept, setSpendConcept] = useQueryState("spend_concept", parseAsBoolean.withDefault(false));
-  const showingSpendConcept = route.demo && spendConcept && route.tab === "overview" && !panel;
   const settingsRoute = useSettingsRoute();
   const trace = useOpenTraceRouting();
   const cache = useQueryClient();
@@ -173,6 +172,7 @@ export function CompanyWorkspace({
   const modeled = !!savedConfig && !missing.length;
   const modelsLocked = !!savedConfig && missing.length > 0;
   const active = modelsLocked && requiresModels(requested) ? "overview" : requested;
+  const showingSpendConcept = route.demo && spendConcept && active === "overview" && !panel;
   const conf = savedConfig ?? (active === "traces" ? traceOnlyConfig : undefined);
   const showsCharts = active === "overview" || active === "work";
   const needsDashboard = modeled && (showsCharts || active === "insights");
