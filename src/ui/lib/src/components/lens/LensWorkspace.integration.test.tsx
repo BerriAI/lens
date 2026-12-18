@@ -2080,6 +2080,18 @@ it("can select a team from the loaded Overview when the directory is unavailable
   await expectUrl(onUrlUpdate, params => expect(params.get("company_scope")).toBe("team:Design"));
 });
 
+it.each([false, true])("opens the spend prototype from the default overview (deep link: %s)", async (deepLink) => {
+  setupIntersectionMocking(vi.fn);
+  const user = userEvent.setup();
+  renderWithProviders(<LensWorkspace accessToken="test" userRole="Admin" readOnly={false} />, {
+    searchParams: `?demo=true&experience=company${deepLink ? "&spend_concept=true" : ""}`,
+  });
+  if (!deepLink) await user.click(await screen.findByRole("button", { name: "Preview spend insights concept" }));
+  expect(await screen.findByRole("main", { name: "V1 product prototype" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /Exit concept/ }));
+  expect(await screen.findByRole("button", { name: "Preview spend insights concept" })).toBeVisible();
+});
+
 it("opens traces before setup and unlocks analytics immediately after saving all four roles", async () => {
   setupIntersectionMocking(vi.fn);
   const user = userEvent.setup();
