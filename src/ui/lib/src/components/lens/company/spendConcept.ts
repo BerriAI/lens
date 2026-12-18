@@ -32,11 +32,11 @@ export const people = [
 ] as const;
 
 export const workColors: Record<WorkKind, string> = {
-  Coding: "#ec4899",
-  "Incident debugging": "#a855f7",
-  "Support investigation": "#f59e0b",
-  "Design & docs": "#3b82f6",
-  Unclassified: "#94a3b8",
+  Coding: "#628567",
+  "Incident debugging": "#8e91a1",
+  "Support investigation": "#c8a675",
+  "Design & docs": "#8badb7",
+  Unclassified: "#d4d7cf",
 };
 
 const titles: Record<WorkKind, string> = {

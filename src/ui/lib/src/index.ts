@@ -1,4 +1,5 @@
 export { LensWorkspace } from "./components/lens/LensWorkspace";
+export { SpendConcept } from "./components/lens/company/SpendConcept";
 export { LensHostProvider, type LensHost, type SpendLogLookup, type SpendLogDrawerProps } from "./host/LensHost";
 export { gatewayAutorouters } from "./host/gatewayAutorouters";
 export { gatewaySignalGuardrails } from "./host/gatewayGuardrails";

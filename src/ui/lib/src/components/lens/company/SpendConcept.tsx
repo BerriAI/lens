@@ -1,31 +1,28 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import {
+  ArrowDownToLine,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Copy,
+  FileText,
+  Fingerprint,
+  GitPullRequest,
+  Lightbulb,
+  MessageSquare,
+  Play,
+  ShieldCheck,
+  Terminal,
+} from "lucide-react";
 import {
   parseAsNumberLiteral,
   parseAsStringLiteral,
   useQueryStates,
 } from "nuqs";
-import {
-  ArrowDownToLine,
-  ArrowUpRight,
-  ChevronRight,
-  Code2,
-  FileText,
-  Layers3,
-  Link2,
-  Search,
-  SlidersHorizontal,
-} from "lucide-react";
 import { Button } from "../../ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "../../ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import {
   conceptMoney as money,
   conceptPercent as percent,
@@ -37,41 +34,165 @@ import {
   workColors,
   workKinds,
   type ConceptScope,
+  type ConceptSession,
   type WorkKind,
 } from "./spendConcept";
 import "./spendConcept.css";
 
+const versions = ["v1", "v2", "v3", "10x"] as const;
+const editions = {
+  v1: {
+    name: "Explain",
+    title: "Know where the money went.",
+    subtitle:
+      "The smallest useful product: one spend brief, with the evidence underneath.",
+    role: "Engineer, manager or finance lead",
+    steps: ["Understand the spend", "Inspect the waste", "Act on the evidence"],
+    job: "I want to know what people are using AI for, without reading their session logs.",
+    boundary:
+      "No ROI integrations. No budgets to configure. Just task mix, savings and the sessions behind them.",
+    next: "Add decision context when someone asks for more budget.",
+  },
+  v2: {
+    name: "Decide",
+    title: "Make the budget call informed.",
+    subtitle:
+      "The same brief, opened at the moment a manager needs to make a decision.",
+    role: "Manager reviewing a budget request",
+    steps: [
+      "Receive a request",
+      "Understand the person’s work",
+      "Prepare a decision",
+    ],
+    job: "Should I give this person more budget, or is there waste they could fix first?",
+    boundary:
+      "Lens supplies the context. The existing approval workflow and enforcement stay in LiteLLM.",
+    next: "Add outcome evidence when the question becomes whether the work is worth it.",
+  },
+  v3: {
+    name: "Prove",
+    title: "Put spend beside the work it moved.",
+    subtitle:
+      "Connect only the outcome sources that matter. Compare each kind of work to its own baseline.",
+    role: "Team lead making an investment case",
+    steps: [
+      "Link outcome sources",
+      "Compare like with like",
+      "Make an investment case",
+    ],
+    job: "Our AI bill grew, but code output is flat. What other work did that money support?",
+    boundary:
+      "Linked records and a comparison period are evidence, not proof that AI caused an improvement.",
+    next: "Turn a report people pull into a brief that finds the next useful decision.",
+  },
+  "10x": {
+    name: "Anticipate",
+    title: "Less dashboard. Better decisions.",
+    subtitle:
+      "A weekly brief that notices what changed, tests a better approach, and brings you a decision.",
+    role: "Leader who should not need to check a dashboard",
+    steps: [
+      "Read the weekly brief",
+      "Inspect a small experiment",
+      "Review a reversible rollout",
+    ],
+    job: "Tell me what changed, what we can improve, and what you need me to decide.",
+    boundary:
+      "Experiments need quality checks. Rollouts need approval, limits and a rollback. LiteLLM still enforces.",
+    next: "The destination: an evidence-backed decision, not another notification to investigate.",
+  },
+} as const;
 const scopeLabels: Record<ConceptScope, string> = {
-  company: "Company · All teams",
-  engineering: "Org · Engineering",
-  platform: "Team · Platform",
-  maya: "Individual · Maya Chen",
+  company: "Whole company",
+  engineering: "Engineering org",
+  platform: "Platform team",
+  maya: "Maya Chen",
 };
 const parsers = {
+  journey: parseAsStringLiteral(versions).withDefault("v1"),
+  step: parseAsNumberLiteral([0, 1, 2] as const).withDefault(0),
   insight_scope: parseAsStringLiteral(conceptScopes).withDefault("company"),
   insight_days: parseAsNumberLiteral([7, 30] as const).withDefault(30),
-  insight_view: parseAsStringLiteral([
-    "spend",
-    "savings",
-    "outcomes",
-  ] as const).withDefault("spend"),
-  insight_evidence: parseAsStringLiteral([
-    ...workKinds,
-    ...opportunityKinds,
-    "handoff",
-  ] as const),
+  finding: parseAsStringLiteral([...workKinds, ...opportunityKinds] as const),
 };
 
-export function SpendConcept({ exit }: { exit: () => void }) {
-  const [state, setState] = useQueryStates(parsers);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const sessions = selectConceptSessions(
-    state.insight_scope,
-    state.insight_days,
+function Label({ children }: { children: ReactNode }) {
+  return <p className="jr-label">{children}</p>;
+}
+function Action({
+  children,
+  onClick,
+  secondary = false,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  secondary?: boolean;
+}) {
+  return (
+    <Button
+      className={secondary ? "jr-secondary" : "jr-primary"}
+      variant={secondary ? "outline" : "default"}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
   );
+}
+function Mix({
+  sessions,
+  inspect,
+}: {
+  sessions: readonly ConceptSession[];
+  inspect?: (work: WorkKind) => void;
+}) {
   const summary = summarizeConcept(sessions);
-  const nonCoding = summary.work
+  return (
+    <section className="jr-mix" aria-label="Task spend breakdown">
+      <div className="jr-stack" aria-label="Spend distribution">
+        {summary.work.map((w) => (
+          <span
+            key={w.kind}
+            style={{
+              width: `${summary.cents ? (w.cents / summary.cents) * 100 : 0}%`,
+              background: workColors[w.kind],
+            }}
+            title={`${w.kind}: ${money(w.cents)}`}
+          />
+        ))}
+      </div>
+      {summary.work.map((w) => (
+        <button
+          key={w.kind}
+          className="jr-work-row"
+          disabled={!inspect}
+          onClick={() => inspect?.(w.kind)}
+        >
+          <i style={{ background: workColors[w.kind] }} />
+          <span>{w.kind}</span>
+          <strong>{money(w.cents)}</strong>
+          <span>{percent(w.cents, summary.cents)}</span>
+          {inspect && <ChevronRight size={14} />}
+        </button>
+      ))}
+    </section>
+  );
+}
+
+export function SpendConcept({ exit }: { exit?: () => void }) {
+  const [state, setState] = useQueryStates(parsers, { history: "push" });
+  const [feedback, setFeedback] = useState("");
+  const [decision, setDecision] = useState("Approve the additional $200");
+  const edition = editions[state.journey];
+  const scope =
+    state.journey === "v2"
+      ? "maya"
+      : state.journey === "v1"
+        ? state.insight_scope
+        : "engineering";
+  const days = state.journey === "v1" ? state.insight_days : 30;
+  const sessions = selectConceptSessions(scope, days);
+  const summary = summarizeConcept(sessions);
+  const beyondCoding = summary.work
     .filter((w) => w.kind !== "Coding" && w.kind !== "Unclassified")
     .reduce((sum, w) => sum + w.cents, 0);
   const ranked = opportunityKinds
@@ -85,605 +206,873 @@ export function SpendConcept({ exit }: { exit: () => void }) {
     }))
     .filter((r) => r.sessions.length > 0)
     .sort((a, b) => b.cents - a.cents);
-  const evidence = state.insight_evidence;
-  const opportunity = ranked.find((r) => r.key === evidence);
-  const matching = sessions.filter(
-    (s) => s.work === evidence || s.opportunity === evidence,
+  const selectedOpportunity = ranked.find((r) => r.key === state.finding);
+  const evidence = sessions.filter(
+    (s) => s.work === state.finding || s.opportunity === state.finding,
   );
-  const chooseScope = (scope: ConceptScope) =>
-    void setState({ insight_scope: scope, insight_evidence: null });
-  const openEvidence = (value: NonNullable<typeof evidence>) => {
-    setCopied(false);
-    setCopyFailed(false);
-    void setState({ insight_evidence: value });
+  const report = `Lens concept: ${state.journey.toUpperCase()} / ${edition.steps[state.step]}\nFictional sample data. Nothing is applied.\n${scopeLabels[scope]} / ${days} days ending Dec 17, 2026\nSpend: ${money(summary.cents)}\n${summary.work.map((w) => `${w.kind}: ${money(w.cents)} (${percent(w.cents, summary.cents)})`).join("\n")}\nEstimated savings: ${money(summary.savingsCents)}. Illustrative assumptions, not guaranteed.\n${ranked.map((r) => `${r.title}: ${money(r.cents)}. ${r.action}`).join("\n")}\n${state.journey === "v2" ? `Draft budget decision: ${decision}. Request: additional $200. Savings alone do not determine approval.` : ""}\n${state.journey === "v3" ? "Example linked outcomes: 42 vs 36 merged PRs; incident mitigation 46 vs 63 minutes; support resolution 7 vs 11 hours. These are fictional comparisons, not causal ROI." : ""}\n${state.journey === "10x" ? "Example caching replay: $100 baseline vs $72 candidate; 92/100 accepted outputs in each arm. No replay was actually run. Proposed rollout: 10% of Platform traffic, stop if quality drops >1 percentage point, manual rollback available. No rollout applied." : ""}`;
+  const move = (step: 0 | 1 | 2) => {
+    setFeedback("");
+    void setState({ step, finding: null });
   };
-  const report = `${scopeLabels[state.insight_scope]}\nSample data, not a live analysis\n${state.insight_days} days ending Dec 17, 2026\nSpend: ${money(summary.cents)}\nEstimated savings: ${money(summary.savingsCents)} (illustrative assumptions, not guaranteed)\n\n${summary.work.map((w) => `${w.kind}: ${money(w.cents)} (${percent(w.cents, summary.cents)})`).join("\n")}\n\n${ranked.map((r) => `${r.title}: ${money(r.cents)} estimated savings. ${r.action}`).join("\n")}\n\nOutcomes not connected. Spend is not evidence of ROI`;
+  const chooseVersion = (journey: typeof state.journey) => {
+    setFeedback("");
+    void setState({ journey, step: 0, finding: null });
+  };
+  const inspect = (finding: NonNullable<typeof state.finding>) => {
+    setFeedback("");
+    void setState({ finding });
+  };
   const download = () => {
     const url = URL.createObjectURL(new Blob([report], { type: "text/plain" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "lens-spend-brief.txt";
+    anchor.download = `lens-${state.journey}-brief.txt`;
     anchor.click();
     URL.revokeObjectURL(url);
   };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(
-        opportunity
-          ? `${opportunity.title}\n${opportunity.action}\nSample estimate: ${money(opportunity.cents)}\n${window.location.href}`
-          : `${report}\n\nReview: ${window.location.href}`,
+        `${report}\n\nReview: ${window.location.href}`,
       );
-      setCopied(true);
+      setFeedback("Brief copied. No approval or gateway change was applied.");
     } catch {
-      setCopied(false);
-      setCopyFailed(true);
+      setFeedback("Clipboard access was blocked. Use Download brief instead.");
     }
   };
-  return (
-    <div className="spend-concept">
-      <div className="spend-concept-notice">
-        <span>Interactive concept · Sample data</span>
-        <button onClick={exit}>
-          Back to current overview <ArrowUpRight size={12} />
+  const evidencePanel = state.finding && (
+    <section className="jr-evidence" aria-label="Session evidence">
+      <div className="jr-section-head">
+        <div>
+          <Label>Under the surface</Label>
+          <h3>{selectedOpportunity?.title ?? state.finding}</h3>
+        </div>
+        <button
+          aria-label="Close session evidence"
+          onClick={() => void setState({ finding: null })}
+        >
+          Close
         </button>
       </div>
-      <header className="spend-concept-heading">
-        <div>
-          <p className="spend-eyebrow">LENS / SPEND INTELLIGENCE</p>
-          <h1>Understand your AI spend</h1>
-          <p>What the work is. Where to save. What to invest in next.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={download}>
-          <ArrowDownToLine /> Export brief
-        </Button>
-      </header>
-      <div className="spend-concept-filters">
-        <label>
-          <Layers3 size={14} />
-          <span className="sr-only">Insight scope</span>
-          <select
-            aria-label="Insight scope"
-            value={state.insight_scope}
-            onChange={(e) => chooseScope(e.target.value as ConceptScope)}
-          >
-            {conceptScopes.map((s) => (
-              <option key={s} value={s}>
-                {scopeLabels[s]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="spend-scope-trail">
-          <span>Company</span>
-          <ChevronRight size={12} />
-          <span>
-            {state.insight_scope === "company" ? "All teams" : "Engineering"}
-          </span>
-          {state.insight_scope !== "company" &&
-            state.insight_scope !== "engineering" && (
-              <>
-                <ChevronRight size={12} />
-                <span>Platform</span>
-              </>
-            )}
-          {state.insight_scope === "maya" && (
-            <>
-              <ChevronRight size={12} />
-              <span>Maya Chen</span>
-            </>
-          )}
-        </div>
-        <select
-          aria-label="Insight date range"
-          value={state.insight_days}
-          onChange={(e) =>
-            void setState({
-              insight_days: Number(e.target.value) as 7 | 30,
-              insight_evidence: null,
-            })
-          }
-        >
-          <option value={30}>Nov 18 – Dec 17, 2026</option>
-          <option value={7}>Dec 11 – Dec 17, 2026</option>
-        </select>
-      </div>
-      <Tabs
-        value={state.insight_view}
-        onValueChange={(v) =>
-          void setState({ insight_view: v as typeof state.insight_view })
-        }
-      >
-        <TabsList
-          variant="line"
-          className="mb-4 border-b w-full justify-start rounded-none pb-2"
-        >
-          <TabsTrigger value="spend">Where spend goes</TabsTrigger>
-          <TabsTrigger value="savings">
-            Savings opportunities{" "}
-            <span className="spend-count">{ranked.length}</span>
-          </TabsTrigger>
-          <TabsTrigger value="outcomes">
-            Outcomes <span className="spend-count">Next</span>
-          </TabsTrigger>
-        </TabsList>
-        <div className="spend-stat-strip" aria-label="Spend summary">
-          <div>
-            <span>Total AI spend</span>
-            <strong>{money(summary.cents)}</strong>
-            <small>
-              {sessions.length} sessions · {summary.users}{" "}
-              {summary.users === 1 ? "person" : "people"}
-            </small>
-          </div>
-          <div>
-            <span>Spent beyond coding</span>
-            <strong>{percent(nonCoding, summary.cents)}</strong>
-            <small>Incidents, support, and design work</small>
-          </div>
-          <div>
-            <span>Potential savings</span>
-            <strong>{money(summary.savingsCents)}</strong>
-            <small>
-              {percent(summary.savingsCents, summary.cents)} of spend ·
-              estimates, not guarantees
-            </small>
-          </div>
-          <div>
-            <span>Spend classified</span>
-            <strong>{percent(summary.classifiedCents, summary.cents)}</strong>
-            <small>Remaining spend stays unclassified</small>
-          </div>
-        </div>
-        <TabsContent value="spend" className="space-y-4">
-          <div className="spend-main-grid">
-            <section className="spend-panel">
-              <div className="spend-panel-heading">
-                <div>
-                  <h2>What are we spending on?</h2>
-                  <p>Daily spend by task, across all connected harnesses</p>
-                </div>
-                <span className="spend-caption">USD</span>
-              </div>
-              <figure
-                className="spend-chart"
-                aria-label="Daily AI spend by work type"
-              >
-                {Array.from({ length: state.insight_days }, (_, i) => {
-                  const day = 31 - state.insight_days + i;
-                  const daily = summarizeConcept(
-                    sessions.filter((s) => s.day === day),
-                  );
-                  const max = Math.max(
-                    ...Array.from({ length: state.insight_days }, (_, j) =>
-                      sessions
-                        .filter((s) => s.day === 31 - state.insight_days + j)
-                        .reduce((sum, s) => sum + s.cents, 0),
-                    ),
-                  );
-                  return (
-                    <div
-                      className="spend-chart-column"
-                      key={day}
-                      title={`Day ${i + 1}: ${money(daily.cents)}`}
-                    >
-                      <div
-                        className="spend-chart-stack"
-                        style={{
-                          height: `${max ? (daily.cents / max) * 100 : 0}%`,
-                        }}
-                      >
-                        {daily.work
-                          .filter((w) => w.cents > 0)
-                          .map((w) => (
-                            <button
-                              key={w.kind}
-                              style={{
-                                background: workColors[w.kind],
-                                height: `${(w.cents / daily.cents) * 100}%`,
-                              }}
-                              aria-label={`Day ${i + 1}, ${w.kind}: ${money(w.cents)}`}
-                              onClick={() => openEvidence(w.kind)}
-                            />
-                          ))}
-                      </div>
-                    </div>
-                  );
-                })}
-                <figcaption>
-                  <span>{state.insight_days === 30 ? "Nov 18" : "Dec 11"}</span>
-                  <span>{state.insight_days === 30 ? "Dec 2" : "Dec 14"}</span>
-                  <span>Dec 17</span>
-                </figcaption>
-              </figure>
-              <div className="spend-work-list">
-                {summary.work.map((w) => (
-                  <button key={w.kind} onClick={() => openEvidence(w.kind)}>
-                    <span
-                      className="spend-dot"
-                      style={{ background: workColors[w.kind] }}
-                    />
-                    <span>{w.kind}</span>
-                    <span className="spend-work-track">
-                      <span
-                        style={{
-                          width: percent(w.cents, summary.cents),
-                          background: workColors[w.kind],
-                        }}
-                      />
-                    </span>
-                    <strong>{money(w.cents)}</strong>
-                    <span className="spend-caption">
-                      {percent(w.cents, summary.cents)}
-                    </span>
-                    <ChevronRight size={13} />
-                  </button>
-                ))}
-              </div>
-            </section>
-            <aside className="spend-panel spend-interpretation">
-              <Search size={17} />
-              <p className="spend-eyebrow">THE STORY BEHIND THE SPEND</p>
-              <h2>Code output only tells part of the story.</h2>
-              <p>
-                <strong>{percent(nonCoding, summary.cents)}</strong> of this
-                spend went to work beyond coding. Comparing the whole AI bill to
-                PR output misses that work.
-              </p>
-              <div className="spend-rule" />
-              <h3>Bring the right evidence</h3>
-              <p>
-                For incident work, look at time to mitigation. For support, look
-                at resolution time. Start with the task, then measure the
-                outcome.
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void setState({ insight_view: "outcomes" })}
-              >
-                Map spend to outcomes <ArrowUpRight />
-              </Button>
+      <p>
+        {evidence.length} matching sample sessions ·{" "}
+        {money(evidence.reduce((sum, s) => sum + s.cents, 0))} recorded spend
+      </p>
+      {evidence.slice(0, 3).map((s) => (
+        <details key={s.id}>
+          <summary>
+            <Terminal size={14} />
+            <span>
+              {s.title}
               <small>
-                Task labels are inferred from session content. Inspect the
-                sample sessions to see why.
+                {s.user} / {s.team} / {s.project}
               </small>
-            </aside>
+            </span>
+            <strong>{money(s.cents)}</strong>
+          </summary>
+          <p>
+            {selectedOpportunity
+              ? selectedOpportunity.evidence
+              : `The stated session goal suggests ${s.work.toLowerCase()}. The classification is illustrative and can be wrong.`}
+          </p>
+          <code>{s.id}</code>
+        </details>
+      ))}
+      {evidence.length > 3 && (
+        <small>Showing 3 of {evidence.length} matching sample sessions</small>
+      )}
+      <p className="jr-fine">
+        These are fictional session examples, not live traces. Recommendations
+        need validation before use.
+      </p>
+    </section>
+  );
+  const next = (label: string) => (
+    <Action onClick={() => move((state.step + 1) as 1 | 2)}>
+      {label}
+      <ArrowRight size={15} />
+    </Action>
+  );
+  const briefActions = (
+    <div className="jr-actions">
+      <Action onClick={() => void copy()}>
+        <Copy size={14} />
+        Copy{" "}
+        {state.journey === "v2"
+          ? "decision context"
+          : state.journey === "10x"
+            ? "rollout brief"
+            : "brief"}
+      </Action>
+      <Action onClick={download} secondary>
+        <ArrowDownToLine size={14} />
+        Download brief
+      </Action>
+    </div>
+  );
+  return (
+    <div className="lens-journey">
+      <header className="jr-top">
+        <button
+          onClick={() => chooseVersion("v1")}
+          className="jr-brand"
+          aria-label="Lens, return to V1"
+        >
+          <span className="jr-mark">
+            <Fingerprint size={20} />
+          </span>
+          lens<span className="jr-brand-note">/ a product exploration</span>
+        </button>
+        <span className="jr-demo">Interactive prototype · Fictional data</span>
+        {exit && (
+          <button className="jr-exit" onClick={exit}>
+            Exit concept <ArrowUpRight size={13} />
+          </button>
+        )}
+      </header>
+      <nav className="jr-versions" aria-label="Product version">
+        {versions.map((v, i) => (
+          <button
+            key={v}
+            aria-label={`${v === "10x" ? "10×" : v.toUpperCase()}: ${editions[v].name}`}
+            aria-pressed={state.journey === v}
+            onClick={() => chooseVersion(v)}
+          >
+            <span>{v === "10x" ? "10×" : v.toUpperCase()}</span>
+            <strong>{editions[v].name}</strong>
+            <small>
+              {
+                [
+                  "The useful minimum",
+                  "At the decision",
+                  "With outcome evidence",
+                  "The destination",
+                ][i]
+              }
+            </small>
+          </button>
+        ))}
+      </nav>
+      <div className="jr-intro">
+        <Label>
+          {state.journey === "10x"
+            ? "The 10× experience"
+            : `Iteration ${versions.indexOf(state.journey) + 1} / ${state.journey.toUpperCase()}`}
+        </Label>
+        <h1>{edition.title}</h1>
+        <p>{edition.subtitle}</p>
+      </div>
+      <div className="jr-layout">
+        <main
+          className="jr-product"
+          aria-label={`${state.journey.toUpperCase()} product prototype`}
+        >
+          <div className="jr-product-top">
+            <span>
+              <span className="jr-live-dot" />
+              {state.journey === "v2"
+                ? "Budget context"
+                : state.journey === "v3"
+                  ? "Investment brief"
+                  : state.journey === "10x"
+                    ? "Your Monday brief"
+                    : "Your spend brief"}
+            </span>
+            <span>{days === 7 ? "Dec 11–17" : "Nov 18 – Dec 17"}, 2026</span>
           </div>
-          <div className="spend-support-grid">
-            <section className="spend-panel">
-              <div className="spend-panel-heading">
-                <div>
-                  <h2>Where to look next</h2>
-                  <p>Drill into the same analysis at every level</p>
-                </div>
-              </div>
-              <div className="spend-drill-list">
-                {(state.insight_scope === "maya"
-                  ? (["maya"] as const)
-                  : state.insight_scope === "platform"
-                    ? (["maya"] as const)
-                    : state.insight_scope === "engineering"
-                      ? (["platform"] as const)
-                      : (["engineering", "platform"] as const)
-                ).map((scope) => {
-                  const scoped = summarizeConcept(
-                    selectConceptSessions(scope, state.insight_days),
-                  );
-                  return (
-                    <button
-                      key={scope}
-                      onClick={() =>
-                        state.insight_scope === "maya"
-                          ? openEvidence("handoff")
-                          : chooseScope(scope)
-                      }
-                    >
-                      <span className="spend-avatar">
-                        {scope === "maya" ? "MC" : "EN"}
-                      </span>
-                      <span>
-                        <strong>{scopeLabels[scope]}</strong>
-                        <small>
-                          {scoped.users}{" "}
-                          {scoped.users === 1 ? "person" : "people"} ·{" "}
-                          {scope === "maya"
-                            ? "Review spend before increasing budget"
-                            : "Task mix and savings"}
-                        </small>
-                      </span>
-                      <strong>{money(scoped.cents)}</strong>
-                      <ChevronRight size={14} />
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-            <section className="spend-panel">
-              <div className="spend-panel-heading">
-                <div>
-                  <h2>Start with the largest opportunity</h2>
-                  <p>Trace-backed recommendations, enforced in LiteLLM</p>
-                </div>
-              </div>
-              <button
-                className="spend-opportunity-preview"
-                onClick={() => openEvidence(ranked[0].key)}
-              >
-                <span>
-                  <SlidersHorizontal size={18} />
-                  <strong>{ranked[0].title}</strong>
-                  <small>
-                    {ranked[0].sessions.length} sample sessions · validate
-                    before applying
-                  </small>
-                </span>
-                <span>
-                  <strong>{money(ranked[0].cents)}</strong>
-                  <small>estimated savings</small>
-                </span>
-                <ChevronRight size={14} />
-              </button>
-            </section>
-          </div>
-        </TabsContent>
-        <TabsContent value="savings" className="space-y-4">
-          <section className="spend-panel">
-            <div className="spend-panel-heading">
-              <div>
-                <h2>Spend less on the same work</h2>
-                <p>
-                  Inspect the evidence, validate a change, then use the controls
-                  already in LiteLLM
-                </p>
-              </div>
-            </div>
-            {ranked.map((r, i) => (
-              <button
-                className="spend-savings-row"
-                key={r.key}
-                onClick={() => openEvidence(r.key)}
-              >
-                <span className="spend-avatar">0{i + 1}</span>
-                <span>
-                  <strong>{r.title}</strong>
-                  <small>{r.detail}</small>
-                  <small>
-                    {r.sessions.length} sample sessions ·{" "}
-                    {new Set(r.sessions.map((s) => s.user)).size}{" "}
-                    {new Set(r.sessions.map((s) => s.user)).size === 1
-                      ? "person"
-                      : "people"}
-                  </small>
-                </span>
-                <span>
-                  <strong>{money(r.cents)}</strong>
-                  <small>potential savings</small>
-                </span>
-                <ChevronRight size={15} />
-              </button>
-            ))}
-            <p className="spend-method">
-              Illustrative estimates apply fixed reductions to flagged session
-              spend: caching 28%, retries 18%, smaller models 35%. Each session
-              belongs to one opportunity, so totals do not double count. These
-              are design assumptions, not measured savings.
-            </p>
-          </section>
-          <section className="spend-panel spend-budget">
-            <div>
-              <p className="spend-eyebrow">BUDGET DECISIONS, WITH CONTEXT</p>
-              <h2>Know what someone is doing before you approve more.</h2>
-              <p>
-                A Slack budget request can link directly to this scoped
-                analysis. Approval and enforcement stay in LiteLLM.
-              </p>
-            </div>
-            <Button
-              variant="outline"
-              onClick={() => {
-                chooseScope("maya");
-                openEvidence("handoff");
-              }}
-            >
-              Preview an individual review <ArrowUpRight />
-            </Button>
-          </section>
-        </TabsContent>
-        <TabsContent value="outcomes" className="space-y-4">
-          <section className="spend-panel">
-            <div className="spend-panel-heading">
-              <div>
-                <h2>Connect the work to the right outcome</h2>
-                <p>
-                  Next step · No outcome integrations are connected in this
-                  concept
-                </p>
-              </div>
-              <Link2 size={16} />
-            </div>
-            <div className="spend-outcome-table">
-              <div className="spend-outcome-row spend-table-heading">
-                <span>Work</span>
-                <span>AI spend</span>
-                <span>Measure alongside</span>
-                <span>Evidence</span>
-              </div>
-              {summary.work
-                .filter((w) => w.kind !== "Unclassified")
-                .map((w) => (
-                  <div className="spend-outcome-row" key={w.kind}>
-                    <span>
-                      <span
-                        className="spend-dot"
-                        style={{ background: workColors[w.kind] }}
-                      />
-                      {w.kind}
-                    </span>
-                    <strong>{money(w.cents)}</strong>
-                    <span>
-                      {
-                        (
-                          {
-                            Coding: "Merged PRs · cycle time",
-                            "Incident debugging":
-                              "Time to mitigation · recurrence",
-                            "Support investigation":
-                              "Tickets resolved · resolution time",
-                            "Design & docs": "Documents accepted · review time",
-                          } as Partial<Record<WorkKind, string>>
-                        )[w.kind]
-                      }
-                    </span>
-                    <span className="spend-caption">Not connected</span>
-                  </div>
-                ))}
-            </div>
-            <p className="spend-method">
-              Spend and activity are not ROI. Outcome attribution needs linked
-              records and a comparison baseline. Even then, a correlation does
-              not prove AI caused an improvement.
-            </p>
-          </section>
-          <div className="spend-support-grid">
-            <section className="spend-panel spend-connector">
-              <Code2 size={20} />
-              <h3>Source control</h3>
-              <p>
-                Match sessions to repos and merged PRs. Compare coding spend
-                with delivery and quality, not lines of code alone.
-              </p>
-              <span>GitHub integration · Future</span>
-            </section>
-            <section className="spend-panel spend-connector">
-              <FileText size={20} />
-              <h3>Issues & incidents</h3>
-              <p>
-                Match support and debugging sessions to resolved tickets and
-                incidents. Choose the metrics your team already trusts.
-              </p>
-              <span>Jira / incident integration · Future</span>
-            </section>
-          </div>
-        </TabsContent>
-      </Tabs>
-      <footer className="spend-concept-footer">
-        All names, sessions, classifications, and savings shown here are
-        fictional. This concept does not change budgets or gateway
-        configuration.
-      </footer>
-      <Dialog
-        open={!!evidence}
-        onOpenChange={(open) => {
-          if (!open) void setState({ insight_evidence: null });
-        }}
-      >
-        <DialogContent className="sm:max-w-3xl">
-          <DialogHeader>
-            <p className="spend-eyebrow">SAMPLE SESSION EVIDENCE</p>
-            <DialogTitle>
-              {evidence === "handoff"
-                ? `Budget review · ${scopeLabels[state.insight_scope]}`
-                : (opportunity?.title ?? evidence)}
-            </DialogTitle>
-            <DialogDescription>
-              {evidence === "handoff"
-                ? "A budget request links to this context. This preview cannot approve or change a budget."
-                : (opportunity?.detail ??
-                  "Task inferred from the session’s intent and tool activity. These are fictional examples, not live traces.")}
-            </DialogDescription>
-          </DialogHeader>
-          {evidence === "handoff" ? (
-            <div className="space-y-4">
-              <div className="spend-review-stats">
-                <div>
-                  <small>Recorded spend</small>
-                  <strong>{money(summary.cents)}</strong>
-                </div>
-                <div>
-                  <small>Potential savings</small>
-                  <strong>{money(summary.savingsCents)}</strong>
-                </div>
-                <div>
-                  <small>Sessions reviewed</small>
-                  <strong>{sessions.length}</strong>
-                </div>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Review task mix and the flagged savings before deciding on a
-                budget increase. No requested amount or approval recommendation
-                is inferred from spend alone.
-              </p>
-              <Button variant="outline" onClick={() => void copy()}>
-                {copied
-                  ? "Review link copied"
-                  : "Copy review context for Slack"}
-              </Button>
-            </div>
-          ) : (
+          {state.journey === "v1" && (
             <>
-              <div className="spend-evidence-summary">
-                <strong>{matching.length} matching sample sessions</strong>
-                <span>
-                  {money(matching.reduce((sum, s) => sum + s.cents, 0))}{" "}
-                  recorded spend
-                </span>
+              <div className="jr-scope">
+                <select
+                  aria-label="Insight scope"
+                  value={scope}
+                  onChange={(e) => {
+                    setFeedback("");
+                    void setState({
+                      insight_scope: e.target.value as ConceptScope,
+                      finding: null,
+                    });
+                  }}
+                >
+                  {conceptScopes.map((s) => (
+                    <option key={s} value={s}>
+                      {scopeLabels[s]}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Insight date range"
+                  value={days}
+                  onChange={(e) =>
+                    void setState({
+                      insight_days: Number(e.target.value) as 7 | 30,
+                      finding: null,
+                    })
+                  }
+                >
+                  <option value={30}>Last 30 days</option>
+                  <option value={7}>Last 7 days</option>
+                </select>
               </div>
-              <div className="spend-evidence-list">
-                {matching.slice(0, 6).map((s) => (
-                  <details key={s.id}>
-                    <summary>
+              {state.step === 0 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>What did the money go toward?</Label>
+                    <h2>
+                      <em>{percent(beyondCoding, summary.cents)}</em> went to
+                      work
+                      <br />
+                      beyond coding.
+                    </h2>
+                    <p>
+                      Incident investigations, support and design work explain
+                      part of the bill that PR counts miss.
+                    </p>
+                  </div>
+                  <div className="jr-total">
+                    <span>
+                      {money(summary.cents)}
+                      <small>Total AI spend</small>
+                    </span>
+                    <p>
+                      {sessions.length} sessions · {summary.users}{" "}
+                      {summary.users === 1 ? "person" : "people"}
+                      <br />
+                      {percent(summary.classifiedCents, summary.cents)} of spend
+                      classified from session content
+                    </p>
+                  </div>
+                  <Mix sessions={sessions} inspect={inspect} />
+                  {evidencePanel}
+                  <div className="jr-callout">
+                    <Lightbulb size={19} />
+                    <p>
+                      <strong>
+                        {money(summary.savingsCents)} in potential savings
+                      </strong>
                       <span>
-                        <strong>{s.title}</strong>
-                        <small>
-                          {s.user} · {s.team} · {s.project}
-                        </small>
+                        {ranked.length} patterns worth checking, with session
+                        evidence
                       </span>
-                      <strong>{money(s.cents)}</strong>
-                      <ChevronRight size={13} />
-                    </summary>
-                    <p>
-                      {opportunity
-                        ? opportunity.evidence
-                        : `Classified as ${s.work}: the sample session’s stated goal is to ${s.title.toLowerCase()}.`}
                     </p>
-                    <p>
-                      Sample session {s.id}. Classification is illustrative and
-                      can be wrong.
-                    </p>
-                  </details>
-                ))}
-              </div>
-              {matching.length > 6 && (
-                <p className="text-xs text-muted-foreground">
-                  Showing 6 of {matching.length} matching sample sessions
-                </p>
+                    {next("Inspect savings")}
+                  </div>
+                </>
               )}
-              {opportunity && (
-                <div className="spend-handoff">
-                  <h3>Next action in LiteLLM</h3>
-                  <p>{opportunity.action}</p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void copy()}
-                  >
-                    {copied
-                      ? "Handoff copied"
-                      : "Copy recommendation & evidence link"}
-                  </Button>
-                  <small>No settings are applied by this concept.</small>
-                </div>
+              {state.step === 1 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>How could we spend less?</Label>
+                    <h2>
+                      Start with the
+                      <br />
+                      <em>avoidable</em> spend.
+                    </h2>
+                    <p>
+                      {money(summary.savingsCents)} in illustrative savings.
+                      Inspect a pattern before deciding what to change.
+                    </p>
+                  </div>
+                  <div className="jr-savings">
+                    {ranked.map((r, i) => (
+                      <button
+                        key={r.key}
+                        onClick={() => inspect(r.key)}
+                        aria-expanded={state.finding === r.key}
+                      >
+                        <span className="jr-number">0{i + 1}</span>
+                        <span>
+                          <strong>{r.title}</strong>
+                          <small>
+                            {r.sessions.length} sample sessions · validate
+                            before applying
+                          </small>
+                        </span>
+                        <b>
+                          {money(r.cents)}
+                          <small>potential savings</small>
+                        </b>
+                        <ChevronRight size={15} />
+                      </button>
+                    ))}
+                  </div>
+                  {evidencePanel}
+                  <div className="jr-bottom">
+                    {next("Prepare an action brief")}
+                    <small>Savings are estimates, not guarantees</small>
+                  </div>
+                </>
+              )}
+              {state.step === 2 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>From insight to action</Label>
+                    <h2>
+                      The evidence.
+                      <br />
+                      <em>Not another control panel.</em>
+                    </h2>
+                    <p>
+                      Take a clear recommendation to the tools you already use.
+                    </p>
+                  </div>
+                  <div className="jr-note">
+                    <Label>Suggested next check</Label>
+                    <h3>
+                      {ranked[0]?.title ??
+                        "No savings pattern in this selection"}
+                    </h3>
+                    <p>
+                      {ranked[0]?.action ??
+                        "Broaden the date range to inspect more sessions."}
+                    </p>
+                    <span className="jr-annotation">
+                      Up to {money(ranked[0]?.cents ?? 0)} in sample savings ·
+                      quality check required
+                    </span>
+                  </div>
+                  {briefActions}
+                  <div className="jr-principle">
+                    <ShieldCheck size={17} />
+                    <p>
+                      Lens explains. LiteLLM enforces.
+                      <small>No settings or budgets are changed here.</small>
+                    </p>
+                  </div>
+                </>
               )}
             </>
           )}
-          {copyFailed && (
-            <p role="status" className="text-xs text-muted-foreground">
-              Clipboard access was blocked. Close this panel and use Export
-              brief to download the context instead.
+          {state.journey === "v2" && (
+            <>
+              {state.step === 0 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>A decision, in context</Label>
+                    <h2>
+                      A budget request
+                      <br />
+                      shouldn’t mean
+                      <br />
+                      <em>reading 30 logs.</em>
+                    </h2>
+                  </div>
+                  <article className="jr-request">
+                    <div className="jr-avatar">MC</div>
+                    <div>
+                      <strong>Maya Chen</strong>
+                      <small>Platform team / Engineering</small>
+                    </div>
+                    <span className="jr-request-amount">
+                      +$200<small>requested</small>
+                    </span>
+                    <blockquote>
+                      “I’m investigating the worker latency issue and expect to
+                      need more AI budget this month.”
+                    </blockquote>
+                    <p>
+                      Illustrative request from your existing approval workflow
+                    </p>
+                  </article>
+                  <div className="jr-bottom">
+                    {next("Open Maya’s spend context")}
+                    <small>No new approval inbox required</small>
+                  </div>
+                </>
+              )}
+              {state.step === 1 && (
+                <>
+                  <div className="jr-person">
+                    <div className="jr-avatar">MC</div>
+                    <div>
+                      <Label>Maya Chen / Platform</Label>
+                      <h2>
+                        Understand the work
+                        <br />
+                        before the request.
+                      </h2>
+                    </div>
+                  </div>
+                  <div className="jr-mini-stats">
+                    <div>
+                      <strong>{money(summary.cents)}</strong>
+                      <span>spent this month</span>
+                    </div>
+                    <div>
+                      <strong>{percent(beyondCoding, summary.cents)}</strong>
+                      <span>beyond coding</span>
+                    </div>
+                    <div>
+                      <strong>{money(summary.savingsCents)}</strong>
+                      <span>potential savings</span>
+                    </div>
+                  </div>
+                  <Mix sessions={sessions} inspect={inspect} />
+                  {evidencePanel}
+                  <div className="jr-note jr-note-compact">
+                    <h3>Useful context, not an automatic verdict</h3>
+                    <p>
+                      Look at the work and inspect the savings opportunities.
+                      Potential savings alone do not tell you whether to
+                      approve.
+                    </p>
+                    <button
+                      className="jr-text-action"
+                      onClick={() => inspect(ranked[0]?.key ?? "cache")}
+                    >
+                      Inspect Maya’s largest savings pattern{" "}
+                      <ArrowUpRight size={14} />
+                    </button>
+                  </div>
+                  <div className="jr-bottom">
+                    {next("Prepare the decision")}
+                  </div>
+                </>
+              )}
+              {state.step === 2 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>Your call, with the evidence attached</Label>
+                    <h2>
+                      Make a decision.
+                      <br />
+                      <em>Keep the context.</em>
+                    </h2>
+                    <p>
+                      Draft a response for the existing LiteLLM approval
+                      workflow. This prototype does not submit it.
+                    </p>
+                  </div>
+                  <fieldset className="jr-decisions">
+                    <legend>Draft response to Maya’s +$200 request</legend>
+                    {[
+                      "Approve the additional $200",
+                      "Discuss the savings opportunities first",
+                    ].map((d) => (
+                      <label key={d}>
+                        <input
+                          type="radio"
+                          name="budget-decision"
+                          value={d}
+                          checked={decision === d}
+                          onChange={() => {
+                            setFeedback("");
+                            setDecision(d);
+                          }}
+                        />
+                        <span>{d}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  <div className="jr-note">
+                    <Label>Context attached</Label>
+                    <p>
+                      {money(summary.cents)} spent across {sessions.length}{" "}
+                      sessions. {percent(beyondCoding, summary.cents)} went to
+                      non-coding work. {money(summary.savingsCents)} in
+                      potential savings requires validation.
+                    </p>
+                  </div>
+                  {briefActions}
+                  <p className="jr-fine">
+                    Draft only. No approval is submitted and no budget is
+                    changed.
+                  </p>
+                </>
+              )}
+            </>
+          )}
+          {state.journey === "v3" && (
+            <>
+              {state.step === 0 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>Engineering / Work and outcomes</Label>
+                    <h2>
+                      Different work.
+                      <br />
+                      <em>Different measures of value.</em>
+                    </h2>
+                    <p>
+                      Start with what the spend went toward, then bring the
+                      right outcome records.
+                    </p>
+                  </div>
+                  <div className="jr-connections">
+                    <div>
+                      <GitPullRequest size={19} />
+                      <span>
+                        <strong>Coding</strong>
+                        <small>GitHub / Merged PRs and cycle time</small>
+                      </span>
+                      <b>Not connected</b>
+                    </div>
+                    <div>
+                      <Terminal size={19} />
+                      <span>
+                        <strong>Incident debugging</strong>
+                        <small>Incident system / Time to mitigation</small>
+                      </span>
+                      <b>Not connected</b>
+                    </div>
+                    <div>
+                      <MessageSquare size={19} />
+                      <span>
+                        <strong>Support investigation</strong>
+                        <small>Ticket system / Resolution time</small>
+                      </span>
+                      <b>Not connected</b>
+                    </div>
+                  </div>
+                  <div className="jr-bottom">
+                    {next("Load example outcome records")}
+                    <small>
+                      Simulated connection. No account access requested.
+                    </small>
+                  </div>
+                </>
+              )}
+              {state.step === 1 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>
+                      Example linked records / Prior vs current 30 days
+                    </Label>
+                    <h2>
+                      Compare the work.
+                      <br />
+                      <em>Not just the bill.</em>
+                    </h2>
+                    <p>
+                      The same Engineering spend, paired with fictional outcome
+                      records to show the future experience.
+                    </p>
+                  </div>
+                  <div className="jr-outcomes">
+                    <table>
+                      <caption>
+                        Illustrative outcome comparison, not live metrics
+                      </caption>
+                      <thead>
+                        <tr>
+                          <th>Work / AI spend</th>
+                          <th>Prior period</th>
+                          <th>Current period</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <th>
+                            Coding
+                            <small>
+                              {money(
+                                summary.work.find((w) => w.kind === "Coding")
+                                  ?.cents ?? 0,
+                              )}
+                            </small>
+                          </th>
+                          <td>36 PRs</td>
+                          <td>
+                            42 PRs<small>merged</small>
+                          </td>
+                        </tr>
+                        <tr>
+                          <th>
+                            Incident debugging
+                            <small>
+                              {money(
+                                summary.work.find(
+                                  (w) => w.kind === "Incident debugging",
+                                )?.cents ?? 0,
+                              )}
+                            </small>
+                          </th>
+                          <td>63 min</td>
+                          <td>
+                            46 min<small>median mitigation</small>
+                          </td>
+                        </tr>
+                        <tr>
+                          <th>
+                            Support investigation
+                            <small>
+                              {money(
+                                summary.work.find(
+                                  (w) => w.kind === "Support investigation",
+                                )?.cents ?? 0,
+                              )}
+                            </small>
+                          </th>
+                          <td>11 hours</td>
+                          <td>
+                            7 hours<small>median resolution</small>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="jr-fine">
+                    Example records are fictional. Correlation does not prove AI
+                    caused an improvement. Team size, workload and severity can
+                    also change.
+                  </p>
+                  <div className="jr-bottom">
+                    {next("Build the investment brief")}
+                  </div>
+                </>
+              )}
+              {state.step === 2 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>A better conversation with finance</Label>
+                    <h2>
+                      “The value isn’t
+                      <br />
+                      <em>only in the code.”</em>
+                    </h2>
+                  </div>
+                  <div className="jr-letter">
+                    <Label>Engineering / Investment brief</Label>
+                    <p>
+                      Of {money(summary.cents)} in AI spend,{" "}
+                      <strong>
+                        {percent(beyondCoding, summary.cents)} supported
+                        non-coding work.
+                      </strong>{" "}
+                      Comparing the entire bill with PR output leaves that work
+                      out.
+                    </p>
+                    <p>
+                      In the example outcome records, median incident mitigation
+                      moved from 63 to 46 minutes and support resolution from 11
+                      to 7 hours.
+                    </p>
+                    <p>
+                      These comparisons justify investigation, not a causal ROI
+                      claim. Before raising spend, compare equivalent workloads
+                      and validate the {money(summary.savingsCents)} in
+                      potential savings.
+                    </p>
+                  </div>
+                  {briefActions}
+                </>
+              )}
+            </>
+          )}
+          {state.journey === "10x" && (
+            <>
+              {state.step === 0 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>Monday, 9:00 am / Engineering</Label>
+                    <h2>
+                      Three things changed.
+                      <br />
+                      <em>One needs your call.</em>
+                    </h2>
+                    <p>
+                      A brief delivered where you work, with an evidence trail
+                      when you need it.
+                    </p>
+                  </div>
+                  <div className="jr-brief-item">
+                    <span>01</span>
+                    <div>
+                      <h3>Your spend story changed</h3>
+                      <p>
+                        {percent(beyondCoding, summary.cents)} of this period’s
+                        spend supported non-coding work. Bring incident and
+                        support outcomes into the conversation.
+                      </p>
+                    </div>
+                    <FileText size={17} />
+                  </div>
+                  <div className="jr-brief-item">
+                    <span>02</span>
+                    <div>
+                      <h3>A caching experiment is ready to inspect</h3>
+                      <p>
+                        Compare cost and quality on a small replay before
+                        changing real traffic.
+                      </p>
+                    </div>
+                    <Play size={17} />
+                  </div>
+                  <div className="jr-brief-item">
+                    <span>03</span>
+                    <div>
+                      <h3>Maya’s request has context attached</h3>
+                      <p>
+                        Her task mix, session evidence and savings patterns
+                        travel with the decision.
+                      </p>
+                    </div>
+                    <MessageSquare size={17} />
+                  </div>
+                  <div className="jr-bottom">
+                    {next("Inspect the example experiment")}
+                    <small>Future concept, not a scheduled notification</small>
+                  </div>
+                </>
+              )}
+              {state.step === 1 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>
+                      Illustrative replay / 100 requests in each arm
+                    </Label>
+                    <h2>
+                      Prove the saving
+                      <br />
+                      <em>before the switch.</em>
+                    </h2>
+                    <p>
+                      Same tasks, same review criteria. Show the trade-off
+                      instead of promising that cheaper is better.
+                    </p>
+                  </div>
+                  <div className="jr-experiment">
+                    <div>
+                      <span>Baseline</span>
+                      <strong>$100</strong>
+                      <small>92 / 100 outputs accepted</small>
+                    </div>
+                    <ArrowRight size={23} />
+                    <div>
+                      <span>Prompt caching candidate</span>
+                      <strong>$72</strong>
+                      <small>92 / 100 outputs accepted</small>
+                    </div>
+                  </div>
+                  <div className="jr-note">
+                    <Label>Example result</Label>
+                    <h3>28% lower cost. No observed quality drop.</h3>
+                    <p>
+                      A small replay is not a guarantee. Review the criteria,
+                      rejected outputs and traffic coverage before a pilot.
+                    </p>
+                    <p className="jr-fine">
+                      Fictional replay results. No experiment has actually been
+                      run.
+                    </p>
+                  </div>
+                  <div className="jr-bottom">
+                    {next("Review a limited rollout")}
+                  </div>
+                </>
+              )}
+              {state.step === 2 && (
+                <>
+                  <div className="jr-answer">
+                    <Label>Human approval / Reversible by design</Label>
+                    <h2>
+                      A small change.
+                      <br />
+                      <em>A clear way back.</em>
+                    </h2>
+                    <p>
+                      Turn validated evidence into a bounded proposal for
+                      LiteLLM, never a silent production change.
+                    </p>
+                  </div>
+                  <div className="jr-rollout">
+                    <div>
+                      <span>Proposed change</span>
+                      <strong>Enable eligible prompt caching</strong>
+                    </div>
+                    <div>
+                      <span>Initial traffic</span>
+                      <strong>10% of Platform traffic</strong>
+                    </div>
+                    <div>
+                      <span>Quality stop</span>
+                      <strong>Drop above 1 percentage point</strong>
+                    </div>
+                    <div>
+                      <span>Fallback</span>
+                      <strong>Return to previous settings</strong>
+                    </div>
+                    <div>
+                      <span>Owner</span>
+                      <strong>Team lead approves in LiteLLM</strong>
+                    </div>
+                  </div>
+                  {briefActions}
+                  <div className="jr-principle">
+                    <ShieldCheck size={18} />
+                    <p>
+                      You approve the change. You keep the controls.
+                      <small>
+                        Proposal only. Nothing is executed by this prototype.
+                      </small>
+                    </p>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          {feedback && (
+            <p role="status" className="jr-feedback">
+              <Check size={14} />
+              {feedback}
             </p>
           )}
-        </DialogContent>
-      </Dialog>
+          <footer className="jr-product-foot">
+            <Fingerprint size={14} />
+            <span>
+              Fictional sessions and metrics · No budgets or settings changed
+            </span>
+          </footer>
+        </main>
+        <aside className="jr-journey" aria-label="User journey">
+          <Label>The user journey</Label>
+          <p className="jr-role">{edition.role}</p>
+          <blockquote>“{edition.job}”</blockquote>
+          <ol>
+            {edition.steps.map((step, i) => (
+              <li key={step}>
+                <button
+                  aria-current={state.step === i ? "step" : undefined}
+                  onClick={() => move(i as 0 | 1 | 2)}
+                >
+                  <span>{i < state.step ? <Check size={13} /> : i + 1}</span>
+                  <strong>{step}</strong>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="jr-boundary">
+            <Label>Keep it this simple</Label>
+            <p>{edition.boundary}</p>
+          </div>
+          <div className="jr-next">
+            <Label>
+              {state.journey === "10x"
+                ? "The experience to aim for"
+                : "Only then add"}
+            </Label>
+            <p>{edition.next}</p>
+            {state.journey !== "10x" && (
+              <button
+                onClick={() =>
+                  chooseVersion(versions[versions.indexOf(state.journey) + 1])
+                }
+              >
+                Explore{" "}
+                {state.journey === "v3"
+                  ? "10×"
+                  : versions[versions.indexOf(state.journey) + 1].toUpperCase()}
+                <ArrowUpRight size={14} />
+              </button>
+            )}
+          </div>
+        </aside>
+      </div>
+      <footer className="jr-footer">
+        <p>A clearer explanation of AI spend, before another feature.</p>
+        <span>Start with V1. Earn the next layer.</span>
+      </footer>
     </div>
   );
 }

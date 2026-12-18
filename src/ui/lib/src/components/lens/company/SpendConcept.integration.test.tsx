@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { renderWithProviders } from "../../../../tests/test-utils";
 import { SpendConcept } from "./SpendConcept";
 import {
@@ -9,8 +9,8 @@ import {
   summarizeConcept,
 } from "./spendConcept";
 
-it("scopes all figures and session evidence to the selected person and dates", async () => {
-  renderWithProviders(<SpendConcept exit={vi.fn()} />);
+it("scopes spend and savings evidence to the selected person and dates", async () => {
+  renderWithProviders(<SpendConcept />);
   const user = userEvent.setup();
   fireEvent.change(screen.getByRole("combobox", { name: "Insight scope" }), {
     target: { value: "maya" },
@@ -20,54 +20,99 @@ it("scopes all figures and session evidence to the selected person and dates", a
     { target: { value: "7" } },
   );
   const expected = summarizeConcept(selectConceptSessions("maya", 7));
-  const summary = within(screen.getByLabelText("Spend summary"));
-  expect(await summary.findByText(conceptMoney(expected.cents))).toBeVisible();
-  expect(summary.getByText("7 sessions · 1 person")).toBeVisible();
-  await user.click(screen.getByRole("tab", { name: /Savings opportunities/ }));
+  expect(await screen.findByText(conceptMoney(expected.cents))).toBeVisible();
+  expect(screen.getByText(/7 sessions · 1 person/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /Inspect savings/ }));
   await user.click(
     screen.getByRole("button", { name: /Cache repeated instructions/ }),
   );
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(/Maya Chen · Platform/)).toBeVisible();
-  expect(dialog.queryByText(/Sam Rivera/)).not.toBeInTheDocument();
-  expect(dialog.getByText(/No settings are applied/)).toBeVisible();
-});
-
-it("loads a shared outcome view without presenting disconnected outcomes as measured ROI", async () => {
-  renderWithProviders(<SpendConcept exit={vi.fn()} />, {
-    searchParams: "?insight_view=outcomes&insight_scope=platform",
-  });
-  expect(
-    screen.getByRole("tab", { name: /Outcomes/, selected: true }),
-  ).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Insight scope" })).toHaveValue(
-    "platform",
+  const evidence = within(
+    await screen.findByRole("region", { name: "Session evidence" }),
   );
-  expect(screen.getAllByText("Not connected")).toHaveLength(4);
-  expect(
-    screen.getByText(/a correlation does not prove AI caused/),
-  ).toBeVisible();
+  expect(evidence.getByText(/Maya Chen \/ Platform/)).toBeVisible();
+  expect(evidence.queryByText(/Sam Rivera/)).not.toBeInTheDocument();
+  expect(evidence.getByText(/fictional session examples/)).toBeVisible();
 });
 
-it("opens an individual budget review with that person's spend rather than company totals", async () => {
-  renderWithProviders(<SpendConcept exit={vi.fn()} />, {
-    searchParams: "?insight_view=savings",
-  });
+it("carries an individual budget request through review into a draft decision, without applying it", async () => {
+  renderWithProviders(<SpendConcept />, { searchParams: "?journey=v2" });
   const user = userEvent.setup();
   await user.click(
-    screen.getByRole("button", { name: /Preview an individual review/ }),
+    screen.getByRole("button", { name: /Open Maya’s spend context/ }),
   );
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(
-    dialog.getByRole("heading", { name: /Individual · Maya Chen/ }),
-  ).toBeVisible();
-  expect(
-    dialog.getByText(
-      conceptMoney(summarizeConcept(selectConceptSessions("maya", 30)).cents),
-    ),
-  ).toBeVisible();
-  await user.click(dialog.getByRole("button", { name: "Close" }));
-  expect(screen.getByRole("combobox", { name: "Insight scope" })).toHaveValue(
-    "maya",
+  const summary = summarizeConcept(selectConceptSessions("maya", 30));
+  expect(await screen.findByText(conceptMoney(summary.cents))).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: /Prepare the decision/ }),
   );
+  await user.click(
+    screen.getByRole("radio", {
+      name: "Discuss the savings opportunities first",
+    }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: /Copy decision context/ }),
+  );
+  const text = await navigator.clipboard.readText();
+  expect(text).toContain("Maya Chen");
+  expect(text).toContain(conceptMoney(summary.cents));
+  expect(text).toContain(
+    "Draft budget decision: Discuss the savings opportunities first",
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "No approval or gateway change was applied",
+  );
+});
+
+it("keeps outcome sources disconnected until an explicitly fictional comparison is loaded", async () => {
+  renderWithProviders(<SpendConcept />, { searchParams: "?journey=v3" });
+  const user = userEvent.setup();
+  expect(screen.getAllByText("Not connected")).toHaveLength(3);
+  await user.click(
+    screen.getByRole("button", { name: /Load example outcome records/ }),
+  );
+  expect(await screen.findByRole("table")).toHaveAccessibleName(
+    "Illustrative outcome comparison, not live metrics",
+  );
+  expect(
+    screen.getByText(/Correlation does not prove AI caused/),
+  ).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: /Build the investment brief/ }),
+  );
+  expect(screen.getByText(/not a causal ROI claim/)).toBeVisible();
+});
+
+it("shows the experiment and bounded rollout as a proposal rather than an executed change", async () => {
+  renderWithProviders(<SpendConcept />, { searchParams: "?journey=10x" });
+  const user = userEvent.setup();
+  await user.click(
+    screen.getByRole("button", { name: /Inspect the example experiment/ }),
+  );
+  expect(
+    await screen.findByText(/No experiment has actually been run/),
+  ).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: /Review a limited rollout/ }),
+  );
+  expect(screen.getByText("10% of Platform traffic")).toBeVisible();
+  expect(screen.getByText("Return to previous settings")).toBeVisible();
+  expect(
+    screen.getByText(/Nothing is executed by this prototype/),
+  ).toBeVisible();
+});
+
+it("resets the journey when changing version rather than carrying a decision screen into V1", async () => {
+  renderWithProviders(<SpendConcept />, { searchParams: "?journey=v2&step=2" });
+  const user = userEvent.setup();
+  await user.click(
+    within(
+      screen.getByRole("navigation", { name: "Product version" }),
+    ).getByRole("button", { name: /Explain/ }),
+  );
+  expect(
+    await screen.findByRole("combobox", { name: "Insight scope" }),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: /Inspect savings/ })).toBeVisible();
+  expect(screen.queryByRole("radio")).not.toBeInTheDocument();
 });
