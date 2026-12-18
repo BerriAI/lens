@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { parseAsString, parseAsStringLiteral, useQueryState, useQueryStates, parseAsInteger } from "nuqs";
+import { parseAsBoolean, parseAsString, parseAsStringLiteral, useQueryState, useQueryStates, parseAsInteger } from "nuqs";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Tabs } from "@base-ui/react/tabs";
 import { isEqual } from "es-toolkit";
@@ -55,6 +55,7 @@ import { SlackIntegration } from "../settings/SlackIntegration";
 import { SignalSettings } from "../settings/signals/SignalSettings";
 import { SignalsPage } from "../signals/SignalsPage";
 import { AlertRuleSettings } from "../alerts/AlertRuleSettings";
+import { SpendConcept } from "./SpendConcept";
 
 const companyTabs = tabsForView("internal");
 const demoModels: Models = { decision: ["Demo decision"], chat: ["gpt-6-luna", "gpt-6.2-astra"], embedding: ["Demo embedding"] };
@@ -90,6 +91,8 @@ export function CompanyWorkspace({
   const api = useLensApi();
   const host = useLensHost();
   const route = useLensRoute();
+  const [spendConcept, setSpendConcept] = useQueryState("spend_concept", parseAsBoolean.withDefault(false));
+  const showingSpendConcept = route.demo && spendConcept && route.tab === "overview" && !panel;
   const settingsRoute = useSettingsRoute();
   const trace = useOpenTraceRouting();
   const cache = useQueryClient();
@@ -332,7 +335,7 @@ export function CompanyWorkspace({
       value: scope,
       options,
       onSelect: chooseScope,
-      picker: active !== "signals" && (modeled || active === "traces" || scope !== "all") ? picker : null,
+      picker: !showingSpendConcept && active !== "signals" && (modeled || active === "traces" || scope !== "all") ? picker : null,
     },
     activity: "idle" as const,
     workers: null,
@@ -550,7 +553,7 @@ export function CompanyWorkspace({
                 </div>
                 <div className="lens-company-controls">
                   {host.gatewayFrameNavigation && nav.company.picker}
-                  {active !== "signals" && active !== "settings" && active !== "connectors" && active !== "opportunities" && (
+                  {!showingSpendConcept && active !== "signals" && active !== "settings" && active !== "connectors" && active !== "opportunities" && (
                     <DateRange period={period} today={today} apply={choosePeriod} />
                   )}
                   {toggle}
@@ -640,12 +643,14 @@ export function CompanyWorkspace({
                       </>
                     ) : (
                       <div className="mx-auto w-full max-w-[1500px] space-y-4 px-[var(--lens-page-gutter)] py-5">
-                        {!modeled && active === "overview" && traceApi && (
+                        {route.demo && active === "overview" && !showingSpendConcept && <Button variant="outline" size="sm" onClick={() => void setSpendConcept(true)}>Preview spend insights concept</Button>}
+                        {showingSpendConcept && <SpendConcept exit={() => void setSpendConcept(null)} />}
+                        {!showingSpendConcept && !modeled && active === "overview" && traceApi && (
                           <SetupOverview missing={missing} canManage={experience.can_manage} openSetup={showModels}
                             openTraces={() => navigate("traces")} openTrace={openTrace} api={traceApi}
                             scopeKey={[token, scope, route.demo]} startMs={startMs} endMs={endMs} />
                         )}
-                        {data && modeled && showsCharts && (
+                        {!showingSpendConcept && data && modeled && showsCharts && (
                           <UsageCharts
                             data={workModels.data && active === "work" ? { ...data, work_top_models: workModels.data } : data}
                             pendingSessions={route.demo ? data.groups.work?.["Awaiting analysis"]?.sessions : pendingWork.data?.sessions}
