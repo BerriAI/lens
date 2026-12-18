@@ -29,6 +29,7 @@ import type { TraceHandoff } from "../../api";
 import { runCost } from "../../list/AgentTracesTable";
 import { traceRefOf, traceShareUrl } from "../../routing";
 import { IdChip } from "../../ui/IdChip";
+import { DownloadButton } from "../../ui/DownloadButton";
 import { RunKey, RunSourceLink, RunUser } from "../../ui/RunSource";
 import { SpanIcon } from "../../ui/SpanIcon";
 import { FrameworkLogo, traceFramework } from "../../ui/TraceFramework";
@@ -202,6 +203,7 @@ interface RunHeaderProps {
   embedded: boolean;
   refreshing: boolean;
   onRefresh: () => void;
+  onDownload?: () => Promise<string>;
   live: boolean;
   canLive: boolean;
   onLiveChange: () => void;
@@ -219,6 +221,7 @@ export function RunHeader({
   embedded,
   refreshing,
   onRefresh,
+  onDownload,
   live,
   canLive,
   onLiveChange,
@@ -269,10 +272,18 @@ export function RunHeader({
             onClick={onRefresh}
             aria-label="Refresh run"
             title="Refresh"
-            className="mr-1 text-muted-foreground"
+            className="text-muted-foreground"
           >
             <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
           </Button>
+          {onDownload && (
+            <DownloadButton
+              label="Download trace JSON"
+              onDownload={onDownload}
+              testId="download-trace-button"
+              className="mr-1"
+            />
+          )}
           <RunActions summary={summary} handoff={handoff} />
         </div>
       </div>

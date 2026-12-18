@@ -4,7 +4,8 @@ use litellm_traces::query::named::{
     ListTracesParams, ListTracesRow, SpanDetailParams, SpanDetailRow, SpanErrorParams,
     SpanErrorRow, SpendByResponseIdsParams, SpendByResponseIdsRow, TraceConversationAnchor,
     TraceConversationAnchorParams, TraceConversationRow, TraceConversationTurnsParams,
-    TraceIdentityParams, TracePageSpansParams, TraceSpansParams, TraceSpansRow,
+    TraceIdentityParams, TracePageSpansParams, TraceSpanDetailsParams, TraceSpansParams,
+    TraceSpansRow,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -98,6 +99,27 @@ pub trait TraceStore: Sync {
         &self,
         params: &SpanDetailParams,
     ) -> impl Future<Output = Result<Option<SpanDetailRow>, StoreError<Self::Error>>> + Send;
+
+    fn span_details(
+        &self,
+        params: &TraceSpanDetailsParams,
+    ) -> impl Future<Output = Result<Vec<SpanDetailRow>, StoreError<Self::Error>>> + Send {
+        async move {
+            let mut rows = Vec::with_capacity(params.span_ids.len());
+            for span_id in &params.span_ids {
+                let single = SpanDetailParams {
+                    access: params.access.clone(),
+                    trace_id: params.trace_id.clone(),
+                    trace_ref: params.trace_ref.clone(),
+                    span_id: span_id.clone(),
+                };
+                if let Some(row) = self.span_detail(&single).await? {
+                    rows.push(row);
+                }
+            }
+            Ok(rows)
+        }
+    }
 
     fn span_error(
         &self,

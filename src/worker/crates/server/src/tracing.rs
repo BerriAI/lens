@@ -4,14 +4,15 @@ use std::{future::Future, sync::Arc};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, RawQuery, State},
-    http::{HeaderMap, Method},
+    http::{HeaderMap, Method, header},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use chrono::{DateTime, Utc};
 use lens_auth::{Authentication, ReadScope, SessionRepository, trace_read_scope};
 use litellm_traces::{
-    OtelLogPage, OtelLogRecord, QueryScope, SpanDetail, SpanErrorPage, Trace,
-    TraceConversationPage, TracePage,
+    ExportedSpanRecord, ExportedTrace, OtelLogPage, OtelLogRecord, QueryScope, SpanDetail,
+    SpanErrorPage, Trace, TraceConversationPage, TracePage,
     query::named::ReadAccessParams,
     request::{
         LogListRequest, TraceConversationRequest, TraceDetailRequest, TraceErrorPageRequest,
@@ -87,6 +88,23 @@ pub trait TraceReader: Send + Sync {
         span_id: String,
         request: TraceSpanRequest,
     ) -> impl Future<Output = Result<Option<SpanDetail>, TraceReadError>> + Send;
+    fn export_trace(
+        &self,
+        _scope: ReadAccessParams,
+        _trace_id: String,
+        _request: TraceSpanRequest,
+    ) -> impl Future<Output = Result<Option<ExportedTrace>, TraceReadError>> + Send {
+        async { Err(TraceReadError::Unavailable) }
+    }
+    fn export_span(
+        &self,
+        _scope: ReadAccessParams,
+        _trace_id: String,
+        _span_id: String,
+        _request: TraceSpanRequest,
+    ) -> impl Future<Output = Result<Option<ExportedSpanRecord>, TraceReadError>> + Send {
+        async { Err(TraceReadError::Unavailable) }
+    }
     fn conversation(
         &self,
         scope: ReadAccessParams,
@@ -157,12 +175,20 @@ pub fn router<
                 get(trace::<R, B>),
             )
             .public_route(
+                &format!("{prefix}/v1/traces/{{trace_id}}/export"),
+                get(export_trace::<R, B>),
+            )
+            .public_route(
                 &format!("{prefix}/v1/traces/{{trace_id}}/conversation"),
                 get(conversation::<R, B>),
             )
             .public_route(
                 &format!("{prefix}/v1/traces/{{trace_id}}/spans/{{span_id}}"),
                 get(span::<R, B>),
+            )
+            .public_route(
+                &format!("{prefix}/v1/traces/{{trace_id}}/spans/{{span_id}}/export"),
+                get(export_span::<R, B>),
             )
             .public_route(
                 &format!("{prefix}/v1/traces/{{trace_id}}/spans/{{span_id}}/error"),
@@ -433,6 +459,87 @@ async fn span<R: SessionRepository, B: TraceReader>(
     Ok(Json(value))
 }
 
+fn safe_filename_part(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(['_', '.']);
+    if trimmed.is_empty() {
+        "unknown".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn json_attachment<T: Serialize>(filename: String, body: T) -> Response {
+    (
+        [(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{filename}\""),
+        )],
+        Json(body),
+    )
+        .into_response()
+}
+
+async fn export_trace<R: SessionRepository, B: TraceReader>(
+    State(app): State<Arc<App<R, B>>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    RawQuery(query): RawQuery,
+) -> Result<Response, TraceHttpError> {
+    let identity = auth::slack_identity(&app.authentication, &headers, &method).await?;
+    let request = validation::span(query.as_deref());
+    let exported = app
+        .reader
+        .export_trace(
+            selected_scope(&identity, &headers, query.as_deref())?,
+            id.clone(),
+            request,
+        )
+        .await
+        .map_err(|error| read_error(error, app.config))?
+        .ok_or(TraceHttpError::MissingTrace(id))?;
+    let filename = format!("trace-{}.json", safe_filename_part(&exported.trace_id));
+    Ok(json_attachment(filename, exported))
+}
+
+async fn export_span<R: SessionRepository, B: TraceReader>(
+    State(app): State<Arc<App<R, B>>>,
+    Path((id, span)): Path<(String, String)>,
+    headers: HeaderMap,
+    method: Method,
+    RawQuery(query): RawQuery,
+) -> Result<Response, TraceHttpError> {
+    let identity = auth::slack_identity(&app.authentication, &headers, &method).await?;
+    let request = validation::span(query.as_deref());
+    let exported = app
+        .reader
+        .export_span(
+            selected_scope(&identity, &headers, query.as_deref())?,
+            id,
+            span.clone(),
+            request,
+        )
+        .await
+        .map_err(|error| read_error(error, app.config))?
+        .ok_or(TraceHttpError::MissingSpan(span))?;
+    let filename = format!(
+        "span-{}-{}.json",
+        safe_filename_part(&exported.trace_id),
+        safe_filename_part(&exported.span.span_id),
+    );
+    Ok(json_attachment(filename, exported))
+}
+
 async fn conversation<R: SessionRepository, B: TraceReader>(
     State(app): State<Arc<App<R, B>>>,
     Path(id): Path<String>,
@@ -511,4 +618,16 @@ async fn help<R: SessionRepository, B: TraceReader>(
             .await
             .map_err(|_| TraceHttpError::Help)?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_filename_part;
+
+    #[test]
+    fn sanitizes_attachment_filename_parts() {
+        assert_eq!(safe_filename_part("abc-123_def.456"), "abc-123_def.456");
+        assert_eq!(safe_filename_part("../trace\"id/1"), "trace_id_1");
+        assert_eq!(safe_filename_part("///"), "unknown");
+    }
 }
