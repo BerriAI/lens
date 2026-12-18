@@ -11,7 +11,7 @@ use crate::{
     query::conversation::{ConversationAnchor, ConversationTurns},
     query::named::{
         ListTracesParams, ListTracesRow, SpanDetail as SpanDetailQuery, SpanError, SpanErrorParams,
-        SpendByResponseIdsParams, TraceIdentity, TracePageSpansParams,
+        SpendByResponseIdsParams, TraceIdentity, TracePageSpansParams, TraceSpanDetails,
     },
 };
 
@@ -35,6 +35,7 @@ impl RunListParams {
 }
 
 const SESSION_CACHE_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const SPAN_DETAIL_BATCH_SIZE: usize = 64;
 
 #[derive(Serialize)]
 struct GatewayCacheParams<'a> {
@@ -327,6 +328,37 @@ impl TraceStore for ClickHouseTraces {
             Ok(rows) => Ok(rows.into_iter().next()),
             Err(error) => Err(failed(error)),
         }
+    }
+
+    async fn span_details(
+        &self,
+        params: &contracts::TraceSpanDetailsParams,
+    ) -> Result<Vec<contracts::SpanDetailRow>, StoreError<Self::Error>> {
+        if params.span_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut chunk_size = SPAN_DETAIL_BATCH_SIZE;
+        let mut offset = 0;
+        let mut rows = Vec::with_capacity(params.span_ids.len());
+        while offset < params.span_ids.len() {
+            let end = (offset + chunk_size).min(params.span_ids.len());
+            let batch = contracts::TraceSpanDetailsParams {
+                access: params.access.clone(),
+                trace_id: params.trace_id.clone(),
+                trace_ref: params.trace_ref.clone(),
+                span_ids: params.span_ids[offset..end].to_vec(),
+            };
+            match fetch::<TraceSpanDetails>(&self.client, &self.connection, &batch).await {
+                Ok(mut batch_rows) => {
+                    rows.append(&mut batch_rows);
+                    offset = end;
+                }
+                Err(StorageError::ResponseTooLarge) if chunk_size > 1 => chunk_size /= 2,
+                Err(StorageError::ResponseTooLarge) => return Err(StoreError::TooLarge),
+                Err(error) => return Err(failed(error)),
+            }
+        }
+        Ok(rows)
     }
 
     async fn span_error(

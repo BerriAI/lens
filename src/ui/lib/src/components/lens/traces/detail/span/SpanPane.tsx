@@ -6,6 +6,8 @@ import { AddToDatasetButton } from "../../../datasets/AddToDatasetDialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../../ui/tabs";
 
 import { useTracesApi } from "../../api";
+import { downloadSpanJson } from "../../download";
+import { DownloadButton } from "../../ui/DownloadButton";
 import { formatCost } from "../../list/AgentTracesTable";
 import { SPAN_TABS, type SpanTab } from "../../routing";
 import type { Span, Trace } from "../../types";
@@ -46,8 +48,13 @@ export function SpanPane({
   onClose,
 }: SpanTabProps & { trace: Trace; span: Span; accessToken: string; onClose: () => void }) {
   const { trace_id: traceId, trace_ref: traceRef } = trace.summary;
-  const handoff = useTracesApi(accessToken).handoff(traceId, span.span_id, traceRef);
+  const traces = useTracesApi(accessToken);
+  const handoff = traces.handoff(traceId, span.span_id, traceRef);
   const detailQuery = useSpanDetail(accessToken, traceId, tab === "attributes" ? span.span_id : null, traceRef);
+  const handleDownloadSpan = async () => {
+    await downloadSpanJson(trace, span, traces);
+    return "Span downloaded";
+  };
   return (
     <aside className="flex h-full min-w-0 flex-col bg-background text-sm text-foreground" aria-label="Span details">
       <PaneHeader
@@ -68,6 +75,11 @@ export function SpanPane({
                 className="h-6"
               />
             )}
+            <DownloadButton
+              label="Download span JSON"
+              onDownload={handleDownloadSpan}
+              testId="download-span-button"
+            />
             <CopyButton variant="action" value={handoff.text} label="Copy step" copiedLabel={handoff.copied} />
           </>
         }

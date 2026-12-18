@@ -10,10 +10,11 @@ use crate::{
     spend::spend,
 };
 use litellm_traces::{
-    SpanDetail, SpanErrorPage, SpanEvent, Trace, TracePage, TraceSummary,
+    ExportedSpan, ExportedSpanDetail, ExportedSpanRecord, ExportedTrace, SpanDetail, SpanErrorPage,
+    SpanEvent, Trace, TracePage, TraceSummary,
     query::named::{
-        ListTracesParams, ListTracesRow, ReadAccessParams, SpanDetailParams, SpanErrorParams,
-        TraceIdentityParams, TraceSpansParams,
+        ListTracesParams, ListTracesRow, ReadAccessParams, SpanDetailParams, SpanDetailRow,
+        SpanErrorParams, TraceIdentityParams, TraceSpanDetailsParams, TraceSpansParams,
     },
     request::{TRACE_PAGE_SIZE_MAX, TRACE_PAGE_SIZE_MIN},
     resolve_trace, to_ui_content,
@@ -338,17 +339,71 @@ impl TraceReader {
             input: row.input,
             output: row.output,
             attributes: row.attributes,
-            events: row
-                .event_names
-                .into_iter()
-                .zip(row.event_timestamps_ns)
-                .zip(row.event_attributes)
-                .map(|((name, timestamp_ns), attributes)| SpanEvent {
-                    name,
-                    timestamp_ns,
-                    attributes,
-                })
-                .collect(),
+            events: span_events(
+                row.event_names,
+                row.event_timestamps_ns,
+                row.event_attributes,
+            ),
+        }))
+    }
+
+    pub async fn get_trace_export<S: TraceStore>(
+        &self,
+        store: &S,
+        access: &ReadAccessParams,
+        trace_id: &str,
+        trace_ref: &str,
+        exported_at: String,
+    ) -> Result<Option<ExportedTrace>, ReadError<S::Error>> {
+        let Some(trace) = self.get_trace(store, access, trace_id, trace_ref).await? else {
+            return Ok(None);
+        };
+        let detail_rows = store
+            .span_details(&TraceSpanDetailsParams {
+                access: access.clone(),
+                trace_id: trace.summary.trace_id.clone(),
+                trace_ref: trace.summary.trace_ref.clone(),
+                span_ids: trace.spans.iter().map(|s| s.span_id.clone()).collect(),
+            })
+            .await
+            .map_err(map_store_error)?;
+        Ok(Some(assemble_exported_trace(
+            trace,
+            detail_rows,
+            exported_at,
+        )))
+    }
+
+    pub async fn get_span_export<S: TraceStore>(
+        &self,
+        store: &S,
+        access: &ReadAccessParams,
+        trace_id: &str,
+        span_id: &str,
+        trace_ref: &str,
+        exported_at: String,
+    ) -> Result<Option<ExportedSpanRecord>, ReadError<S::Error>> {
+        let Some(trace) = self.get_trace(store, access, trace_id, trace_ref).await? else {
+            return Ok(None);
+        };
+        let Some(span) = trace.spans.into_iter().find(|s| s.span_id == span_id) else {
+            return Ok(None);
+        };
+        let row = store
+            .span_detail(&SpanDetailParams {
+                access: access.clone(),
+                trace_id: trace.summary.trace_id.clone(),
+                trace_ref: trace.summary.trace_ref.clone(),
+                span_id: span_id.to_owned(),
+            })
+            .await
+            .map_err(map_store_error)?;
+        Ok(Some(ExportedSpanRecord {
+            exported_at,
+            trace_id: trace.summary.trace_id,
+            trace_ref: non_empty(trace.summary.trace_ref),
+            span,
+            detail: row.map(exported_span_detail),
         }))
     }
 
@@ -465,5 +520,104 @@ pub(super) fn map_store_error<E>(error: StoreError<E>) -> ReadError<E> {
     match error {
         StoreError::TooLarge => ReadError::TooLarge,
         StoreError::Failed(error) => ReadError::Store(Arc::new(error)),
+    }
+}
+
+fn span_events(
+    names: Vec<String>,
+    timestamps_ns: Vec<String>,
+    attributes: Vec<std::collections::BTreeMap<String, String>>,
+) -> Vec<SpanEvent> {
+    names
+        .into_iter()
+        .zip(timestamps_ns)
+        .zip(attributes)
+        .map(|((name, timestamp_ns), attributes)| SpanEvent {
+            name,
+            timestamp_ns,
+            attributes,
+        })
+        .collect()
+}
+
+fn exported_span_detail(row: SpanDetailRow) -> ExportedSpanDetail {
+    ExportedSpanDetail {
+        span_id: row.span_id,
+        input: row.input,
+        output: row.output,
+        attributes: row.attributes,
+        events: span_events(
+            row.event_names,
+            row.event_timestamps_ns,
+            row.event_attributes,
+        ),
+    }
+}
+
+fn non_empty(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
+}
+
+fn assemble_exported_trace(
+    trace: Trace,
+    detail_rows: Vec<SpanDetailRow>,
+    exported_at: String,
+) -> ExportedTrace {
+    let mut details: HashMap<String, ExportedSpanDetail> = detail_rows
+        .into_iter()
+        .map(|row| (row.span_id.clone(), exported_span_detail(row)))
+        .collect();
+    let spans = trace
+        .spans
+        .into_iter()
+        .map(|span| {
+            let detail = details.remove(&span.span_id);
+            ExportedSpan { span, detail }
+        })
+        .collect();
+    ExportedTrace {
+        exported_at,
+        trace_id: trace.summary.trace_id.clone(),
+        trace_ref: non_empty(trace.summary.trace_ref.clone()),
+        summary: trace.summary,
+        agents: trace.agents,
+        prompt_cache: trace.prompt_cache,
+        spans,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use rstest::rstest;
+
+    use super::{exported_span_detail, non_empty};
+    use litellm_traces::query::named::SpanDetailRow;
+
+    #[test]
+    fn converts_span_detail_row_without_ui_fields() {
+        let row = SpanDetailRow {
+            span_id: "span-1".to_owned(),
+            input: "{\"prompt\":\"hi\"}".to_owned(),
+            output: "{\"text\":\"hello\"}".to_owned(),
+            attributes: BTreeMap::from([("model".to_owned(), "gpt".to_owned())]),
+            event_names: vec!["evt".to_owned()],
+            event_timestamps_ns: vec!["123".to_owned()],
+            event_attributes: vec![BTreeMap::new()],
+        };
+        let detail = exported_span_detail(row);
+        let json = serde_json::to_value(&detail).unwrap();
+        assert_eq!(detail.span_id, "span-1");
+        assert_eq!(detail.events.len(), 1);
+        assert!(json.get("input_ui").is_none());
+        assert!(json.get("output_ui").is_none());
+    }
+
+    #[rstest]
+    #[case::empty("", None)]
+    #[case::present("ref-1", Some("ref-1"))]
+    fn non_empty_drops_empty_strings(#[case] input: &str, #[case] expected: Option<&str>) {
+        assert_eq!(non_empty(input.to_owned()), expected.map(str::to_owned));
     }
 }
