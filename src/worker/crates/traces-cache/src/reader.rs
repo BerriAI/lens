@@ -590,6 +590,8 @@ fn assemble_exported_trace(
 mod tests {
     use std::collections::BTreeMap;
 
+    use rstest::rstest;
+
     use super::{exported_span_detail, non_empty};
     use litellm_traces::query::named::SpanDetailRow;
 
@@ -612,9 +614,10 @@ mod tests {
         assert!(json.get("output_ui").is_none());
     }
 
-    #[test]
-    fn non_empty_drops_empty_strings() {
-        assert_eq!(non_empty(String::new()), None);
-        assert_eq!(non_empty("ref-1".to_owned()), Some("ref-1".to_owned()));
+    #[rstest]
+    #[case::empty("", None)]
+    #[case::present("ref-1", Some("ref-1"))]
+    fn non_empty_drops_empty_strings(#[case] input: &str, #[case] expected: Option<&str>) {
+        assert_eq!(non_empty(input.to_owned()), expected.map(str::to_owned));
     }
 }

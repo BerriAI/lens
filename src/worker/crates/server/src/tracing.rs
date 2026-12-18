@@ -622,12 +622,15 @@ async fn help<R: SessionRepository, B: TraceReader>(
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::safe_filename_part;
 
-    #[test]
-    fn sanitizes_attachment_filename_parts() {
-        assert_eq!(safe_filename_part("abc-123_def.456"), "abc-123_def.456");
-        assert_eq!(safe_filename_part("../trace\"id/1"), "trace_id_1");
-        assert_eq!(safe_filename_part("///"), "unknown");
+    #[rstest]
+    #[case::valid("abc-123_def.456", "abc-123_def.456")]
+    #[case::traversal_and_quotes("../trace\"id/1", "trace_id_1")]
+    #[case::only_separators("///", "unknown")]
+    fn sanitizes_attachment_filename_parts(#[case] input: &str, #[case] expected: &str) {
+        assert_eq!(safe_filename_part(input), expected);
     }
 }
