@@ -85,10 +85,11 @@ async fn compact_state() -> Result<(), litellm_lens::Error> {
             break;
         }
         let references: Vec<_> = keys.iter().map(String::as_str).collect();
-        store.compact(&references).await?;
+        store.fence(&references).await?;
         count += keys.len();
         after = keys.last().cloned().unwrap_or_default();
     }
+    store.reclaim().await?;
     println!("Compacted {count} state records; current values and revision fences retained");
     Ok(())
 }

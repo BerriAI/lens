@@ -64,6 +64,8 @@ docker compose -f deploy/lens/compose.yaml up -d --wait
 
 The command reports `Compacted N state records; current values and revision fences retained`. Repeating it is safe. If it fails, restart Lens with the last command, inspect the error and retry after resolving it. A partial run leaves current data readable; it may leave some old versions to reclaim on the next run.
 
+The command rewrites each state table once, however many records it holds, and waits until ClickHouse finishes. On a table of tens of gigabytes this takes minutes. If the command is interrupted, ClickHouse still completes the rewrite it started, and the next run waits for it before reporting
+
 Check a known dataset export and completed investigation after maintenance. Compaction bounds the number of stored payload versions per existing record; storage still grows as you create new records. Include both ClickHouse data and Keeper memory in capacity monitoring.
 
 ### Distinguish state keys from old versions

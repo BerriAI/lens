@@ -60,6 +60,8 @@ pub enum Error {
     InvalidResponse,
     #[error("ClickHouse query transport failed")]
     Transport,
+    #[error("ClickHouse mutation failed: {0}")]
+    MutationFailed(String),
     #[error("state changed before publication")]
     StateConflict,
     #[error("state head already exists")]
