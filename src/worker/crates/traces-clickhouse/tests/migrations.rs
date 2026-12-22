@@ -1159,6 +1159,8 @@ async fn retention_changes_materialize_existing_rows_and_remain_idempotent(
             {"name": "lens_company_work"},
             {"name": "lens_eval_traces"},
             {"name": "lens_feedback"},
+            {"name": "lens_outcome_links"},
+            {"name": "lens_outcomes"},
             {"name": "lens_task_clusters"},
             {"name": "lens_task_profile_assignments"},
             {"name": "lens_task_profile_assignments_monthly"},
