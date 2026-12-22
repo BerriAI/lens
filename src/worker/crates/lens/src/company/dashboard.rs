@@ -234,7 +234,7 @@ fn window_params(window: &Window<'_>, config: &super::Config) -> BTreeMap<String
         ("end".into(), Parameter::Text(window.end.to_string())),
     ])
 }
-async fn scored_params(
+pub(super) async fn scored_params(
     state: &State,
     window: &Window<'_>,
     config: &super::Config,
@@ -257,7 +257,7 @@ async fn scored_params(
     );
     Ok(params)
 }
-fn scored_sql(window: &Window<'_>, config: &super::Config, tail: &str) -> String {
+pub(super) fn scored_sql(window: &Window<'_>, config: &super::Config, tail: &str) -> String {
     let (sources, usage) = if window.rolled.is_some() {
         (
             include_str!("rolled_sources.sql"),
@@ -278,7 +278,7 @@ pub(super) async fn source_version(state: &State) -> Option<u64> {
     }
     let sql = "SELECT groupBitXor(cityHash64(table, name, hash_of_all_files)) AS version \
                FROM system.parts WHERE database=currentDatabase() AND active \
-               AND table IN ('spend_logs','agent_traces_by_key','lens_company_work','otel_traces') \
+               AND table IN ('spend_logs','agent_traces_by_key','lens_company_work','otel_traces','lens_outcomes','lens_outcome_links') \
                HAVING count() > 0 SETTINGS output_format_json_quote_64bit_integers=0";
     rows::<Version>(state, sql, &BTreeMap::new())
         .await
