@@ -38,6 +38,13 @@ import {
   type ConceptSession,
   type WorkKind,
 } from "./spendConcept";
+import {
+  harnessLabel,
+  liveMoney,
+  livePercent,
+  useLiveOutcomes,
+  type LiveOutcomes,
+} from "./liveOutcomes";
 import "./spendConcept.css";
 
 const versions = ["v1", "v2", "v3", "10x"] as const;
@@ -184,6 +191,75 @@ function Mix({
   );
 }
 
+function LivePrOutcomes({ live }: { live: LiveOutcomes }) {
+  const t = live.totals;
+  return (
+    <section className="jr-live" aria-label="Live PR outcomes from LiteLLM">
+      <Label>Live from LiteLLM / last {live.days} days</Label>
+      <div className="jr-live-tiles">
+        <div>
+          <small>Agent spend linked to a PR</small>
+          <strong>{livePercent(t.linked_spend, t.spend)}</strong>
+          <span>
+            {liveMoney(t.linked_spend)} of {liveMoney(t.spend)}
+          </span>
+        </div>
+        <div>
+          <small>Merged PRs</small>
+          <strong>{t.merged_prs}</strong>
+          <span>
+            {t.prs} PRs from {t.sessions} sessions
+          </span>
+        </div>
+        <div>
+          <small>Cost per merged PR</small>
+          <strong>{liveMoney(t.cost_per_merged_pr)}</strong>
+          <span>linked spend / merged PRs</span>
+        </div>
+      </div>
+      <div className="jr-outcomes">
+        <table>
+          <caption>
+            Each session links to the PR whose head is a branch it pushed
+          </caption>
+          <thead>
+            <tr>
+              <th>Pull request</th>
+              <th>Agents</th>
+              <th>Sessions</th>
+              <th>AI spend</th>
+            </tr>
+          </thead>
+          <tbody>
+            {live.prs.slice(0, 8).map((pr) => (
+              <tr key={pr.pr}>
+                <th>
+                  {pr.title}
+                  <small>
+                    {pr.pr} / {pr.state}
+                    {pr.tickets.length ? ` / ${pr.tickets.join(", ")}` : ""}
+                  </small>
+                </th>
+                <td>{pr.harnesses.map(harnessLabel).join(", ")}</td>
+                <td>{pr.sessions}</td>
+                <td>{liveMoney(pr.spend)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {live.unlinked_sessions.length > 0 && (
+        <p className="jr-fine">
+          {live.unlinked_sessions.length} session
+          {live.unlinked_sessions.length === 1 ? "" : "s"} ({liveMoney(t.unlinked_spend)})
+          pushed no branch with a PR yet. A PR opened later links them on the
+          next sync.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function SpendConcept({ exit }: { exit?: () => void }) {
   const [state, setState] = useQueryStates(parsers, {
     history: "push",
@@ -203,6 +279,9 @@ export function SpendConcept({ exit }: { exit?: () => void }) {
         : "engineering";
   const days = state.journey === "v1" ? state.insight_days : 30;
   const sessions = selectConceptSessions(scope, days);
+  const liveQuery = useLiveOutcomes(30, state.journey === "v3");
+  const live: LiveOutcomes | null =
+    liveQuery.data && liveQuery.data.totals.sessions > 0 ? liveQuery.data : null;
   const summary = summarizeConcept(sessions);
   const beyondCoding = summary.work
     .filter((w) => w.kind !== "Coding" && w.kind !== "Unclassified")
@@ -721,9 +800,17 @@ export function SpendConcept({ exit }: { exit?: () => void }) {
                       <GitPullRequest size={19} />
                       <span>
                         <strong>Coding</strong>
-                        <small>GitHub / Merged PRs and cycle time</small>
+                        <small>
+                          {live
+                            ? `LiteLLM gateway / ${live.totals.sessions} agent sessions linked by git push`
+                            : "GitHub / Merged PRs and cycle time"}
+                        </small>
                       </span>
-                      <b>Not connected</b>
+                      <b className={live ? "jr-live-on" : undefined}>
+                        {live
+                          ? `Connected / ${live.totals.prs} PRs`
+                          : "Not connected"}
+                      </b>
                     </div>
                     <div>
                       <Terminal size={19} />
@@ -743,9 +830,15 @@ export function SpendConcept({ exit }: { exit?: () => void }) {
                     </div>
                   </div>
                   <div className="jr-bottom">
-                    {next("Load example outcome records")}
+                    {next(
+                      live
+                        ? "Show live PR outcomes"
+                        : "Load example outcome records",
+                    )}
                     <small>
-                      Simulated connection. No account access requested.
+                      {live
+                        ? "Coding is live from the LiteLLM gateway. Incident and support stay simulated."
+                        : "Simulated connection. No account access requested."}
                     </small>
                   </div>
                 </>
@@ -766,6 +859,7 @@ export function SpendConcept({ exit }: { exit?: () => void }) {
                       records to show the future experience.
                     </p>
                   </div>
+                  {live && <LivePrOutcomes live={live} />}
                   <div className="jr-outcomes">
                     <table>
                       <caption>

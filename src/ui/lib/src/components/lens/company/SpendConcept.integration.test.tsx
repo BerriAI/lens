@@ -158,3 +158,65 @@ it("keeps concept evidence separate from an existing Lens finding", async () => 
     "existing-finding",
   );
 });
+
+it("shows live PR outcomes from the LiteLLM gateway when it returns sessions", async () => {
+  const live = {
+    days: 30,
+    totals: {
+      spend: 0.0695,
+      linked_spend: 0.067,
+      unlinked_spend: 0.0025,
+      sessions: 10,
+      prs: 8,
+      merged_prs: 6,
+      cost_per_merged_pr: 0.0094,
+    },
+    prs: [
+      {
+        pr: "BerriAI/acme-web#8",
+        title: "Add cache key",
+        state: "merged",
+        head: "feat/cache",
+        tickets: ["ENG-105"],
+        spend: 0.0134,
+        requests: 4,
+        sessions: 1,
+        harnesses: ["codex"],
+      },
+    ],
+    tickets: [],
+    harnesses: [],
+    unlinked_sessions: [
+      { session_id: "s1", spend: 0.0025, harness: "claude-code" },
+    ],
+  };
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+    async (input) =>
+      String(input).includes("/lens/api/summary")
+        ? new Response(JSON.stringify(live), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        : new Response("{}", { status: 404 }),
+  );
+  try {
+    renderWithProviders(<SpendConcept />, { searchParams: "?journey=v3" });
+    expect(await screen.findByText("Connected / 8 PRs")).toBeVisible();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: /Show live PR outcomes/ }));
+    const region = within(
+      await screen.findByRole("region", {
+        name: "Live PR outcomes from LiteLLM",
+      }),
+    );
+    expect(region.getByText("96%")).toBeVisible();
+    expect(region.getByText("$0.0094")).toBeVisible();
+    expect(region.getByText("Add cache key")).toBeVisible();
+    expect(region.getByText(/acme-web#8 \/ merged \/ ENG-105/)).toBeVisible();
+    expect(region.getByText(/1 session \(\$0\.0025\)/)).toBeVisible();
+    expect(screen.getByText(/not live metrics/)).toBeVisible();
+  } finally {
+    fetchMock.mockRestore();
+  }
+});
