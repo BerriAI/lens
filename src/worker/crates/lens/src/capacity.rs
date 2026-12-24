@@ -164,7 +164,12 @@ pub async fn monitor(state: Arc<State>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use litellm_storage_clickhouse::Connection;
     use rstest::rstest;
+    use testcontainers_modules::{
+        clickhouse::ClickHouse,
+        testcontainers::{ImageExt, runners::AsyncRunner},
+    };
 
     #[rstest]
     #[case::below_warning(Status::Healthy, 79, 60, 100, Status::Healthy)]
@@ -191,6 +196,36 @@ mod tests {
             dynamic_limit_configured: false,
         };
         assert_eq!(Capacity::observe(previous, Ok(memory)).status, expected);
+    }
+
+    #[rstest]
+    #[case::before_dynamic_limits("25.8.33.6")]
+    #[case::qualified(
+        "26.9.6.6@sha256:eb4870e7ca7ed70c259eebfcfbee6cf797017f6b5436c2926bbbfe3d4d28486e"
+    )]
+    #[tokio::test]
+    async fn reads_the_effective_limit_from_a_server(#[case] tag: &str) {
+        let container = ClickHouse::default()
+            .with_tag(tag)
+            .with_env_var("CLICKHOUSE_SKIP_USER_SETUP", "1")
+            .start()
+            .await
+            .unwrap();
+        let url = format!(
+            "http://{}:{}",
+            container.get_host().await.unwrap(),
+            container.get_host_port_ipv4(8123).await.unwrap()
+        );
+        let rows = fetch::<Memory>(
+            &crate::config::http_client().unwrap(),
+            &Connection::writer(&url).unwrap(),
+            &BTreeMap::new(),
+        )
+        .await
+        .unwrap();
+        let sample = Capacity::observe(Status::Starting, Ok(rows[0]));
+        assert_ne!(sample.status, Status::Unavailable, "{rows:?}");
+        assert!(rows[0].limit_bytes > 0, "{rows:?}");
     }
 
     #[rstest]
