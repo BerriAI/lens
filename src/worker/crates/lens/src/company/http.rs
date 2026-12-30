@@ -4,10 +4,10 @@ use super::{
 };
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Query, State, rejection::JsonRejection},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use bytes::Bytes;
 use lens_auth::Authentication;
@@ -116,6 +116,8 @@ pub fn router(auth: Arc<Authentication<Sessions>>, worker: Arc<crate::State>) ->
         .route("/lens/company/matches", get(matched))
         .route("/lens/company/flags", get(flagged))
         .route("/lens/company/config", get(config))
+        .route("/lens/company/outcomes", get(outcomes))
+        .route("/lens/outcomes", post(record_outcomes))
         .with_state(Arc::new(App {
             auth,
             worker,
@@ -596,6 +598,7 @@ enum DashboardPart {
     Breakdown,
     WorkModels,
     WorkPending,
+    Outcomes,
 }
 
 async fn usage_dashboard(
@@ -606,7 +609,7 @@ async fn usage_dashboard(
     part: DashboardPart,
 ) -> Result<Bytes, Failure> {
     let read = async {
-        let slots = if part == DashboardPart::Breakdown {
+        let slots = if matches!(part, DashboardPart::Breakdown | DashboardPart::Outcomes) {
             &app.breakdown_slots
         } else {
             &app.dashboard_slot
@@ -623,6 +626,7 @@ async fn usage_dashboard(
         let data = match part {
             DashboardPart::Breakdown => dashboard::breakdown(&app.worker, window, config).await?,
             DashboardPart::WorkPending => dashboard::pending(&app.worker, window, config).await?,
+            DashboardPart::Outcomes => super::outcomes::read(&app.worker, window, config).await?,
             DashboardPart::WorkModels => {
                 dashboard::work_models(&app.worker, window, config).await?
             }
@@ -855,6 +859,34 @@ async fn work_models(
         View::Dashboard(DashboardPart::WorkModels),
     )
     .await
+}
+async fn outcomes(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Filter>,
+) -> Result<Response, Failure> {
+    view(
+        &app,
+        &headers,
+        &query,
+        View::Dashboard(DashboardPart::Outcomes),
+    )
+    .await
+}
+async fn record_outcomes(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    body: Result<Json<super::outcomes::Batch>, JsonRejection>,
+) -> Result<Json<Value>, Failure> {
+    if identity(&app, &headers, Method::POST).await?.user_role != Role::ProxyAdmin {
+        return Err(forbidden());
+    }
+    let Json(batch) =
+        body.map_err(|_| invalid("Send outcomes, each with source, external_id and status"))?;
+    batch.check().map_err(invalid)?;
+    Ok(Json(json!(
+        super::outcomes::record(&app.worker, &batch).await?
+    )))
 }
 async fn matched(
     State(app): State<Arc<App>>,

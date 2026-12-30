@@ -50,6 +50,7 @@ const TRACE_TABLES: &[(&str, &str)] = &[
         "Deleting monthly task profile assignments",
     ),
     ("lens_company_work", "Deleting company work"),
+    ("lens_outcome_links", "Deleting outcome links"),
 ];
 
 const ACTIVITY_TABLES: &[(&str, &str)] = &[
@@ -100,7 +101,7 @@ fn target_predicate(table: &str) -> &'static str {
         "spend_logs" | "lens_call_costs" | "otel_logs" => "EngineReceivedMs <= {cutoff:Int64}",
         "lens_task_clusters" => "UpdatedAt <= fromUnixTimestamp64Milli({cutoff:Int64})",
         "lens_company_usage" | "lens_company_usage_rows" | "lens_company_usage_stage" => "1",
-        "lens_company_work" => {
+        "lens_company_work" | "lens_outcome_links" => {
             "TraceRef IN (SELECT hex(SHA256(concat(TeamId, char(0), ApiKeyHash, char(0), TraceId))) FROM lens_trace_deletion_targets WHERE JobId={job:UUID})"
         }
         _ => {

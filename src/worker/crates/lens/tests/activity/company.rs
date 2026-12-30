@@ -991,6 +991,141 @@ async fn company_reads_reject_invalid_requests(
     assert_eq!(read(&server, ADMIN, path).await.0, expected);
 }
 
+async fn post(server: &Server, credential: &str, path: &str, body: Value) -> (u16, Value) {
+    let response = server
+        .client
+        .post(server.url.join(path).unwrap())
+        .bearer_auth(credential)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+#[rstest]
+#[tokio::test]
+async fn outcomes_roll_up_spend_by_session_source_and_status(#[future(awt)] database: Database) {
+    let server = database.serve(false).await;
+    let day = chrono::Utc::now().date_naive().pred_opt().unwrap();
+    let at = format!("{day} 12:00:00");
+    let ticketed = "cccccccccccccccccccccccccccccccc";
+    let idle = "dddddddddddddddddddddddddddddddd";
+    let tool = |input: &str, output: &str| {
+        json!({"SpanAttributes":{"gen_ai.operation.name":"execute_tool","gen_ai.tool.name":"Bash"},
+               "Input":input,"Output":output})
+    };
+    insert(
+        &database,
+        "otel_traces",
+        &[
+            span(OWNED, "owner", &at, 0, json!({})),
+            span(
+                OWNED,
+                "owner",
+                &at,
+                1,
+                tool(
+                    r#"{"command":"gh pr create --fill"}"#,
+                    "https://github.com/example/app/pull/7\n",
+                ),
+            ),
+            span(
+                OWNED,
+                "owner",
+                &at,
+                2,
+                tool(
+                    r#"{"command":"gh pr list"}"#,
+                    "https://github.com/example/app/pull/1",
+                ),
+            ),
+            span(ticketed, "owner", &at, 0, json!({})),
+            span(idle, "owner", &at, 0, json!({})),
+        ],
+    )
+    .await;
+    let spend = |id: &str, trace: &str, amount: f64| {
+        json!({"request_id":id,"response_id":id,"team_id":"engineering","api_key":"key","user":"owner",
+               "trace_id":trace,"start_time":at,"model":"example","spend":amount})
+    };
+    insert(
+        &database,
+        "spend_logs",
+        &[
+            spend("one", OWNED, 0.5),
+            spend("two", ticketed, 0.25),
+            spend("three", idle, 0.25),
+        ],
+    )
+    .await;
+
+    let member = delegated(Identity {
+        user_id: Some("owner".into()),
+        user_role: Role::InternalUser,
+        team_id: Some("engineering".into()),
+        ..Default::default()
+    });
+    let merged = json!({"outcomes":[{"source":"github","external_id":"example/app#7","status":"completed",
+                                     "url":"https://github.com/example/app/pull/7"}]});
+    assert_eq!(
+        post(&server, &member, "/lens/outcomes", merged.clone())
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        post(&server, ADMIN, "/lens/outcomes", json!({"outcomes":[]}))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        post(&server, ADMIN, "/lens/outcomes", merged).await,
+        (200, json!({"outcomes":1,"links":0}))
+    );
+    let ticket = json!({"outcomes":[{"source":"jira","external_id":"PROJ-1","status":"open",
+                                     "trace_refs":[reference(ticketed).to_lowercase()]}]});
+    assert_eq!(
+        post(&server, ADMIN, "/lens/outcomes", ticket).await,
+        (200, json!({"outcomes":1,"links":1}))
+    );
+
+    let (status, rolled) = read(
+        &server,
+        ADMIN,
+        &format!("/lens/company/outcomes?start={day}&end={day}"),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let totals = &rolled["totals"];
+    assert_eq!(totals["spend"], 1.0);
+    assert_eq!(totals["sessions"], 3);
+    assert_eq!(totals["outcome_sessions"], 2);
+    assert_eq!(totals["outcome_spend"], 0.75);
+    assert_eq!(totals["outcomes"], 2);
+    assert_eq!(totals["completed"], 1);
+    assert_eq!(
+        rolled["sources"],
+        json!([
+            {"label":"github","spend":0.5,"sessions":1,"outcome_sessions":1,"outcome_spend":0.5,"outcomes":1,"completed":1},
+            {"label":"jira","spend":0.25,"sessions":1,"outcome_sessions":1,"outcome_spend":0.25,"outcomes":1,"completed":0}
+        ])
+    );
+    assert_eq!(rolled["users"][0]["label"], "owner");
+    assert_eq!(rolled["users"][0]["outcomes"], 2);
+
+    let (status, own) = read(
+        &server,
+        &member,
+        &format!("/lens/company/outcomes?start={day}&end={day}"),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(own["totals"]["outcomes"], 2);
+}
+
 fn debugging() -> wiremock::ResponseTemplate {
     wiremock::ResponseTemplate::new(200).set_body_json(json!({"answers":{
         "work":{"type":"choice","choice":"Debugging","confidence":1.0},
