@@ -140,6 +140,20 @@ impl EvaluationModels {
         deployments: Vec<Deployment>,
         limits: TransportLimits,
     ) -> Result<Self, Error> {
+        Self::with_http(
+            catalog,
+            deployments,
+            limits,
+            &litellm_http::HttpSettings::default(),
+        )
+    }
+
+    pub fn with_http(
+        catalog: Arc<Catalog>,
+        deployments: Vec<Deployment>,
+        limits: TransportLimits,
+        http: &litellm_http::HttpSettings,
+    ) -> Result<Self, Error> {
         if limits.timeout.is_zero() || limits.max_response_bytes == 0 {
             return Err(Error::Limits);
         }
@@ -156,7 +170,7 @@ impl EvaluationModels {
                 .deployments
                 .push(deployment);
         }
-        let config = litellm_http::Resolution::from(&litellm_http::HttpSettings::default()).config;
+        let config = litellm_http::Resolution::from(http).config;
         let client = reqwest::ClientBuilder::try_from(&config)?
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())

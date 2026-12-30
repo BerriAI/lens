@@ -61,11 +61,27 @@ impl Gateway {
     pub fn new(
         config: GatewayConfig,
         identity: Option<lens_inference::GatewayBase>,
+        http: &litellm_http::HttpSettings,
     ) -> Result<Self, Error> {
+        let builder = match http.ssl_cert_file {
+            Some(_) => {
+                let negotiated = litellm_http::HttpSettings {
+                    http2: true,
+                    ..http.clone()
+                };
+                reqwest::Client::builder().use_preconfigured_tls(
+                    rustls::ClientConfig::try_from(
+                        &litellm_http::Resolution::from(&negotiated).config,
+                    )
+                    .map_err(|_| Error::Gateway)?,
+                )
+            }
+            None => reqwest::Client::builder(),
+        };
         Ok(Self {
             config,
             identity,
-            client: reqwest::Client::builder()
+            client: builder
                 .redirect(reqwest::redirect::Policy::none())
                 .retry(reqwest::retry::never())
                 .connect_timeout(Duration::from_secs(10))

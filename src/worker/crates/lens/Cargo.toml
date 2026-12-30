@@ -37,6 +37,7 @@ litellm-storage-clickhouse.workspace = true
 prost.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
+rustls.workspace = true
 redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp"] }
 rand.workspace = true
 serde.workspace = true
@@ -53,12 +54,15 @@ unicode-casefold = "0.2"
 uuid.workspace = true
 
 [dev-dependencies]
+hyper-util = { workspace = true, features = ["server-auto", "service", "tokio"] }
 jsonwebtoken.workspace = true
 lens-parity = { path = "../parity" }
 lens-evals-sdk = { path = "../evals-sdk" }
 litellm-http = { workspace = true, features = ["test-support"] }
+rcgen = "0.14.10"
 rstest.workspace = true
 testcontainers-modules = { version = "0.15.0", features = ["clickhouse"] }
 tokio = { workspace = true, features = ["test-util"] }
+tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
 tower = { version = "=0.5.3", features = ["util"] }
 wiremock.workspace = true

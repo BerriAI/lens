@@ -1,6 +1,7 @@
 use crate::Error;
 use litellm_http::{
-    Client, ClientVariant, HttpClientPool, HttpSettings, Resolution, media::PublicDnsResolver,
+    Client, ClientVariant, HttpClientPool, HttpSettings, HttpSettingsLayer, Resolution,
+    media::PublicDnsResolver,
 };
 use litellm_traces_clickhouse::Config as StorageConfig;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
@@ -316,10 +317,21 @@ fn clickhouse_url(read: &impl Fn(&str) -> Option<String>) -> Result<String, Erro
     Ok(url.into())
 }
 
+pub fn http_settings() -> HttpSettings {
+    trusted_roots(&|name| std::env::var(name).ok())
+}
+
+fn trusted_roots(read: &impl Fn(&str) -> Option<String>) -> HttpSettings {
+    HttpSettings {
+        ssl_cert_file: HttpSettingsLayer::from_environment(read).ssl_cert_file,
+        ..HttpSettings::default()
+    }
+}
+
 pub fn http_client() -> Result<Client, Error> {
     let settings = HttpSettings {
         connect_timeout: Duration::from_secs(5),
-        ..HttpSettings::default()
+        ..http_settings()
     };
     Ok(HttpClientPool::new(Arc::new(PublicDnsResolver)).client(
         &Resolution::from(&settings).config,
@@ -333,6 +345,27 @@ mod tests {
     use crate::Error;
     use rstest::{fixture, rstest};
     use std::collections::BTreeMap;
+
+    #[rstest]
+    #[case::unset(None, None)]
+    #[case::empty(Some(""), None)]
+    #[case::bundle(Some("/certs/ca.pem"), Some("/certs/ca.pem"))]
+    fn only_a_named_bundle_replaces_the_built_in_roots(
+        #[case] ssl_cert_file: Option<&str>,
+        #[case] bundle: Option<&str>,
+    ) {
+        let settings = super::trusted_roots(&|name| match name {
+            "SSL_CERT_FILE" => ssl_cert_file.map(str::to_owned),
+            _ => Some("true".into()),
+        });
+        assert_eq!(
+            settings,
+            litellm_http::HttpSettings {
+                ssl_cert_file: bundle.map(Into::into),
+                ..litellm_http::HttpSettings::default()
+            }
+        );
+    }
 
     #[rstest]
     #[case::absent(None, None, true, false)]
