@@ -7,7 +7,12 @@ use chrono::Utc;
 use lens_contract::{datasets::Dataset, eval::RunStatus};
 use lens_datasets::DatasetRepository;
 use lens_server::endpoints::{EndpointPolicy, Endpoints};
-use litellm_storage_clickhouse::{datasets::Datasets, evals::EvalStore};
+use litellm_storage_clickhouse::{
+    datasets::Datasets,
+    evals::EvalStore,
+    state::Change,
+    workspace::{Mode, POLICY, Policy},
+};
 use rstest::rstest;
 use serde_json::{Value, json};
 use support::{ADMIN, Database, database};
@@ -17,13 +22,28 @@ use wiremock::{
 };
 
 #[rstest]
-#[case::completes(false)]
-#[case::cancel_in_flight(true)]
+#[case::completes(false, None)]
+#[case::cancel_in_flight(true, None)]
+#[case::completes_in_company_workspace(false, Some(Mode::Company))]
+#[case::completes_in_unconfigured_workspace(false, Some(Mode::Unconfigured))]
 #[tokio::test]
 async fn registered_endpoint_runs_pinned_cases_after_restart(
     #[future(awt)] database: Database,
     #[case] cancel: bool,
+    #[case] workspace: Option<Mode>,
 ) {
+    if let Some(mode) = workspace {
+        let previous = database.store.read(POLICY).await.unwrap();
+        let value = json!(Policy {
+            mode,
+            company_since_ms: 0,
+        });
+        database
+            .store
+            .commit(vec![Change { previous, value }])
+            .await
+            .unwrap();
+    }
     let agent = MockServer::start().await;
     let url = format!("{}/reply/", agent.uri());
     let policy = EndpointPolicy::parse(&json!([{"url":url}]).to_string()).unwrap();
