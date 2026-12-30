@@ -70,6 +70,7 @@ struct Registry {
     signing: Option<lens_inference::GatewayBase>,
     analysis: Vec<lens_analysis::Deployment>,
     evaluation: Vec<lens_decisions::Deployment>,
+    http: litellm_http::HttpSettings,
 }
 
 type Connected = Arc<dyn Fn() -> Option<GatewayConfig> + Send + Sync>;
@@ -84,14 +85,35 @@ impl Models {
         self.connection()
             .map(|connection| (connection, self.0.signing.clone()))
     }
+
+    pub(crate) fn http(&self) -> &litellm_http::HttpSettings {
+        &self.0.http
+    }
+
     pub fn new(
         analysis: Vec<lens_analysis::Deployment>,
         evaluation: Vec<lens_decisions::Deployment>,
         signing: Option<lens_inference::GatewayBase>,
         connection: Option<GatewayConfig>,
     ) -> Result<Self, Error> {
+        Self::with_http(
+            analysis,
+            evaluation,
+            signing,
+            connection,
+            crate::config::http_settings(),
+        )
+    }
+
+    pub fn with_http(
+        analysis: Vec<lens_analysis::Deployment>,
+        evaluation: Vec<lens_decisions::Deployment>,
+        signing: Option<lens_inference::GatewayBase>,
+        connection: Option<GatewayConfig>,
+        http: litellm_http::HttpSettings,
+    ) -> Result<Self, Error> {
         let (analysis_models, evaluation_models) =
-            compile(analysis.clone(), evaluation.clone(), signing.clone())?;
+            compile(analysis.clone(), evaluation.clone(), signing.clone(), &http)?;
         if evaluation_models
             .models()
             .iter()
@@ -108,7 +130,7 @@ impl Models {
                 .map(|connection| connection.base.to_string().trim_end_matches('/').to_owned()),
             ..Default::default()
         };
-        let config = litellm_http::Resolution::from(&litellm_http::HttpSettings::default()).config;
+        let config = litellm_http::Resolution::from(&http).config;
         let client = reqwest::ClientBuilder::try_from(&config)?
             .user_agent(lens_inference::LENS_AGENT)
             .redirect(reqwest::redirect::Policy::none())
@@ -132,6 +154,7 @@ impl Models {
             signing,
             analysis,
             evaluation,
+            http,
         })))
     }
 
@@ -206,8 +229,9 @@ impl Models {
         let embedding = Arc::new(discovered.embedding);
         analysis.extend(discovered.analysis);
         evaluation.extend(discovered.evaluation);
-        let (analysis, evaluation) = compile(analysis, evaluation, self.0.signing.clone())
-            .map_err(|_| GatewayError::Models)?;
+        let (analysis, evaluation) =
+            compile(analysis, evaluation, self.0.signing.clone(), &self.0.http)
+                .map_err(|_| GatewayError::Models)?;
         let mut status = self.gateway();
         status.connected = true;
         status.analysis_models = analysis_count;
@@ -301,16 +325,18 @@ fn compile(
     analysis: Vec<lens_analysis::Deployment>,
     evaluation: Vec<lens_decisions::Deployment>,
     signing: Option<lens_inference::GatewayBase>,
+    http: &litellm_http::HttpSettings,
 ) -> Result<(Arc<AnalysisModels>, Arc<EvaluationModels>), Error> {
     let catalog = lens_analysis::bundled_catalog()?;
     let analysis = Arc::new(
-        AnalysisModels::new(catalog.clone(), analysis, Default::default())?
+        AnalysisModels::with_http(catalog.clone(), analysis, Default::default(), http)?
             .with_gateway(signing.clone()),
     );
-    let evaluation = Arc::new(EvaluationModels::new(
+    let evaluation = Arc::new(EvaluationModels::with_http(
         catalog,
         evaluation,
         Default::default(),
+        http,
     )?);
     Ok((analysis, evaluation))
 }

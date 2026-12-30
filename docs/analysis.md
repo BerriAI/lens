@@ -27,6 +27,14 @@ LENS_GATEWAY_API_KEY=<gateway-virtual-key>
 
 For Compose, put these values in `deploy/lens/.env`. For hosted services, use the service's environment and secret settings. Keep the key limited to models Lens should use; Lens fetches only the models accessible to that key from `/model_group/info`
 
+If the gateway's HTTPS certificate is signed by a private certificate authority, mount a PEM bundle that contains that authority into the Lens container and point `SSL_CERT_FILE` at it:
+
+```dotenv
+SSL_CERT_FILE=/certs/ca-bundle.pem
+```
+
+Lens verifies its connections to the gateway, to model providers and to ClickHouse against the certificates in that file and nothing else, so include every authority those connections need. The Lens image sets `SSL_CERT_FILE` to its system bundle, `/etc/ssl/certs/ca-certificates.crt`, which holds the public authorities. Append your authority to a copy of that file when Lens also has to reach public endpoints. A Lens binary started with `SSL_CERT_FILE` unset or empty uses its built-in public roots. Lens refuses to start when the file is missing or contains no certificate, and the error names the file
+
 Open **Settings > LiteLLM gateway** to check the connection and refresh the model list without restarting Lens. Discovered chat models are available for analysis when their pricing and output-token limits are valid. Each call starts with an output allowance of 16,384 tokens, or the model's smaller supported limit. When a response is cut off at that allowance, Lens repeats the call with a larger one, up to the model's output limit. Discovered evaluation models are available separately for [Signals](signals.md#connect-a-litellm-gateway)
 
 A failed refresh shows an error and keeps the previous usable models. Explicit `LENS_ANALYSIS_MODELS` deployments remain available and take precedence over discovered aliases with the same name. Changing the gateway key or URL requires a restart; the browser never receives the key

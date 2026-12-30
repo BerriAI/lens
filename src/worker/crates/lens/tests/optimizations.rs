@@ -1,6 +1,9 @@
 mod datasets {
     pub mod support;
 }
+mod gateway_tls {
+    pub mod support;
+}
 use datasets::support::{ADMIN, Database, database};
 use litellm_lens::gateway::{GatewayConfig, Models};
 use rstest::rstest;
@@ -391,4 +394,36 @@ async fn idle_polls_do_not_write_worker_leases(#[future(awt)] database: Database
         server.store.read("optimization-worker").await.unwrap().head,
         initial.head
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn optimization_models_load_from_a_gateway_signed_by_the_bundled_authority(
+    #[future(awt)] database: Database,
+) {
+    let authority = gateway_tls::support::Authority::new();
+    let gateway = authority
+        .serve(axum::Router::new().route(
+            "/model_group/info",
+            axum::routing::get(|| async {
+                axum::Json(json!({"data":[{"model_group":"candidate","mode":"chat"}]}))
+            }),
+        ))
+        .await;
+    let models = Models::with_http(
+        vec![],
+        vec![],
+        None,
+        Some(GatewayConfig::new(&gateway, "fixture-only".into()).unwrap()),
+        litellm_http::HttpSettings {
+            ssl_cert_file: Some(authority.bundle()),
+            ..litellm_http::HttpSettings::default()
+        },
+    )
+    .unwrap();
+    let server = database.serve_registry(true, models).await;
+
+    let listed = api(&server, "/lens/admin/optimizations/models", None).await;
+
+    assert_eq!(listed["data"][0]["model_group"], "candidate");
 }
