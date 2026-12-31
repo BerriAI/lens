@@ -291,3 +291,46 @@ pub struct SpanErrorPage {
     pub total_chars: u64,
     pub next_cursor: Option<String>,
 }
+
+#[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Debug, PartialEq)]
+pub struct ExportedSpanDetail {
+    pub span_id: String,
+    pub input: String,
+    pub output: String,
+    pub attributes: BTreeMap<String, String>,
+    pub events: Vec<SpanEvent>,
+}
+
+#[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Debug, PartialEq)]
+pub struct ExportedSpan {
+    #[serde(flatten)]
+    pub span: Span,
+    pub detail: Option<ExportedSpanDetail>,
+}
+
+#[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Debug, PartialEq)]
+pub struct ExportedTrace {
+    pub exported_at: String,
+    pub trace_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace_ref: Option<String>,
+    pub summary: TraceSummary,
+    pub agents: Vec<AgentNode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_cache: Option<TracePromptCache>,
+    pub spans: Vec<ExportedSpan>,
+}
+
+#[macro_rules_attribute::apply(crate::response_type)]
+#[derive(Debug, PartialEq)]
+pub struct ExportedSpanRecord {
+    pub exported_at: String,
+    pub trace_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace_ref: Option<String>,
+    pub span: Span,
+    pub detail: Option<ExportedSpanDetail>,
+}

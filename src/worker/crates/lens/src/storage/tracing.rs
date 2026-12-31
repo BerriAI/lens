@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use lens_server::tracing::{TraceAgent, TraceReadError, TraceReader};
 use litellm_traces::{
-    LogListRequest, OtelLogPage, OtelLogRecord, QueryScope, SpanDetail, SpanErrorPage, Trace,
-    TraceConversationPage, TracePage,
+    ExportedSpanRecord, ExportedTrace, LogListRequest, OtelLogPage, OtelLogRecord, QueryScope,
+    SpanDetail, SpanErrorPage, Trace, TraceConversationPage, TracePage,
     query::named::ReadAccessParams,
     request::{
         CONVERSATION_PAGE_SIZE_DEFAULT, TraceConversationRequest, TraceDetailRequest,
@@ -223,6 +223,50 @@ impl TraceReader for TraceApi {
                 &trace_id,
                 &span_id,
                 &request.trace_ref,
+            )
+            .await
+            .map_err(read_error)
+    }
+
+    async fn export_trace(
+        &self,
+        scope: ReadAccessParams,
+        trace_id: String,
+        request: TraceSpanRequest,
+    ) -> Result<Option<ExportedTrace>, TraceReadError> {
+        let _permit = self.permit().await?;
+        self.0
+            .storage
+            .reader
+            .get_trace_export(
+                &self.traces(),
+                &scope,
+                &trace_id,
+                &request.trace_ref,
+                Utc::now().to_rfc3339(),
+            )
+            .await
+            .map_err(read_error)
+    }
+
+    async fn export_span(
+        &self,
+        scope: ReadAccessParams,
+        trace_id: String,
+        span_id: String,
+        request: TraceSpanRequest,
+    ) -> Result<Option<ExportedSpanRecord>, TraceReadError> {
+        let _permit = self.permit().await?;
+        self.0
+            .storage
+            .reader
+            .get_span_export(
+                &self.traces(),
+                &scope,
+                &trace_id,
+                &span_id,
+                &request.trace_ref,
+                Utc::now().to_rfc3339(),
             )
             .await
             .map_err(read_error)

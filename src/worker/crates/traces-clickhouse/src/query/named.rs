@@ -183,6 +183,8 @@ pub use contracts::SpanDetailParams;
 
 pub use contracts::SpanDetailRow;
 
+pub use contracts::TraceSpanDetailsParams;
+
 #[derive(Deserialize, Serialize)]
 #[serde(remote = "contracts::SpanErrorParams")]
 struct SpanErrorParamsEncoding {
@@ -333,6 +335,15 @@ impl Query for SpanDetail {
     type Row = SpanDetailRow;
 
     const SQL: &'static str = include_str!("../../query/span_detail.sql");
+}
+
+pub struct TraceSpanDetails;
+
+impl Query for TraceSpanDetails {
+    type Params = TraceSpanDetailsParams;
+    type Row = SpanDetailRow;
+
+    const SQL: &'static str = include_str!("../../query/trace_span_details.sql");
 }
 
 pub struct SpanError;

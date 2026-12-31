@@ -22,6 +22,7 @@ import { Tabs } from "../../../../ui/tabs";
 import { cn } from "../../../../../lib/cva.config";
 
 import { useTracesApi } from "../../api";
+import { downloadTraceJson } from "../../download";
 import {
   classifyTraceReadFailure,
   traceReadRetry,
@@ -245,6 +246,10 @@ function LoadedRun({
     };
   }, [traceQuery.data]);
   const earlierConversation = useEarlierConversation(trace, accessToken);
+  const handleDownloadTrace = async () => {
+    await downloadTraceJson(trace, traces);
+    return "Trace downloaded";
+  };
   const seekingSpan =
     !switching && selectedSpanMissing(trace, focusedSelection.spanId);
   const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } =
@@ -301,6 +306,7 @@ function LoadedRun({
         embedded={embedded}
         refreshing={manualRead || traceQuery.isFetching}
         onRefresh={refreshRun}
+        onDownload={handleDownloadTrace}
         live={live}
         canLive={traces.live}
         onLiveChange={toggleLive}

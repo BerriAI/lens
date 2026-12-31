@@ -69,6 +69,8 @@ export interface TracesApi {
     spanId: string,
     options: { readonly traceRef?: string; readonly cursor?: string | null },
   ): Promise<SpanErrorPage>;
+  exportTrace?(traceId: string, traceRef?: string): Promise<Blob>;
+  exportSpan?(traceId: string, spanId: string, traceRef?: string): Promise<Blob>;
 }
 
 /** A one-liner Claude Code / Codex can run to read the trace. */
@@ -143,6 +145,19 @@ export function liveTracesApi(accessToken: string): TracesApi {
       }),
     span: (traceId, spanId, traceRef, signal) => agentTraceSpanCall(accessToken, traceId, spanId, traceRef, signal),
     spanError: (traceId, spanId, options) => agentTraceSpanErrorCall(accessToken, traceId, spanId, options),
+    exportTrace: (traceId, traceRef) =>
+      apiClient.getBlob(`/v1/traces/${encodeURIComponent(traceId)}/export`, {
+        accessToken,
+        query: { trace_ref: traceRef } satisfies SpanQuery,
+      }),
+    exportSpan: (traceId, spanId, traceRef) =>
+      apiClient.getBlob(
+        `/v1/traces/${encodeURIComponent(traceId)}/spans/${encodeURIComponent(spanId)}/export`,
+        {
+          accessToken,
+          query: { trace_ref: traceRef } satisfies SpanQuery,
+        },
+      ),
   };
 }
 
