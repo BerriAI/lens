@@ -28,7 +28,7 @@ const KEY_STEP = 32;
 const ROW_SLOT = "inspector-row";
 const OVERLAYS = "[data-slot='sheet-overlay'], [data-slot='dialog-overlay'], [data-slot='alert-dialog-overlay']";
 const ROW_MARK = "data-inspector-row";
-const KEEPS_PANEL_OPEN = `[${ROW_MARK}], [role='dialog'], [role='menu'], [role='listbox'], [data-radix-popper-content-wrapper], ${OVERLAYS}`;
+const KEEPS_PANEL_OPEN = `[${ROW_MARK}], [role='dialog'], [role='menu'], [role='listbox'], [data-radix-popper-content-wrapper], [data-base-ui-portal], [data-sonner-toaster], ${OVERLAYS}`;
 
 export const clampPanelWidth = (width: number, viewport: number): number => {
   const max = Math.max(Math.min(MIN_WIDTH, viewport), viewport - MIN_LEFT_GAP);
@@ -303,7 +303,7 @@ function Panel<T>({ label, testId, children }: InspectorPanelProps<T>) {
   const { shown, closing, onExited } = useExitPresence(selected, itemKey);
 
   useOnClickOutside(panelRef as RefObject<HTMLElement>, (event) => {
-    if (selected === null || (event instanceof MouseEvent && event.button !== 0)) return;
+    if (selected === null || fullScreen || (event instanceof MouseEvent && event.button !== 0)) return;
     if (event.target instanceof Element && event.target.closest(KEEPS_PANEL_OPEN) !== null) return;
     close();
   });
